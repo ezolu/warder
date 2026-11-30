@@ -1,0 +1,13 @@
+# Secrets and local environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+master.key
+
+# Agent scratch
+.scratch/
+
+# macOS
+.DS_Store
