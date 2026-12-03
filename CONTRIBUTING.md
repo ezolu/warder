@@ -21,7 +21,7 @@ Open an issue before a large change, so we can agree on it first.
 The FSL gives us your contribution only under the FSL. To use it in every product we offer, including our hosted service, we need a wider grant from you. By opening a pull request with the "Contributor grant" paragraph intact, you agree that:
 
 - you keep all rights, title and interest in your contribution;
-- REPLYTHEM LTD may use, modify, copy, distribute, sublicense and relicense your contribution, under terms of its choice, in any of its products and services, open or closed; and
+- EZOLU LTD may use, modify, copy, distribute, sublicense and relicense your contribution, under terms of its choice, in any of its products and services, open or closed; and
 - you have the right to give this grant, as your Developer Certificate of Origin sign-off states.
 
 If your employer has rights in your work, make sure they allow this before you contribute.

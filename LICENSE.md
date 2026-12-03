@@ -6,7 +6,7 @@ FSL-1.1-MIT
 
 ## Notice
 
-Copyright 2026 REPLYTHEM LTD
+Copyright 2026 EZOLU LTD
 
 ## Terms and Conditions
 
