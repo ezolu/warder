@@ -2,6 +2,75 @@
 
 The terms of Warder, one per entry, with the words to avoid for each. Added as they are settled.
 
+## Sources
+
+**Project**:
+One application, or one part of one such as its front end, whose errors and Logs are tracked together.
+_Avoid_: app, service (in this sense)
+
+**DSN**:
+The connection string that an application's Sentry SDK uses to send data to one Project. It carries the Project's public key.
+_Avoid_: API key, token
+
+**Release**:
+A version of a Project's code, as the SDK reports it.
+_Avoid_: version, build, deploy
+
+**Environment**:
+Where a Release runs, such as `production` or `staging`.
+_Avoid_: stage, env
+
+## Errors
+
+**Event**:
+One error report sent by an SDK.
+_Avoid_: occurrence, crash report, error (as a noun for the report)
+
+**Issue**:
+A group of Events with the same cause. Grouping decides which Events belong together. An Issue is what people triage, resolve and mute.
+_Avoid_: error group, problem, ticket
+
+**Grouping**:
+The rule that decides which Issue an Event belongs to.
+_Avoid_: dedup, clustering
+
+**Fingerprint**:
+A value an application sets on an Event to override Grouping.
+
+**Regression**:
+An Event that arrives for a resolved Issue and reopens it.
+_Avoid_: recurrence
+
+**Regressed Issue**:
+An Issue that had at least one Regression in a given period. However many Regressions it had, it counts once.
+_Avoid_: regression (when counting Issues)
+
+**Mute**:
+Stopping notifications for an Issue, either forever, until a set time, or until it passes a set volume.
+_Avoid_: ignore, snooze, archive
+
+**Tag**:
+A key and value on an Event, used to filter Issues and break them down.
+_Avoid_: label (for Event data)
+
+## Logs
+
+**Log**:
+One structured log record sent by an SDK. It has a severity, a message and Attributes.
+_Avoid_: log line, log entry, log event (Event means an error report)
+
+**Error Log**:
+A Log with severity error or fatal.
+_Avoid_: error (that word means an Event)
+
+**Log pattern**:
+The Logs written from the same message template.
+_Avoid_: log group, log issue
+
+**Attribute**:
+A key with a typed value on a Log, including ones with many distinct values, such as a user or request id.
+_Avoid_: field, metadata, label (for Log data)
+
 ## Scheduled jobs
 
 **Cron Monitor**:
@@ -11,3 +80,42 @@ _Avoid_: Monitor, heartbeat, cron job (for the Cron Monitor itself)
 **Check-in**:
 One report from a run of a scheduled job to its Cron Monitor: started, succeeded or failed.
 _Avoid_: ping, heartbeat
+
+## Triage
+
+**Label**:
+A name a person assigns to an Issue or Log pattern to organise it.
+
+## Notifications
+
+**Alert rule**:
+A Project setting that says which happenings notify whom, and through which Channels.
+_Avoid_: notification rule, trigger
+
+**Channel**:
+One configured destination for notifications, such as an email address, a Slack webhook or a Telegram chat.
+_Avoid_: integration, notifier, destination
+
+**Notification**:
+One message sent to a Channel.
+_Avoid_: alert (as the message itself)
+
+## Overview
+
+**Dashboard**:
+The one page that summarises every Project's Issues, Regressions and Event volume, so anyone can see what needs attention first. It is the same for every user.
+_Avoid_: home, overview, team dashboard
+
+## Keeping data
+
+**Retention period**:
+How long Warder keeps a kind of data, such as Events or Logs, before it expires.
+_Avoid_: TTL, history length
+
+**Rate limit**:
+The most Events a Project may send in a minute before Warder refuses the rest, set by whoever runs Warder.
+_Avoid_: quota, throttle, cap (for this setting)
+
+**Stop list**:
+The categories of data Warder tells SDKs to stop sending, because it does not store them.
+_Avoid_: unsupported list, blocklist, denylist
