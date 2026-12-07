@@ -180,6 +180,10 @@ _Avoid_: read-only user, guest
 Someone who runs the installation: its self-health, server limits, email and backups. In a self-hosted Warder, every Owner is one.
 _Avoid_: admin (Admin is a Role), superuser, host
 
+**Operator area**:
+The pages only Operators may open, such as self-health and the server's settings, where they are kept apart from any Organisation. In a self-hosted Warder they are among the Organisation's own tabs.
+_Avoid_: admin area, admin panel
+
 **Invitation**:
 An Owner's or Admin's offer to one email address to join the Organisation with a given Role.
 _Avoid_: invite link (the link is how an Invitation is delivered)

@@ -2,7 +2,7 @@
 
 Running the server and running the Organisation are different jobs, even when one person does both. Keeping them apart lets a binary that holds many Organisations (ADR 0017) keep one Organisation's Owners away from figures about the others.
 
-**Operator.** An **Operator** runs the installation. Self-health, the limits that protect the server, the default Retention periods, SMTP and backups are theirs. In Warder's own binary every Owner is an Operator, so nothing changes for a self-hoster. An Extension can answer otherwise. With many Organisations, self-health shows Projects by id, not by name.
+**Operator.** An **Operator** runs the installation. Self-health, the limits that protect the server, the default Retention periods, SMTP and backups are theirs. In Warder's own binary every Owner is an Operator, so nothing changes for a self-hoster. An Extension can answer otherwise. With many Organisations, self-health shows Projects by id, not by name, and the Operator's pages are in an area of their own (ADR 0019).
 
 A Project's Rate limit is a setting of the Project, not of the installation: Owners and Admins set it.
 
@@ -12,7 +12,7 @@ A Project's Rate limit is a setting of the Project, not of the installation: Own
 
 - all its ingest is refused as for an Archived Project (ADR 0012), Check-ins included, with scope `organization` and reason `organization_closed`;
 - no Notifications or Invitations are sent, and queued Notifications are dropped;
-- its pages are shut to every Member, who see only that it is closed;
+- its pages are shut to every Member, who see only that it is closed, with the Extension's own text if it gives one (ADR 0019);
 - its Cron Monitors stop expecting runs;
 - its data is kept, and expires by age.
 

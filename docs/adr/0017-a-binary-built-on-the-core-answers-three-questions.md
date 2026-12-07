@@ -1,6 +1,6 @@
 # A binary built on the core answers three questions
 
-The core is a library crate that other binaries can build on without forking it (ADR 0002). Such a binary passes the core an **Extension** when it starts. An Extension can change only what is listed here. Warder's own binary passes none, and gets the defaults.
+The core is a library crate that other binaries can build on without forking it (ADR 0002). Such a binary passes the core an **Extension** when it starts. An Extension can change only what is listed here and, for pages, in ADR 0019. Warder's own binary passes none, and gets the defaults.
 
 **Three questions.** They are one trait, and each has a default answer.
 
@@ -21,12 +21,12 @@ The core is a library crate that other binaries can build on without forking it 
 **One switch.** A binary can declare, in code, that it holds many Organisations. It is not a setting. Then:
 
 - more than one Organisation can be created;
-- the Organisation a page belongs to comes from its address;
+- the Organisation a page belongs to comes from its address, and first-run setup is off (ADR 0019);
 - removing a Member leaves their User, even if it was their last Organisation;
 - an Owner or Admin may turn off a Member's 2FA only if that User belongs to no other Organisation;
 - `warder recover` restores a sign-in and never grants a Role.
 
-**What an Extension can add** when it starts: database tables, routes, commands and background jobs.
+**What an Extension can add** when it starts: database tables, pages (ADR 0019), commands and background jobs.
 
 - Its tables are in the main database, under a prefix of their own, with their own list of migrations that runs after the core's. They are written through the one writer, so one transaction can cover a change to both.
 - Its SQL touches only its own tables, which may refer to the core's ids. It reads and changes the core's data only through the core's public functions.
@@ -52,4 +52,4 @@ The core is a library crate that other binaries can build on without forking it 
 - Data is taken while a total is below the Extension's limit, so the total can pass it by what was arriving at that moment.
 - An Extension that needs something new from the core needs a core change first. One such function sends a Notification to a Project's Channels.
 - The budget of ADR 0016 covers the core and its Extension together.
-- How routes and pages fit into the core's layout and addresses is a decision of its own.
+- How an Extension's pages fit into the core's layout and addresses is ADR 0019.
