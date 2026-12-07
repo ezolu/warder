@@ -26,6 +26,8 @@ Every Member sees every Project. A Role change takes effect on the Member's next
 
 **Password reset.** A User asks for a reset by email; the link works once, for one hour, and the answer is the same whether or not the address exists. A reset ends all of that User's sessions. Without SMTP there is no self-service reset, only recovery from the server (ADR 0011).
 
+**Changing an email address.** A User enters their password, with a 2FA code if they use 2FA, and then opens a link sent to the new address. The change takes effect only then, and the old address is told. Without SMTP it is not offered, because nothing could prove the new address.
+
 **2FA.** TOTP, with ten single-use recovery codes. An Owner may require 2FA for every Member: a Member without it is sent to set it up at their next request and can do nothing else until they have. An Owner may turn off any Member's 2FA; an Admin, that of Members below Owner.
 
 **Removal.** Removing a Member ends all their sessions at once.
