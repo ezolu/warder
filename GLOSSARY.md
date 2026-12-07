@@ -139,7 +139,7 @@ The company or group that runs Warder and owns its Projects. An installation has
 _Avoid_: account, tenant, workspace, team
 
 **User**:
-A person who can sign in to Warder: an email address, a password and, if set up, 2FA.
+A person who can sign in to Warder: a name, an email address, a password and, if set up, 2FA.
 _Avoid_: account, login
 
 **Member**:

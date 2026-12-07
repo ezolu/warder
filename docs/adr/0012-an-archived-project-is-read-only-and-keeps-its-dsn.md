@@ -6,7 +6,7 @@ An Owner or Admin archives a Project whose application is retired or paused, and
 
 **Reading.** Every Role can still read its Issues, Events, Logs and Cron Monitor history, and nobody can change them or the Project's settings. The only actions are unarchiving it and, for an Owner, deleting it (ADR 0013). It leaves the Dashboard, the Project switcher and every view across Projects. The Projects page lists it under an "Archived" filter, and direct links to its pages still work.
 
-**Data** expires by age as in any Project (ADR 0008). The page that confirms archiving says so.
+**Data** expires by age as in any Project (ADR 0008). The confirmation for archiving says so.
 
 **Work in progress.** Data accepted before archiving is still processed and stored, because Warder already answered `200` for it. No Notification is sent after archiving: queued ones are dropped, and unarchiving does not send them late.
 

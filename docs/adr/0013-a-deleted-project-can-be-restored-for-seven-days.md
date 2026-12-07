@@ -20,4 +20,4 @@ Only an Owner deletes a Project. They type its name and re-enter their password,
 ## Consequences
 
 - Deleting a Project frees no disk until it is purged.
-- Backups made before the purge still hold the Project until they expire: 30 days for a standalone install (ADR 0003). The page that confirms deletion says so.
+- Backups made before the purge still hold the Project until they expire: 30 days for a standalone install (ADR 0003). The confirmation for deleting says so.
