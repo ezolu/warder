@@ -8,6 +8,18 @@ The terms of Warder, one per entry, with the words to avoid for each. Added as t
 One application, or one part of one such as its front end, whose errors and Logs are tracked together.
 _Avoid_: app, service (in this sense)
 
+**Archived Project**:
+A Project that takes no new data and can only be read, until an Owner or Admin unarchives it. Its data still expires.
+_Avoid_: disabled, paused or inactive Project
+
+**Pending deletion**:
+The state of a deleted Project until it is purged, during which an Owner can restore it.
+_Avoid_: trash, soft-deleted, grace period
+
+**Purge**:
+Removing a deleted Project and everything it owns for good.
+_Avoid_: hard delete, wipe, expire (that is data reaching its Retention period)
+
 **DSN**:
 The connection string that an application's Sentry SDK uses to send data to one Project. It carries the Project's public key.
 _Avoid_: API key, token
