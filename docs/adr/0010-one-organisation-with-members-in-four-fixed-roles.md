@@ -1,5 +1,7 @@
 # One Organisation, with Members in four fixed Roles
 
+A binary built on the core can hold many Organisations; ADR 0017 says which of these rules then change.
+
 An installation has exactly one **Organisation**, made at first-run setup together with its first Owner. Every table that holds the Organisation's data carries its id, and creating a second Organisation is refused.
 
 A **User** is a person's sign-in; a **Member** is that User's place in the Organisation, with one **Role**. They are kept apart so a person's credentials and their access each have one home. A User gives their name at first-run setup or when accepting an Invitation, and can change it. Removing a Member also deletes their User. Their name stays on what they did, marked as a former Member.
@@ -17,6 +19,7 @@ A **User** is a person's sign-in; a **Member** is that User's place in the Organ
 | Invite and remove Members below Owner, and change their Roles | ✓ | ✓ | – | – |
 | See open Invitations and which Members use 2FA | ✓ | ✓ | – | – |
 | Delete a Project, make or remove Owners, change Organisation settings | ✓ | – | – | – |
+| Run the installation, as its Operator (ADR 0018) | ✓ | – | – | – |
 
 Every Member sees every Project. A Role change takes effect on the Member's next request.
 

@@ -125,7 +125,7 @@ How long Warder keeps a kind of data, such as Events or Logs, before it expires.
 _Avoid_: TTL, history length
 
 **Rate limit**:
-The most Events a Project may send in a minute before Warder refuses the rest, set by whoever runs Warder.
+The most Events a Project may send in a minute before Warder refuses the rest, set by an Owner or Admin.
 _Avoid_: quota, throttle, cap (for this setting)
 
 **Backlog**:
@@ -145,6 +145,10 @@ _Avoid_: unsupported list, blocklist, denylist
 **Organisation**:
 The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup.
 _Avoid_: account, tenant, workspace, team
+
+**Closed Organisation**:
+An Organisation that takes no data and whose pages are shut until it is opened again. Nothing in a self-hosted Warder closes one.
+_Avoid_: disabled, suspended or archived Organisation
 
 **User**:
 A person who can sign in to Warder: a name, an email address, a password and, if set up, 2FA.
@@ -172,6 +176,16 @@ _Avoid_: Member (that word means the membership), developer
 The Role that reads everything a Contributor sees and changes nothing but their own notification preferences.
 _Avoid_: read-only user, guest
 
+**Operator**:
+Someone who runs the installation: its self-health, server limits, email and backups. In a self-hosted Warder, every Owner is one.
+_Avoid_: admin (Admin is a Role), superuser, host
+
 **Invitation**:
 An Owner's or Admin's offer to one email address to join the Organisation with a given Role.
 _Avoid_: invite link (the link is how an Invitation is delivered)
+
+## Building on Warder
+
+**Extension**:
+What another binary built on Warder's core passes to it, to answer the core's questions and add its own tables, pages, commands and jobs.
+_Avoid_: plugin, module, hook
