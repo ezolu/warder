@@ -119,3 +119,39 @@ _Avoid_: quota, throttle, cap (for this setting)
 **Stop list**:
 The categories of data Warder tells SDKs to stop sending, because it does not store them.
 _Avoid_: unsupported list, blocklist, denylist
+
+## People
+
+**Organisation**:
+The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup.
+_Avoid_: account, tenant, workspace, team
+
+**User**:
+A person who can sign in to Warder: an email address, a password and, if set up, 2FA.
+_Avoid_: account, login
+
+**Member**:
+A User's place in the Organisation, with one Role.
+_Avoid_: user (for the membership), seat
+
+**Role**:
+What a Member may do across the whole Organisation: Owner, Admin, Contributor or Viewer.
+_Avoid_: permission level, access level
+
+**Owner**:
+The Role that may do everything, including deleting Projects, making other Owners and changing Organisation settings. The Organisation always has at least one.
+
+**Admin**:
+The Role that runs Projects, Channels, Alert rules and Cron Monitors, and manages Members below Owner.
+
+**Contributor**:
+The Role that works Issues and Logs: resolves, mutes and labels Issues and saves searches.
+_Avoid_: Member (that word means the membership), developer
+
+**Viewer**:
+The Role that reads everything a Contributor sees and changes nothing but their own notification preferences.
+_Avoid_: read-only user, guest
+
+**Invitation**:
+An Owner's or Admin's offer to one email address to join the Organisation with a given Role.
+_Avoid_: invite link (the link is how an Invitation is delivered)
