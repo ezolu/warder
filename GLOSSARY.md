@@ -128,6 +128,14 @@ _Avoid_: TTL, history length
 The most Events a Project may send in a minute before Warder refuses the rest, set by whoever runs Warder.
 _Avoid_: quota, throttle, cap (for this setting)
 
+**Backlog**:
+Data Warder has accepted but not yet processed, so it is safe but does not show on any page yet.
+_Avoid_: spool, queue, buffer
+
+**Set aside**:
+What happens to accepted data that Warder repeatedly fails to process: it is kept apart for a few days, so the rest can go on.
+_Avoid_: dead letter, quarantine, dropped
+
 **Stop list**:
 The categories of data Warder tells SDKs to stop sending, because it does not store them.
 _Avoid_: unsupported list, blocklist, denylist

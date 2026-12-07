@@ -1,5 +1,7 @@
 # Data expires by age, and limits only protect the server
 
+Superseded in part by ADR 0014: Check-ins are still taken below the free-space floor, and have a safety limit of their own.
+
 **Retention.** Events are kept for a Retention period, 90 days by default; Logs for their own Retention period, 30 days by default, expired in whole days. Check-in runs and `client_report` counts follow the Events' Retention period. Expiry runs on a timer, never as part of handling an Event. An Issue whose Events have all expired keeps its row (title, counts, status), so a later Event still joins it and can regress it.
 
 **Limits.** Warder's own limits exist to keep the server alive, not to ration use:
