@@ -18,7 +18,7 @@ use crate::{
     Clock,
     events::{self, NewEvent, parse_payload},
     ingest::envelope::{self, Items},
-    logs::{Dictionaries, NewLogs},
+    logs::{Dictionaries, Live, NewLogs},
     room::Sender,
     storage::{self, Envelope, Failed, Payloads, Storage, Waiting},
 };
@@ -60,10 +60,10 @@ pub struct Processing {
 }
 
 impl Processing {
-    /// Starts with what is in the Backlog already.
-    pub fn start(storage: Storage, clock: Clock) -> Self {
+    /// Starts with what is in the Backlog already. Those who watch in `live` learn of the Logs.
+    pub fn start(storage: Storage, live: Live, clock: Clock) -> Self {
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(run(storage, clock, stopping));
+        let task = tokio::spawn(run(storage, live, clock, stopping));
         Self { stop, task }
     }
 
@@ -74,13 +74,14 @@ impl Processing {
     }
 }
 
-async fn run(storage: Storage, clock: Clock, mut stopping: oneshot::Receiver<()>) {
+async fn run(storage: Storage, live: Live, clock: Clock, mut stopping: oneshot::Receiver<()>) {
     let mut rounds = Rounds {
         dictionaries: Arc::new(Mutex::new(Dictionaries::new(&storage))),
         paused: BTreeMap::new(),
         // Some may have been due while Warder did not run.
         expires_at: Some(clock.now()),
         storage,
+        live,
         clock,
     };
     loop {
@@ -103,6 +104,7 @@ enum Next {
 
 struct Rounds {
     storage: Storage,
+    live: Live,
     clock: Clock,
     dictionaries: Arc<Mutex<Dictionaries>>,
     /// The Projects whose next envelope failed, and when it is tried again. The others go on.
@@ -176,7 +178,12 @@ impl Rounds {
         let readable = readable
             .collect::<Result<_, _>>()
             .map_err(Error::Unreadable)?;
-        let processing = process(self.storage.clone(), self.dictionaries.clone(), readable);
+        let processing = process(
+            self.storage.clone(),
+            self.live.clone(),
+            self.dictionaries.clone(),
+            readable,
+        );
         caught(processing).await
     }
 
@@ -243,6 +250,7 @@ async fn caught<T: Send + 'static>(
 /// whose row is there already, or that an SDK sent twice. A file without a row is written again.
 async fn process(
     storage: Storage,
+    live: Live,
     dictionaries: Arc<Mutex<Dictionaries>>,
     waiting: Vec<(i64, Arc<Envelope>)>,
 ) -> Result<(), Error> {
@@ -264,7 +272,7 @@ async fn process(
         // The runtime is shutting down.
         Err(_) => return Err(storage::Error::Closed.into()),
     };
-    logs.store(&storage).await?;
+    logs.store(&storage, &live).await?;
     let store = move |main: &Transaction<'_>| {
         for event in &events {
             events::store(main, event)?;

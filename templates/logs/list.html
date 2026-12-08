@@ -5,6 +5,8 @@
 <p class="muted">Log patterns in {{ patterns.period }}. Times are in UTC.</p>
 {%- else if let Some(result) = result %}
 <p class="muted">Logs in {{ result.period }}, the newest first. Times are in UTC.</p>
+{%- else if let Some(stream) = stream %}
+<p class="muted">New Logs, and those of {{ stream.period }}, the newest first. Times are in UTC.</p>
 {%- endif %}
 </div>
 </header>
@@ -35,8 +37,9 @@
 </details>
 <div class="log-ranges">
 <nav class="segmented" aria-label="View">
-<a href="{{ self.to(&asked.list().address(page)) }}"{% if !is_patterns %} aria-current="true"{% endif %}>List</a>
-<a href="{{ self.to(&asked.patterns(false).address(page)) }}"{% if is_patterns %} aria-current="true"{% endif %}>Patterns</a>
+<a href="{{ self.to(&asked.list().address(page)) }}"{% if self.shows(View::List) %} aria-current="true"{% endif %}>List</a>
+<a href="{{ self.to(&asked.patterns(false).address(page)) }}"{% if self.shows(View::Patterns) %} aria-current="true"{% endif %}>Patterns</a>
+<a href="{{ self.to(&asked.stream().address(page)) }}"{% if self.shows(View::Stream) %} aria-current="true"{% endif %}>Stream</a>
 </nav>
 <nav class="segmented" aria-label="How far back">
 {%- for (shown, link, is_this) in self.ranges() %}
@@ -60,6 +63,9 @@
 {%- if let Some(patterns) = patterns %}
 {{ patterns }}
 {%- endif %}
+{%- if let Some(stream) = stream %}
+{{ stream }}
+{%- endif %}
 {%- if let Some(result) = result %}
 <div class="log-results">
 <div class="stack">
@@ -82,16 +88,7 @@
 </section>
 {%- else %}
 <ul class="logs">
-{%- for log in result.logs %}
-<li><a href="{{ self.link(log) }}">
-<time datetime="{{ log.happened_at }}" title="{{ self::date(log.happened_at) }}">{{ result.time(log) }}</time>
-<span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span>
-<span class="log-message">{{ log.message }}</span>
-{%- if project.is_none() %}
-<span class="help truncate">{{ self.project_name(log) }}</span>
-{%- endif %}
-</a></li>
-{%- endfor %}
+{{- self.rows(result) }}
 </ul>
 {%- endif %}
 {%- if let Some(time) = result.searched_to %}

@@ -9,6 +9,7 @@ use super::{
     candidates::{Scanned, Searched},
     first_id,
     search::Condition,
+    tally::by_file,
 };
 use crate::storage::{Day, Error, LogFile, LogFiles, TimeLimit};
 
@@ -136,6 +137,61 @@ pub fn search(
         day = day.before(1);
     }
     Ok(Rest::Nothing)
+}
+
+/// Finds the newest Logs among those at `positions`, at most `most`. Returns them, the newest first, and whether
+/// there was time to check all that could be among them.
+pub fn search_among(
+    files: &LogFiles,
+    time: &TimeLimit,
+    Scope {
+        projects,
+        condition,
+        period,
+    }: Scope<'_>,
+    mut positions: Vec<Position>,
+    most: usize,
+) -> Result<(Vec<Position>, bool), Error> {
+    let is_in_period = |position: &Position| {
+        let time = position.happened_at();
+        time.is_ok_and(|time| (period.since..period.until).contains(&time))
+    };
+    positions.retain(|it| projects.contains(&it.project_id) && is_in_period(it));
+    positions.sort_unstable_by_key(|position| Reverse(*position));
+    let mut found = Vec::new();
+    for (file, ids) in by_file(&positions) {
+        let seconds: Vec<_> = ids
+            .chunk_by(|one, next| one / SECOND == next / SECOND)
+            .map(|ids| (ids[ids.len() - 1], ids[0]))
+            .collect();
+        let opened = Searched::among(files, file, time, condition, ids);
+        let Some(opened) = time.unless_up(opened)? else {
+            return Ok((newest(found, most), false));
+        };
+        let Some(mut searched) = opened else {
+            continue;
+        };
+        let mut wanted = most;
+        // One late Log can be hours before the others, and the slices of a search are short for a reason.
+        for second in seconds {
+            let scanned = searched.scan(second, wanted, time)?;
+            wanted -= scanned.found.len();
+            found.extend(scanned.found);
+            if scanned.is_time_up {
+                return Ok((newest(found, most), false));
+            }
+            if wanted == 0 {
+                break;
+            }
+        }
+    }
+    Ok((newest(found, most), true))
+}
+
+fn newest(mut found: Vec<Position>, most: usize) -> Vec<Position> {
+    found.sort_unstable_by_key(|log| Reverse(*log));
+    found.truncate(most);
+    found
 }
 
 /// How many times as long as the last slice the next one can be to take half of the time that is left, if the

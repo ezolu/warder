@@ -12,7 +12,7 @@ use crate::{
     events::Issues,
     ingest::Ingest,
     links::{BaseUrl, Links},
-    logs::Logs,
+    logs::{Live, Logs},
     losses::Losses,
     pages::{App, visit::Visit},
     people::{Member, People, Role, Setup, Token},
@@ -123,10 +123,11 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let server = serve(App {
         mailer: None,
+        clock: clock.clone(),
         links: Links::new(base),
         people: people.clone(),
         issues: Issues::new(storage.clone()),
-        logs: Logs::new(storage.clone(), clock.clone()),
+        logs: Logs::new(storage.clone(), Live::default(), clock.clone()),
         ingest: Ingest::new(projects.clone(), losses.clone(), storage.clone(), clock),
         losses,
         projects,

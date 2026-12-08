@@ -12,7 +12,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::{
-    IDS_A_MICROSECOND, Log,
+    IDS_A_MICROSECOND, Live, Log,
     dictionary::{Dictionary, Writer},
     hourly::{self, MOST_PATTERNS, NewCounts},
     sent,
@@ -152,9 +152,11 @@ impl NewLogs {
     /// Stores them, one file after the other, and then counts them. What is there already, from an earlier
     /// try or because the SDK sent it twice, is not stored again, and only counted if it was not yet.
     ///
+    /// Those who watch in `live` learn of each Log once, when it is on disk.
+    ///
     /// Only processing may call this, for one group of envelopes after the other. The batches of a Project
     /// have to come in the order in which they were accepted, also when they come again.
-    pub async fn store(self, storage: &Storage) -> Result<(), Error> {
+    pub async fn store(self, storage: &Storage, live: &Live) -> Result<(), Error> {
         if self.0.is_empty() {
             return Ok(());
         }
@@ -163,11 +165,16 @@ impl NewLogs {
         let mut uncounted = Vec::new();
         for ((file, new), counted) in self.0.into_iter().zip(counted.await?) {
             // Each is work of its own for the writer, so that others get their turn.
-            let batches = new.batches;
-            let store = move |file: &Transaction<'_>| store(file, batches, counted);
-            let counts = storage.write_logs(file, new.dictionary, store).await?;
+            let (organisation_id, batches) = (new.organisation_id, new.batches);
+            let mut ids = live.is_watched(organisation_id, file).then(Vec::new);
+            let store = move |file: &Transaction<'_>| {
+                let counts = store(file, batches, counted, ids.as_mut())?;
+                Ok((counts, ids))
+            };
+            let (counts, ids) = storage.write_logs(file, new.dictionary, store).await?;
+            live.stored(organisation_id, file, ids.as_deref());
             if counts.up_to > counted {
-                uncounted.push((new.organisation_id, file, counts));
+                uncounted.push((organisation_id, file, counts));
             }
         }
         if uncounted.is_empty() {
@@ -249,12 +256,18 @@ pub fn indexed_value(value: &Value) -> Option<Column> {
     }
 }
 
-/// Stores the batches that are new. Returns the counts of those after the one with the number `counted`.
+/// Stores the batches that are new, and adds the ids of their Logs to `ids`. Returns the counts of those after
+/// the one with the number `counted`.
 ///
 /// Those were stored before Warder stopped or failed, and could not be counted any more. They are still in
 /// the Backlog, so they come again before any new one, and in the same order. That is why the number after
 /// the last that is counted is always free for a new one.
-fn store(file: &Transaction<'_>, batches: Vec<Batch>, counted: i64) -> Result<NewCounts, Error> {
+fn store(
+    file: &Transaction<'_>,
+    batches: Vec<Batch>,
+    counted: i64,
+    mut ids: Option<&mut Vec<i64>>,
+) -> Result<NewCounts, Error> {
     let mut templates = Ids::new(
         file.prepare_cached("SELECT id FROM templates WHERE template = ?1")?,
         file.prepare_cached("INSERT INTO templates (template) VALUES (?1)")?,
@@ -307,6 +320,9 @@ fn store(file: &Transaction<'_>, batches: Vec<Batch>, counted: i64) -> Result<Ne
     )?;
     for new in new {
         let id = free_id(file, new.first_id)?;
+        if let Some(ids) = &mut ids {
+            ids.push(id);
+        }
         let log = new.log;
         let template = log.template.map(|it| templates.of(&it)).transpose()?;
         let environment = log.environment.map(|it| names.of(&it)).transpose()?;

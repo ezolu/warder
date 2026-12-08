@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use reqwest::{Method, header, redirect};
+use serde::Deserialize;
 
-use super::{PATIENCE, server::TestServer};
+use super::{PATIENCE, server::TestServer, soon};
 
 /// One person's browser. A clone starts with the same cookies and then goes its own way.
 #[derive(Clone)]
@@ -45,6 +46,60 @@ pub struct ListedLog {
     pub message: String,
     /// Empty in the list of one Project.
     pub project: String,
+}
+
+/// What the script of the Stream view gets, as long as the view is open. Dropping it closes the connection.
+pub struct Live {
+    response: reqwest::Response,
+    received: Vec<u8>,
+}
+
+/// One message to that script.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveMessage {
+    rows: String,
+    /// That Logs were left out.
+    pub note: Option<String>,
+    /// Whether the note is wrong if the view has any of the rows already.
+    pub note_if_new: bool,
+}
+
+impl LiveMessage {
+    /// From the top.
+    pub fn logs(&self) -> Vec<ListedLog> {
+        listed(&self.rows)
+    }
+
+    pub fn messages(&self) -> Vec<String> {
+        self.logs().into_iter().map(|log| log.message).collect()
+    }
+}
+
+impl Live {
+    /// The next message, or `None` once Warder has ended it.
+    pub async fn next(&mut self) -> Option<LiveMessage> {
+        loop {
+            let event = self.next_event().await?;
+            if let Some(data) = event.strip_prefix("data: ") {
+                return Some(serde_json::from_str(data).unwrap());
+            }
+        }
+    }
+
+    /// The next message as it is sent, or what is only there to keep the connection.
+    pub async fn next_event(&mut self) -> Option<String> {
+        loop {
+            let end = self.received.windows(2).position(|it| it == b"\n\n");
+            if let Some(end) = end {
+                let event = self.received.drain(..end + 2).collect();
+                return Some(String::from_utf8(event).unwrap().trim_end().to_owned());
+            }
+            // An error if Warder cut the connection.
+            let more = soon(self.response.chunk()).await.ok()??;
+            self.received.extend_from_slice(&more);
+        }
+    }
 }
 
 /// One Log pattern in the Patterns view.
@@ -108,6 +163,36 @@ impl Browser {
         self.send(Method::POST, action, Some(body)).await
     }
 
+    /// Does what the script of the Stream view does on `page`: it opens the address that is there for it.
+    pub async fn watch(&self, page: &Page) -> Live {
+        let address = page.live().expect("the page has a live view");
+        let response = self.request_live(&address).await;
+        assert_eq!(response.status(), 200, "{address}");
+        assert_eq!(response.headers()["content-type"], "text/event-stream");
+        Live {
+            response,
+            received: Vec::new(),
+        }
+    }
+
+    pub async fn request_live(&self, address: &str) -> reqwest::Response {
+        let request = self.client.get(format!("{}{address}", self.server));
+        request
+            .header(header::COOKIE, self.cookie_header())
+            .send()
+            .await
+            .unwrap()
+    }
+
+    /// What it sends as `Cookie`.
+    pub fn cookie_header(&self) -> String {
+        let cookies = self.cookies.iter();
+        let cookies: Vec<_> = cookies
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        cookies.join("; ")
+    }
+
     async fn send(&mut self, mut method: Method, address: &str, mut body: Option<String>) -> Page {
         let mut address = address.to_owned();
         let mut set_cookies = Vec::new();
@@ -115,11 +200,7 @@ impl Browser {
             let url = format!("{}{address}", self.server);
             let mut request = self.client.request(method, &url);
             if !self.cookies.is_empty() {
-                let cookies = self.cookies.iter();
-                let cookies: Vec<_> = cookies
-                    .map(|(name, value)| format!("{name}={value}"))
-                    .collect();
-                request = request.header(header::COOKIE, cookies.join("; "));
+                request = request.header(header::COOKIE, self.cookie_header());
             }
             if let Some(body) = body.take() {
                 request = request
@@ -209,24 +290,16 @@ impl Page {
 
     /// The Logs in a list, from the top.
     pub fn logs(&self) -> Vec<ListedLog> {
-        let Some((_, list)) = self.html.split_once("<ul class=\"logs\">") else {
-            return Vec::new();
-        };
-        let rows = list.split_once("</ul>").unwrap().0.split("<li>").skip(1);
-        rows.map(|row| {
-            let link = tags(row)[0].attributes["href"].clone();
-            let mut texts = row.split("</").map(|it| it.rsplit_once('>').unwrap().1);
-            let mut next = || unescape(texts.next().unwrap());
-            ListedLog {
-                link,
-                time: next(),
-                severity: next(),
-                message: next(),
-                // The end of the row follows if there is none.
-                project: next().trim().to_owned(),
-            }
+        let list = self.html.split_once("<ul class=\"logs\">");
+        list.map_or(Vec::new(), |(_, list)| {
+            listed(list.split_once("</ul>").unwrap().0)
         })
-        .collect()
+    }
+
+    /// The address that the script of the Stream view opens, if the page has one.
+    pub fn live(&self) -> Option<String> {
+        let mut tags = self.tags().into_iter();
+        tags.find_map(|mut tag| tag.attributes.remove("data-live"))
     }
 
     /// The Log patterns in the Patterns view, from the top.
@@ -307,6 +380,25 @@ impl Page {
         tags.find(|tag| tag.attributes.get("name").is_some_and(|it| it == name))
             .unwrap_or_else(|| panic!("no field {name} on {}", self.address))
     }
+}
+
+/// The Logs in the rows of a list.
+fn listed(rows: &str) -> Vec<ListedLog> {
+    let rows = rows.split("<li>").skip(1);
+    rows.map(|row| {
+        let link = tags(row)[0].attributes["href"].clone();
+        let mut texts = row.split("</").map(|it| it.rsplit_once('>').unwrap().1);
+        let mut next = || unescape(texts.next().unwrap());
+        ListedLog {
+            link,
+            time: next(),
+            severity: next(),
+            message: next(),
+            // The end of the row follows if there is none.
+            project: next().trim().to_owned(),
+        }
+    })
+    .collect()
 }
 
 /// Every start tag in `html`, which must have its attributes in double quotes.

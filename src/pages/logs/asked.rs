@@ -26,6 +26,17 @@ const USUAL: &str = "1h";
 /// The view that counts Log patterns.
 const PATTERNS: &str = "patterns";
 
+/// The view that shows Logs as they arrive.
+const STREAM: &str = "stream";
+
+/// How the Logs are shown.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub enum View {
+    List,
+    Patterns,
+    Stream,
+}
+
 /// The order in which the Log patterns that are seen since the latest hour come first.
 const NEWEST: &str = "newest";
 
@@ -46,7 +57,7 @@ pub struct Asked {
     /// The dates that it covers, instead of a range. Without `until`, it goes on until now.
     pub from: String,
     pub until: String,
-    /// How the Logs are shown: empty for a list, or [`PATTERNS`].
+    /// How the Logs are shown: empty for a list, [`PATTERNS`] or [`STREAM`].
     pub view: String,
     /// Which Log patterns come first: empty for those with the most Logs, or [`NEWEST`].
     pub order: String,
@@ -83,11 +94,11 @@ impl Asked {
         before.map_err(|_| Failure::NotFound)
     }
 
-    /// Whether it is for the Patterns view, and not for the list.
-    pub fn is_patterns(&self) -> Result<bool, Failure> {
+    pub fn view(&self) -> Result<View, Failure> {
         match self.view.as_str() {
-            "" => Ok(false),
-            PATTERNS => Ok(true),
+            "" => Ok(View::List),
+            PATTERNS => Ok(View::Patterns),
+            STREAM => Ok(View::Stream),
             _ => Err(Failure::NotFound),
         }
     }
@@ -116,6 +127,19 @@ impl Asked {
             order: if newest_first { NEWEST } else { "" }.to_owned(),
             ..self.first()
         }
+    }
+
+    /// The same search in the Stream view.
+    pub fn stream(&self) -> Self {
+        Self {
+            view: STREAM.to_owned(),
+            ..self.list()
+        }
+    }
+
+    /// Whether it can find Logs that are written after `now`.
+    pub fn goes_on(&self, now: Timestamp) -> bool {
+        self.period(now).is_ok_and(|period| period.until > now)
     }
 
     pub fn has_dates(&self) -> bool {

@@ -13,10 +13,14 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{self, MethodRouter},
 };
+use jiff::Timestamp;
 use url::form_urlencoded;
 
 use super::{App, failure::Failure, frames, redirect, sign_in, visit::Visit};
-use crate::people::Role;
+use crate::{
+    Clock,
+    people::{Member, People, Role, Token},
+};
 
 /// The name of the field that holds each form's token.
 pub const FORM_TOKEN: &str = "form_token";
@@ -192,6 +196,76 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
             .map_err(IntoResponse::into_response)?;
     }
     Ok(Request::from_parts(parts, body))
+}
+
+/// Asks again whether a Member may see what they opened. An answer that goes on needs this, because the check
+/// in front of the handler ran once, when it began.
+pub struct Staying {
+    people: People,
+    clock: Clock,
+    token: Token,
+    member: Member,
+    expires_at: Timestamp,
+    /// At which number of [`People::changes`] they were last allowed.
+    allowed_at: Option<u64>,
+}
+
+impl Staying {
+    /// Returns `None` if nobody is signed in.
+    pub fn new(app: &App, visit: &Visit, member: &Member) -> Option<Self> {
+        Some(Self {
+            people: app.people.clone(),
+            clock: app.clock.clone(),
+            token: visit.token.clone(),
+            member: member.clone(),
+            expires_at: visit.session.as_ref()?.expires_at,
+            // Something may have changed since the check, so the first answer is asked for at once.
+            allowed_at: None,
+        })
+    }
+
+    /// Returns once the session has ended, or they are no longer a Member with the same Role. With another
+    /// Role, the browser has to ask anew. This sleeps until there was a change, or the session expires.
+    pub async fn ended(&mut self) {
+        let expires_at = self.expires_at;
+        let clock = self.clock.clone();
+        let is_refused = async {
+            let mut changes = self.people.changes();
+            loop {
+                let allowed_at = self.allowed_at;
+                // Cannot fail: `self` holds the sender.
+                let _ = changes.wait_for(|count| Some(*count) != allowed_at).await;
+                if !self.is_allowed().await {
+                    return;
+                }
+            }
+        };
+        tokio::select! {
+            () = is_refused => {}
+            () = clock.sleep_until(expires_at) => {}
+        }
+    }
+
+    /// Whether they may see it now.
+    pub async fn is_allowed(&mut self) -> bool {
+        // Before it is read, so that a change meanwhile counts as a new one.
+        let count = *self.people.changes().borrow();
+        let session = match self.people.session(&self.token).await {
+            Ok(session) => session,
+            Err(error) => {
+                tracing::error!(%error, "a session could not be read, so what it had open was ended");
+                return false;
+            }
+        };
+        let member = session.and_then(|session| session.member);
+        let is_same = member.is_some_and(|member| {
+            member.organisation.id == self.member.organisation.id && member.role == self.member.role
+        });
+        if is_same {
+            self.allowed_at = Some(count);
+        }
+        is_same
+    }
 }
 
 /// Makes sure that a form was sent from a page of Warder, opened in the same browser.

@@ -2,7 +2,9 @@
 
 mod asked;
 mod counts;
+pub mod live;
 mod patterns;
+mod rows;
 
 use std::collections::BTreeMap;
 
@@ -18,12 +20,14 @@ use serde::Serialize;
 use serde_json::Value;
 
 use self::{
-    asked::{Asked, NoPeriod, RANGES},
+    asked::{Asked, NoPeriod, RANGES, View},
     counts::Beside,
+    live::Streamed,
     patterns::{Counted, Counts},
+    rows::{Rows, has_days},
 };
 use super::{
-    App, date,
+    App, allow_script, assets, date,
     failure::Failure,
     field::{Field, focus_on_problem},
     frames::{self, Section},
@@ -33,7 +37,7 @@ use super::{
 };
 use crate::{
     links::Link,
-    logs::{self, Found, Listed, Log, Position, Rest, Search, Severity, Terms},
+    logs::{self, Found, Listed, Log, Rest, Search, Severity, Terms},
     people::{Member, hex},
     projects::Project,
 };
@@ -56,10 +60,11 @@ struct List<'a> {
     page: &'a str,
     search: [Field<'a>; 1],
     dates: [Field<'a>; 2],
-    is_patterns: bool,
-    /// Both are `None` if what was typed has a mistake. Otherwise there is the one for the view.
+    view: View,
+    /// All are `None` if what was typed has a mistake. Otherwise there is the one for the view.
     result: Option<&'a Shown>,
     patterns: Option<&'a Counted>,
+    stream: Option<&'a Streamed>,
 }
 
 /// What a search came to.
@@ -107,23 +112,21 @@ impl List<'_> {
         links.in_organisation(&self.member.organisation, address)
     }
 
-    fn link(&self, log: &Listed) -> Link {
-        let Position {
-            day,
-            id,
-            project_id,
-        } = log.position;
-        let asked = Asked {
-            all: self.project.is_none(),
-            ..self.asked.first()
-        };
-        self.to(&asked.address(&format!("/projects/{project_id}/logs/{day}/{id}")))
+    fn rows<'a>(&'a self, result: &'a Shown) -> Rows<'a> {
+        Rows {
+            links: &self.visit.links,
+            organisation: &self.member.organisation,
+            project: self.project,
+            projects: self.projects,
+            asked: self.asked,
+            logs: &result.logs,
+            has_days: result.has_days,
+            is_stream: false,
+        }
     }
 
-    fn project_name(&self, log: &Listed) -> &str {
-        let mut projects = self.projects.iter();
-        let project = projects.find(|project| project.id == log.position.project_id);
-        project.map_or("", |project| &project.name)
+    fn shows(&self, view: View) -> bool {
+        self.view == view
     }
 
     fn is_search(&self) -> bool {
@@ -141,17 +144,6 @@ impl List<'_> {
             (*shown, link, *name == self.asked.range())
         };
         RANGES.iter().map(range).collect()
-    }
-}
-
-impl Shown {
-    fn time(&self, log: &Listed) -> String {
-        let format = if self.has_days {
-            "%-d %b %H:%M:%S%.3f"
-        } else {
-            "%H:%M:%S%.3f"
-        };
-        log.happened_at.strftime(format).to_string()
     }
 }
 
@@ -293,15 +285,15 @@ async fn draw_list(
         Err(NoPeriod::Address) => return Err(Failure::NotFound),
     };
     let before = asked.before()?;
-    let is_patterns = asked.is_patterns()?;
+    let view = asked.view()?;
     let newest_first = asked.is_newest_first()?;
     let to = |asked: &Asked| {
         let address = asked.address(&page);
         visit.links.in_organisation(&member.organisation, &address)
     };
-    let (mut result, mut patterns) = (None, None);
+    let (mut result, mut patterns, mut stream) = (None, None, None);
     match (search, period) {
-        (Some(search), Some(period)) if is_patterns => {
+        (Some(search), Some(period)) if view == View::Patterns => {
             let counts = match app.logs.turn_to_count().await? {
                 None => None,
                 Some(turn) => {
@@ -325,6 +317,36 @@ async fn draw_list(
                 orders: [order("Most Logs", false), order("Newest", true)],
                 period: asked.in_words(&period),
                 counts,
+            });
+        }
+        (Some(search), Some(period)) if view == View::Stream => {
+            let is_search = search.condition.is_some();
+            let (logs, rest) = app.logs.newest(&projects, search, period).await?;
+            let rows = Rows {
+                links: &visit.links,
+                organisation: &member.organisation,
+                project,
+                projects: &projects,
+                asked,
+                logs: &logs,
+                has_days: has_days(&period),
+                is_stream: true,
+            };
+            let live = asked.first().address(&live::address(&page));
+            let live = visit.links.in_organisation(&member.organisation, &live);
+            stream = Some(Streamed {
+                live: asked.goes_on(now).then_some(live),
+                reload: to(&asked.first()),
+                list: to(&asked.list()),
+                script: visit.links.of_installation(&assets::address("live.js")),
+                is_search,
+                is_empty: logs.is_empty(),
+                period: asked.in_words(&period),
+                searched_to: match rest {
+                    Rest::NotSearched(position) => Some(position.happened_at()?),
+                    _ => None,
+                },
+                rows: rows.render()?,
             });
         }
         (Some(search), Some(period)) => {
@@ -351,8 +373,7 @@ async fn draw_list(
             result = Some(Shown {
                 logs,
                 period: asked.in_words(&period),
-                has_days: period.until.duration_since(period.since)
-                    > SignedDuration::from_hours(25),
+                has_days: has_days(&period),
                 is_first_page: before.is_none(),
                 older: older.map(|position| asked.older(position, now)),
                 searched_to,
@@ -384,16 +405,22 @@ async fn draw_list(
                 .help("Up to 31 days after the start. Leave it empty for now.")
                 .problem(of_until),
         ]),
-        is_patterns,
+        view,
         result: result.as_ref(),
         patterns: patterns.as_ref(),
+        stream: stream.as_ref(),
     };
-    let drawn = frames::signed_in(visit, member, Some(section), &title, &middle)?;
-    Ok(if result.is_some() || patterns.is_some() {
-        drawn
-    } else {
-        (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response()
-    })
+    let mut drawn = frames::signed_in(visit, member, Some(section), &title, &middle)?;
+    if stream.as_ref().is_some_and(|stream| stream.live.is_some()) {
+        allow_script(&mut drawn);
+    }
+    Ok(
+        if result.is_some() || patterns.is_some() || stream.is_some() {
+            drawn
+        } else {
+            (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response()
+        },
+    )
 }
 
 pub async fn log(

@@ -4,6 +4,7 @@
 mod candidates;
 mod dictionary;
 mod hourly;
+mod live;
 mod patterns;
 mod reading;
 mod search;
@@ -24,6 +25,7 @@ use self::{
     tally::{COUNTED, Matches, by_file},
 };
 pub use self::{
+    live::{Live, New, Watch},
     patterns::{Pattern, Patterns},
     reading::{Period, Rest},
     search::{
@@ -36,6 +38,7 @@ pub use self::{
 };
 use crate::{
     Clock,
+    people::Organisation,
     projects::Project,
     storage::{self, Day, LogFile, LogFiles, LogTurn, Storage, TimeLimit},
 };
@@ -177,16 +180,39 @@ pub struct Found {
     pub attributes: AttributeCounts,
 }
 
+/// Some Logs for someone who watches.
+#[derive(Debug)]
+pub struct Arrived {
+    /// The newest first, at most [`LISTED`].
+    pub logs: Vec<Listed>,
+    pub left_out: LeftOut,
+}
+
+/// Whether Logs arrived that the search finds, and that are not shown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LeftOut {
+    None,
+    /// There was no time to check all of them.
+    Perhaps,
+    Some,
+}
+
 /// Reads what processing has stored. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Logs {
     storage: Storage,
+    live: Live,
     clock: Clock,
 }
 
 impl Logs {
-    pub fn new(storage: Storage, clock: Clock) -> Self {
-        Self { storage, clock }
+    /// `live` is the one that processing has too.
+    pub fn new(storage: Storage, live: Live, clock: Clock) -> Self {
+        Self {
+            storage,
+            live,
+            clock,
+        }
     }
 
     /// The time up to which there can be Logs.
@@ -232,6 +258,69 @@ impl Logs {
         };
         let (found, counts) = tokio::try_join!(finding, self.read(count))?;
         Ok(Found { counts, ..found })
+    }
+
+    /// The same Logs as on the first page of [`Logs::search`], without counting anything.
+    pub async fn newest(
+        &self,
+        projects: &[Project],
+        search: Search,
+        period: Period,
+    ) -> Result<(Vec<Listed>, Rest), storage::Error> {
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
+        let find = move |files: &LogFiles, time: &TimeLimit| {
+            let scope = Scope {
+                projects: &projects,
+                condition: search.condition.as_ref(),
+                period,
+            };
+            let mut page = Vec::new();
+            let rest = reading::search(files, time, scope, None, LISTED, |found| {
+                page.extend_from_slice(found);
+                Ok(())
+            })?;
+            Ok((listed(files, &page)?, rest))
+        };
+        self.read(find).await
+    }
+
+    /// Starts to watch what is stored for one Project, or for all of the Organisation. Returns `None` if too
+    /// many do that already.
+    pub fn watch(&self, organisation: &Organisation, project: Option<&Project>) -> Option<Watch> {
+        let project = project.map(|project| project.id);
+        self.live.watch(organisation.id, project)
+    }
+
+    /// Those of the Logs at `positions` that a search in `period` finds. It reads for one second at most, and
+    /// stops when the caller goes away. `has_dropped` says whether some are missing already.
+    pub async fn arrived(
+        &self,
+        projects: &[Project],
+        search: Search,
+        period: Period,
+        positions: Vec<Position>,
+        has_dropped: bool,
+    ) -> Result<Arrived, storage::Error> {
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
+        let find = move |files: &LogFiles, time: &TimeLimit| {
+            let scope = Scope {
+                projects: &projects,
+                condition: search.condition.as_ref(),
+                period,
+            };
+            // With one more, it is known whether there are more.
+            let found = reading::search_among(files, time, scope, positions, LISTED + 1)?;
+            let (mut found, is_complete) = found;
+            let left_out = match (found.len() > LISTED, is_complete && !has_dropped) {
+                (true, _) => LeftOut::Some,
+                (false, false) => LeftOut::Perhaps,
+                (false, true) => LeftOut::None,
+            };
+            found.truncate(LISTED);
+            let logs = listed(files, &found)?;
+            Ok(Arrived { logs, left_out })
+        };
+        self.read(find).await
     }
 
     /// Runs `work` for one second at most, once it is its turn.

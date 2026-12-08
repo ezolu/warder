@@ -32,6 +32,7 @@ async-compression = { version = "0.4.54", features = ["brotli", "gzip", "tokio",
 axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
 flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["client", "http1"] }

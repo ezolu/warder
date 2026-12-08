@@ -63,6 +63,8 @@
 /* ---------- Elements ---------- */
 
 *, ::before, ::after { box-sizing: border-box; }
+/* Also what has a display of its own here. */
+[hidden] { display: none !important; }
 body, h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { background: var(--page); color: var(--foreground); font: .875rem/1.5 var(--font); }
@@ -172,6 +174,11 @@ button, .btn {
   .log-message { display: block; flex: 1 1 0; order: 0; text-overflow: ellipsis; white-space: nowrap; }
   .logs .help { flex: none; max-width: 12rem; }
 }
+
+/* Above those that come as they arrive: whether they do, and a button to pause. */
+.stream { grid-template-columns: minmax(0, 1fr); }
+.stream-state { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .75rem; }
+.stream-state > :is(button, .btn) { min-width: 6rem; }
 
 /* The same for Log patterns: the template, since when, and how many Logs. */
 .patterns div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; min-height: var(--target); padding: .5rem .75rem; color: var(--muted-foreground); }

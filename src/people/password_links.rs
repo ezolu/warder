@@ -172,7 +172,7 @@ impl People {
             };
             Ok::<_, SetPasswordError>((token, found, became_owner))
         };
-        let (token, found, became_owner) = self.storage.write(change).await?;
+        let (token, found, became_owner) = self.write(change).await?;
         let (email, purpose) = (found.email, found.purpose.stored());
         tracing::info!(
             email,

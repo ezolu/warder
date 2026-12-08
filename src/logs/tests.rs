@@ -53,7 +53,9 @@ impl Shop {
         };
         let added = new.add(&mut self.dictionaries, 1, &envelope, batch.as_bytes());
         added.unwrap().unwrap();
-        new.store(&self.storage).await.unwrap();
+        new.store(&self.storage, &super::Live::default())
+            .await
+            .unwrap();
     }
 
     fn read<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T, Error>) -> T {

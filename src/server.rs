@@ -27,7 +27,7 @@ use crate::{
     events::Issues,
     ingest::Ingest,
     links::Links,
-    logs::Logs,
+    logs::{Live, Logs},
     losses::{Losses, Saving},
     mailer::{InvalidSmtp, Mailer, Sending, Smtp},
     pages::{self, App},
@@ -99,6 +99,7 @@ pub struct Server {
     redirects: Option<JoinHandle<io::Result<()>>>,
     renewal: Option<Renewal>,
     commands: Socket,
+    live: Live,
     processing: Processing,
     saving_losses: Saving,
     sending: Option<Sending>,
@@ -166,17 +167,19 @@ impl Server {
             None => (None, None),
         };
         let saving_losses = Saving::start(losses.clone());
+        let live = Live::default();
         let app = App {
             links,
+            clock: clock.clone(),
             people,
             issues: Issues::new(storage.clone()),
-            logs: Logs::new(storage.clone(), clock.clone()),
+            logs: Logs::new(storage.clone(), live.clone(), clock.clone()),
             ingest,
             losses,
             projects,
             mailer,
         };
-        let processing = Processing::start(storage.clone(), clock.clone());
+        let processing = Processing::start(storage.clone(), live.clone(), clock.clone());
         let router = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
@@ -203,6 +206,7 @@ impl Server {
             redirects,
             renewal,
             commands,
+            live,
             processing,
             saving_losses,
             sending,
@@ -227,6 +231,8 @@ impl Server {
             renewal.stop().await;
         }
         let _ = self.stop.send(());
+        // These requests would never finish by themselves.
+        self.live.close();
         let finish = async {
             let redirects = async {
                 if let Some(redirects) = &mut self.redirects {

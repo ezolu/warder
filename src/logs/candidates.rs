@@ -75,6 +75,24 @@ impl Searched {
         }))
     }
 
+    /// Prepares the same search among the Logs with the ids `ids`, the highest first.
+    pub fn among(
+        files: &LogFiles,
+        file: LogFile,
+        time: &TimeLimit,
+        condition: Option<&Condition>,
+        ids: Vec<i64>,
+    ) -> Result<Option<Self>, Error> {
+        let (Some(highest), Some(lowest)) = (ids.first(), ids.last()) else {
+            return Ok(None);
+        };
+        let searched = Self::open(files, file, time, condition, (*lowest, *highest))?;
+        Ok(searched.map(|searched| Self {
+            candidates: Candidates::Few(ids.into()),
+            ..searched
+        }))
+    }
+
     /// Finds the newest Logs, at most `most`, from `highest` down to `lowest`. Each call has to start below
     /// the one before.
     pub fn scan(

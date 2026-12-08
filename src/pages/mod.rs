@@ -31,6 +31,7 @@ use jiff::Timestamp;
 
 use self::access::{Access, Routes};
 use crate::{
+    Clock,
     events::Issues,
     ingest::{self, Ingest},
     links::{Link, Links},
@@ -45,6 +46,7 @@ use crate::{
 #[derive(Clone)]
 pub struct App {
     pub links: Links,
+    pub clock: Clock,
     pub people: People,
     pub projects: Projects,
     pub issues: Issues,
@@ -76,6 +78,12 @@ pub fn router(app: App) -> Router {
         .post("/logs", reads, logs::search_all)
         .get("/projects/{project}/logs", reads, logs::list)
         .post("/projects/{project}/logs", reads, logs::search)
+        .get("/logs/live", reads, logs::live::of_all)
+        .get(
+            "/projects/{project}/logs/live",
+            reads,
+            logs::live::of_project,
+        )
         .get("/projects/{project}/logs/{day}/{log}", reads, logs::log)
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(
@@ -123,14 +131,28 @@ pub fn router(app: App) -> Router {
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
     form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
+/// The same, and it may run a script of Warder's own, which may ask Warder for more.
+const POLICY_WITH_SCRIPT: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
+    form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; \
+    connect-src 'self'";
+
+/// Lets the script on a page run. Only for a page that has one from `assets/`.
+fn allow_script(page: &mut Response) {
+    let policy = HeaderValue::from_static(POLICY_WITH_SCRIPT);
+    page.headers_mut()
+        .insert(header::CONTENT_SECURITY_POLICY, policy);
+}
+
 async fn protect(mut response: Response) -> Response {
     let headers = response.headers_mut();
     // Files that never change say so themselves.
     headers
         .entry(header::CACHE_CONTROL)
         .or_insert(HeaderValue::from_static("no-store"));
+    headers
+        .entry(header::CONTENT_SECURITY_POLICY)
+        .or_insert(HeaderValue::from_static(CONTENT_SECURITY_POLICY));
     for (name, value) in [
-        (header::CONTENT_SECURITY_POLICY, CONTENT_SECURITY_POLICY),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
         // With `no-referrer`, browsers would not say where a form was sent from.
         (header::REFERRER_POLICY, "same-origin"),

@@ -4,9 +4,11 @@ mod password;
 mod password_links;
 mod token;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
+use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
+use tokio::sync::watch;
 
 use self::password::Passwords;
 pub use self::{
@@ -15,7 +17,7 @@ pub use self::{
 };
 use crate::{
     Clock,
-    storage::{self, Storage},
+    storage::{self, Storage, timestamp},
 };
 
 /// How long someone stays signed in.
@@ -90,6 +92,7 @@ pub struct Member {
 pub struct Session {
     /// `None` for a User who belongs to no Organisation.
     pub member: Option<Member>,
+    pub expires_at: Timestamp,
 }
 
 /// What first-run setup asks for.
@@ -133,6 +136,8 @@ pub struct People {
     storage: Storage,
     clock: Clock,
     passwords: Passwords,
+    /// How many writes there were. See [`People::changes`].
+    changes: Arc<watch::Sender<u64>>,
 }
 
 impl People {
@@ -142,7 +147,29 @@ impl People {
             storage,
             clock,
             passwords,
+            changes: Arc::default(),
         }
+    }
+
+    /// Runs `work` as [`Storage::write`] does. Everything that could end a session, or change who is a Member
+    /// with which Role, has to be written with this.
+    async fn write<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<storage::Error> + Send + 'static,
+    {
+        let changes = self.changes.clone();
+        let tell = move |_: &T| changes.send_modify(|count| *count += 1);
+        self.storage.write_then(work, tell).await
+    }
+
+    /// A number that changes whenever a session may have ended, or a Member or their Role may have changed.
+    /// Whoever was let in and stays can wait for that, and ask again.
+    pub fn changes(&self) -> watch::Receiver<u64> {
+        self.changes.subscribe()
     }
 
     /// The one Organisation, or `None` until first-run setup has made it.
@@ -184,7 +211,7 @@ impl People {
             )?;
             Ok(sign_in(transaction, user)?)
         };
-        self.storage.write(create).await
+        self.write(create).await
     }
 
     /// Signs a User in, or returns `None` if the email address or the password is wrong.
@@ -224,7 +251,7 @@ impl People {
                 None
             })
         };
-        self.storage.write(start).await
+        self.write(start).await
     }
 
     /// What starts a session for a User, as part of a write. It ends the one `previous` had, and
@@ -257,7 +284,7 @@ impl People {
             // With several Organisations, this would be the one they joined first.
             let mut query = transaction.prepare_cached(
                 "SELECT users.name, users.email, members.role,
-                    organisations.id, organisations.name
+                    organisations.id, organisations.name, sessions.expires_at
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 LEFT JOIN members ON members.user_id = users.id
@@ -280,7 +307,8 @@ impl People {
                         role,
                     }),
                 };
-                Ok(Session { member })
+                let expires_at = timestamp(5, row.get(5)?)?;
+                Ok(Session { member, expires_at })
             });
             Ok(session.optional()?)
         };
@@ -293,7 +321,7 @@ impl People {
             transaction.execute("DELETE FROM sessions WHERE token_hash = ?1", [token])?;
             Ok(())
         };
-        self.storage.write(end).await
+        self.write(end).await
     }
 }
 

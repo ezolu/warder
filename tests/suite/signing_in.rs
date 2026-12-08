@@ -419,6 +419,10 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     Sdk::with_dsn(&dsn).log(&[template]).await;
     let patterns = format!("{path}/logs?view=patterns&order=newest");
     let patterns = open_until_it_shows(&mut browser, &patterns, "Paid {order}").await;
+    let no_stream = browser.open(&no_patterns.link("Stream").unwrap()).await;
+    let stream = browser.open(&all_logs.link("Stream").unwrap()).await;
+    let fields = [("from", "2029-12-31T00:00"), ("until", "2029-12-31T12:00")];
+    let stream_is_over = browser.submit(&stream, "Use these dates", &fields).await;
     let wrong_search = browser.submit(&logs, "Search", &[("q", "(")]).await;
     let fields = [("from", "2029-12-31T00:00"), ("until", "never")];
     let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
@@ -479,6 +483,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         unfound_logs,
         no_patterns,
         patterns,
+        no_stream,
+        stream,
+        stream_is_over,
         wrong_search,
         wrong_dates,
         browser.open(&format!("{path}/projects/1/issues/1")).await,
@@ -500,7 +507,7 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
     let mut linked = std::collections::BTreeSet::new();
     for page in all_pages(&server).await {
         for tag in page.tags() {
-            for name in ["href", "src", "action"] {
+            for name in ["href", "src", "action", "data-live"] {
                 if let Some(link) = tag.attributes.get(name)
                     && !link.starts_with('#')
                 {
@@ -521,7 +528,8 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
             let status = get(server.url(address)).await.status();
             match tag.as_str() {
                 "form" => assert_ne!(status, 500),
-                "a" => assert!(status == 200 || status == 303, "{address}: {status}"),
+                // The one for the script is on a `div`.
+                "a" | "div" => assert!(status == 200 || status == 303, "{address}: {status}"),
                 _ => assert_eq!(status, 200, "{address}"),
             }
         }
@@ -536,7 +544,7 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 }
 
 #[tokio::test]
-async fn pages_need_no_script_and_only_files_of_their_own() {
+async fn pages_only_use_files_of_their_own_and_a_script_only_for_the_stream_of_logs() {
     has_what_every_page_needs(&TestServer::start().await).await;
     let mail = MailServer::start();
     has_what_every_page_needs(&TestServer::start_with_mail(&mail).await).await;
@@ -544,11 +552,14 @@ async fn pages_need_no_script_and_only_files_of_their_own() {
 
 async fn has_what_every_page_needs(server: &TestServer) {
     for page in all_pages(server).await {
-        assert_eq!(
-            page.headers["content-security-policy"],
-            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
-            frame-ancestors 'none'; base-uri 'none'"
-        );
+        let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+            frame-ancestors 'none'; base-uri 'none'";
+        let has_script = page.live().is_some();
+        let policy = match has_script {
+            true => format!("{policy}; script-src 'self'; connect-src 'self'"),
+            false => policy.to_owned(),
+        };
+        assert_eq!(page.headers["content-security-policy"], policy);
         assert_eq!(page.headers["x-content-type-options"], "nosniff");
         assert_eq!(page.headers["referrer-policy"], "same-origin");
         assert_eq!(page.headers["cache-control"], "no-store");
@@ -556,7 +567,11 @@ async fn has_what_every_page_needs(server: &TestServer) {
         let tags = page.tags();
         let mut ids = Vec::new();
         for tag in &tags {
-            assert!(tag.name != "script" && tag.name != "style", "{tag:?}");
+            assert!(tag.name != "style", "{tag:?}");
+            if tag.name == "script" {
+                assert!(has_script, "{tag:?}");
+                assert!(tag.attributes["src"].starts_with("/assets/live."));
+            }
             let blocked = |name: &String| name == "style" || name.starts_with("on");
             assert!(!tag.attributes.keys().any(blocked), "{tag:?}");
             if let Some(id) = tag.attributes.get("id") {
