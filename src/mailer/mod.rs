@@ -33,9 +33,12 @@ pub struct Email {
 /// Writes an email when it is its turn, or finds that there is none to send.
 type Writing = Pin<Box<dyn Future<Output = Option<Email>> + Send>>;
 
+/// What to do once the mail server has taken an email. It is dropped if that does not happen.
+type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
+
 /// Takes emails to send. Cloning it is cheap.
 #[derive(Clone)]
-pub struct Mailer(mpsc::Sender<Writing>);
+pub struct Mailer(mpsc::Sender<(Writing, Option<Then>)>);
 
 /// The task that sends them.
 pub struct Sending {
@@ -64,7 +67,24 @@ impl Mailer {
     /// `writing` runs in the sending place, so it may look things up and store them, but must not wait for
     /// anything outside Warder.
     pub fn send(&self, writing: impl Future<Output = Option<Email>> + Send + 'static) {
-        if self.0.try_send(Box::pin(writing)).is_err() {
+        self.queue(Box::pin(writing), None);
+    }
+
+    /// The same, and runs `then` once the mail server has taken the email. Whatever else becomes of it, `then` is
+    /// dropped without being run: if too many wait, if the mail server fails, if `writing` returns none, and if
+    /// Warder stops before. So a value in it can tell that the email is settled by being dropped.
+    ///
+    /// `then` runs in the sending place too.
+    pub fn send_then(
+        &self,
+        writing: impl Future<Output = Option<Email>> + Send + 'static,
+        then: impl Future<Output = ()> + Send + 'static,
+    ) {
+        self.queue(Box::pin(writing), Some(Box::pin(then)));
+    }
+
+    fn queue(&self, writing: Writing, then: Option<Then>) {
+        if self.0.try_send((writing, then)).is_err() {
             tracing::warn!("an email was dropped, because too many wait or the server is stopping");
         }
     }
@@ -88,7 +108,7 @@ impl Sending {
 async fn send_until_stopped(
     sender: Sender,
     clock: Clock,
-    mut waiting: mpsc::Receiver<Writing>,
+    mut waiting: mpsc::Receiver<(Writing, Option<Then>)>,
     mut stopping: oneshot::Receiver<()>,
 ) {
     loop {
@@ -100,14 +120,14 @@ async fn send_until_stopped(
             }
             next = waiting.recv() => next,
         };
-        let Some(writing) = next else { return };
+        let Some((writing, then)) = next else { return };
         if let Some(email) = writing.await {
-            send(&sender, &clock, &email).await;
+            send(&sender, &clock, &email, then).await;
         }
     }
 }
 
-async fn send(sender: &Sender, clock: &Clock, email: &Email) {
+async fn send(sender: &Sender, clock: &Clock, email: &Email, then: Option<Then>) {
     let now = clock.now();
     let time_is_up = clock.sleep_until(now + TIME_TO_SEND);
     tokio::pin!(time_is_up);
@@ -119,6 +139,9 @@ async fn send(sender: &Sender, clock: &Clock, email: &Email) {
     match sent {
         Ok(mut connection) => {
             tracing::info!(to, subject, "sent an email");
+            if let Some(then) = then {
+                then.await;
+            }
             // Only to be polite, so it does not matter whether the server answers.
             tokio::select! {
                 _ = connection.quit() => {}

@@ -26,3 +26,44 @@ pub async fn set_up_in(mut browser: Browser, path: &str) -> (Browser, Page) {
     dashboard.shows("<h1>Dashboard</h1>");
     (browser, dashboard)
 }
+
+/// Has `inviter`, an Owner or Admin, invite `email` with `role`, such as "viewer", on a server without email. Returns
+/// the page that shows the link.
+pub async fn invite(inviter: &mut Browser, email: &str, role: &str) -> Page {
+    let members = inviter.open("/members").await;
+    let fields = [("email", email), ("role", role)];
+    inviter.submit(&members, "Create Invitation", &fields).await
+}
+
+/// The address in the link that `page` shows to whoever invited someone.
+#[track_caller]
+pub fn shown_link(server: &TestServer, page: &Page) -> String {
+    let start = format!("{}{}/invitations/", server.origin(), server.base_path());
+    let mut links = page.code().into_iter().filter(|it| it.starts_with(&start));
+    let link = links.next();
+    let link = link.unwrap_or_else(|| panic!("no link on {}: {}", page.address, page.html));
+    link.strip_prefix(server.origin()).unwrap().to_owned()
+}
+
+/// Accepts the Invitation at `address` as someone called `name`, and returns their browser and what it shows.
+pub async fn accept(server: &TestServer, address: &str, name: &str) -> (Browser, Page) {
+    let mut browser = Browser::new(server);
+    let invitation = browser.open(address).await;
+    let fields = [("name", name), ("password", PASSWORD)];
+    let page = browser.submit(&invitation, "Join", &fields).await;
+    (browser, page)
+}
+
+/// Lets someone join with `role` through an Invitation from `inviter`, on a server without email, and returns their
+/// browser. Their password is [`PASSWORD`].
+pub async fn join(
+    server: &TestServer,
+    inviter: &mut Browser,
+    (name, email): (&str, &str),
+    role: &str,
+) -> Browser {
+    let invited = invite(inviter, email, role).await;
+    let (browser, dashboard) = accept(server, &shown_link(server, &invited), name).await;
+    dashboard.shows("<h1>Dashboard</h1>");
+    browser
+}

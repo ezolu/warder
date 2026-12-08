@@ -6,7 +6,7 @@ use crate::support::{
     browser::{Browser, Page},
     get,
     mail::{self, Email, Encryption, MailServer, SIGNS_IN},
-    people::{PASSWORD, set_up, set_up_in},
+    people::{PASSWORD, accept, set_up, set_up_in},
     process::{Exited, WarderProcess, command},
     sdk::{Sdk, event_id, open_until_it_shows},
     server::TestServer,
@@ -163,9 +163,13 @@ async fn what_is_not_an_address_is_said_to_be_wrong() {
 async fn a_user_has_at_most_five_links_at_a_time() {
     let mut mail = MailServer::start();
     let server = TestServer::start_with_mail(&mail).await;
-    set_up(&server).await;
-    let stopped = server.stop().await.with_member("Bilal Aziz", BILAL).await;
-    let server = stopped.start().await;
+    let (mut owner, _) = set_up(&server).await;
+    let members = owner.open("/members").await;
+    let fields = [("email", BILAL), ("role", "viewer")];
+    owner.submit(&members, "Send Invitation", &fields).await;
+    let invitation = mail.next().await.link();
+    let invitation = invitation.strip_prefix(server.origin()).unwrap();
+    accept(&server, invitation, "Bilal Aziz").await;
 
     // Nobody can fill someone else's mailbox.
     for _ in 0..7 {

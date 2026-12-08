@@ -22,6 +22,8 @@ pub enum Failure {
     SetupClosed,
     /// A link to set a new password was used, is too old, or never was one.
     LinkEnded,
+    /// The same for the link of an Invitation.
+    InvitationEnded,
     /// It was logged where it happened.
     Internal,
 }
@@ -33,7 +35,7 @@ impl Failure {
             Self::Forbidden | Self::StaleForm | Self::WrongOrigin => StatusCode::FORBIDDEN,
             Self::FormTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::SetupClosed => StatusCode::CONFLICT,
-            Self::LinkEnded => StatusCode::GONE,
+            Self::LinkEnded | Self::InvitationEnded => StatusCode::GONE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -45,6 +47,7 @@ impl Failure {
             Self::StaleForm | Self::WrongOrigin | Self::FormTooLarge => "The form was not accepted",
             Self::SetupClosed => "Warder is already set up",
             Self::LinkEnded => "This link does not work any more",
+            Self::InvitationEnded => "This Invitation does not work any more",
             Self::Internal => "Something went wrong",
         }
     }
@@ -71,6 +74,10 @@ impl Failure {
             }
             Self::LinkEnded => {
                 "It works once, for one hour. If you still cannot sign in, ask for a new one."
+            }
+            Self::InvitationEnded => {
+                "It works once, for 7 days, and only until it is revoked or sent again. If you have \
+                joined already, sign in. If not, ask an Owner or Admin for a new one."
             }
             Self::Internal => "Try again in a moment. The server's log says more.",
         };

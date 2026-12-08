@@ -178,28 +178,6 @@ impl Stopped {
         self
     }
 
-    /// Adds a Viewer who has the same password as the first User. No page can do that yet.
-    pub async fn with_member(self, name: &'static str, email: &'static str) -> Self {
-        let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();
-        let add = storage.write(move |transaction| {
-            transaction.execute(
-                "INSERT INTO users (name, email, password_hash, created_at)
-                SELECT ?1, ?2, password_hash, created_at FROM users WHERE id = 1",
-                [name, email],
-            )?;
-            transaction.execute(
-                "INSERT INTO members (organisation_id, user_id, role, created_at)
-                SELECT organisation_id, last_insert_rowid(), 'viewer', created_at
-                FROM members WHERE id = 1",
-                [],
-            )?;
-            Ok::<_, Error>(())
-        });
-        add.await.unwrap();
-        storage.close().await;
-        self
-    }
-
     /// Gives the User with the address `email` another name. No page can do that yet.
     pub async fn with_name(self, email: &'static str, name: &'static str) -> Self {
         let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();

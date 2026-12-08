@@ -3,8 +3,8 @@
 use serde_json::json;
 
 use crate::support::{
-    browser::{Browser, Page},
-    people::PASSWORD,
+    browser::Page,
+    people::join,
     sdk::{Sdk, create_project, event_id, until_processed},
     shop::{ISSUE, Shop, history, state},
 };
@@ -413,17 +413,12 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
     let mut shop = Shop::open().await;
     shop.send("It broke", "").await;
     shop.see(ISSUE).await;
+    let (server, mut amira) = (shop.server, shop.browser);
     let vera = "vera@example.com";
-    let stopped = shop.server.stop().await.with_member("Vera <3", vera).await;
-    let server = stopped.with_role("contributor").await.start().await;
-    let mut browser = Browser::new(&server);
-    let sign_in = browser.open("/sign-in").await;
-    let fields = [("email", vera), ("password", PASSWORD)];
-    browser.submit(&sign_in, "Sign in", &fields).await;
+    let mut browser = join(&server, &mut amira, ("Vera <3", vera), "contributor").await;
     let issue = browser.open(ISSUE).await;
     let resolved = browser.submit(&issue, "Resolve now", &[]).await;
     assert_eq!(history(&resolved)[0], "Resolved by Vera &#60;3");
-    let mut amira = shop.browser.on(&server);
     let issue = amira.open(ISSUE).await;
     amira.submit(&issue, "Open again", &[]).await;
 
@@ -431,9 +426,10 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
     let stopped = stopped.with_name("amira@example.com", "Amira Noor").await;
     let server = stopped.without_member(vera).await.start().await;
     // Nobody else gets the place of the one who left.
-    let stopped = server.stop().await.with_member("Vic", "vic@example.com");
-    let server = stopped.await.start().await;
-    let issue = shop.browser.on(&server).open(ISSUE).await;
+    let mut amira = amira.on(&server);
+    let vic = ("Vic", "vic@example.com");
+    join(&server, &mut amira, vic, "contributor").await;
+    let issue = amira.open(ISSUE).await;
     let expected = [
         "Opened again by Amira Noor",
         "Resolved by Vera &#60;3 (former Member)",

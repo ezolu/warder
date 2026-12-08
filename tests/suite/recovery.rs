@@ -7,7 +7,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 
 use crate::support::{
     browser::{Browser, Page},
-    people::{PASSWORD, set_up, set_up_in},
+    people::{PASSWORD, join, set_up, set_up_in},
     process::{Exited, WarderProcess, command, link_in, recover, recovery_link},
     server::TestServer,
 };
@@ -153,9 +153,8 @@ async fn the_link_leads_to_the_base_url() {
 #[tokio::test]
 async fn the_user_becomes_owner_only_if_there_is_none() {
     let server = TestServer::start().await;
-    set_up(&server).await;
-    let server = server.stop().await.with_member("Bilal Aziz", BILAL).await;
-    let server = server.start().await;
+    let (mut owner, _) = set_up(&server).await;
+    join(&server, &mut owner, ("Bilal Aziz", BILAL), "viewer").await;
     let link = recovery_link(server.data_dir(), BILAL).await;
     let dashboard = use_link(&server, &link).await;
     dashboard.shows("Bilal Aziz");

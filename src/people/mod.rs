@@ -1,5 +1,6 @@
 //! Who may use Warder: the Organisation, its Members, and the Users who sign in.
 
+mod invitations;
 mod password;
 mod password_links;
 mod token;
@@ -10,8 +11,11 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
-use self::password::Passwords;
+use self::{invitations::UnderWay, password::Passwords};
 pub use self::{
+    invitations::{
+        Delivery, Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way,
+    },
     password_links::{Purpose, SetPasswordError},
     token::{Token, hex},
 };
@@ -63,6 +67,11 @@ impl Role {
             Self::Admin => "admin",
             Self::Owner => "owner",
         }
+    }
+
+    /// The Role that the database or a form calls `stored`.
+    pub fn parse(stored: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|role| role.stored() == stored)
     }
 }
 
@@ -140,6 +149,7 @@ pub struct People {
     passwords: Passwords,
     /// How many writes there were. See [`People::changes`].
     changes: Arc<watch::Sender<u64>>,
+    under_way: UnderWay,
 }
 
 impl People {
@@ -150,6 +160,7 @@ impl People {
             clock,
             passwords,
             changes: Arc::default(),
+            under_way: UnderWay::default(),
         }
     }
 
@@ -295,10 +306,10 @@ impl People {
                 ORDER BY members.id LIMIT 1",
             )?;
             let session = query.query_row((token, now), |row| {
-                let member = match role(row, 2)? {
+                let member = match row.get(6)? {
                     None => None,
-                    Some(role) => Some(Member {
-                        id: row.get(6)?,
+                    Some(id) => Some(Member {
+                        id,
                         user: User {
                             name: row.get(0)?,
                             email: row.get(1)?,
@@ -307,7 +318,7 @@ impl People {
                             id: row.get(3)?,
                             name: row.get(4)?,
                         },
-                        role,
+                        role: role(row, 2)?,
                     }),
                 };
                 let expires_at = timestamp(5, row.get(5)?)?;
@@ -362,16 +373,12 @@ fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, s
     Ok(found.optional()?)
 }
 
-fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Role>> {
-    let Some(stored) = row.get::<_, Option<String>>(column)? else {
-        return Ok(None);
-    };
-    let role = Role::ALL.into_iter().find(|role| role.stored() == stored);
-    let unknown = || {
+fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Role> {
+    let stored: String = row.get(column)?;
+    Role::parse(&stored).ok_or_else(|| {
         let error = format!("unknown Role {stored}").into();
         rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error)
-    };
-    role.ok_or_else(unknown).map(Some)
+    })
 }
 
 /// An email address as it is stored, however it was typed.

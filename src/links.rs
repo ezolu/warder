@@ -120,6 +120,11 @@ impl Links {
         self.of_installation("/password")
     }
 
+    /// The page where someone joins with the token of an Invitation. They belong to no Organisation yet.
+    pub fn join(&self, token: &Token) -> Link {
+        self.of_installation(&format!("/invitations/{}", token.secret()))
+    }
+
     /// `link` with the scheme and host in front, for where no browser adds them.
     pub fn with_origin(&self, link: &Link) -> String {
         format!("{}{link}", self.0.origin)

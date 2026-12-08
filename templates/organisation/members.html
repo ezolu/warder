@@ -1,0 +1,117 @@
+{#- `invites` only hides what the Role cannot do or see. The routes refuse it, and the Invitations are not even read. -#}
+<header class="page-header">
+<div>
+<h1>Members</h1>
+<p class="muted">Every Member sees every Project. The Role says what they may change.</p>
+</div>
+</header>
+{{ tabs }}
+{%- if let Some((email, link)) = new_link %}
+<div class="banner stack" data-variant="success" role="status">
+<p><b>Invitation created for {{ email }}.</b> Send them this link privately: whoever has it can join. It works once, for 7 days, and is not shown again.</p>
+<pre class="snippet wrap"><code>{{ link }}</code></pre>
+</div>
+{%- endif %}
+{%- if let Some(news) = self.news() %}
+{%- match news.delivery %}
+{%- when Delivery::Sent %}
+<p class="banner" data-variant="success" role="status"><b>Invitation emailed to {{ news.email }}.</b> The link works once, for 7 days.</p>
+{%- when Delivery::UnderWay %}
+<p class="banner" data-variant="info" role="status"><b>The Invitation to {{ news.email }} is still being sent.</b> Open this page again in a minute to see whether the mail server took it.</p>
+{%- when Delivery::Failed %}
+<p class="banner" data-variant="destructive" role="alert"><b>The Invitation to {{ news.email }} was not sent.</b> Check the address, and the mail server’s settings. Then resend it, or revoke it and invite the right address. The server’s log says more.</p>
+{%- when Delivery::Shown %}
+{%- endmatch %}
+{%- endif %}
+<div>
+{%- if let Some(inviting) = inviting %}
+<section class="section-row" aria-labelledby="invite">
+<div>
+<h2 id="invite">Invite a Member</h2>
+<p class="help">{% if by_email %}Warder emails them a link.{% else %}This server cannot send email, so you get a link to pass on.{% endif %} It works once, for 7 days.</p>
+</div>
+<form class="form-row invite" method="post" action="{{ self.to("/members/invitations") }}">
+{{ visit.form_token() }}
+{%- for field in inviting.fields() %}
+{{ field }}
+{%- endfor %}
+<div class="field">
+<label for="role">Role</label>
+<select id="role" name="role">
+{%- for role in self.roles() %}
+<option value="{{ role.stored() }}"{% if *role == inviting.role %} selected{% endif %}>{{ role.name() }}</option>
+{%- endfor %}
+</select>
+</div>
+<button>{% if by_email %}Send Invitation{% else %}Create Invitation{% endif %}</button>
+</form>
+</section>
+{%- endif %}
+<section class="section-row" aria-labelledby="members">
+<div>
+<h2 id="members">Members</h2>
+<p class="help">{% if members.len() == 1 %}1 Member{% else %}{{ members.len() }} Members{% endif %}</p>
+</div>
+<ul class="rows">
+{%- for listed in members %}
+<li>
+<p class="key-text"><b>{{ listed.user.name }}</b>{% if listed.id == member.id %} <span class="muted">(you)</span>{% endif %} <span class="badge">{{ listed.role.name() }}</span></p>
+<p class="help">{{ listed.user.email }}</p>
+</li>
+{%- endfor %}
+</ul>
+</section>
+{%- if let Some(inviting) = inviting %}
+<section class="section-row" aria-labelledby="invitations">
+<div>
+<h2 id="invitations">Open Invitations</h2>
+<p class="help">Not used yet, and not expired.</p>
+</div>
+{%- if inviting.open.is_empty() %}
+<p>None.</p>
+{%- else %}
+<ul class="rows">
+{%- for invitation in inviting.open %}
+<li>
+<p class="key-text"><b>{{ invitation.email }}</b> <span class="badge">{{ invitation.role.name() }}</span>
+{%- match invitation.delivery %}
+{%- when Delivery::Sent %} <span class="badge" data-variant="success">Emailed</span>
+{%- when Delivery::UnderWay %} <span class="badge" data-variant="info">Being sent</span>
+{%- when Delivery::Failed %} <span class="badge" data-variant="destructive">Not sent</span>
+{%- when Delivery::Shown %}
+{%- endmatch %}</p>
+<p class="help">Invited by {{ invitation.inviter }}. Expires {{ self::date(invitation.expires_at) }}.</p>
+{%- if self.may_change(invitation) %}
+<div class="key-actions">
+<form method="post" action="{{ self.change(invitation, "resend") }}">
+{{ visit.form_token() }}
+<button data-variant="secondary" aria-label="{% if by_email %}Resend to{% else %}New link for{% endif %} {{ invitation.email }}">{{ visit.icon("refresh-cw") }}{% if by_email %}Resend{% else %}New link{% endif %}</button>
+</form>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Revoke the Invitation of {{ invitation.email }}">{{ visit.icon("x") }}Revoke</summary>
+<form method="post" action="{{ self.change(invitation, "revoke") }}">
+{{ visit.form_token() }}
+<p>The link for <b>{{ invitation.email }}</b> stops working at once. You can invite them again.</p>
+<div><button data-variant="destructive">Revoke Invitation</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</section>
+{%- endif %}
+<section class="section-row" aria-labelledby="roles">
+<div>
+<h2 id="roles">Roles</h2>
+<p class="help">Each may also do what those below it may.</p>
+</div>
+<dl class="facts">
+{%- for role in Role::ALL.iter().rev() %}
+<dt>{{ role.name() }}</dt><dd>{{ role.explained() }}</dd>
+{%- endfor %}
+</dl>
+</section>
+</div>

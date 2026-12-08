@@ -22,6 +22,7 @@ pub struct Field<'a> {
     /// Values to choose from. Any other can be typed.
     offers: &'a [String],
     is_number: bool,
+    is_fixed: bool,
     help: &'a str,
     problem: Option<&'a str>,
     has_focus: bool,
@@ -43,6 +44,7 @@ impl<'a> Field<'a> {
             when_empty: None,
             offers: &[],
             is_number: false,
+            is_fixed: false,
             help: "",
             problem: None,
             has_focus: false,
@@ -83,6 +85,12 @@ impl<'a> Field<'a> {
     pub fn number(self) -> Self {
         let is_number = true;
         Self { is_number, ..self }
+    }
+
+    /// Shows a value that cannot be changed, so that the browser saves the password with it.
+    pub fn fixed(self) -> Self {
+        let is_fixed = true;
+        Self { is_fixed, ..self }
     }
 
     pub fn help(self, help: &'a str) -> Self {

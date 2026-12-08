@@ -8,7 +8,7 @@ use crate::support::{
     browser::{Browser, Page},
     get,
     mail::MailServer,
-    people::{AMIRA, PASSWORD, set_up},
+    people::{AMIRA, PASSWORD, invite, set_up, shown_link},
     process::recovery_link,
     sdk::{Sdk, event_id, log, made_from, open_until_it_shows},
     server::TestServer,
@@ -262,6 +262,8 @@ async fn every_form_is_refused_without_this_browsers_token_or_from_another_site(
 
     let forgot = visitor.open("/password").await;
     refuses_forgeries(&server, &visitor, &forgot, "Email me a link").await;
+    let members = browser.clone().open("/members").await;
+    refuses_forgeries(&server, &browser, &members, "Send Invitation").await;
 
     // None of it had any effect.
     assert!(mail.is_empty());
@@ -320,15 +322,17 @@ async fn a_form_that_is_too_large_is_refused() {
 #[tokio::test]
 async fn the_data_directory_holds_neither_the_password_nor_a_token_nor_a_link() {
     let server = TestServer::start().await;
-    let (browser, dashboard) = set_up(&server).await;
+    let (mut browser, dashboard) = set_up(&server).await;
     let session = browser.cookies["warder_session"].clone();
     let form_token = dashboard.field("form_token").attributes["value"].clone();
     assert_eq!(session.len(), 64);
     assert_ne!(session, form_token);
 
     let link = recovery_link(server.data_dir(), "amira@example.com").await;
-    let link = link.rsplit_once('/').unwrap().1.to_owned();
-    assert_eq!(link.len(), 64);
+    let invited = invite(&mut browser, "hana@example.com", "viewer").await;
+    let links = [link, shown_link(&server, &invited)];
+    let [link, invitation] = links.map(|it| it.rsplit_once('/').unwrap().1.to_owned());
+    assert_eq!((link.len(), invitation.len()), (64, 64));
 
     let mut stored = Vec::new();
     for entry in fs::read_dir(server.data_dir()).unwrap() {
@@ -353,7 +357,7 @@ async fn the_data_directory_holds_neither_the_password_nor_a_token_nor_a_link() 
             .map(|pair| u8::from_str_radix(pair, 16).unwrap())
             .collect()
     };
-    for secret in [session, form_token, link] {
+    for secret in [session, form_token, link, invitation] {
         assert!(!holds(&secret));
         let secret = bytes(&secret);
         assert!(!stored.windows(secret.len()).any(|part| part == secret));
@@ -571,6 +575,24 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
             pages.push(visitor.submit(&forgot, "Email me a link", fields).await);
         }
     }
+    let members = browser.open(&format!("{path}/members")).await;
+    let can_email = members.offers("Send Invitation");
+    let button = if can_email { "Send" } else { "Create" };
+    for (email, status) in [("", 422), ("hana@example.com", 200)] {
+        let fields = [("email", email), ("role", "viewer")];
+        let invited = browser.submit(&members, button, &fields).await;
+        assert_eq!(invited.status, status);
+        pages.push(invited);
+    }
+    if !can_email {
+        let invitation = shown_link(server, &pages[pages.len() - 1]);
+        let invitation = visitor.open(&invitation).await;
+        pages.push(visitor.submit(&invitation, "Join", &[]).await);
+        assert_eq!(pages[pages.len() - 1].status, 422);
+        pages.push(invitation);
+    }
+    pages.push(visitor.open(&format!("{path}/invitations/ended")).await);
+    pages.push(members);
     pages.extend(wrong_mute);
     pages.extend(many);
     pages.extend(labelled);

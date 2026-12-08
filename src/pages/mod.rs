@@ -12,8 +12,11 @@ mod failure;
 mod field;
 mod frames;
 mod issues;
+mod joining;
 mod labels;
 mod logs;
+mod members;
+mod organisation;
 mod password;
 mod projects;
 mod setup;
@@ -70,6 +73,7 @@ pub fn router(app: App) -> Router {
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
+    let invites = Access::Member(Role::Admin);
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
         .get("/assets/{name}", Access::Anyone, assets::serve)
@@ -172,6 +176,18 @@ pub fn router(app: App) -> Router {
             runs_projects,
             projects::revoke_key,
         )
+        .get(members::PAGE, reads, members::page)
+        .post("/members/invitations", invites, members::invite)
+        .post(
+            "/members/invitations/{invitation}/resend",
+            invites,
+            members::resend,
+        )
+        .post(
+            "/members/invitations/{invitation}/revoke",
+            invites,
+            members::revoke,
+        )
         .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)
@@ -181,6 +197,8 @@ pub fn router(app: App) -> Router {
         .post("/password", Access::Anyone, password::send_link)
         .get("/password/{link}", Access::Anyone, password::page)
         .post("/password/{link}", Access::Anyone, password::submit)
+        .get("/invitations/{link}", Access::Anyone, joining::page)
+        .post("/invitations/{link}", Access::Anyone, joining::submit)
         .post("/sign-out", Access::SignedIn, sign_in::sign_out)
         .post("/theme", Access::Anyone, theme::choose);
     routes

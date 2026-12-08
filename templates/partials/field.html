@@ -3,6 +3,7 @@
 <input id="{{ id }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
 {%- if let Some(shown) = when_empty %} placeholder="{{ shown }}"{% else %} required{% endif %}
 {%- if !offers.is_empty() %} list="{{ id }}-offers"{% endif %}
+{%- if is_fixed %} readonly{% endif %}
 {%- if is_number %} inputmode="numeric"{% endif %}
 {%- if let Some(shortest) = shortest %} minlength="{{ shortest }}"{% endif %}
 {%- if let Some(longest) = longest %} maxlength="{{ longest }}"{% endif %}

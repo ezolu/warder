@@ -6,7 +6,7 @@ use serde_json::json;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::set_up,
+    people::{join, set_up},
     sdk::{START, Sdk, create_project, event_id, open_until_it_shows},
     server::TestServer,
     soon,
@@ -410,9 +410,8 @@ async fn what_needs_attention_comes_first_and_the_page_is_the_same_for_every_mem
         let (_, main) = page.html.split_once("<main").unwrap();
         main.split("</main>").next().unwrap().to_owned()
     };
-    let stopped = acme.server.stop().await.with_role("viewer").await;
-    let server = stopped.start().await;
-    let mut viewer = acme.browser.on(&server);
+    let vera = ("Vera", "vera@example.com");
+    let mut viewer = join(&acme.server, &mut acme.browser, vera, "viewer").await;
     let seen = viewer.open("/").await;
     seen.shows("<span>Viewer</span>");
     assert_eq!(middle(&seen), middle(&page));

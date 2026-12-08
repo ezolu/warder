@@ -12,7 +12,8 @@ use axum::{
 use futures_util::{StreamExt, stream};
 
 use super::{
-    access::FORM_TOKEN, assets, failure::Failure, projects::OpenProject, theme::Theme, visit::Visit,
+    access::FORM_TOKEN, assets, failure::Failure, members::PAGE as MEMBERS, projects::OpenProject,
+    theme::Theme, visit::Visit,
 };
 use crate::people::Member;
 
@@ -25,6 +26,8 @@ pub enum Section<'a> {
     Issues,
     /// Those of all Projects.
     Logs,
+    /// Any of its tabs.
+    Organisation,
     ProjectIssues(&'a OpenProject),
     ProjectLogs(&'a OpenProject),
     ProjectSettings(&'a OpenProject),
@@ -34,7 +37,9 @@ impl<'a> Section<'a> {
     /// The Project that the page belongs to. The rail shows its links and the switcher.
     fn project(self) -> Option<&'a OpenProject> {
         match self {
-            Self::Dashboard | Self::Projects | Self::Issues | Self::Logs => None,
+            Self::Dashboard | Self::Projects | Self::Issues | Self::Logs | Self::Organisation => {
+                None
+            }
             Self::ProjectIssues(open) | Self::ProjectLogs(open) | Self::ProjectSettings(open) => {
                 Some(open)
             }

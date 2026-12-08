@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::{PASSWORD, set_up},
+    people::{PASSWORD, join, set_up},
     sdk::{Sdk, create_project, log, open_until_it_shows},
     server::TestServer,
 };
@@ -33,14 +33,9 @@ async fn a_saved_search_is_there_for_others_and_finds_what_it_found() {
     let found = browser.submit(&list, "Search", &fields).await;
     save(&mut browser, &found, "Declined").await;
 
-    let stopped = server.stop().await;
-    let stopped = stopped.with_member("Vera", "vera@example.com").await;
-    let server = stopped.start().await;
+    let vera = ("Vera", "vera@example.com");
+    let mut vera = join(&server, &mut browser, vera, "viewer").await;
     server.clock.advance(Duration::from_secs(60));
-    let mut vera = Browser::new(&server);
-    let sign_in = vera.open("/sign-in").await;
-    let fields = [("email", "vera@example.com"), ("password", PASSWORD)];
-    vera.submit(&sign_in, "Sign in", &fields).await;
     let list = vera.open("/projects/1/logs").await;
     let opened = vera.open(&list.link("Declined").unwrap()).await;
     opened.shows("Saved as <b>Declined</b>");

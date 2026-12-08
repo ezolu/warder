@@ -1,0 +1,8 @@
+<form class="stack" method="post" action="{{ address }}">
+{{ visit.form_token() }}
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button>Join {{ organisation }}</button>
+</form>
+<p class="help">This Invitation expires {{ self::date(expires_at) }}.</p>

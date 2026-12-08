@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use crate::support::{
     browser::Page,
-    people::set_up,
+    people::{join, set_up},
     sdk::{create_project as create, dsn},
     server::TestServer,
 };
@@ -313,10 +313,9 @@ async fn only_owners_and_admins_create_and_change_projects() {
 #[tokio::test]
 async fn without_a_project_others_learn_who_can_create_one() {
     let server = TestServer::start().await;
-    let (browser, _) = set_up(&server).await;
-    let stopped = server.stop().await.with_role("viewer").await;
-    let server = stopped.start().await;
-    let mut browser = browser.on(&server);
+    let (mut owner, _) = set_up(&server).await;
+    let vera = ("Vera", "vera@example.com");
+    let mut browser = join(&server, &mut owner, vera, "viewer").await;
     for address in ["/", "/projects"] {
         let page = browser.open(address).await;
         page.shows("An Owner or Admin creates the first one.");
