@@ -85,10 +85,28 @@ impl Storage {
         T: Send + 'static,
         E: From<Error> + Send + 'static,
     {
+        self.write_then(work, |_| {}).await
+    }
+
+    /// Like [`Storage::write`], and once the changes are on disk, runs `then` with what `work`
+    /// returned, before anything else is written.
+    ///
+    /// This is how something held in memory follows the database: in the same order, and even if
+    /// the caller goes away. Everything else that writes waits for `then` too.
+    pub async fn write_then<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
+        then: impl FnOnce(&T) + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<Error> + Send + 'static,
+    {
         let in_transaction = |writable: &mut Writable| {
             let transaction = writable.main.transaction().map_err(Error::from)?;
             let value = work(&transaction)?;
             transaction.commit().map_err(Error::from)?;
+            then(&value);
             Ok(value)
         };
         self.0.writer.run(in_transaction).await?
