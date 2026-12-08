@@ -8,12 +8,14 @@
 //!   the room for it, `issues` those about Events and what becomes of them, `logs` those about Logs, and
 //!   `captures` those that send again what real SDKs sent.
 //! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
+//! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, crashes, commands and what an idle server does.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
 
+mod budget;
 mod captures;
 mod ingest;
 mod issues;

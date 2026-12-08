@@ -1,0 +1,76 @@
+#!/bin/sh
+# Answers each line on standard input with one line of `name=number` pairs.
+#
+#   sample  what Warder's process and its cgroup use now, and what waits in the Backlog
+#   process the same without the Backlog, so that nothing at all touches Warder's files
+#   stored  what is in the data directory
+#   forget  nothing, once the system no longer has any of the data directory in memory
+#
+# It runs in the process namespace of Warder's container, where Warder is process 1, and sees every cgroup.
+cgroup=/sys/fs/cgroup$(sed -n 's/^0:://p' /proc/1/cgroup)
+data=/storage
+
+process() {
+    awk '
+        FILENAME ~ /uptime$/ { printf "at=%s ", $1 }
+        FILENAME == "/proc/1/status" && /^(VmHWM|VmRSS|RssAnon|RssFile|RssShmem):/ {
+            sub(":", "", $1); printf "%s=%d ", $1, $2 * 1024
+        }
+        FILENAME == "/proc/1/status" && /^Threads:/ { printf "threads=%d ", $2 }
+        FILENAME ~ /^\/proc\/1\/task/ && /^(non)?voluntary_ctxt_switches:/ { switches += $2 }
+        FILENAME == "/proc/1/io" && /^(syscw|wchar|write_bytes):/ {
+            sub(":", "", $1); printf "%s=%s ", $1, $2
+        }
+        FILENAME ~ /cpu.stat$/ && /^(usage_usec|nr_periods|nr_throttled|throttled_usec) / { printf "%s=%s ", $1, $2 }
+        FILENAME ~ /memory.stat$/ && /^(anon|file|kernel) / { printf "cgroup_%s=%s ", $1, $2 }
+        FILENAME ~ /memory.(current|peak|swap.peak|max|swap.max)$/ {
+            name = FILENAME; sub(/.*\//, "", name); printf "%s=%s ", name, $1
+        }
+        FILENAME ~ /memory.events$/ && /^(max|oom_kill) / { printf "memory.%s_events=%s ", $1, $2 }
+        FILENAME ~ /io.stat$/ {
+            for (field = 2; field <= NF; field++) {
+                split($field, pair, "=")
+                if (pair[1] == "wbytes") bytes += pair[2]
+                if (pair[1] == "wios") writes += pair[2]
+                if (pair[1] == "rbytes") read += pair[2]
+            }
+        }
+        END { printf "switches=%d disk_bytes=%.0f disk_writes=%.0f disk_read=%.0f ", switches, bytes, writes, read }
+    ' /proc/uptime /proc/1/status /proc/1/task/*/status /proc/1/io "$cgroup"/cpu.stat \
+        "$cgroup"/memory.stat "$cgroup"/memory.current "$cgroup"/memory.peak "$cgroup"/memory.max \
+        "$cgroup"/memory.swap.max "$cgroup"/memory.swap.peak "$cgroup"/memory.events "$cgroup"/io.stat
+}
+
+query() {
+    sqlite3 -readonly -cmd '.timeout 5000' "$1" "$2"
+}
+
+while read -r what; do
+    case $what in
+    process) process ;;
+    sample)
+        process
+        query $data/backlog.sqlite3 "SELECT printf('waiting=%d waiting_bytes=%d oldest=%f', count(*),
+            ifnull(sum(length(items)), 0),
+            ifnull(max(0, unixepoch('subsec') - min(received_at) / 1000.0), 0)) FROM envelopes"
+        ;;
+    forget)
+        sync
+        find $data -type f -exec dd if={} iflag=nocache count=0 status=none \;
+        ;;
+    stored)
+        query $data/warder.sqlite3 "SELECT printf('events=%d issues=%d ', (SELECT count(*) FROM events),
+            (SELECT count(*) FROM issues))"
+        logs=0
+        for file in $data/logs/*.sqlite3; do
+            [ -e "$file" ] || continue
+            logs=$((logs + $(query "$file" 'SELECT count(*) FROM logs')))
+        done
+        size() { du -ck "$@" 2>/dev/null | awk 'END { printf "%.0f", $1 * 1024 }'; }
+        printf 'logs=%d payload_files=%s log_files=%s main_files=%s backlog_files=%s' $logs \
+            "$(size $data/events)" "$(size $data/logs)" "$(size $data/warder.sqlite3*)" \
+            "$(size $data/backlog.sqlite3*)"
+        ;;
+    esac | tr '\n' ' '
+    echo
+done

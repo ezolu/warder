@@ -1,7 +1,11 @@
 //! A made-up shop that logs a lot, the way applications with Sentry's SDK for Python do: two thirds of it
 //! through Python's own `logging`, for which the SDK adds where in the code it was.
 
+mod events;
+
 use serde_json::{Map, Value, json};
+
+pub use self::events::{Application, application_event, event_size};
 
 /// Messages with their severity, the logger and the line of code they come from, and how often they come.
 /// `{order}` and the like are filled in, and sent as parameters too.
@@ -241,7 +245,8 @@ impl Random {
         most * self.below(1_000_000) as f64 / 1_000_000.0
     }
 
-    fn hex(&mut self, digits: usize) -> String {
+    /// Up to 32 digits.
+    pub fn hex(&mut self, digits: usize) -> String {
         let hex = format!("{:016x}{:016x}", self.next(), self.next());
         hex[..digits].to_owned()
     }
