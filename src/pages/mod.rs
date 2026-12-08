@@ -5,6 +5,7 @@
 //! function in [`frames`] puts the frame around the middle.
 
 mod access;
+mod account;
 mod assets;
 mod bars;
 mod dashboard;
@@ -74,7 +75,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
-    let invites = Access::Member(Role::Admin);
+    let manages_members = Access::Member(Role::Admin);
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
         .get("/assets/{name}", Access::Anyone, assets::serve)
@@ -178,17 +179,25 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             projects::revoke_key,
         )
         .get(members::PAGE, reads, members::page)
-        .post("/members/invitations", invites, members::invite)
+        .post("/members/invitations", manages_members, members::invite)
         .post(
             "/members/invitations/{invitation}/resend",
-            invites,
+            manages_members,
             members::resend,
         )
         .post(
             "/members/invitations/{invitation}/revoke",
-            invites,
+            manages_members,
             members::revoke,
         )
+        .post(
+            "/members/{member}/role",
+            manages_members,
+            members::change_role,
+        )
+        .post("/members/{member}/remove", manages_members, members::remove)
+        .get(account::PAGE, reads, account::page)
+        .post(account::LEAVE, reads, account::leave)
         .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)

@@ -1,6 +1,24 @@
 //! Who may use Warder: the Organisation, its Members, and the Users who sign in.
 
+/// Lets `?` turn an error of the database into the `Storage` of each of these errors.
+macro_rules! from_storage {
+    ($($error:ident),*) => {$(
+        impl From<storage::Error> for $error {
+            fn from(error: storage::Error) -> Self {
+                Self::Storage(error)
+            }
+        }
+
+        impl From<rusqlite::Error> for $error {
+            fn from(error: rusqlite::Error) -> Self {
+                Self::Storage(error.into())
+            }
+        }
+    )*};
+}
+
 mod invitations;
+mod members;
 mod password;
 mod password_links;
 mod token;
@@ -16,6 +34,7 @@ pub use self::{
     invitations::{
         Delivery, Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way,
     },
+    members::{LeaveError, ManageError},
     password_links::{Purpose, SetPasswordError},
     token::{Token, hex},
 };

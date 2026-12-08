@@ -262,7 +262,7 @@ async fn the_stream_ends_with_the_session() {
     assert!(live.next().await.is_none());
 }
 
-/// No page can change that yet, so the test does it behind Warder's back. Nobody tells the stream.
+/// The test does it behind Warder's back, so that nobody tells the stream.
 #[tokio::test]
 async fn who_is_no_longer_a_member_or_has_another_role_gets_no_more_logs() {
     for change in [

@@ -121,8 +121,14 @@ impl Live {
                 let event = self.received.drain(..end + 2).collect();
                 return Some(String::from_utf8(event).unwrap().trim_end().to_owned());
             }
-            // An error if Warder cut the connection.
-            let more = soon(self.response.chunk()).await.ok()??;
+            let more = match soon(self.response.chunk()).await {
+                Ok(more) => more?,
+                Err(error) => {
+                    assert!(!error.is_timeout(), "nothing came, and it did not end");
+                    // Warder cut the connection.
+                    return None;
+                }
+            };
             self.received.extend_from_slice(&more);
         }
     }

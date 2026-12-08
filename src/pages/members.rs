@@ -13,19 +13,24 @@ use axum::{
 use serde::Deserialize;
 
 use super::{
-    App, date,
+    App,
+    account::PAGE as ACCOUNT,
+    date,
     failure::Failure,
     field::{Field, focus_on_problem},
     frames::{self, Section},
     organisation::{Tab, Tabs},
-    projects::InvitationId,
+    projects::{InvitationId, MemberId},
     redirect,
     visit::Visit,
 };
 use crate::{
     links::{Link, Links},
     mailer::{Email, Mailer},
-    people::{Delivery, Invitation, InviteError, Invited, Member, Offer, People, Role, Token, Way},
+    people::{
+        Delivery, Invitation, InviteError, Invited, ManageError, Member, Offer, People, Role,
+        Token, Way,
+    },
 };
 
 /// The address of the page.
@@ -40,12 +45,22 @@ const TIME_TO_SEE: Duration = Duration::from_secs(3);
 pub struct Asked {
     /// The Invitation that was just sent.
     invited: Option<String>,
+    /// The Member who just got another Role.
+    changed: Option<String>,
+    /// The Member who was just removed.
+    removed: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Fields {
     email: String,
+    role: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct NewRole {
     role: String,
 }
 
@@ -62,6 +77,10 @@ struct Members<'a> {
     /// The address that was just invited, and the link to pass on.
     new_link: Option<(&'a str, &'a str)>,
     just_sent: Option<i64>,
+    just_changed: Option<i64>,
+    just_removed: Option<i64>,
+    /// The only Owner was to be one no longer.
+    needs_owner: bool,
 }
 
 struct Inviting<'a> {
@@ -79,6 +98,12 @@ enum News<'a> {
     NewLink(&'a str, &'a str),
     /// The Invitation with this id, whatever has become of its email.
     JustSent(i64),
+    /// The Member with this id has another Role.
+    JustChanged(i64),
+    /// There is no Member with this id any more.
+    JustRemoved(i64),
+    /// The only Owner was to be one no longer.
+    NeedsOwner,
 }
 
 impl Role {
@@ -136,13 +161,55 @@ impl Members<'_> {
     }
 
     fn may_change(&self, invitation: &Invitation) -> bool {
-        self.member.role.may_invite(invitation.role)
+        self.member.role.may_manage(invitation.role)
     }
 
     /// The Roles that the Member may give.
     fn roles(&self) -> impl Iterator<Item = &'static Role> {
         let own = self.member.role;
-        Role::ALL.iter().filter(move |role| own.may_invite(**role))
+        Role::ALL.iter().filter(move |role| own.may_manage(**role))
+    }
+
+    /// The Member who just got another Role, if they are still there.
+    fn changed(&self) -> Option<&Member> {
+        let mut members = self.members.iter();
+        members.find(|listed| Some(listed.id) == self.just_changed)
+    }
+
+    /// Whether the one who was just removed is really not there.
+    fn was_removed(&self) -> bool {
+        let is_there = |id| self.members.iter().any(|listed| listed.id == id);
+        self.just_removed.is_some_and(|id| !is_there(id))
+    }
+
+    fn is_own(&self, listed: &Member) -> bool {
+        listed.id == self.member.id
+    }
+
+    /// Whether the Member may change the Role of another, who is `listed`, and remove them.
+    fn may_manage(&self, listed: &Member) -> bool {
+        !self.is_own(listed) && self.member.role.may_manage(listed.role)
+    }
+
+    /// The Roles that can be chosen for `listed`, each with whether it is at first. Owner is not among them, because
+    /// making one is confirmed.
+    fn roles_for(&self, listed: &Member) -> impl Iterator<Item = (Role, bool)> + use<> {
+        let selected = listed.role.min(Role::Admin);
+        let roles = Role::ALL.into_iter().filter(|role| *role < Role::Owner);
+        roles.map(move |role| (role, role == selected))
+    }
+
+    fn may_make_owner(&self, listed: &Member) -> bool {
+        listed.role < Role::Owner && self.member.role.may_manage(Role::Owner)
+    }
+
+    fn is_only_owner(&self, listed: &Member) -> bool {
+        let mut owners = self.members.iter().filter(|it| it.role == Role::Owner);
+        listed.role == Role::Owner && owners.all(|owner| owner.id == listed.id)
+    }
+
+    fn manage(&self, listed: &Member, action: &str) -> Link {
+        self.to(&format!("{PAGE}/{}/{action}", listed.id))
     }
 
     /// The Invitation that was just sent, if it is still open.
@@ -158,8 +225,16 @@ pub async fn page(
     member: Member,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    let just_sent = asked.invited.and_then(|id| id.parse().ok());
-    let news = just_sent.map_or(News::None, News::JustSent);
+    let id = |asked: Option<String>| asked?.parse().ok();
+    let news = if let Some(invitation) = id(asked.invited) {
+        News::JustSent(invitation)
+    } else if let Some(member) = id(asked.changed) {
+        News::JustChanged(member)
+    } else if let Some(member) = id(asked.removed) {
+        News::JustRemoved(member)
+    } else {
+        News::None
+    };
     draw(&app, &visit, &member, news).await
 }
 
@@ -205,6 +280,72 @@ pub async fn revoke(
     Ok(redirect(
         &app.links.in_organisation(&member.organisation, PAGE),
     ))
+}
+
+pub async fn change_role(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    MemberId(changed): MemberId,
+    Form(NewRole { role }): Form<NewRole>,
+) -> Result<Response, Failure> {
+    // The page offers nothing else.
+    let role = Role::parse(&role).ok_or(Failure::NotFound)?;
+    let changing = app.people.change_role(&member, changed, role).await;
+    managed(
+        &app,
+        &visit,
+        &member,
+        changing,
+        &format!("changed={changed}"),
+    )
+    .await
+}
+
+pub async fn remove(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    MemberId(removed): MemberId,
+) -> Result<Response, Failure> {
+    let removing = match app.people.remove_member(&member, removed).await {
+        // Someone else was quicker.
+        Err(ManageError::Gone) => Ok(()),
+        removing => removing,
+    };
+    managed(
+        &app,
+        &visit,
+        &member,
+        removing,
+        &format!("removed={removed}"),
+    )
+    .await
+}
+
+/// Leads back to the list, which says what `news` tells it, or says why nothing was changed.
+async fn managed(
+    app: &App,
+    visit: &Visit,
+    member: &Member,
+    result: Result<(), ManageError>,
+    news: &str,
+) -> Result<Response, Failure> {
+    match result {
+        Ok(()) => {
+            let list = format!("{PAGE}?{news}");
+            let list = app.links.in_organisation(&member.organisation, &list);
+            Ok(redirect(&list))
+        }
+        Err(ManageError::LastOwner) => {
+            let page = draw(app, visit, member, News::NeedsOwner).await?;
+            Ok((StatusCode::CONFLICT, page).into_response())
+        }
+        Err(ManageError::Oneself) => Ok(redirect(&app.links.of_installation(ACCOUNT))),
+        Err(ManageError::Forbidden) => Err(Failure::Forbidden),
+        Err(ManageError::Gone) => Err(Failure::NotFound),
+        Err(ManageError::Storage(error)) => Err(error.into()),
+    }
 }
 
 impl From<InviteError> for Failure {
@@ -308,12 +449,16 @@ async fn draw(
     news: News<'_>,
 ) -> Result<Response, Failure> {
     let (mut new_link, mut just_sent) = (None, None);
+    let (mut just_changed, mut just_removed, mut needs_owner) = (None, None, false);
     let (mut email, mut role, mut problem) = ("", Role::Contributor, None);
     match news {
         News::None => {}
         News::Refused(typed, chosen, why) => (email, role, problem) = (typed, chosen, Some(why)),
         News::NewLink(email, link) => new_link = Some((email, link)),
         News::JustSent(id) => just_sent = Some(id),
+        News::JustChanged(id) => just_changed = Some(id),
+        News::JustRemoved(id) => just_removed = Some(id),
+        News::NeedsOwner => needs_owner = true,
     }
     let inviting = if member.invites() {
         Some(Inviting {
@@ -338,6 +483,9 @@ async fn draw(
         inviting,
         new_link,
         just_sent,
+        just_changed,
+        just_removed,
+        needs_owner,
     };
     let section = Some(Section::Organisation);
     frames::signed_in(visit, member, section, "Members", &middle)

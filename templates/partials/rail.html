@@ -33,6 +33,7 @@
 <summary>{{ visit.icon("user") }}<span class="truncate">{{ member.user.name }}</span></summary>
 <div class="menu-panel">
 <p class="menu-label"><span class="truncate">{{ member.user.email }}</span><span>{{ member.role.name() }}</span></p>
+<a href="{{ visit.links.of_installation(ACCOUNT) }}">{{ visit.icon("user") }}Account</a>
 <form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}
 <button>{{ visit.icon("log-out") }}Sign out</button>

@@ -126,6 +126,17 @@ impl FromRequestParts<App> for InvitationId {
     }
 }
 
+/// The id of a Member in an address, as `{member}`. It can be any number.
+pub struct MemberId(pub i64);
+
+impl FromRequestParts<App> for MemberId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "member").await.map(Self)
+    }
+}
+
 /// Which Log an address means, as `{day}` and `{log}`. There may be none.
 pub struct LogId {
     pub day: Day,

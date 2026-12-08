@@ -4,7 +4,7 @@ use serde_json::json;
 
 use crate::support::{
     browser::Page,
-    people::join,
+    people::{join, manage},
     sdk::{Sdk, create_project, event_id, until_processed},
     shop::{ISSUE, Shop, history, state},
 };
@@ -424,9 +424,10 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
 
     let stopped = server.stop().await;
     let stopped = stopped.with_name("amira@example.com", "Amira Noor").await;
-    let server = stopped.without_member(vera).await.start().await;
-    // Nobody else gets the place of the one who left.
+    let server = stopped.start().await;
     let mut amira = amira.on(&server);
+    manage(&mut amira, vera, "Remove Member", &[]).await;
+    // Nobody else gets the place of the one who left.
     let vic = ("Vic", "vic@example.com");
     join(&server, &mut amira, vic, "contributor").await;
     let issue = amira.open(ISSUE).await;

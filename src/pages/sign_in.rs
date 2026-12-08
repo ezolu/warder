@@ -22,17 +22,19 @@ use crate::links::{Link, Links};
 pub struct Asked {
     /// Where to go after signing in.
     next: String,
-    /// What has just happened, if it is [`RESET`].
+    /// What has just happened, if it is [`RESET`] or [`LEFT`].
     after: String,
 }
 
 const RESET: &str = "reset";
+const LEFT: &str = "left";
 
 /// Why the page to sign in is shown.
 #[derive(Clone, Copy, PartialEq)]
 enum Why {
     Opened,
     PasswordReset,
+    Left,
     WrongPassword,
 }
 
@@ -50,6 +52,7 @@ struct SignInForm<'a> {
     visit: &'a Visit,
     next: &'a str,
     after_reset: bool,
+    after_leaving: bool,
     can_reset: bool,
     fields: [Field<'a>; 2],
 }
@@ -68,6 +71,11 @@ pub fn after_reset(links: &Links) -> Link {
     links.of_installation(&format!("/sign-in?after={RESET}"))
 }
 
+/// The page to sign in, for someone who has just left their Organisation.
+pub fn after_leaving(links: &Links) -> Link {
+    links.of_installation(&format!("/sign-in?after={LEFT}"))
+}
+
 pub async fn page(
     State(app): State<App>,
     visit: Visit,
@@ -76,10 +84,10 @@ pub async fn page(
     if visit.session.is_some() {
         return Ok(redirect(&visit.link_back(&asked.next)));
     }
-    let why = if asked.after == RESET {
-        Why::PasswordReset
-    } else {
-        Why::Opened
+    let why = match asked.after.as_str() {
+        RESET => Why::PasswordReset,
+        LEFT => Why::Left,
+        _ => Why::Opened,
     };
     let fields = Fields {
         next: asked.next,
@@ -113,6 +121,7 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
         visit,
         next: &typed.next,
         after_reset: why == Why::PasswordReset,
+        after_leaving: why == Why::Left,
         can_reset: app.mailer.is_some(),
         fields: focus_on_problem([
             Field::new("Email", "email", "email", "username").value(&typed.email),

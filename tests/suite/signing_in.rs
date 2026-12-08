@@ -589,7 +589,25 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         let invitation = visitor.open(&invitation).await;
         pages.push(visitor.submit(&invitation, "Join", &[]).await);
         assert_eq!(pages[pages.len() - 1].status, 422);
+        let fields = [("name", "Hana"), ("password", PASSWORD)];
+        visitor.clone().submit(&invitation, "Join", &fields).await;
         pages.push(invitation);
+        let only_owner = browser.open(&format!("{path}/account")).await;
+        only_owner.shows("You are the only Owner");
+        let two_members = browser.open(&format!("{path}/members")).await;
+        let two_owners = browser.submit(&two_members, "Make Owner", &[]).await;
+        two_owners.shows("Hana is now an Owner.");
+        let account = browser.open(&format!("{path}/account")).await;
+        let not_left = browser.submit(&account, "Leave Organisation", &[]).await;
+        assert_eq!(not_left.status, 422);
+        let removed = browser.submit(&two_owners, "Remove Member", &[]).await;
+        removed.shows("The Member was removed.");
+        let no_owner = browser.submit(&two_owners, "Step down to Admin", &[]).await;
+        assert_eq!(no_owner.status, 409);
+        pages.extend([only_owner, two_members, two_owners, account, not_left]);
+        pages.extend([removed, no_owner]);
+        let left = format!("{path}/sign-in?after=left");
+        pages.push(visitor.open(&left).await);
     }
     pages.push(visitor.open(&format!("{path}/invitations/ended")).await);
     pages.push(members);

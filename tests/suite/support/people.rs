@@ -67,3 +67,39 @@ pub async fn join(
     dashboard.shows("<h1>Dashboard</h1>");
     browser
 }
+
+/// The row of the Member with the address `email` in the list on `page`, which must be there.
+#[track_caller]
+pub fn row_of(page: &Page, email: &str) -> Page {
+    let mut rows = page.html.split("<li>").skip(1);
+    let row = rows.find(|row| row.contains(&format!("<p class=\"help\">{email}</p>")));
+    let row = row.unwrap_or_else(|| panic!("no {email} on {}: {}", page.address, page.html));
+    Page {
+        status: page.status,
+        address: page.address.clone(),
+        headers: page.headers.clone(),
+        html: row.split("</li>").next().unwrap().to_owned(),
+        set_cookies: Vec::new(),
+    }
+}
+
+/// Presses `button` in the row of the Member with the address `email`, and returns what `browser` shows then.
+pub async fn manage(
+    browser: &mut Browser,
+    email: &str,
+    button: &str,
+    values: &[(&str, &str)],
+) -> Page {
+    let members = browser.open("/members").await;
+    let row = row_of(&members, email);
+    browser.submit(&row, button, values).await
+}
+
+/// Signs in with [`PASSWORD`], and returns the browser and what it shows then.
+pub async fn sign_in(server: &TestServer, email: &str) -> (Browser, Page) {
+    let mut browser = Browser::new(server);
+    let page = browser.open("/sign-in").await;
+    let fields = [("email", email), ("password", PASSWORD)];
+    let page = browser.submit(&page, "Sign in", &fields).await;
+    (browser, page)
+}

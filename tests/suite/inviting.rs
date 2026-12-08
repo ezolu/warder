@@ -5,7 +5,7 @@ use std::time::Duration;
 use crate::support::{
     browser::{Browser, Page},
     mail::MailServer,
-    people::{PASSWORD, accept, invite, join, set_up, shown_link},
+    people::{PASSWORD, accept, invite, join, set_up, shown_link, sign_in},
     sdk::open_until_it_shows,
     server::TestServer,
     soon,
@@ -45,14 +45,6 @@ fn invitations(page: &Page) -> Vec<String> {
 fn has_ended(page: &Page) {
     assert_eq!(page.status, 410, "{}", page.html);
     assert!(page.html.contains("This Invitation does not work any more"));
-}
-
-async fn sign_in(server: &TestServer, email: &str) -> (Browser, Page) {
-    let mut browser = Browser::new(server);
-    let page = browser.open("/sign-in").await;
-    let fields = [("email", email), ("password", PASSWORD)];
-    let page = browser.submit(&page, "Sign in", &fields).await;
-    (browser, page)
 }
 
 #[tokio::test]
@@ -310,7 +302,11 @@ async fn every_member_sees_the_members_and_only_owners_and_admins_the_invitation
     for (mut browser, own, sees) in browsers {
         let expected = everyone.map(|(name, rest)| {
             let you = if name == own { " (you)" } else { "" };
-            format!("{name}{you} {rest}")
+            let only_owner =
+                " The only Owner. Make someone else an Owner before you step down or leave.";
+            let is_told = name == own && own == "Amira Khan";
+            let note = if is_told { only_owner } else { "" };
+            format!("{name}{you} {rest}{note}")
         });
         // Also if they know the address that leads there after an Invitation.
         for address in ["/members", "/members?invited=5", "/members?invited=x"] {
@@ -321,13 +317,6 @@ async fn every_member_sees_the_members_and_only_owners_and_admins_the_invitation
             assert_eq!(page.offers("Create Invitation"), sees);
         }
     }
-
-    // The Invitation says who made it, also when they have left.
-    let server = server.stop().await.without_member("ada@example.com").await;
-    let server = server.start().await;
-    let page = owner.on(&server).open("/members").await;
-    assert_eq!(members(&page).len(), 3);
-    assert!(invitations(&page)[0].contains("Invited by Ada."));
 }
 
 /// Has `inviter` send an Invitation by email, and returns the page that they see then.

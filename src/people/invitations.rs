@@ -14,7 +14,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use tokio::sync::oneshot;
 
 use super::{
-    Member, Organisation, People, Role, Token, User, email_problem, name_problem, normal_email,
+    Member, Organisation, People, Role, Token, email_problem, name_problem, normal_email,
     password_problem, role,
 };
 use crate::storage::{self, timestamp};
@@ -28,6 +28,8 @@ pub struct Invitation {
     pub role: Role,
     /// Who made it, by the name they have now, or had when they left.
     pub inviter: String,
+    /// Whether they have left.
+    pub is_inviter_former: bool,
     pub delivery: Delivery,
     pub expires_at: Timestamp,
 }
@@ -97,21 +99,6 @@ pub enum JoinError {
     Storage(storage::Error),
 }
 
-macro_rules! from_storage {
-    ($($error:ident),*) => {$(
-        impl From<storage::Error> for $error {
-            fn from(error: storage::Error) -> Self {
-                Self::Storage(error)
-            }
-        }
-
-        impl From<rusqlite::Error> for $error {
-            fn from(error: rusqlite::Error) -> Self {
-                Self::Storage(error.into())
-            }
-        }
-    )*};
-}
 from_storage!(InviteError, JoinError);
 
 /// The links whose emails are under way, by what the server keeps of their tokens. This is only in memory, as those
@@ -161,47 +148,7 @@ impl Drop for BeingSent {
     }
 }
 
-impl Role {
-    /// Whether a Member with this Role may invite someone with the Role `other`, and change such an Invitation.
-    pub fn may_invite(self, other: Self) -> bool {
-        match self {
-            Self::Owner => true,
-            Self::Admin => other < Self::Owner,
-            Self::Contributor | Self::Viewer => false,
-        }
-    }
-}
-
 impl People {
-    /// The Members of `organisation`, by their names.
-    pub async fn members(
-        &self,
-        organisation: &Organisation,
-    ) -> Result<Vec<Member>, storage::Error> {
-        let organisation = organisation.clone();
-        let list = move |transaction: &Transaction<'_>| {
-            let mut query = transaction.prepare_cached(
-                "SELECT members.id, users.name, users.email, members.role
-                FROM members JOIN users ON users.id = members.user_id
-                WHERE members.organisation_id = ?1
-                ORDER BY users.name COLLATE NOCASE, members.id",
-            )?;
-            let members = query.query_map([organisation.id], |row| {
-                Ok(Member {
-                    id: row.get(0)?,
-                    user: User {
-                        name: row.get(1)?,
-                        email: row.get(2)?,
-                    },
-                    organisation: organisation.clone(),
-                    role: role(row, 3)?,
-                })
-            })?;
-            Ok(members.collect::<Result<_, _>>()?)
-        };
-        self.storage.read(list).await
-    }
-
     /// The Invitations to `organisation` that can still be used, the newest link last.
     pub async fn open_invitations(
         &self,
@@ -215,7 +162,7 @@ impl People {
             let mut query = transaction.prepare_cached(
                 "SELECT invitations.id, invitations.email, invitations.role,
                     coalesce(users.name, invitations.inviter_name), invitations.delivery,
-                    invitations.token_hash, invitations.expires_at
+                    invitations.token_hash, invitations.expires_at, users.id IS NULL
                 FROM invitations
                 LEFT JOIN members ON members.id = invitations.inviter
                 LEFT JOIN users ON users.id = members.user_id
@@ -229,6 +176,7 @@ impl People {
                     email: row.get(1)?,
                     role: role(row, 2)?,
                     inviter: row.get(3)?,
+                    is_inviter_former: row.get(7)?,
                     delivery: match delivery.as_str() {
                         "shown" => Delivery::Shown,
                         "sent" => Delivery::Sent,
@@ -251,7 +199,7 @@ impl People {
         role: Role,
         way: Way,
     ) -> Result<Invited, InviteError> {
-        if !inviter.role.may_invite(role) {
+        if !inviter.role.may_manage(role) {
             return Err(InviteError::Forbidden);
         }
         let email = normal_email(email);
@@ -460,7 +408,7 @@ impl People {
                 |row| Ok((row.get(0)?, role(row, 1)?)),
             );
             let (email, role) = found.optional()?.ok_or(InviteError::Gone)?;
-            if !own_role.may_invite(role) {
+            if !own_role.may_manage(role) {
                 return Err(InviteError::Forbidden);
             }
             Ok(email)

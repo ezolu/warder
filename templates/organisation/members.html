@@ -6,6 +6,15 @@
 </div>
 </header>
 {{ tabs }}
+{%- if needs_owner %}
+<p class="banner" data-variant="destructive" role="alert"><b>Nothing was changed, because the Organisation needs an Owner.</b> Make someone else an Owner first.</p>
+{%- endif %}
+{%- if let Some(changed) = self.changed() %}
+<p class="banner" data-variant="success" role="status"><b>{% if self.is_own(changed) %}You are{% else %}{{ changed.user.name }} is{% endif %} now {{ changed.role.with_article() }}.</b> {{ changed.role.explained() }}</p>
+{%- endif %}
+{%- if self.was_removed() %}
+<p class="banner" data-variant="success" role="status"><b>The Member was removed.</b> They were signed out everywhere, and their sign-in was deleted.</p>
+{%- endif %}
 {%- if let Some((email, link)) = new_link %}
 <div class="banner stack" data-variant="success" role="status">
 <p><b>Invitation created for {{ email }}.</b> Send them this link privately: whoever has it can join. It works once, for 7 days, and is not shown again.</p>
@@ -50,13 +59,72 @@
 <section class="section-row" aria-labelledby="members">
 <div>
 <h2 id="members">Members</h2>
-<p class="help">{% if members.len() == 1 %}1 Member{% else %}{{ members.len() }} Members{% endif %}</p>
+<p class="help">{% if members.len() == 1 %}1 Member{% else %}{{ members.len() }} Members{% endif %}. A new Role applies from the Member’s next request.</p>
 </div>
 <ul class="rows">
 {%- for listed in members %}
 <li>
-<p class="key-text"><b>{{ listed.user.name }}</b>{% if listed.id == member.id %} <span class="muted">(you)</span>{% endif %} <span class="badge">{{ listed.role.name() }}</span></p>
+<p class="key-text"><b>{{ listed.user.name }}</b>{% if self.is_own(listed) %} <span class="muted">(you)</span>{% endif %} <span class="badge">{{ listed.role.name() }}</span></p>
 <p class="help">{{ listed.user.email }}</p>
+{%- if self.is_own(listed) && self.is_only_owner(listed) %}
+<p class="help">The only Owner. Make someone else an Owner before you step down or leave.</p>
+{%- else if self.is_own(listed) && listed.role == Role::Owner %}
+<div class="key-actions">
+<details class="inline">
+<summary class="btn" data-variant="secondary">Step down</summary>
+<form method="post" action="{{ self.manage(listed, "role") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="role" value="{{ Role::Admin.stored() }}">
+<p><b>You become an Admin at once.</b> Only another Owner can make you an Owner again.</p>
+<div><button data-variant="destructive">Step down to Admin</button></div>
+</form>
+</details>
+</div>
+{%- else if self.may_manage(listed) %}
+<div class="key-actions">
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Manage {{ listed.user.name }}">Manage</summary>
+<div>
+<form class="form-row" method="post" action="{{ self.manage(listed, "role") }}">
+{{ visit.form_token() }}
+<div class="field">
+<label for="role-{{ listed.id }}">Role</label>
+<select id="role-{{ listed.id }}" name="role">
+{%- for (role, is_selected) in self.roles_for(listed) %}
+<option value="{{ role.stored() }}"{% if is_selected %} selected{% endif %}>{{ role.name() }}</option>
+{%- endfor %}
+</select>
+</div>
+<button data-variant="secondary">Save Role</button>
+</form>
+{%- if listed.role == Role::Owner %}
+<p class="help">They stop being an Owner at once. An Owner can make them one again.</p>
+{%- endif %}
+<div class="key-actions">
+{%- if self.may_make_owner(listed) %}
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Make {{ listed.user.name }} an Owner">Make an Owner</summary>
+<form method="post" action="{{ self.manage(listed, "role") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="role" value="{{ Role::Owner.stored() }}">
+<p><b>They can do everything you can, including removing you.</b> You stay an Owner. To hand over, step down or leave afterwards.</p>
+<div><button>Make Owner</button></div>
+</form>
+</details>
+{%- endif %}
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Remove {{ listed.user.name }}">{{ visit.icon("x") }}Remove</summary>
+<form method="post" action="{{ self.manage(listed, "remove") }}">
+{{ visit.form_token() }}
+<p><b>{{ listed.user.name }} is signed out everywhere at once, and their sign-in is deleted.</b> Their name stays on what they did, marked as a former Member. To come back, they need a new Invitation.</p>
+<div><button data-variant="destructive">Remove Member</button></div>
+</form>
+</details>
+</div>
+</div>
+</details>
+</div>
+{%- endif %}
 </li>
 {%- endfor %}
 </ul>
@@ -80,7 +148,7 @@
 {%- when Delivery::Failed %} <span class="badge" data-variant="destructive">Not sent</span>
 {%- when Delivery::Shown %}
 {%- endmatch %}</p>
-<p class="help">Invited by {{ invitation.inviter }}. Expires {{ self::date(invitation.expires_at) }}.</p>
+<p class="help">Invited by {{ invitation.inviter }}{% if invitation.is_inviter_former %} (former Member){% endif %}. Expires {{ self::date(invitation.expires_at) }}.</p>
 {%- if self.may_change(invitation) %}
 <div class="key-actions">
 <form method="post" action="{{ self.change(invitation, "resend") }}">

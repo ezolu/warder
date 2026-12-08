@@ -1,6 +1,9 @@
 {%- if after_reset %}
 <p class="banner" data-variant="success" role="status"><b>Password changed.</b> You were signed out everywhere. Sign in with the new one.</p>
 {%- endif %}
+{%- if after_leaving %}
+<p class="banner" data-variant="success" role="status"><b>You have left.</b> Your sign-in was deleted. To come back, ask an Owner or Admin for an Invitation.</p>
+{%- endif %}
 <form class="stack" method="post" action="{{ visit.links.of_installation("/sign-in") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="next" value="{{ next }}">

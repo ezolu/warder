@@ -171,7 +171,7 @@ impl Stopped {
         self.data_dir.path()
     }
 
-    /// Gives every Member `role`. No page can do that yet.
+    /// Gives every Member `role`. No page does that to the only Owner.
     pub async fn with_role(self, role: &'static str) -> Self {
         let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();
         let change = storage.write(move |transaction| {
@@ -191,20 +191,6 @@ impl Stopped {
             Ok::<_, Error>(transaction.execute(sql, [email, name]).map(drop)?)
         });
         change.await.unwrap();
-        storage.close().await;
-        self
-    }
-
-    /// Removes the Member with the address `email`, and so their User. No page can do that yet.
-    pub async fn without_member(self, email: &'static str) -> Self {
-        let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();
-        let remove = storage.write(move |transaction| {
-            let sql = "DELETE FROM members WHERE user_id = (SELECT id FROM users WHERE email = ?1)";
-            assert_eq!(transaction.execute(sql, [email])?, 1);
-            transaction.execute("DELETE FROM users WHERE email = ?1", [email])?;
-            Ok::<_, Error>(())
-        });
-        remove.await.unwrap();
         storage.close().await;
         self
     }

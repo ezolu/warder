@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::{invite, join, set_up, shown_link},
+    people::{PASSWORD, invite, join, set_up, shown_link, sign_in},
     process::recovery_link,
     sdk::{Sdk, create_project, event_id, log, open_until_it_shows},
     server::TestServer,
@@ -33,7 +33,7 @@ const READ: Who = Who::Those("Read Issues, Logs, Cron Monitors and the Dashboard
 const SEE_MEMBERS: Who = Who::Those("See the list of Members");
 const WORK: Who = Who::Those("Resolve, Mute and Label Issues; save searches");
 const RUN_PROJECTS: Who = Who::Those("Create Projects, change their settings, rotate and revoke");
-const INVITE: Who = Who::Those("Invite and remove Members below Owner");
+const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
 
 impl Who {
     fn may(self, role: &str) -> bool {
@@ -96,12 +96,17 @@ const STEPS: &[Step] = &[
     ("POST /logs/saved/{saved}/delete", WORK, "/logs?q=card", "Delete saved search", &[]),
     ("POST /projects/{project}/logs/saved", WORK, LOGS, "Save search", &[("name", "Cards")]),
     ("POST /projects/{project}/logs/saved/{saved}/delete", WORK, LOGS, "Delete saved search", &[]),
-    ("POST /members/invitations", INVITE, "/members", "Create Invitation",
+    ("POST /members/invitations", MANAGE_MEMBERS, "/members", "Create Invitation",
         &[("email", "hana@example.com"), ("role", "viewer")]),
-    ("POST /members/invitations/{invitation}/resend", INVITE, "/members", "New link", &[]),
-    ("POST /members/invitations/{invitation}/revoke", INVITE, "/members", "Revoke Invitation", &[]),
+    ("POST /members/invitations/{invitation}/resend", MANAGE_MEMBERS, "/members", "New link", &[]),
+    ("POST /members/invitations/{invitation}/revoke", MANAGE_MEMBERS, "/members", "Revoke Invitation", &[]),
+    ("POST /members/{member}/role", MANAGE_MEMBERS, "/members", "Save Role", &[("role", "viewer")]),
+    ("POST /members/{member}/remove", MANAGE_MEMBERS, "/members", "Remove Member", &[]),
     ("POST /sign-out", Who::EveryMember, "/", "Sign out", &[]),
 ];
+
+/// The address for leaving, which each Role does at the very end, signed in again.
+const LEAVE: &str = "POST /members/leave";
 
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
@@ -153,6 +158,7 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /projects/{project}/logs/live", READ, live),
         ("GET /projects/{project}/logs/{day}/{log}", READ, logs.logs()[0].link.clone()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
+        ("GET /account", Who::EveryMember, "/account".to_owned()),
     ]
 }
 
@@ -220,7 +226,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .map(|(route, who, _)| (*route, *who))
         .chain(STEPS.iter().map(|step| (step.0, step.1)))
         .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
-        .chain([(OUTSIDE_CALL, Who::Anyone)])
+        .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -322,6 +328,9 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         do_as_owner(&mut amira, button).await;
     }
     for (role, browser) in &mut people {
+        // The first in the list, so whoever manages a Member in these steps manages this one.
+        let aaron = ("Aaron", "aaron@example.com");
+        join(&server, &mut amira, aaron, "viewer").await;
         for (route, who, address, button, fields) in STEPS {
             // Amira is an Owner, so she has every form.
             let offered = amira.open(address).await;
@@ -347,5 +356,20 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
             }
         }
         assert_eq!(browser.open("/").await.address, "/sign-in");
+        assert!(!amira.open("/members").await.html.contains(aaron.1));
+
+        let email = format!("{}@example.com", role.to_lowercase());
+        let (mut browser, _) = sign_in(&server, &email).await;
+        let account = browser.open("/account").await;
+        let (action, form) = account.form("Leave Organisation");
+        assert_eq!(route_of(routes, "POST", &action), LEAVE);
+        let page = visitor.open("/sign-in").await;
+        let refused = send(&mut visitor, &page, &action, form).await;
+        assert_eq!(refused.address, "/sign-in");
+        let fields = [("password", PASSWORD)];
+        let left = browser
+            .submit(&account, "Leave Organisation", &fields)
+            .await;
+        left.shows("You have left.");
     }
 }

@@ -12,8 +12,8 @@ use axum::{
 use futures_util::{StreamExt, stream};
 
 use super::{
-    access::FORM_TOKEN, assets, failure::Failure, members::PAGE as MEMBERS, projects::OpenProject,
-    theme::Theme, visit::Visit,
+    access::FORM_TOKEN, account::PAGE as ACCOUNT, assets, failure::Failure,
+    members::PAGE as MEMBERS, projects::OpenProject, theme::Theme, visit::Visit,
 };
 use crate::people::Member;
 

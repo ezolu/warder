@@ -1,0 +1,32 @@
+<header class="page-header">
+<div>
+<h1>Account</h1>
+<p class="muted">Your place in {{ member.organisation.name }}.</p>
+</div>
+</header>
+<div>
+<section class="section-row" aria-labelledby="leave">
+<div>
+<h2 id="leave">Leave {{ member.organisation.name }}</h2>
+<p class="help">Deletes your sign-in.</p>
+</div>
+<div class="stack">
+<p>You are {{ member.role.with_article() }}.</p>
+{%- if is_last_owner %}
+<p>You are the only Owner, so you cannot leave. <a href="{{ visit.links.in_organisation(member.organisation, MEMBERS) }}">Make someone else an Owner</a> first.</p>
+{%- else %}
+<details class="inline"{% if problem.is_some() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("log-out") }}Leave</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, LEAVE) }}">
+{{ visit.form_token() }}
+<p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.</p>
+{%- for field in self.proof() %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Leave Organisation</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+</section>
+</div>
