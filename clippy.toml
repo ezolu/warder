@@ -1,0 +1,15 @@
+# Time is passed in (`src/clock.rs`), so that tests can move it.
+disallowed-methods = [
+    { path = "std::time::SystemTime::now", reason = "use the Clock that was passed in" },
+    { path = "std::time::Instant::now", reason = "use the Clock that was passed in" },
+    { path = "std::thread::sleep", reason = "use the Clock that was passed in" },
+    { path = "jiff::Timestamp::now", reason = "use the Clock that was passed in" },
+    { path = "jiff::Zoned::now", reason = "use the Clock that was passed in", allow-invalid = true },
+    { path = "tokio::time::Instant::now", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::interval", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::interval_at", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::sleep", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::sleep_until", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::timeout", reason = "use the Clock that was passed in" },
+    { path = "tokio::time::timeout_at", reason = "use the Clock that was passed in" },
+]

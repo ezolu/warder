@@ -1,0 +1,125 @@
+use std::{io, net::SocketAddr, path::PathBuf, time::Duration};
+
+use axum::{
+    Router,
+    extract::{Request, State},
+    http::{HeaderValue, header},
+    middleware::{self, Next},
+    response::Response,
+    routing::get,
+};
+use jiff::fmt::rfc2822;
+use tokio::{
+    net::TcpListener,
+    sync::oneshot,
+    task::{JoinHandle, spawn_blocking},
+};
+
+use crate::{
+    Clock,
+    storage::{self, Storage},
+};
+
+/// How long requests under way may take to finish once the server is told to stop. Docker kills a
+/// container 10 seconds after it asked.
+const TIME_TO_FINISH: Duration = Duration::from_secs(5);
+
+/// What a server needs to know before it starts.
+pub struct Config {
+    /// The directory that holds everything Warder stores. Created if it is missing.
+    pub data_dir: PathBuf,
+    /// The address to take HTTP requests on. Port 0 picks a free one.
+    pub listen: SocketAddr,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StartError {
+    #[error("cannot listen on {address}: {source}")]
+    Listen {
+        address: SocketAddr,
+        source: io::Error,
+    },
+    #[error(transparent)]
+    Storage(#[from] storage::Error),
+}
+
+/// A running Warder: the same one in the binary and in a test.
+pub struct Server {
+    address: SocketAddr,
+    clock: Clock,
+    storage: Storage,
+    stop: oneshot::Sender<()>,
+    http: JoinHandle<io::Result<()>>,
+}
+
+impl Server {
+    /// Starts the server. Once this returns, it takes requests.
+    pub async fn start(config: Config, clock: Clock) -> Result<Self, StartError> {
+        let listen_error = |source| StartError::Listen {
+            address: config.listen,
+            source,
+        };
+        let listener = TcpListener::bind(config.listen)
+            .await
+            .map_err(listen_error)?;
+        let address = listener.local_addr().map_err(listen_error)?;
+
+        let opening = {
+            let clock = clock.clone();
+            spawn_blocking(move || Storage::open(&config.data_dir, &clock))
+        };
+        let storage = opening.await.expect("opening storage panicked")?;
+
+        let router = Router::new()
+            .route("/up", get(async || "ok\n"))
+            .layer(middleware::from_fn_with_state(clock.clone(), date));
+        let (stop, stopping) = oneshot::channel();
+        let http = tokio::spawn(
+            axum::serve(listener, router)
+                .with_graceful_shutdown(async {
+                    let _ = stopping.await;
+                })
+                .into_future(),
+        );
+        Ok(Self {
+            address,
+            clock,
+            storage,
+            stop,
+            http,
+        })
+    }
+
+    /// The address it takes requests on, with the port it was given.
+    pub fn address(&self) -> SocketAddr {
+        self.address
+    }
+
+    /// Takes no more requests, lets those under way finish for up to 5 seconds, and closes
+    /// the data directory.
+    pub async fn stop(mut self) {
+        let give_up_at = self.clock.now() + TIME_TO_FINISH;
+        let _ = self.stop.send(());
+        tokio::select! {
+            _ = &mut self.http => {}
+            () = self.clock.sleep_until(give_up_at) => {
+                tracing::warn!("stopping with requests unfinished");
+                self.http.abort();
+            }
+        }
+        self.storage.close().await;
+    }
+}
+
+/// Dates every answer by the server's own clock. The HTTP library would read the system's.
+async fn date(State(clock): State<Clock>, request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let date = rfc2822::DateTimePrinter::new()
+        .timestamp_to_rfc9110_string(&clock.now())
+        .ok()
+        .and_then(|date| HeaderValue::try_from(date).ok());
+    if let Some(date) = date {
+        response.headers_mut().insert(header::DATE, date);
+    }
+    response
+}

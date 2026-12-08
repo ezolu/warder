@@ -1,0 +1,179 @@
+//! What every caller of storage relies on, and no request can show on its own.
+
+use std::sync::mpsc;
+
+use rusqlite::{Connection, Transaction};
+use tempfile::TempDir;
+
+use super::{Error, Storage, migrations};
+use crate::{Clock, ManualClock};
+
+fn clock() -> Clock {
+    ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock()
+}
+
+fn open() -> (TempDir, Storage) {
+    let data_dir = tempfile::tempdir().unwrap();
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    (data_dir, storage)
+}
+
+fn add(name: &'static str) -> impl FnOnce(&Transaction<'_>) -> Result<(), Error> {
+    move |transaction| {
+        let sql = "INSERT INTO organisations (name, created_at) VALUES (?1, 0)";
+        transaction.execute(sql, [name])?;
+        Ok(())
+    }
+}
+
+fn names(transaction: &Transaction<'_>) -> Result<Vec<String>, Error> {
+    let mut query = transaction.prepare("SELECT name FROM organisations ORDER BY id")?;
+    let names = query.query_map([], |row| row.get(0))?;
+    Ok(names.collect::<Result<_, _>>()?)
+}
+
+#[tokio::test]
+async fn what_was_written_is_there_after_closing_and_opening_again() {
+    let (data_dir, storage) = open();
+    storage.write(add("Acme")).await.unwrap();
+    assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
+    storage.close().await;
+
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
+}
+
+#[tokio::test]
+async fn a_write_that_fails_or_panics_changes_nothing_and_the_next_one_works() {
+    let (_data_dir, storage) = open();
+
+    let refused = storage.write(|transaction| {
+        add("Refused")(transaction)?;
+        Err::<(), _>(Error::Closed)
+    });
+    assert!(refused.await.is_err());
+
+    let panicking = storage.clone();
+    let panicked = tokio::spawn(async move {
+        let work = |transaction: &Transaction<'_>| -> Result<(), Error> {
+            add("Panicked")(transaction)?;
+            panic!("as the test wants")
+        };
+        panicking.write(work).await
+    });
+    assert!(panicked.await.unwrap_err().is_panic());
+
+    storage.write(add("Kept")).await.unwrap();
+    assert_eq!(storage.read(names).await.unwrap(), ["Kept"]);
+}
+
+#[tokio::test]
+async fn reads_go_on_while_the_writer_is_busy_and_see_only_what_is_committed() {
+    let (_data_dir, storage) = open();
+    let (release, released) = mpsc::channel::<()>();
+    let (begun, has_begun) = tokio::sync::oneshot::channel();
+    let writing = tokio::spawn({
+        let storage = storage.clone();
+        async move {
+            let work = move |transaction: &Transaction<'_>| {
+                add("Acme")(transaction)?;
+                begun.send(()).unwrap();
+                released.recv().unwrap();
+                Ok::<_, Error>(())
+            };
+            storage.write(work).await
+        }
+    });
+    has_begun.await.unwrap();
+
+    assert!(storage.read(names).await.unwrap().is_empty());
+
+    release.send(()).unwrap();
+    writing.await.unwrap().unwrap();
+    assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
+}
+
+#[tokio::test]
+async fn a_read_cannot_write() {
+    let (_data_dir, storage) = open();
+    let error = storage.read(add("Acme")).await.unwrap_err();
+    assert!(error.to_string().contains("readonly"), "{error}");
+}
+
+#[tokio::test]
+async fn closing_finishes_what_is_queued_and_refuses_the_rest() {
+    let (data_dir, storage) = open();
+    let (release, released) = mpsc::channel::<()>();
+    let busy = storage.write(move |_| {
+        released.recv().unwrap();
+        Ok::<_, Error>(())
+    });
+    // `join!` polls in this order, so the writes are queued before the close.
+    let (busy, queued, (), ()) =
+        tokio::join!(busy, storage.write(add("Queued")), storage.close(), async {
+            release.send(()).unwrap()
+        },);
+    busy.unwrap();
+    queued.unwrap();
+
+    let late = storage.write(add("Late")).await;
+    assert!(matches!(late, Err(Error::Closed)), "{late:?}");
+    let late = storage.read(names).await;
+    assert!(matches!(late, Err(Error::Closed)), "{late:?}");
+
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    assert_eq!(storage.read(names).await.unwrap(), ["Queued"]);
+}
+
+#[test]
+fn a_database_from_a_newer_version_is_refused() {
+    let mut database = Connection::open_in_memory().unwrap();
+    let newer = [
+        migrations::Migration {
+            name: "0001_a",
+            sql: "CREATE TABLE a (id INTEGER)",
+        },
+        migrations::Migration {
+            name: "0002_b",
+            sql: "CREATE TABLE b (id INTEGER)",
+        },
+    ];
+    migrations::run(&mut database, &newer, &clock()).unwrap();
+
+    let error = migrations::run(&mut database, &newer[..1], &clock()).unwrap_err();
+    assert!(
+        matches!(&error, Error::UnknownMigration(name) if name == "0002_b"),
+        "{error}"
+    );
+}
+
+/// Tables of the main database that hold nothing of any one Organisation's.
+const OF_THE_INSTALLATION: &[&str] = &["migrations", "organisations"];
+
+#[test]
+fn every_table_with_an_organisations_data_has_its_id() {
+    let mut database = Connection::open_in_memory().unwrap();
+    migrations::run(&mut database, migrations::MAIN, &clock()).unwrap();
+    let mut query = database
+        .prepare(
+            "SELECT name FROM pragma_table_list
+            WHERE schema = 'main' AND type = 'table' AND name NOT LIKE 'sqlite_%'
+            AND name NOT IN (
+                SELECT tables.name FROM pragma_table_list AS tables
+                JOIN pragma_table_info(tables.name) AS columns
+                WHERE columns.name = 'organisation_id' AND columns.\"notnull\"
+            )",
+        )
+        .unwrap();
+    let without: Vec<String> = query
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for table in without {
+        assert!(
+            OF_THE_INSTALLATION.contains(&table.as_str()),
+            "{table} needs `organisation_id INTEGER NOT NULL`, or a place in the list above"
+        );
+    }
+}

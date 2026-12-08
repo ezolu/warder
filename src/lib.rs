@@ -1,0 +1,10 @@
+//! Warder's core. `warder`, the binary, is a thin shell on this library, and another binary can be
+//! built on it in the same way.
+
+pub mod cli;
+mod clock;
+mod server;
+pub mod storage;
+
+pub use clock::{Clock, ManualClock};
+pub use server::{Config, Server, StartError};

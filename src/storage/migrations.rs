@@ -1,0 +1,64 @@
+//! Brings a database up to this version of Warder.
+
+use rusqlite::Connection;
+
+use super::Error;
+use crate::Clock;
+
+/// One step of a database's schema. A released one never changes; a change is a new one at the end.
+pub(super) struct Migration {
+    pub name: &'static str,
+    pub sql: &'static str,
+}
+
+macro_rules! migrations {
+    ($($name:literal),* $(,)?) => {
+        &[$(Migration {
+            name: $name,
+            sql: include_str!(concat!("migrations/", $name, ".sql")),
+        }),*]
+    };
+}
+
+/// The main database's.
+pub(super) const MAIN: &[Migration] = migrations!["0001_organisations"];
+
+/// Runs the migrations the database does not have yet, each in a transaction of its own.
+///
+/// A database with one that this binary does not know was last used by a newer version, and is
+/// refused before anything is changed.
+pub(super) fn run(
+    database: &mut Connection,
+    migrations: &[Migration],
+    clock: &Clock,
+) -> Result<(), Error> {
+    database.execute_batch(
+        "CREATE TABLE IF NOT EXISTS migrations (
+            name TEXT PRIMARY KEY,
+            applied_at INTEGER NOT NULL
+        ) STRICT",
+    )?;
+    let applied: Vec<String> = database
+        .prepare("SELECT name FROM migrations ORDER BY name")?
+        .query_map([], |row| row.get(0))?
+        .collect::<Result<_, _>>()?;
+    for (position, name) in applied.iter().enumerate() {
+        if migrations
+            .get(position)
+            .is_none_or(|ours| ours.name != name)
+        {
+            return Err(Error::UnknownMigration(name.clone()));
+        }
+    }
+    for migration in &migrations[applied.len()..] {
+        let transaction = database.transaction()?;
+        transaction.execute_batch(migration.sql)?;
+        transaction.execute(
+            "INSERT INTO migrations (name, applied_at) VALUES (?1, ?2)",
+            (migration.name, clock.now().as_millisecond()),
+        )?;
+        transaction.commit()?;
+        tracing::info!(migration = migration.name, "migrated");
+    }
+    Ok(())
+}

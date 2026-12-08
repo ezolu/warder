@@ -1,0 +1,170 @@
+//! Runs the built binary as a process.
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::Path,
+    process::{Child, Command, ExitStatus, Stdio},
+    sync::mpsc,
+    thread,
+    time::Instant,
+};
+
+use rustix::process::{Pid, Signal, kill_process};
+use serde_json::Value;
+
+use super::PATIENCE;
+
+/// A running `warder`. Dropping it kills it.
+pub struct WarderProcess {
+    child: Child,
+    lines: mpsc::Receiver<String>,
+    address: String,
+    log: Vec<Value>,
+}
+
+/// A `warder` that has exited.
+pub struct Exited {
+    pub status: ExitStatus,
+    /// Every line it logged, from its start.
+    pub log: Vec<Value>,
+}
+
+impl WarderProcess {
+    /// Starts the server on `data_dir` and a free port, and waits until it listens.
+    pub fn start(data_dir: &Path) -> Self {
+        let mut warder = Self::spawn(data_dir);
+        while warder.address.is_empty() {
+            let line = warder
+                .lines
+                .recv_timeout(PATIENCE)
+                .unwrap_or_else(|error| panic!("not listening ({error}): {:#?}", warder.log));
+            warder.record(&line);
+            let last = warder.log.last().unwrap();
+            if last["fields"]["message"] == "listening" {
+                warder.address = last["fields"]["address"].as_str().unwrap().to_owned();
+            }
+        }
+        warder
+    }
+
+    /// Starts the server on `data_dir` when it is expected to refuse, and waits for it to exit.
+    pub fn start_refused(data_dir: &Path) -> Exited {
+        Self::spawn(data_dir).wait()
+    }
+
+    fn spawn(data_dir: &Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_warder"))
+            // The developer's own settings must not reach the test.
+            .env_clear()
+            .env("DATA_DIR", data_dir)
+            .env("LISTEN_ADDR", "127.0.0.1:0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        // Read all the time, so that the process never blocks on a full pipe.
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        let (sender, lines) = mpsc::channel();
+        thread::spawn(move || {
+            for line in stdout.lines() {
+                if sender.send(line.unwrap()).is_err() {
+                    break;
+                }
+            }
+        });
+        Self {
+            child,
+            lines,
+            address: String::new(),
+            log: Vec::new(),
+        }
+    }
+
+    pub fn url(&self, path: &str) -> String {
+        format!("http://{}{path}", self.address)
+    }
+
+    /// Asks the server to stop, as systemd and Docker do, and waits until it has.
+    pub fn stop(self) -> Exited {
+        self.signal(Signal::TERM);
+        self.wait()
+    }
+
+    /// Kills the server without warning, as a crash or a power cut would.
+    pub fn kill(self) -> Exited {
+        self.signal(Signal::KILL);
+        self.wait()
+    }
+
+    pub fn signal(&self, signal: Signal) {
+        kill_process(Pid::from_child(&self.child), signal).unwrap();
+    }
+
+    /// Waits until the process has exited by itself or from a signal already sent.
+    pub fn wait(mut self) -> Exited {
+        let started = Instant::now();
+        // Its output ends when it exits.
+        loop {
+            match self
+                .lines
+                .recv_timeout(PATIENCE.saturating_sub(started.elapsed()))
+            {
+                Ok(line) => self.record(&line),
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {
+                    panic!("still running: {:#?}", self.log)
+                }
+            }
+        }
+        Exited {
+            status: self.child.wait().unwrap(),
+            log: std::mem::take(&mut self.log),
+        }
+    }
+
+    /// How often each of the process's threads has slept and how much the process has written,
+    /// to files or anywhere else. It stays the same only while the process does nothing at all.
+    /// Only Linux says, so elsewhere this is empty.
+    pub fn activity(&self) -> Vec<String> {
+        let process = Path::new("/proc").join(self.child.id().to_string());
+        if cfg!(not(target_os = "linux")) {
+            return Vec::new();
+        }
+        let mut activity = Vec::new();
+        let mut keep = |file: &Path, name: &str| {
+            let text = fs::read_to_string(file).unwrap();
+            let line = text.lines().find(|line| line.starts_with(name)).unwrap();
+            activity.push(format!("{}: {line}", file.display()));
+        };
+        keep(&process.join("io"), "syscw:");
+        for thread in fs::read_dir(process.join("task")).unwrap() {
+            let status = thread.unwrap().path().join("status");
+            keep(&status, "voluntary_ctxt_switches:");
+        }
+        activity
+    }
+
+    fn record(&mut self, line: &str) {
+        let entry = serde_json::from_str(line)
+            .unwrap_or_else(|error| panic!("log line is not JSON ({error}): {line}"));
+        self.log.push(entry);
+    }
+}
+
+impl Drop for WarderProcess {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Exited {
+    /// How many times it logged `message`.
+    pub fn logged(&self, message: &str) -> usize {
+        self.log
+            .iter()
+            .filter(|entry| entry["fields"]["message"] == message)
+            .count()
+    }
+}

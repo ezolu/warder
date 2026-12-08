@@ -1,0 +1,90 @@
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+
+use crate::support::{get, process::WarderProcess};
+
+#[tokio::test]
+async fn the_server_starts_on_an_empty_directory_answers_up_and_stops_cleanly() {
+    let parent = tempfile::tempdir().unwrap();
+    let data_dir = parent.path().join("not/there/yet");
+
+    let warder = WarderProcess::start(&data_dir);
+    assert_eq!(get(warder.url("/up")).await.status(), 200);
+
+    let exited = warder.stop();
+    assert!(exited.status.success(), "{}", exited.status);
+    assert_eq!(exited.logged("stopped"), 1);
+}
+
+#[tokio::test]
+async fn the_server_starts_again_on_the_same_directory_and_migrates_it_once() {
+    let data_dir = tempfile::tempdir().unwrap();
+
+    let first = WarderProcess::start(data_dir.path()).stop();
+    assert!(first.logged("migrated") > 0, "{:#?}", first.log);
+
+    let again = WarderProcess::start(data_dir.path());
+    assert_eq!(get(again.url("/up")).await.status(), 200);
+    let again = again.stop();
+    assert!(again.status.success(), "{}", again.status);
+    assert_eq!(again.logged("migrated"), 0, "{:#?}", again.log);
+}
+
+#[tokio::test]
+async fn the_server_starts_again_after_it_was_killed() {
+    let data_dir = tempfile::tempdir().unwrap();
+
+    let killed = WarderProcess::start(data_dir.path()).kill();
+    assert!(!killed.status.success());
+    assert_eq!(killed.logged("stopped"), 0);
+
+    let again = WarderProcess::start(data_dir.path());
+    assert_eq!(get(again.url("/up")).await.status(), 200);
+    assert_eq!(again.stop().logged("migrated"), 0);
+}
+
+#[tokio::test]
+async fn a_second_server_refuses_a_directory_in_use() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let first = WarderProcess::start(data_dir.path());
+
+    let second = WarderProcess::start_refused(data_dir.path());
+    assert_eq!(second.status.code(), Some(1));
+    let error = second.log.last().unwrap()["fields"]["error"].as_str();
+    assert!(error.unwrap().contains("in use"), "{error:?}");
+
+    assert_eq!(get(first.url("/up")).await.status(), 200);
+}
+
+#[tokio::test]
+async fn an_idle_server_does_not_wake_and_writes_nothing() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    assert_eq!(get(warder.url("/up")).await.status(), 200);
+    // The runtime ends a thread it has not needed for 10 seconds, which is the last thing to do.
+    tokio::time::sleep(Duration::from_secs(12)).await;
+
+    let files = files(data_dir.path());
+    let activity = warder.activity();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert_eq!(self::files(data_dir.path()), files);
+    assert_eq!(warder.activity(), activity);
+}
+
+/// Every file under `directory`, with its size and when it last changed.
+fn files(directory: &Path) -> BTreeMap<PathBuf, (u64, SystemTime)> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(directory).unwrap() {
+        let path = entry.unwrap().path();
+        let metadata = path.metadata().unwrap();
+        if metadata.is_dir() {
+            files.extend(self::files(&path));
+        }
+        files.insert(path, (metadata.len(), metadata.modified().unwrap()));
+    }
+    files
+}
