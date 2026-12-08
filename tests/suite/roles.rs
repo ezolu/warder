@@ -10,7 +10,8 @@ use serde_json::json;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::{PASSWORD, invite, join, set_up, shown_link, sign_in},
+    mail::MailServer,
+    people::{PASSWORD, accept, invite, join, set_up, shown_link, sign_in},
     process::recovery_link,
     sdk::{Sdk, create_project, event_id, log, open_until_it_shows},
     server::TestServer,
@@ -102,11 +103,22 @@ const STEPS: &[Step] = &[
     ("POST /members/invitations/{invitation}/revoke", MANAGE_MEMBERS, "/members", "Revoke Invitation", &[]),
     ("POST /members/{member}/role", MANAGE_MEMBERS, "/members", "Save Role", &[("role", "viewer")]),
     ("POST /members/{member}/remove", MANAGE_MEMBERS, "/members", "Remove Member", &[]),
+    ("POST /account/name", Who::EveryMember, "/account", "Save name", &[("name", "Zoe")]),
+    ("POST /account/password", Who::EveryMember, "/account", "Change password",
+        &[("current_password", PASSWORD), ("new_password", PASSWORD)]),
     ("POST /sign-out", Who::EveryMember, "/", "Sign out", &[]),
 ];
 
 /// The address for leaving, which each Role does at the very end, signed in again.
 const LEAVE: &str = "POST /members/leave";
+
+/// The addresses for changing one's email address, which needs a mail server, and a link that works only for the one who
+/// asked for it. [`each_role_changes_their_own_address`] tries them.
+const ADDRESS: [&str; 3] = [
+    "POST /account/email",
+    "GET /account/email/{link}",
+    "POST /account/email/{link}",
+];
 
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
@@ -227,6 +239,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(STEPS.iter().map(|step| (step.0, step.1)))
         .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
         .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
+        .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -371,5 +384,49 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
             .submit(&account, "Leave Organisation", &fields)
             .await;
         left.shows("You have left.");
+    }
+}
+
+#[tokio::test]
+async fn each_role_changes_their_own_address() {
+    let mut mail = MailServer::start();
+    let server = TestServer::start_with_mail(&mail).await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut visitor = Browser::new(&server);
+    let [ask, open, confirm] = ADDRESS;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let members = amira.open("/members").await;
+        let email = format!("{stored}@example.com");
+        let fields = [("email", email.as_str()), ("role", stored.as_str())];
+        amira.submit(&members, "Send Invitation", &fields).await;
+        let invitation = mail.next().await.link();
+        let invitation = invitation.strip_prefix(server.origin()).unwrap();
+        let (mut browser, _) = accept(&server, invitation, role).await;
+
+        let sign_in = visitor.open("/sign-in").await;
+        let account = browser.open("/account").await;
+        let (action, form) = account.form("Email me a link");
+        assert_eq!(route_of(server.routes(), "POST", &action), ask);
+        let refused = send(&mut visitor, &sign_in, &action, form).await;
+        assert_eq!(refused.address, "/sign-in");
+        let new = format!("{stored}@example.org");
+        let fields = [("email", new.as_str()), ("password", PASSWORD)];
+        let asked = browser.submit(&account, "Email me a link", &fields).await;
+        asked.shows("Open the link");
+
+        let link = mail.next().await.link();
+        let link = link.strip_prefix(server.origin()).unwrap();
+        assert_eq!(route_of(server.routes(), "GET", link), open);
+        visitor.open(link).await.shows("<h1>Sign in</h1>");
+        let page = browser.open(link).await;
+        let (action, form) = page.form("Use this address");
+        assert_eq!(route_of(server.routes(), "POST", &action), confirm);
+        let refused = send(&mut visitor, &sign_in, &action, form).await;
+        assert_eq!(refused.address, "/sign-in");
+        let moved = browser.submit(&page, "Use this address", &[]).await;
+        moved.shows(&format!("Your address is now {new}."));
+        moved.shows(&format!("<span>{role}</span>"));
+        assert_eq!(mail.next().await.recipient, email);
     }
 }

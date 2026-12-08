@@ -1,10 +1,80 @@
 <header class="page-header">
 <div>
 <h1>Account</h1>
-<p class="muted">Your place in {{ member.organisation.name }}.</p>
+<p class="muted">Your sign-in, and your place in {{ member.organisation.name }}.</p>
 </div>
 </header>
+{%- if news.changed == "name" %}
+<p class="banner" data-variant="success" role="status"><b>Your name is now {{ member.user.name }}.</b> It also shows on what you did before.</p>
+{%- else if news.changed == "password" %}
+<p class="banner" data-variant="success" role="status"><b>Your password was changed.</b> You are signed in here, and signed out everywhere else.</p>
+{%- else if news.changed == "email" %}
+<p class="banner" data-variant="success" role="status"><b>Your address is now {{ member.user.email }}.</b> Sign in with it from now on.</p>
+{%- endif %}
 <div>
+<section class="section-row" aria-labelledby="own-name">
+<div>
+<h2 id="own-name">Name</h2>
+<p class="help">Shows on what you do, and in the list of Members.</p>
+</div>
+<form class="form-row" method="post" action="{{ visit.links.of_installation(NAME) }}">
+{{ visit.form_token() }}
+{%- for field in self.name() %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save name</button>
+</form>
+</section>
+<section class="section-row" aria-labelledby="address">
+<div>
+<h2 id="address">Email address</h2>
+<p class="help">You sign in with it, and Warder sends your email there.</p>
+</div>
+<div class="stack">
+<p><b>{{ member.user.email }}</b></p>
+{%- if can_email %}
+{%- if let Some(awaited) = awaited %}
+{%- match awaited.delivery %}
+{%- when Delivery::Sent | Delivery::Shown %}
+<div class="banner" data-variant="info" role="status">
+<p>Open the link that was emailed to {{ awaited.email }} before {{ self::date(awaited.expires_at) }}.</p>
+<p>Until then, your address stays as it is. If the new one cannot be used, the email says why.</p>
+</div>
+{%- when Delivery::UnderWay %}
+<p class="banner" data-variant="info" role="status"><b>The link to {{ awaited.email }} is still being sent.</b> Open this page again in a minute to see whether the mail server took it.</p>
+{%- when Delivery::Failed %}
+<p class="banner" data-variant="destructive" role="alert"><b>The link to {{ awaited.email }} was not sent.</b> Your address stays as it is. Check the new one, and ask again. If it is right, whoever runs the server finds more in its log.</p>
+{%- endmatch %}
+{%- endif %}
+<details class="inline"{% if news.email.is_some() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">Change address</summary>
+<form method="post" action="{{ visit.links.of_installation(EMAIL) }}">
+{{ visit.form_token() }}
+<p>Warder emails a link to the new address. Your address changes once you open it and confirm, and the old one is told.</p>
+{%- for field in self.address() %}
+{{ field }}
+{%- endfor %}
+<div><button>Email me a link</button></div>
+</form>
+</details>
+{%- else %}
+<p>It cannot be changed, because this server cannot send email, and only a link sent to the new address can prove that it is yours. Whoever runs the server can set a mail server.</p>
+{%- endif %}
+</div>
+</section>
+<section class="section-row" aria-labelledby="password">
+<div>
+<h2 id="password">Password</h2>
+<p class="help">Changing it signs you out everywhere else.</p>
+</div>
+<form class="stack" method="post" action="{{ visit.links.of_installation(PASSWORD) }}">
+{{ visit.form_token() }}
+{%- for field in self.passwords() %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="secondary">Change password</button></div>
+</form>
+</section>
 <section class="section-row" aria-labelledby="leave">
 <div>
 <h2 id="leave">Leave {{ member.organisation.name }}</h2>
@@ -15,12 +85,12 @@
 {%- if is_last_owner %}
 <p>You are the only Owner, so you cannot leave. <a href="{{ visit.links.in_organisation(member.organisation, MEMBERS) }}">Make someone else an Owner</a> first.</p>
 {%- else %}
-<details class="inline"{% if problem.is_some() %} open{% endif %}>
+<details class="inline"{% if news.leaving.is_some() %} open{% endif %}>
 <summary class="btn" data-variant="secondary">{{ visit.icon("log-out") }}Leave</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
 <p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.</p>
-{%- for field in self.proof() %}
+{%- for field in self.proof_to_leave() %}
 {{ field }}
 {%- endfor %}
 <div><button data-variant="destructive">Leave Organisation</button></div>

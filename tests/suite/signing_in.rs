@@ -386,7 +386,7 @@ async fn cookies_are_for_warder_only() {
 
 /// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
 /// has a mail server.
-async fn all_pages(server: &TestServer) -> Vec<Page> {
+async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
     let path = server.base_path();
     let mut visitor = Browser::new(server);
     let setup = visitor.open(&format!("{path}/setup")).await;
@@ -609,6 +609,42 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         let left = format!("{path}/sign-in?after=left");
         pages.push(visitor.open(&left).await);
     }
+    let account = browser.open(&format!("{path}/account")).await;
+    for (name, status) in [("", 422), ("Amira Khan", 200)] {
+        let fields = [("name", name)];
+        let saved = browser.submit(&account, "Save name", &fields).await;
+        assert_eq!(saved.status, status);
+        pages.push(saved);
+    }
+    for (new, status) in [("", 422), (PASSWORD, 200)] {
+        let fields = [("current_password", PASSWORD), ("new_password", new)];
+        let changed = browser.submit(&account, "Change password", &fields).await;
+        assert_eq!(changed.status, status);
+        pages.push(changed);
+    }
+    if let Some(mail) = mail {
+        for (email, status) in [("", 422), ("amira@example.org", 200)] {
+            let fields = [("email", email), ("password", PASSWORD)];
+            let account = browser.open(&format!("{path}/account")).await;
+            let asked = browser.submit(&account, "Email me a link", &fields).await;
+            assert_eq!(asked.status, status);
+            pages.push(asked);
+        }
+        let link = loop {
+            let email = mail.next().await;
+            if email.recipient == "amira@example.org" {
+                break email.link();
+            }
+        };
+        let link = link.strip_prefix(server.origin()).unwrap();
+        let confirm = browser.open(link).await;
+        let moved = browser.submit(&confirm, "Use this address", &[]).await;
+        moved.shows("Your address is now amira@example.org.");
+        let ended = browser.open(link).await;
+        assert_eq!(ended.status, 410);
+        pages.extend([confirm, moved, ended]);
+    }
+    pages.push(account);
     pages.push(visitor.open(&format!("{path}/invitations/ended")).await);
     pages.push(members);
     pages.extend(wrong_mute);
@@ -677,10 +713,10 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
 
 #[tokio::test]
 async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
-    let mail = MailServer::start();
+    let mut mail = MailServer::start();
     let server = TestServer::start_with_mail_at(&mail, "https://example.com/tools/warder").await;
     let mut linked = std::collections::BTreeSet::new();
-    for page in all_pages(&server).await {
+    for page in all_pages(&server, Some(&mut mail)).await {
         for tag in page.tags() {
             for name in ["href", "src", "action", "data-live"] {
                 if let Some(link) = tag.attributes.get(name)
@@ -720,13 +756,14 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 
 #[tokio::test]
 async fn pages_only_use_files_of_their_own_and_a_script_only_where_it_is_needed() {
-    has_what_every_page_needs(&TestServer::start().await).await;
-    let mail = MailServer::start();
-    has_what_every_page_needs(&TestServer::start_with_mail(&mail).await).await;
+    has_what_every_page_needs(&TestServer::start().await, None).await;
+    let mut mail = MailServer::start();
+    let server = TestServer::start_with_mail(&mail).await;
+    has_what_every_page_needs(&server, Some(&mut mail)).await;
 }
 
-async fn has_what_every_page_needs(server: &TestServer) {
-    for page in all_pages(server).await {
+async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailServer>) {
+    for page in all_pages(server, mail).await {
         let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
             frame-ancestors 'none'; base-uri 'none'";
         // The stream of Logs, and the lists of Issues for their preview.

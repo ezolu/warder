@@ -17,10 +17,13 @@ macro_rules! from_storage {
     )*};
 }
 
+mod account;
+mod address_changes;
 mod invitations;
 mod members;
 mod password;
 mod password_links;
+mod sending;
 mod token;
 
 use std::{sync::Arc, time::Duration};
@@ -29,15 +32,16 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
-use self::{invitations::UnderWay, password::Passwords};
 pub use self::{
-    invitations::{
-        Delivery, Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way,
-    },
+    account::AccountError,
+    address_changes::{AddressChange, AwaitedChange, MoveError},
+    invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},
     password_links::{Purpose, SetPasswordError},
+    sending::Delivery,
     token::{Token, hex},
 };
+use self::{password::Passwords, sending::UnderWay};
 use crate::{
     Clock,
     storage::{self, Storage, timestamp},

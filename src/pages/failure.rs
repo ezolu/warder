@@ -24,6 +24,10 @@ pub enum Failure {
     LinkEnded,
     /// The same for the link of an Invitation.
     InvitationEnded,
+    /// The same for a link to change an email address, also if another User asked for it.
+    AddressLinkEnded,
+    /// Another User has the email address.
+    AddressTaken,
     /// It was logged where it happened.
     Internal,
 }
@@ -34,8 +38,8 @@ impl Failure {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Forbidden | Self::StaleForm | Self::WrongOrigin => StatusCode::FORBIDDEN,
             Self::FormTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::SetupClosed => StatusCode::CONFLICT,
-            Self::LinkEnded | Self::InvitationEnded => StatusCode::GONE,
+            Self::SetupClosed | Self::AddressTaken => StatusCode::CONFLICT,
+            Self::LinkEnded | Self::InvitationEnded | Self::AddressLinkEnded => StatusCode::GONE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -46,8 +50,9 @@ impl Failure {
             Self::Forbidden => "Your Role does not allow this",
             Self::StaleForm | Self::WrongOrigin | Self::FormTooLarge => "The form was not accepted",
             Self::SetupClosed => "Warder is already set up",
-            Self::LinkEnded => "This link does not work any more",
+            Self::LinkEnded | Self::AddressLinkEnded => "This link does not work any more",
             Self::InvitationEnded => "This Invitation does not work any more",
+            Self::AddressTaken => "Someone else signs in with this address",
             Self::Internal => "Something went wrong",
         }
     }
@@ -78,6 +83,16 @@ impl Failure {
             Self::InvitationEnded => {
                 "It works once, for 7 days, and only until it is revoked or sent again. If you have \
                 joined already, sign in. If not, ask an Owner or Admin for a new one."
+            }
+            Self::AddressLinkEnded => {
+                "It works once, for one hour, and only until you ask for another or change your \
+                password. It also works only for whoever asked for it, so if you have another \
+                sign-in, use that. Your address was not changed by this. You can ask for a new link \
+                on your Account."
+            }
+            Self::AddressTaken => {
+                "Nothing was changed, and you sign in with the same address as before. You can \
+                choose another one on your Account."
             }
             Self::Internal => "Try again in a moment. The server's log says more.",
         };

@@ -5,7 +5,7 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 
-use super::{LONGEST_PASSWORD, Member, Organisation, People, Role, User, role};
+use super::{Member, Organisation, People, Role, User, account::ProofError, role};
 use crate::storage;
 
 /// Why a Member was not changed.
@@ -24,11 +24,23 @@ pub enum ManageError {
 /// Why a Member could not leave.
 pub enum LeaveError {
     WrongPassword,
+    /// Someone has just removed them.
+    Gone,
     /// The Organisation would have no Owner.
     LastOwner,
     Storage(storage::Error),
 }
 from_storage!(ManageError, LeaveError);
+
+impl From<ProofError> for LeaveError {
+    fn from(error: ProofError) -> Self {
+        match error {
+            ProofError::WrongPassword => Self::WrongPassword,
+            ProofError::Gone => Self::Gone,
+            ProofError::Storage(error) => Self::Storage(error),
+        }
+    }
+}
 
 impl Role {
     /// Whether a Member with this Role has a say about those with the Role `other`: may invite them, change such an
@@ -142,61 +154,33 @@ impl People {
 
     /// Lets `member` leave, if `password` is theirs.
     pub async fn leave(&self, member: &Member, password: String) -> Result<(), LeaveError> {
-        if password.len() > LONGEST_PASSWORD {
-            return Err(LeaveError::WrongPassword);
-        }
-        let look_up = {
-            let member = member.clone();
-            move |transaction: &Transaction<'_>| {
-                let found = find(transaction, &member.organisation, member.id)?;
-                Ok::<_, storage::Error>(found.map(|found| found.password_hash))
-            }
-        };
-        let Some(checked) = self.storage.read(look_up).await? else {
-            // Someone has just removed them.
-            return Ok(());
-        };
-        if !self
-            .passwords
-            .is_right(password, Some(checked.clone()))
-            .await
-        {
-            return Err(LeaveError::WrongPassword);
-        }
+        let proof = self.prove(member, password).await?;
         let organisation = member.organisation.clone();
-        let id = member.id;
         let leave = move |transaction: &Transaction<'_>| {
-            let Some(found) = find(transaction, &organisation, id)? else {
-                return Ok(None);
-            };
-            // It may have changed while it was being checked.
-            if found.password_hash != checked {
-                return Err(LeaveError::WrongPassword);
-            }
+            let found = proof.holder(transaction)?;
             if found.is_last_owner(transaction, &organisation)? {
                 return Err(LeaveError::LastOwner);
             }
             found.delete(transaction)?;
-            Ok(Some(found))
+            Ok::<_, LeaveError>(found)
         };
-        if let Some(found) = self.write(leave).await? {
-            let (email, role) = (found.email, found.role.stored());
-            tracing::info!(email, role, "a Member left");
-        }
+        let found = self.write(leave).await?;
+        let (email, role) = (found.email, found.role.stored());
+        tracing::info!(email, role, "a Member left");
         Ok(())
     }
 }
 
 /// A Member, as they are in this transaction.
-struct Found {
+pub(super) struct Found {
     member: i64,
-    user: i64,
-    email: String,
-    password_hash: String,
+    pub user: i64,
+    pub email: String,
+    pub password_hash: String,
     role: Role,
 }
 
-fn find(
+pub(super) fn find(
     transaction: &Transaction<'_>,
     organisation: &Organisation,
     member: i64,

@@ -536,6 +536,7 @@ async fn other_work_does_not_wait_until_all_envelopes_are_saved() {
 /// sign-in; their place in an Organisation is a Member.
 const OF_THE_INSTALLATION: &[&str] = &[
     "acme_accounts",
+    "address_changes",
     "certificates",
     "migrations",
     "organisations",

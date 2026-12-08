@@ -183,18 +183,6 @@ impl Stopped {
         self
     }
 
-    /// Gives the User with the address `email` another name. No page can do that yet.
-    pub async fn with_name(self, email: &'static str, name: &'static str) -> Self {
-        let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();
-        let change = storage.write(move |transaction| {
-            let sql = "UPDATE users SET name = ?2 WHERE email = ?1";
-            Ok::<_, Error>(transaction.execute(sql, [email, name]).map(drop)?)
-        });
-        change.await.unwrap();
-        storage.close().await;
-        self
-    }
-
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
         let Self {

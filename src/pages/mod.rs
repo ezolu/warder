@@ -6,6 +6,7 @@
 
 mod access;
 mod account;
+mod address;
 mod assets;
 mod bars;
 mod dashboard;
@@ -24,6 +25,8 @@ mod setup;
 mod sign_in;
 mod theme;
 mod visit;
+
+use std::time::Duration;
 
 use axum::{
     Router,
@@ -197,6 +200,11 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         )
         .post("/members/{member}/remove", manages_members, members::remove)
         .get(account::PAGE, reads, account::page)
+        .post(account::NAME, reads, account::rename)
+        .post(account::PASSWORD, reads, account::change_password)
+        .post(account::EMAIL, reads, address::ask)
+        .get("/account/email/{link}", reads, address::page)
+        .post("/account/email/{link}", reads, address::submit)
         .post(account::LEAVE, reads, account::leave)
         .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
@@ -251,6 +259,17 @@ async fn protect(mut response: Response) -> Response {
         headers.insert(name, HeaderValue::from_static(value));
     }
     response
+}
+
+/// How long whoever has an email sent waits to see whether the mail server takes it. Most answer sooner.
+const TIME_TO_SEE: Duration = Duration::from_secs(3);
+
+/// Waits until an email is `settled`, but not for long. The page that follows says what became of it.
+async fn wait_to_see(app: &App, settled: impl Future<Output = ()>) {
+    tokio::select! {
+        () = settled => {}
+        () = app.clock.sleep_until(app.clock.now() + TIME_TO_SEE) => {}
+    }
 }
 
 /// A time, as pages show it.

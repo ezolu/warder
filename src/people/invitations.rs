@@ -3,19 +3,15 @@
 //! The link of one works once and for 7 days. Opening it changes nothing, because programs that check links open them
 //! too. Joining uses it up. An Invitation that has expired is as good as gone, and is deleted with the next one made.
 
-use std::{
-    collections::HashSet,
-    sync::{Arc, Mutex, PoisonError},
-    time::Duration,
-};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
-use tokio::sync::oneshot;
 
 use super::{
     Member, Organisation, People, Role, Token, email_problem, name_problem, normal_email,
     password_problem, role,
+    sending::{BeingSent, Delivery},
 };
 use crate::storage::{self, timestamp};
 
@@ -32,19 +28,6 @@ pub struct Invitation {
     pub is_inviter_former: bool,
     pub delivery: Delivery,
     pub expires_at: Timestamp,
-}
-
-/// What became of the link of an Invitation.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Delivery {
-    /// Whoever made it was shown the link, to pass it on.
-    Shown,
-    /// Its email waits for its turn, or for the mail server.
-    UnderWay,
-    /// The mail server has taken the email.
-    Sent,
-    /// There was an email to send, and it was not sent. Nothing sends it again by itself.
-    Failed,
 }
 
 /// How the link is to reach the person.
@@ -101,53 +84,6 @@ pub enum JoinError {
 
 from_storage!(InviteError, JoinError);
 
-/// The links whose emails are under way, by what the server keeps of their tokens. This is only in memory, as those
-/// emails are, so after a restart none is.
-#[derive(Clone, Default)]
-pub struct UnderWay(Arc<Mutex<HashSet<[u8; 32]>>>);
-
-/// The email of one Invitation, for as long as this exists. Whoever sends it drops this when it is settled, so however
-/// an email is lost, the Invitation does not stay [`Delivery::UnderWay`].
-pub struct BeingSent {
-    all: UnderWay,
-    token: [u8; 32],
-    /// Only dropped, which [`BeingSent::settled`] sees.
-    settled: Option<oneshot::Sender<()>>,
-}
-
-impl UnderWay {
-    fn add(&self, token: &Token) -> BeingSent {
-        let token = token.stored_for_link();
-        self.change(|all| all.insert(token));
-        BeingSent {
-            all: self.clone(),
-            token,
-            settled: None,
-        }
-    }
-
-    fn change<T>(&self, change: impl FnOnce(&mut HashSet<[u8; 32]>) -> T) -> T {
-        change(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
-    }
-}
-
-impl BeingSent {
-    /// What returns once this is dropped.
-    pub fn settled(&mut self) -> impl Future<Output = ()> + Send + use<> {
-        let (settled, is_settled) = oneshot::channel();
-        self.settled = Some(settled);
-        async move {
-            let _ = is_settled.await;
-        }
-    }
-}
-
-impl Drop for BeingSent {
-    fn drop(&mut self) {
-        self.all.change(|all| all.remove(&self.token));
-    }
-}
-
 impl People {
     /// The Invitations to `organisation` that can still be used, the newest link last.
     pub async fn open_invitations(
@@ -157,7 +93,7 @@ impl People {
         let organisation = organisation.id;
         let now = self.clock.now().as_millisecond();
         // Before they are read: one that is settled meanwhile is stored by then, and never looks lost.
-        let under_way = self.under_way.change(|all| all.clone());
+        let under_way = self.under_way.now();
         let list = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
                 "SELECT invitations.id, invitations.email, invitations.role,
@@ -170,19 +106,13 @@ impl People {
                 ORDER BY invitations.expires_at, invitations.id",
             )?;
             let invitations = query.query_map((organisation, now), |row| {
-                let delivery: String = row.get(4)?;
                 Ok(Invitation {
                     id: row.get(0)?,
                     email: row.get(1)?,
                     role: role(row, 2)?,
                     inviter: row.get(3)?,
                     is_inviter_former: row.get(7)?,
-                    delivery: match delivery.as_str() {
-                        "shown" => Delivery::Shown,
-                        "sent" => Delivery::Sent,
-                        _ if under_way.contains(&row.get::<_, [u8; 32]>(5)?) => Delivery::UnderWay,
-                        _ => Delivery::Failed,
-                    },
+                    delivery: under_way.delivery(&row.get::<_, String>(4)?, &row.get(5)?),
                     expires_at: timestamp(6, row.get(6)?)?,
                 })
             })?;
@@ -317,7 +247,7 @@ impl People {
 
     /// Notes that the mail server has taken the email with the link of `being_sent`.
     pub async fn invitation_was_sent(&self, being_sent: BeingSent) {
-        let token = being_sent.token;
+        let token = being_sent.token();
         let change = move |transaction: &Transaction<'_>| {
             // There is none any more if it was used, revoked or sent again meanwhile.
             let sql = "UPDATE invitations SET delivery = 'sent' WHERE token_hash = ?1";

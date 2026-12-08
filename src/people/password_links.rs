@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
-use super::{People, Role, Token, normal_email, password_problem};
+use super::{People, Role, Token, account::replace_password, normal_email, password_problem};
 use crate::storage;
 
 const LASTS: Duration = Duration::from_secs(60 * 60);
@@ -31,7 +31,7 @@ impl Purpose {
     const ALL: [Self; 2] = [Self::Recovery, Self::Reset];
 
     /// As the database and the log have it.
-    fn stored(self) -> &'static str {
+    pub(super) fn stored(self) -> &'static str {
         match self {
             Self::Recovery => "recovery",
             Self::Reset => "reset",
@@ -157,12 +157,7 @@ impl People {
         let change = move |transaction: &Transaction<'_>| {
             let found = find(transaction)?.ok_or(SetPasswordError::LinkEnded)?;
             let user = found.user;
-            transaction.execute("DELETE FROM password_links WHERE user_id = ?1", [user])?;
-            transaction.execute("DELETE FROM sessions WHERE user_id = ?1", [user])?;
-            transaction.execute(
-                "UPDATE users SET password_hash = ?2 WHERE id = ?1",
-                (user, password_hash),
-            )?;
+            replace_password(transaction, user, &password_hash)?;
             let (became_owner, token) = match found.purpose {
                 Purpose::Recovery => {
                     let became_owner = become_missing_owner(transaction, user)?;

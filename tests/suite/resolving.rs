@@ -422,10 +422,9 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
     let issue = amira.open(ISSUE).await;
     amira.submit(&issue, "Open again", &[]).await;
 
-    let stopped = server.stop().await;
-    let stopped = stopped.with_name("amira@example.com", "Amira Noor").await;
-    let server = stopped.start().await;
-    let mut amira = amira.on(&server);
+    let account = amira.open("/account").await;
+    let fields = [("name", "Amira Noor")];
+    amira.submit(&account, "Save name", &fields).await;
     manage(&mut amira, vera, "Remove Member", &[]).await;
     // Nobody else gets the place of the one who left.
     let vic = ("Vic", "vic@example.com");

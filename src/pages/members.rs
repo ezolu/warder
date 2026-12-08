@@ -1,8 +1,6 @@
 //! The Members of the Organisation, whom every Member sees, and its open Invitations, which Owners and Admins see and
 //! make. What the link of one leads to is in `joining.rs`.
 
-use std::time::Duration;
-
 use askama::Template;
 use axum::{
     Form,
@@ -23,6 +21,7 @@ use super::{
     projects::{InvitationId, MemberId},
     redirect,
     visit::Visit,
+    wait_to_see,
 };
 use crate::{
     links::{Link, Links},
@@ -35,10 +34,6 @@ use crate::{
 
 /// The address of the page.
 pub const PAGE: &str = "/members";
-
-/// How long whoever invites someone waits to see whether the mail server takes the email. Most answer sooner. After
-/// that, the list says it.
-const TIME_TO_SEE: Duration = Duration::from_secs(3);
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
@@ -378,11 +373,8 @@ async fn deliver(
         return draw(app, visit, member, news).await;
     };
     let address = format!("{PAGE}?invited={}", invited.id);
-    let settled = send(app, mailer, invited, link);
-    tokio::select! {
-        () = settled => {}
-        () = app.clock.sleep_until(app.clock.now() + TIME_TO_SEE) => {}
-    }
+    // After that, the list says it.
+    wait_to_see(app, send(app, mailer, invited, link)).await;
     Ok(redirect(
         &app.links.in_organisation(&member.organisation, &address),
     ))

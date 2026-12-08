@@ -41,6 +41,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0016_labels",
     "0017_dashboard",
     "0018_invitations",
+    "0019_address_changes",
 ];
 
 /// The Backlog's.

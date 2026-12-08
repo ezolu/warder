@@ -125,6 +125,11 @@ impl Links {
         self.of_installation(&format!("/invitations/{}", token.secret()))
     }
 
+    /// The page where a User confirms their new email address with the token of the link that was sent there.
+    pub fn change_address(&self, token: &Token) -> Link {
+        self.of_installation(&format!("/account/email/{}", token.secret()))
+    }
+
     /// `link` with the scheme and host in front, for where no browser adds them.
     pub fn with_origin(&self, link: &Link) -> String {
         format!("{}{link}", self.0.origin)
