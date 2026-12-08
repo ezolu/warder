@@ -147,8 +147,9 @@ fn a_database_from_a_newer_version_is_refused() {
     );
 }
 
-/// Tables of the main database that hold nothing of any one Organisation's.
-const OF_THE_INSTALLATION: &[&str] = &["migrations", "organisations"];
+/// Tables of the main database that hold nothing of any one Organisation's. A User is a person's
+/// sign-in; their place in an Organisation is a Member.
+const OF_THE_INSTALLATION: &[&str] = &["migrations", "organisations", "sessions", "users"];
 
 #[test]
 fn every_table_with_an_organisations_data_has_its_id() {

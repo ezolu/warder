@@ -1,0 +1,220 @@
+//! A browser without JavaScript: it keeps cookies, follows redirects and sends forms.
+
+use std::collections::BTreeMap;
+
+use reqwest::{Method, header, redirect};
+
+use super::{PATIENCE, server::TestServer};
+
+/// One person's browser. A clone starts with the same cookies and then goes its own way.
+#[derive(Clone)]
+pub struct Browser {
+    client: reqwest::Client,
+    server: String,
+    /// Where the browser believes the pages come from, as `Origin` says it.
+    pub origin: String,
+    /// What it says in `Sec-Fetch-Site`. Over plain HTTP, browsers leave that out.
+    pub fetch_site: Option<&'static str>,
+    pub cookies: BTreeMap<String, String>,
+}
+
+/// What the browser shows once it has followed every redirect.
+pub struct Page {
+    pub status: u16,
+    /// The path and query in the address bar.
+    pub address: String,
+    pub headers: header::HeaderMap,
+    pub html: String,
+    /// Every `Set-Cookie` on the way here.
+    pub set_cookies: Vec<String>,
+}
+
+/// One start tag, with its attributes unescaped.
+#[derive(Debug)]
+pub struct Tag {
+    pub name: String,
+    pub attributes: BTreeMap<String, String>,
+}
+
+impl Browser {
+    pub fn new(server: &TestServer) -> Self {
+        Self {
+            client: reqwest::Client::builder()
+                .redirect(redirect::Policy::none())
+                .timeout(PATIENCE)
+                .build()
+                .unwrap(),
+            server: server.url(""),
+            origin: server.origin().to_owned(),
+            fetch_site: None,
+            cookies: BTreeMap::new(),
+        }
+    }
+
+    /// The same browser after the server was started again, at another port.
+    pub fn on(&self, server: &TestServer) -> Self {
+        let cookies = self.cookies.clone();
+        Self {
+            cookies,
+            ..Self::new(server)
+        }
+    }
+
+    pub async fn open(&mut self, address: &str) -> Page {
+        self.send(Method::GET, address, None).await
+    }
+
+    /// Fills in the form that has `button`, over what it already holds, and presses the button.
+    pub async fn submit(&mut self, page: &Page, button: &str, values: &[(&str, &str)]) -> Page {
+        let (action, mut fields) = page.form(button);
+        for (name, value) in values {
+            fields.insert((*name).to_owned(), (*value).to_owned());
+        }
+        self.post(&action, &fields).await
+    }
+
+    pub async fn post(&mut self, action: &str, fields: &BTreeMap<String, String>) -> Page {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        self.send(Method::POST, action, Some(body)).await
+    }
+
+    async fn send(&mut self, mut method: Method, address: &str, mut body: Option<String>) -> Page {
+        let mut address = address.to_owned();
+        let mut set_cookies = Vec::new();
+        for _ in 0..10 {
+            let url = format!("{}{address}", self.server);
+            let mut request = self.client.request(method, &url);
+            if !self.cookies.is_empty() {
+                let cookies = self.cookies.iter();
+                let cookies: Vec<_> = cookies
+                    .map(|(name, value)| format!("{name}={value}"))
+                    .collect();
+                request = request.header(header::COOKIE, cookies.join("; "));
+            }
+            if let Some(body) = body.take() {
+                request = request
+                    .header(header::ORIGIN, &self.origin)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(body);
+                if let Some(site) = self.fetch_site {
+                    request = request.header("sec-fetch-site", site);
+                }
+            }
+            let response = request.send().await.unwrap();
+            for cookie in response.headers().get_all(header::SET_COOKIE) {
+                let cookie = cookie.to_str().unwrap().to_owned();
+                let (name, value) = cookie.split(';').next().unwrap().split_once('=').unwrap();
+                if cookie.contains("Max-Age=0") {
+                    self.cookies.remove(name);
+                } else {
+                    self.cookies.insert(name.to_owned(), value.to_owned());
+                }
+                set_cookies.push(cookie);
+            }
+            if let Some(location) = response.headers().get(header::LOCATION) {
+                assert_eq!(response.status(), 303, "{address}");
+                location.to_str().unwrap().clone_into(&mut address);
+                assert!(
+                    address.starts_with('/') && !address.starts_with("//"),
+                    "sent to another site: {address}"
+                );
+                method = Method::GET;
+                continue;
+            }
+            return Page {
+                status: response.status().as_u16(),
+                address,
+                headers: response.headers().clone(),
+                html: response.text().await.unwrap(),
+                set_cookies,
+            };
+        }
+        panic!("too many redirects, the last to {address}");
+    }
+}
+
+impl Page {
+    /// Fails the test unless the page opened and shows `text`.
+    #[track_caller]
+    pub fn shows(&self, text: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert!(self.html.contains(text), "no {text:?} in {}", self.html);
+    }
+
+    pub fn tags(&self) -> Vec<Tag> {
+        tags(&self.html)
+    }
+
+    /// The address and the fields of the form with `button`, as they are before anyone types.
+    #[track_caller]
+    pub fn form(&self, button: &str) -> (String, BTreeMap<String, String>) {
+        let forms = self.html.split("<form").skip(1);
+        let mut forms = forms.map(|rest| rest.split("</form>").next().unwrap());
+        let form = forms
+            .find(|form| {
+                let mut buttons = form.split("<button").skip(1);
+                buttons.any(|rest| rest.split("</button>").next().unwrap().contains(button))
+            })
+            .unwrap_or_else(|| {
+                panic!("no form with {button:?} on {}: {}", self.address, self.html)
+            });
+        let tags = tags(&format!("<form{form}"));
+        assert_eq!(tags[0].attributes["method"], "post");
+        let inputs = tags.iter().filter(|tag| tag.name == "input");
+        let fields = inputs.map(|tag| {
+            let value = tag.attributes.get("value").cloned().unwrap_or_default();
+            (tag.attributes["name"].clone(), value)
+        });
+        (tags[0].attributes["action"].clone(), fields.collect())
+    }
+
+    /// What is typed into the field called `name`.
+    #[track_caller]
+    pub fn field(&self, name: &str) -> Tag {
+        let mut tags = self.tags().into_iter();
+        tags.find(|tag| tag.attributes.get("name").is_some_and(|it| it == name))
+            .unwrap_or_else(|| panic!("no field {name} on {}", self.address))
+    }
+}
+
+/// Every start tag in `html`, which must have its attributes in double quotes.
+fn tags(html: &str) -> Vec<Tag> {
+    let mut tags = Vec::new();
+    for rest in html.split('<').skip(1) {
+        if !rest.starts_with(|first: char| first.is_ascii_alphabetic()) {
+            continue;
+        }
+        let name_end = rest.find([' ', '>', '/', '\n']).unwrap();
+        let mut tag = Tag {
+            name: rest[..name_end].to_owned(),
+            attributes: BTreeMap::new(),
+        };
+        let mut rest = rest[name_end..].trim_start();
+        while !rest.starts_with('>') && !rest.starts_with("/>") {
+            let end = rest.find(['=', ' ', '>', '\n']).unwrap();
+            let name = rest[..end].to_owned();
+            let value;
+            if let Some(quoted) = rest[end..].strip_prefix("=\"") {
+                let (inside, after) = quoted.split_once('"').unwrap();
+                value = unescape(inside);
+                rest = after.trim_start();
+            } else {
+                value = String::new();
+                rest = rest[end..].trim_start();
+            }
+            assert!(tag.attributes.insert(name, value).is_none(), "{tag:?}");
+        }
+        tags.push(tag);
+    }
+    tags
+}
+
+fn unescape(text: &str) -> String {
+    text.replace("&#60;", "<")
+        .replace("&#62;", ">")
+        .replace("&#34;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#38;", "&")
+}

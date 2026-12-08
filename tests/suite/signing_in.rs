@@ -1,0 +1,537 @@
+//! First-run setup, signing in and out, and what every page and form has in common.
+
+use std::{fs, time::Duration};
+
+use crate::support::{
+    browser::{Browser, Page},
+    get,
+    server::TestServer,
+};
+
+const PASSWORD: &str = "correct horse battery";
+const AMIRA: [(&str, &str); 4] = [
+    ("organisation", "Acme & Sons"),
+    ("name", "Amira Khan"),
+    ("email", "Amira@Example.com"),
+    ("password", PASSWORD),
+];
+const SIGN_IN: [(&str, &str); 2] = [("email", "amira@example.com"), ("password", PASSWORD)];
+
+/// Sets the server up as Amira, and returns her browser and the Dashboard it shows.
+async fn set_up(server: &TestServer) -> (Browser, Page) {
+    let mut browser = Browser::new(server);
+    let path = server.base_path();
+    let setup = browser.open(&format!("{path}/setup")).await;
+    let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
+    dashboard.shows("<h1>Dashboard</h1>");
+    (browser, dashboard)
+}
+
+#[tokio::test]
+async fn the_first_person_creates_the_organisation_and_is_signed_in_as_its_owner() {
+    let server = TestServer::start().await;
+    let mut browser = Browser::new(&server);
+
+    let setup = browser.open("/").await;
+    assert_eq!(setup.address, "/setup");
+    let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
+
+    assert_eq!(dashboard.address, "/");
+    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows("Acme &#38; Sons");
+    dashboard.shows("Amira Khan");
+    dashboard.shows("<span>Owner</span>");
+}
+
+#[tokio::test]
+async fn setup_says_what_is_wrong_and_keeps_what_was_typed_except_the_password() {
+    let server = TestServer::start().await;
+    let mut browser = Browser::new(&server);
+    let setup = browser.open("/setup").await;
+    let wrong = [
+        ("organisation", "Acme \"&\" Sons"),
+        ("name", "  "),
+        ("email", "amira"),
+        ("password", "too short"),
+    ];
+
+    let page = browser.submit(&setup, "Create Organisation", &wrong).await;
+
+    assert_eq!(page.status, 422);
+    let is_invalid = |name| page.field(name).attributes.contains_key("aria-invalid");
+    assert_eq!(page.field("organisation").attributes["value"], wrong[0].1);
+    assert!(!is_invalid("organisation"));
+    assert!(is_invalid("name") && page.html.contains("Enter a name."));
+    assert!(page.field("name").attributes.contains_key("autofocus"));
+    assert_eq!(page.field("email").attributes["value"], "amira");
+    assert!(is_invalid("email") && page.html.contains("Enter an email address"));
+    assert!(is_invalid("password") && page.html.contains("Use at least 12 characters."));
+    assert_eq!(page.field("password").attributes["value"], "");
+
+    let dashboard = browser.submit(&page, "Create Organisation", &AMIRA).await;
+    dashboard.shows("<h1>Dashboard</h1>");
+}
+
+#[tokio::test]
+async fn setup_closes_for_good() {
+    let server = TestServer::start().await;
+    let mut late = Browser::new(&server);
+    let still_open = late.open("/setup").await;
+    set_up(&server).await;
+
+    assert_eq!(late.open("/setup").await.address, "/sign-in");
+    let mallory = [
+        ("organisation", "Mallory Ltd"),
+        ("name", "Mallory"),
+        ("email", "mallory@example.com"),
+        ("password", "mallory's password"),
+    ];
+    let refused = late.submit(&still_open, "Create Organisation", &mallory);
+    let refused = refused.await;
+    assert_eq!(refused.status, 409);
+    assert!(refused.html.contains("Warder is already set up"));
+
+    let server = server.stop().await.start().await;
+    let mut late = late.on(&server);
+    let refused = late.submit(&still_open, "Create Organisation", &mallory);
+    assert_eq!(refused.await.status, 409);
+    let sign_in = late.open("/sign-in").await;
+    sign_in.shows("Acme &#38; Sons");
+    let nobody = [("email", mallory[2].1), ("password", mallory[3].1)];
+    assert_eq!(late.submit(&sign_in, "Sign in", &nobody).await.status, 422);
+}
+
+#[tokio::test]
+async fn only_one_of_many_who_set_up_at_once_gets_an_organisation() {
+    let server = TestServer::start().await;
+    let mut people = Vec::new();
+    for number in 0..8 {
+        let mut browser = Browser::new(&server);
+        let setup = browser.open("/setup").await;
+        people.push(async move {
+            let organisation = format!("Organisation {number}");
+            let email = format!("person-{number}@example.com");
+            let fields = [
+                ("organisation", organisation.as_str()),
+                ("name", "Someone"),
+                ("email", email.as_str()),
+                ("password", PASSWORD),
+            ];
+            let page = browser.submit(&setup, "Create Organisation", &fields).await;
+            (page, organisation, email)
+        });
+    }
+    let people: Vec<_> = people.into_iter().map(tokio::spawn).collect();
+
+    let mut winners = Vec::new();
+    for person in people {
+        let (page, organisation, email) = person.await.unwrap();
+        match page.status {
+            200 => winners.push((page, organisation)),
+            status => {
+                assert_eq!(status, 409);
+                let mut browser = Browser::new(&server);
+                let sign_in = browser.open("/sign-in").await;
+                let fields = [("email", email.as_str()), ("password", PASSWORD)];
+                let refused = browser.submit(&sign_in, "Sign in", &fields).await;
+                assert_eq!(refused.status, 422, "{email} has a sign-in");
+            }
+        }
+    }
+    let [(page, organisation)] = winners.as_slice() else {
+        panic!("{} Organisations were made", winners.len());
+    };
+    page.shows(organisation);
+}
+
+#[tokio::test]
+async fn signing_out_ends_the_session_and_signing_in_starts_another() {
+    let server = TestServer::start().await;
+    let (mut browser, dashboard) = set_up(&server).await;
+    let mut copied = browser.clone();
+
+    let signed_out = browser.submit(&dashboard, "Sign out", &[]).await;
+    assert_eq!(signed_out.address, "/sign-in");
+    assert_eq!(browser.open("/").await.address, "/sign-in");
+    // The server forgot the session too, not only the browser.
+    assert_eq!(copied.open("/").await.address, "/sign-in");
+
+    let before = browser.cookies.clone();
+    let dashboard = browser.submit(&signed_out, "Sign in", &SIGN_IN).await;
+    assert_eq!(dashboard.address, "/");
+    dashboard.shows("Amira Khan");
+    // A token that someone else may have put there before is not the one that is signed in.
+    assert_ne!(browser.cookies, before);
+    assert_eq!(browser.open("/sign-in").await.address, "/");
+}
+
+#[tokio::test]
+async fn a_wrong_password_and_an_unknown_address_get_the_same_answer() {
+    let server = TestServer::start().await;
+    set_up(&server).await;
+    let mut browser = Browser::new(&server);
+    let sign_in = browser.open("/sign-in").await;
+
+    for (email, password) in [
+        ("amira@example.com", "not her password"),
+        ("nobody@example.com", PASSWORD),
+        ("", ""),
+    ] {
+        let fields = [("email", email), ("password", password)];
+        let page = browser.submit(&sign_in, "Sign in", &fields).await;
+        assert_eq!(page.status, 422);
+        assert!(page.html.contains("Email or password is wrong."));
+        assert_eq!(page.field("email").attributes["value"], email);
+        assert_eq!(page.field("password").attributes["value"], "");
+        assert_eq!(browser.open("/").await.address, "/sign-in");
+    }
+}
+
+#[tokio::test]
+async fn a_session_ends_after_seven_days() {
+    let server = TestServer::start().await;
+    let (mut browser, dashboard) = set_up(&server).await;
+    let week = Duration::from_secs(7 * 24 * 60 * 60);
+
+    server.clock.advance(week - Duration::from_secs(1));
+    assert_eq!(browser.open("/").await.address, "/");
+    server.clock.advance(Duration::from_secs(1));
+    assert_eq!(browser.open("/").await.address, "/sign-in");
+    // A form of a page that is still open leads there too.
+    let sent = browser.submit(&dashboard, "Sign out", &[]).await;
+    assert_eq!(sent.address, "/sign-in");
+}
+
+#[tokio::test]
+async fn a_session_outlives_a_restart() {
+    let server = TestServer::start().await;
+    let (browser, _) = set_up(&server).await;
+    let server = server.stop().await.start().await;
+    let dashboard = browser.on(&server).open("/").await;
+    assert_eq!(dashboard.address, "/");
+}
+
+#[tokio::test]
+async fn someone_who_followed_a_link_reaches_it_after_signing_in() {
+    let server = TestServer::start().await;
+    set_up(&server).await;
+    let mut browser = Browser::new(&server);
+
+    let link = "/?range=7d&text=a%26b+c%2F%C3%A9";
+    let sign_in = browser.open(link).await;
+    assert!(sign_in.address.starts_with("/sign-in?next="));
+    let wrong = [("password", "not her password")];
+    let sign_in = browser.submit(&sign_in, "Sign in", &wrong).await;
+    assert_eq!(sign_in.status, 422);
+    let page = browser.submit(&sign_in, "Sign in", &SIGN_IN).await;
+
+    assert_eq!(page.address, link);
+    page.shows("<h1>Dashboard</h1>");
+}
+
+#[tokio::test]
+async fn signing_in_never_leads_to_another_site() {
+    let server = TestServer::start_at("https://example.com/warder").await;
+    set_up(&server).await;
+    for elsewhere in [
+        "https://evil.example/",
+        "//evil.example/",
+        "/\\evil.example/",
+        "/\t/evil.example/",
+        "evil.example",
+        "/../other-app",
+        "/%2e%2e/other-app",
+        "",
+    ] {
+        let mut browser = Browser::new(&server);
+        let sign_in = browser.open("/warder/sign-in").await;
+        let fields = [SIGN_IN[0], SIGN_IN[1], ("next", elsewhere)];
+        let page = browser.submit(&sign_in, "Sign in", &fields).await;
+        assert_eq!(page.address, "/warder/", "{elsewhere:?}");
+        page.shows("<h1>Dashboard</h1>");
+    }
+}
+
+#[tokio::test]
+async fn every_form_is_refused_without_this_browsers_token_or_from_another_site() {
+    let server = TestServer::start().await;
+    let mut visitor = Browser::new(&server);
+    let setup = visitor.open("/setup").await;
+    refuses_forgeries(&server, &visitor, &setup, "Create Organisation").await;
+
+    let (browser, dashboard) = set_up(&server).await;
+    refuses_forgeries(&server, &browser, &dashboard, "Sign out").await;
+    refuses_forgeries(&server, &browser, &dashboard, "Dark theme").await;
+    let sign_in = visitor.open("/sign-in").await;
+    refuses_forgeries(&server, &visitor, &sign_in, "Sign in").await;
+
+    // None of it had any effect.
+    assert_eq!(browser.clone().open("/").await.address, "/");
+}
+
+async fn refuses_forgeries(server: &TestServer, browser: &Browser, page: &Page, button: &str) {
+    let (action, fields) = page.form(button);
+    let mut stranger = Browser::new(server);
+    let strangers = stranger.open("/sign-in").await.field("form_token");
+
+    let mut forged = fields.clone();
+    for token in [Some(""), Some(strangers.attributes["value"].as_str()), None] {
+        match token {
+            Some(token) => forged.insert("form_token".to_owned(), token.to_owned()),
+            None => forged.remove("form_token"),
+        };
+        let answer = browser.clone().post(&action, &forged).await;
+        assert_eq!(answer.status, 403, "{action} took the token {token:?}");
+        assert!(answer.html.contains("The form was not accepted"));
+    }
+
+    let mut elsewhere = browser.clone();
+    for origin in ["https://evil.example", "null"] {
+        elsewhere.origin = origin.to_owned();
+        let answer = elsewhere.post(&action, &fields).await;
+        assert_eq!(answer.status, 403, "{action} was sent from {origin}");
+        // Whoever runs Warder sees what to change.
+        assert!(answer.html.contains(server.origin()));
+    }
+
+    // What the browser says by itself counts more than a base URL that is not set right.
+    for (site, refused) in [
+        ("cross-site", true),
+        ("same-site", true),
+        ("same-origin", false),
+    ] {
+        elsewhere.fetch_site = Some(site);
+        let answer = elsewhere.clone().post(&action, &Default::default()).await;
+        let for_its_origin = answer.html.contains("It was not sent from");
+        assert_eq!((answer.status, for_its_origin), (403, refused), "{site}");
+    }
+}
+
+#[tokio::test]
+async fn a_form_that_is_too_large_is_refused() {
+    let server = TestServer::start().await;
+    let mut browser = Browser::new(&server);
+    let setup = browser.open("/setup").await;
+    let name = "a".repeat(100_000);
+    let fields = [("name", name.as_str())];
+    let answer = browser.submit(&setup, "Create Organisation", &fields);
+    assert_eq!(answer.await.status, 413);
+}
+
+#[tokio::test]
+async fn the_data_directory_holds_neither_the_password_nor_a_token() {
+    let server = TestServer::start().await;
+    let (browser, dashboard) = set_up(&server).await;
+    let session = browser.cookies["warder_session"].clone();
+    let form_token = dashboard.field("form_token").attributes["value"].clone();
+    assert_eq!(session.len(), 64);
+    assert_ne!(session, form_token);
+
+    let mut stored = Vec::new();
+    for entry in fs::read_dir(server.data_dir()).unwrap() {
+        stored.extend(fs::read(entry.unwrap().path()).unwrap());
+    }
+    let holds = |text: &str| {
+        stored
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    assert!(holds("amira@example.com"));
+    assert!(holds("$argon2id$v=19$m=19456,t=2,p=1$"));
+    assert!(!holds(PASSWORD));
+    let bytes = |text: &str| -> Vec<u8> {
+        let pairs = text.as_bytes().chunks(2);
+        let pairs = pairs.map(|pair| std::str::from_utf8(pair).unwrap());
+        pairs
+            .map(|pair| u8::from_str_radix(pair, 16).unwrap())
+            .collect()
+    };
+    for secret in [session, form_token] {
+        assert!(!holds(&secret));
+        let secret = bytes(&secret);
+        assert!(!stored.windows(secret.len()).any(|part| part == secret));
+    }
+}
+
+#[tokio::test]
+async fn cookies_are_for_warder_only() {
+    for (base_url, attributes) in [
+        (
+            "http://example.com:8080",
+            "Path=/; HttpOnly; SameSite=Lax; Max-Age=604800",
+        ),
+        (
+            "https://example.com/tools/warder/",
+            "Path=/tools/warder; HttpOnly; SameSite=Lax; Max-Age=604800; Secure",
+        ),
+    ] {
+        let server = TestServer::start_at(base_url).await;
+        let (browser, dashboard) = set_up(&server).await;
+        let session = &browser.cookies["warder_session"];
+        let expected = format!("warder_session={session}; {attributes}");
+        assert_eq!(dashboard.set_cookies, [expected]);
+    }
+}
+
+/// Every page, and the one for a failure in both frames. A new page goes here too.
+async fn all_pages(server: &TestServer) -> Vec<Page> {
+    let path = server.base_path();
+    let mut visitor = Browser::new(server);
+    let setup = visitor.open(&format!("{path}/setup")).await;
+    let wrong = visitor.submit(&setup, "Create Organisation", &[]).await;
+    let (mut browser, dashboard) = set_up(server).await;
+    vec![
+        visitor.open(&format!("{path}/?range=7d")).await,
+        visitor.open(&format!("{path}/nothing")).await,
+        browser.open(&format!("{path}/nothing")).await,
+        browser.open(&format!("{path}/sign-out")).await,
+        setup,
+        wrong,
+        dashboard,
+    ]
+}
+
+#[tokio::test]
+async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
+    let server = TestServer::start_at("https://example.com/tools/warder").await;
+    let mut linked = std::collections::BTreeSet::new();
+    for page in all_pages(&server).await {
+        for tag in page.tags() {
+            for name in ["href", "src", "action"] {
+                if let Some(link) = tag.attributes.get(name)
+                    && !link.starts_with('#')
+                {
+                    assert!(
+                        link.starts_with("/tools/warder/"),
+                        "{link} on {}",
+                        page.address
+                    );
+                    linked.insert((tag.name.clone(), link.clone()));
+                }
+            }
+        }
+    }
+    // Each is there, whether the proxy passes the path on or removes it.
+    for (tag, link) in linked {
+        let short = link.strip_prefix("/tools/warder").unwrap();
+        for address in [link.as_str(), short] {
+            let status = get(server.url(address)).await.status();
+            match tag.as_str() {
+                "form" => assert_ne!(status, 500),
+                "a" => assert!(status == 200 || status == 303, "{address}: {status}"),
+                _ => assert_eq!(status, 200, "{address}"),
+            }
+        }
+    }
+    let up = get(server.url("/tools/warder/up")).await;
+    assert_eq!(
+        (up.status().as_u16(), up.text().await.unwrap().as_str()),
+        (200, "ok\n")
+    );
+    assert_eq!(get(server.url("/tools/warder")).await.status(), 303);
+    assert_eq!(get(server.url("/tools/warders/up")).await.status(), 404);
+}
+
+#[tokio::test]
+async fn pages_need_no_script_and_only_files_of_their_own() {
+    let server = TestServer::start().await;
+    for page in all_pages(&server).await {
+        assert_eq!(
+            page.headers["content-security-policy"],
+            "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+            frame-ancestors 'none'; base-uri 'none'"
+        );
+        assert_eq!(page.headers["x-content-type-options"], "nosniff");
+        assert_eq!(page.headers["referrer-policy"], "same-origin");
+        assert_eq!(page.headers["cache-control"], "no-store");
+
+        let tags = page.tags();
+        let mut ids = Vec::new();
+        for tag in &tags {
+            assert!(tag.name != "script" && tag.name != "style", "{tag:?}");
+            let blocked = |name: &String| name == "style" || name.starts_with("on");
+            assert!(!tag.attributes.keys().any(blocked), "{tag:?}");
+            if let Some(id) = tag.attributes.get("id") {
+                assert!(!ids.contains(id), "{id} is twice on {}", page.address);
+                ids.push(id.clone());
+            }
+            if tag.name == "form" {
+                assert_eq!(tag.attributes["method"], "post");
+            }
+        }
+        let count = |name: &str| tags.iter().filter(|tag| tag.name == name).count();
+        let tokens = page.html.matches("name=\"form_token\"").count();
+        assert_eq!(count("form"), tokens, "{}", page.address);
+        assert_eq!((count("h1"), count("main")), (1, 1), "{}", page.address);
+
+        for tag in tags {
+            let refers = [
+                "for",
+                "aria-describedby",
+                "aria-labelledby",
+                "popovertarget",
+            ];
+            for id in refers.iter().filter_map(|name| tag.attributes.get(*name)) {
+                assert!(ids.contains(id), "nothing has the id {id}: {tag:?}");
+            }
+            if tag.name == "use" {
+                let (file, icon) = tag.attributes["href"].split_once('#').unwrap();
+                let file = get(server.url(file)).await;
+                let keeps = "public, max-age=31536000, immutable";
+                assert_eq!(file.headers()["cache-control"], keeps);
+                let icons = file.text().await.unwrap();
+                assert!(icons.contains(&format!("id=\"{icon}\"")), "no icon {icon}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_browser_keeps_its_theme_signed_in_or_not() {
+    let server = TestServer::start().await;
+    let theme = |page: &Page| page.tags()[0].attributes["class"].clone();
+    let (mut browser, dashboard) = set_up(&server).await;
+    assert_eq!(theme(&dashboard), "system");
+
+    let page = browser.open("/?range=7d").await;
+    let dark = browser
+        .submit(&page, "Dark theme", &[("theme", "dark")])
+        .await;
+    assert_eq!(
+        (dark.address.as_str(), theme(&dark).as_str()),
+        ("/?range=7d", "dark")
+    );
+    let signed_out = browser.submit(&dark, "Sign out", &[]).await;
+    assert_eq!(theme(&signed_out), "dark");
+
+    let system = [("theme", "system")];
+    let page = browser.submit(&signed_out, "System theme", &system).await;
+    assert_eq!(
+        (page.address.as_str(), theme(&page).as_str()),
+        ("/sign-in", "system")
+    );
+}
+
+#[tokio::test]
+async fn visitors_write_nothing_to_disk() {
+    let server = TestServer::start().await;
+    set_up(&server).await;
+    let sizes = || {
+        let entries = fs::read_dir(server.data_dir()).unwrap();
+        let paths = entries.map(|entry| entry.unwrap().path());
+        // SQLite's shared memory is only a file so that processes can share it. Reading changes it.
+        let paths = paths.filter(|path| !path.to_str().unwrap().ends_with("-shm"));
+        let sizes = paths.map(|path| {
+            let metadata = path.metadata().unwrap();
+            (path, metadata.len(), metadata.modified().unwrap())
+        });
+        sizes.collect::<std::collections::BTreeSet<_>>()
+    };
+    let before = sizes();
+    for _ in 0..3 {
+        let mut visitor = Browser::new(&server);
+        let sign_in = visitor.open("/").await;
+        visitor.submit(&sign_in, "Sign in", &[]).await;
+    }
+    assert_eq!(sizes(), before);
+}

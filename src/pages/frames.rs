@@ -1,0 +1,152 @@
+//! The two frames around a page's own middle: the signed-in one with the side rail, and the split
+//! one of the page to sign in. Both work without JavaScript.
+
+use std::fmt;
+
+use askama::{Template, filters::HtmlSafe};
+use axum::response::{Html, IntoResponse, Response};
+
+use super::{access::FORM_TOKEN, assets, failure::Failure, theme::Theme, visit::Visit};
+use crate::people::Member;
+
+/// The link in the side rail that the page belongs to.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Section {
+    Dashboard,
+}
+
+#[derive(Template)]
+#[template(path = "frames/signed_in.html")]
+struct SignedIn<'a> {
+    visit: &'a Visit,
+    member: &'a Member,
+    section: Option<Section>,
+    title: &'a str,
+    middle: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "frames/split.html")]
+struct Split<'a> {
+    visit: &'a Visit,
+    title: &'a str,
+    intro: &'a str,
+    middle: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "failure.html")]
+struct FailureText<'a> {
+    visit: &'a Visit,
+    /// The title and the explanation, where the frame does not show them.
+    heading: Option<(&'a str, &'a str)>,
+}
+
+/// A page for a Member, with the side rail. `middle` brings its own heading.
+pub fn signed_in(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section>,
+    title: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    let middle = &middle.render()?;
+    let page = SignedIn {
+        visit,
+        member,
+        section,
+        title,
+        middle,
+    };
+    finish(visit, &page)
+}
+
+/// A page outside the Organisation, such as the one to sign in. The frame shows `title` as the
+/// heading and `intro` below it, and `middle` follows.
+pub fn split(
+    visit: &Visit,
+    title: &str,
+    intro: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    let middle = &middle.render()?;
+    let page = Split {
+        visit,
+        title,
+        intro,
+        middle,
+    };
+    finish(visit, &page)
+}
+
+/// The page for a failure, in the frame that fits who is signed in.
+pub fn failure(visit: &Visit, failure: Failure) -> Response {
+    let title = failure.title();
+    let explanation = failure.explanation(visit.links.base().origin());
+    let drawn = match visit.member() {
+        Some(member) => {
+            let heading = Some((title, explanation.as_str()));
+            let middle = FailureText { visit, heading };
+            signed_in(visit, member, None, title, &middle)
+        }
+        None => {
+            let heading = None;
+            let middle = FailureText { visit, heading };
+            split(visit, title, &explanation, &middle)
+        }
+    };
+    match drawn {
+        Ok(page) => (failure.status(), page).into_response(),
+        Err(_) => (failure.status(), title).into_response(),
+    }
+}
+
+fn finish(visit: &Visit, page: &impl Template) -> Result<Response, Failure> {
+    let mut response = Html(page.render()?).into_response();
+    visit.keep_token(&mut response);
+    Ok(response)
+}
+
+/// HTML that templates put in as it is.
+pub struct Markup(String);
+
+impl HtmlSafe for Markup {}
+
+impl fmt::Display for Markup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// What templates use.
+impl Visit {
+    /// One of the icons in `assets/icons.svg`. It says nothing to a screen reader, so words go
+    /// beside it.
+    pub fn icon(&self, name: &str) -> Markup {
+        let icons = self.asset("icons.svg");
+        Markup(format!(
+            r##"<svg class="icon" aria-hidden="true"><use href="{icons}#{name}"/></svg>"##
+        ))
+    }
+
+    /// The hidden field that every form needs. Without it, the form is refused.
+    pub fn form_token(&self) -> Markup {
+        let token = self.token.for_forms();
+        Markup(format!(
+            r#"<input type="hidden" name="{FORM_TOKEN}" value="{token}">"#
+        ))
+    }
+
+    /// The address of a file in `assets/`.
+    pub fn asset(&self, file: &str) -> crate::links::Link {
+        self.links.of_installation(&assets::address(file))
+    }
+
+    fn themes(&self) -> [(Theme, &'static str, &'static str); 3] {
+        [
+            (Theme::System, "monitor", "System theme"),
+            (Theme::Light, "sun", "Light theme"),
+            (Theme::Dark, "moon", "Dark theme"),
+        ]
+    }
+}

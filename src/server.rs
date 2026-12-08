@@ -1,12 +1,10 @@
 use std::{io, net::SocketAddr, path::PathBuf, time::Duration};
 
 use axum::{
-    Router,
     extract::{Request, State},
     http::{HeaderValue, header},
     middleware::{self, Next},
     response::Response,
-    routing::get,
 };
 use jiff::fmt::rfc2822;
 use tokio::{
@@ -16,7 +14,10 @@ use tokio::{
 };
 
 use crate::{
-    Clock,
+    BaseUrl, Clock,
+    links::Links,
+    pages,
+    people::People,
     storage::{self, Storage},
 };
 
@@ -30,6 +31,8 @@ pub struct Config {
     pub data_dir: PathBuf,
     /// The address to take HTTP requests on. Port 0 picks a free one.
     pub listen: SocketAddr,
+    /// The address people open Warder at. If there is none, it is the one Warder listens on.
+    pub base_url: Option<BaseUrl>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,9 +73,11 @@ impl Server {
         };
         let storage = opening.await.expect("opening storage panicked")?;
 
-        let router = Router::new()
-            .route("/up", get(async || "ok\n"))
-            .layer(middleware::from_fn_with_state(clock.clone(), date));
+        let base_url = config.base_url;
+        let links = Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(address)));
+        let people = People::new(storage.clone(), clock.clone());
+        let router =
+            pages::router(links, people).layer(middleware::from_fn_with_state(clock.clone(), date));
         let (stop, stopping) = oneshot::channel();
         let http = tokio::spawn(
             axum::serve(listener, router)

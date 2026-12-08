@@ -1,0 +1,9 @@
+<form class="stack" method="post" action="{{ visit.links.of_installation("/sign-in") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="next" value="{{ next }}">
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button>Sign in</button>
+</form>
+<p class="help">Forgot your password? Ask the person who runs this server.</p>

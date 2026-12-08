@@ -1,0 +1,225 @@
+/* Warder's design system, served as it is: there is no build.
+
+   Colours are only named here, as light-dark(light, dark), and used by name everywhere else.
+   scripts/check-assets reads them, checks the contrast of every pair that is used together, and
+   limits the size of this file. Reuse what is here before adding to it. */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces, and the text on them. */
+  --page: light-dark(#fafafa, #09090b);
+  --background: light-dark(#ffffff, #09090b);
+  --card: light-dark(#ffffff, #111114);
+  --popover: light-dark(#ffffff, #18181b);
+  --muted: light-dark(#f4f4f5, #232327);
+  --foreground: light-dark(#09090b, #fafafa);
+  --muted-foreground: light-dark(#52525b, #a1a1aa);
+  --link: light-dark(#4338ca, #a5b4fc);
+
+  /* What a person acts with. */
+  --primary: light-dark(#4f46e5, #4f46e5);
+  --primary-hover: light-dark(#4338ca, #4338ca);
+  --primary-foreground: light-dark(#ffffff, #ffffff);
+  --destructive: light-dark(#dc2626, #dc2626);
+  --destructive-hover: light-dark(#b91c1c, #b91c1c);
+  --destructive-foreground: light-dark(#ffffff, #ffffff);
+  --destructive-text: light-dark(#b91c1c, #f87171);
+
+  /* Lines. Only --input and --ring carry meaning; --border is decoration. */
+  --border: light-dark(#e4e4e7, #27272a);
+  --input: light-dark(#8a8a94, #71717a);
+  --ring: light-dark(#4f46e5, #8b8cf9);
+
+  /* Soft tones, for banners and badges. */
+  --info-soft: light-dark(#e0f2fe, #082f49);
+  --info-soft-foreground: light-dark(#0c4a6e, #bae6fd);
+  --success-soft: light-dark(#dcfce7, #0f2e1a);
+  --success-soft-foreground: light-dark(#14532d, #bbf7d0);
+  --warning-soft: light-dark(#fef3c7, #3a2a0a);
+  --warning-soft-foreground: light-dark(#78350f, #fde68a);
+  --destructive-soft: light-dark(#fee2e2, #3b1111);
+  --destructive-soft-foreground: light-dark(#7f1d1d, #fecaca);
+
+  --shadow: light-dark(#00000040, #000000a0);
+  --backdrop: light-dark(#00000080, #00000080);
+
+  --font: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --small: .8125rem;
+  --radius-sm: .25rem;
+  --radius-md: .375rem;
+  --radius-lg: .5rem;
+  --radius-xl: .75rem;
+
+  /* The height of whatever is pressed: 36 px with a mouse, 44 px on touch and small screens. */
+  --target: 2.25rem;
+}
+@media (pointer: coarse), (max-width: 767px) { :root { --target: 2.75rem; } }
+/* A theme that was chosen. Without one, the device decides. */
+.light { color-scheme: light; }
+.dark { color-scheme: dark; }
+
+/* ---------- Elements ---------- */
+
+*, ::before, ::after { box-sizing: border-box; }
+body, h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { background: var(--page); color: var(--foreground); font: .875rem/1.5 var(--font); }
+h1 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -.015em; overflow-wrap: anywhere; }
+h2 { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
+h3 { font-size: .875rem; line-height: 1.25rem; font-weight: 600; }
+/* Underlined, so that a link never depends on its colour alone. Navigation opts out. */
+a { color: var(--link); text-decoration: underline 1px; text-underline-offset: 3px; }
+a:hover { text-decoration-thickness: 2px; }
+:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+main:focus { outline: none; }
+code, pre { font-family: var(--mono); font-size: var(--small); }
+label { font-weight: 500; }
+input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea {
+  width: 100%; min-height: var(--target); padding: 0 .625rem; border: 1px solid var(--input); border-radius: var(--radius-md);
+  background: var(--background); color: var(--foreground); font: inherit;
+}
+input[aria-invalid=true] { border-color: var(--destructive-text); }
+/* Safari on a phone zooms into a field with smaller text. */
+@media (pointer: coarse) { input, select, textarea { font-size: 1rem !important; } }
+summary { display: flex; align-items: center; gap: .5rem; min-height: var(--target); font-weight: 500; cursor: pointer; }
+
+/* A button, or a link that looks like one. data-variant: secondary, ghost or destructive. */
+button, .btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: .5rem; min-height: var(--target); padding: 0 .875rem;
+  border: 1px solid transparent; border-radius: var(--radius-md); background: var(--primary); color: var(--primary-foreground);
+  font: inherit; font-weight: 500; white-space: nowrap; text-decoration: none; cursor: pointer;
+}
+:is(button, .btn):hover { background: var(--primary-hover); }
+:is(button, .btn)[data-variant=secondary] { border-color: var(--input); background: var(--background); color: var(--foreground); }
+:is(button, .btn)[data-variant=ghost] { background: transparent; color: var(--foreground); }
+:is(button, .btn):is([data-variant=secondary], [data-variant=ghost]):hover { background: var(--muted); }
+:is(button, .btn)[data-variant=destructive] { background: var(--destructive); color: var(--destructive-foreground); }
+:is(button, .btn)[data-variant=destructive]:hover { background: var(--destructive-hover); }
+:is(button, .btn)[data-size=icon] { width: var(--target); padding: 0; }
+
+/* ---------- Small parts ---------- */
+
+.icon { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.muted { color: var(--muted-foreground); }
+.help { color: var(--muted-foreground); font-size: var(--small); }
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* A form with its fields below each other. */
+.stack { display: grid; gap: 1rem; }
+.field { display: grid; gap: .375rem; }
+.field-error { color: var(--destructive-text); font-size: var(--small); font-weight: 500; }
+
+/* One choice of a few: buttons with aria-pressed, or links with aria-current. */
+.segmented { display: inline-flex; gap: .125rem; width: fit-content; padding: .1875rem; border-radius: var(--radius-lg); background: var(--muted); }
+.segmented > :is(button, a) {
+  display: inline-flex; align-items: center; justify-content: center; min-width: var(--target); min-height: calc(var(--target) - .375rem);
+  padding: 0 .625rem; border-radius: var(--radius-md); background: transparent; color: var(--muted-foreground); font-weight: 500; text-decoration: none;
+}
+.segmented > :is(button, a):hover { background: transparent; color: var(--foreground); }
+.segmented > :is([aria-pressed=true], [aria-current]) { border: 1px solid var(--input); background: var(--background); color: var(--foreground); }
+
+/* A menu that opens below its summary, or above it with .up. */
+.menu { position: relative; }
+.menu > summary { list-style: none; padding: 0 .625rem; border-radius: var(--radius-md); }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu > summary:hover { background: var(--muted); }
+.menu-panel {
+  position: absolute; z-index: 40; top: calc(100% + .375rem); min-width: 100%; padding: .375rem; border: 1px solid var(--border);
+  border-radius: var(--radius-lg); background: var(--popover); box-shadow: 0 10px 30px -10px var(--shadow);
+}
+.menu.up > .menu-panel { top: auto; bottom: calc(100% + .375rem); }
+.menu-panel :is(a, button) { display: flex; justify-content: flex-start; gap: .625rem; width: 100%; padding: 0 .625rem; background: transparent; color: var(--foreground); }
+.menu-panel :is(a, button):hover { background: var(--muted); }
+.menu-label { display: grid; padding: .375rem .625rem; color: var(--muted-foreground); font-size: var(--small); }
+
+/* A message above the content. data-variant: info, success, warning or destructive. */
+.banner { padding: .875rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.badge { display: inline-flex; align-items: center; gap: .25rem; height: 1.375rem; padding: 0 .5rem; border-radius: 99px; background: var(--muted); font-size: .75rem; font-weight: 500; white-space: nowrap; }
+:is(.banner, .badge)[data-variant=info] { background: var(--info-soft); color: var(--info-soft-foreground); }
+:is(.banner, .badge)[data-variant=success] { background: var(--success-soft); color: var(--success-soft-foreground); }
+:is(.banner, .badge)[data-variant=warning] { background: var(--warning-soft); color: var(--warning-soft-foreground); }
+:is(.banner, .badge)[data-variant=destructive] { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
+:is(.banner, .badge)[data-variant] a { color: inherit; }
+
+.panel { padding: 1rem 1.25rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
+
+/* Links between the pages of one area, with aria-current="page" on this one. */
+.tabs { display: flex; gap: .25rem; overflow-x: auto; border-bottom: 1px solid var(--border); }
+.tabs a { display: inline-flex; align-items: center; min-height: var(--target); padding: 0 .75rem; border-bottom: 2px solid transparent; color: var(--muted-foreground); font-weight: 500; white-space: nowrap; text-decoration: none; }
+.tabs a:hover { color: var(--foreground); }
+.tabs a[aria-current=page] { border-bottom-color: var(--foreground); color: var(--foreground); }
+.tabs a:focus-visible { outline-offset: -3px; }
+
+/* Settings: a row for each section, with what it is on the left and its content on the right. */
+.section-row { display: grid; gap: .75rem 2.5rem; padding-block: 1.75rem; }
+.section-row + .section-row { border-top: 1px solid var(--border); }
+.section-row > * { min-width: 0; }
+@media (min-width: 901px) { .section-row { grid-template-columns: 18rem minmax(0, 1fr); } }
+
+/* An edit or a confirmation that opens in place: <details class="inline"> with a .btn summary. */
+.inline > summary { list-style: none; width: fit-content; }
+.inline > summary::-webkit-details-marker { display: none; }
+.inline > :not(summary) { display: grid; gap: .75rem; margin-top: .75rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+
+.empty { display: grid; justify-items: center; gap: .5rem; padding: 3rem 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius-xl); text-align: center; }
+.empty p { max-width: 28rem; color: var(--muted-foreground); }
+
+/* ---------- Both frames ---------- */
+
+.site-footer, .split-foot { font-size: var(--small); }
+:is(.site-footer, .split-foot) a { color: var(--muted-foreground); }
+.skip-link { position: fixed; z-index: 60; top: -5rem; left: 1rem; padding: .75rem; background: var(--background); }
+.skip-link:focus { top: 1rem; }
+.brand { display: inline-flex; align-items: center; gap: .5rem; width: fit-content; min-height: var(--target); padding-right: .75rem; color: var(--foreground); font-weight: 600; text-decoration: none; }
+
+/* ---------- The signed-in frame ---------- */
+
+.container { width: 100%; max-width: 80rem; margin-inline: auto; padding-inline: 1rem; }
+.app { display: grid; min-height: 100vh; }
+.app-main { display: flex; flex-direction: column; min-width: 0; }
+.app-main > main { flex: 1; padding-block: 1.5rem 2rem; }
+.app-main > main > * + * { margin-top: 1rem; }
+.app-rail { display: none; }
+.app-bar { position: sticky; z-index: 30; top: 0; display: flex; align-items: center; gap: .25rem; min-height: 3.5rem; padding-inline: .5rem; border-bottom: 1px solid var(--border); background: var(--background); }
+.drawer { inset: 0 auto 0 0; width: min(20rem, 88vw); height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-right: 1px solid var(--border); background: var(--page); color: inherit; }
+.drawer:popover-open { display: flex; flex-direction: column; }
+.drawer::backdrop { background: var(--backdrop); }
+.drawer > .rail { flex: 1; }
+.drawer-close { flex: none; align-self: flex-end; margin: .75rem .75rem 0; }
+@media (min-width: 1024px) {
+  .app { grid-template-columns: 15rem minmax(0, 1fr); }
+  .app-rail { position: sticky; top: 0; display: block; height: 100vh; border-right: 1px solid var(--border); }
+  .app-bar, .drawer:popover-open { display: none; }
+}
+.rail { display: flex; flex-direction: column; gap: .75rem; padding: .75rem; }
+.app-rail > .rail { height: 100%; overflow: auto; }
+.rail-nav { display: grid; gap: .125rem; }
+.rail-nav a { display: flex; align-items: center; gap: .625rem; min-height: var(--target); padding: 0 .625rem; border-radius: var(--radius-md); color: var(--foreground); font-weight: 500; text-decoration: none; }
+.rail-nav a:hover { background: var(--muted); }
+.rail-nav a[aria-current=page] { background: var(--muted); box-shadow: inset 3px 0 0 var(--ring); font-weight: 600; }
+.rail-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: auto; }
+.page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
+.site-footer { padding-block: 1rem 1.5rem; }
+
+/* ---------- The split frame ---------- */
+
+.split { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 100vh; }
+.split-aside { padding: .75rem 1rem; border-bottom: 1px solid var(--border); background: var(--muted); }
+.split-pitch, .split-note { display: none; }
+.split-main { display: grid; align-content: start; justify-items: center; gap: 1.5rem; padding: 1.5rem 1rem 3rem; }
+.split-main > main { display: grid; gap: 1.25rem; width: 100%; max-width: 22rem; }
+.split-foot { display: grid; justify-items: center; gap: .75rem; }
+@media (min-width: 860px) {
+  .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: stretch; }
+  .split-aside { display: flex; flex-direction: column; justify-content: space-between; gap: 2rem; padding: 2.5rem; border-right: 1px solid var(--border); border-bottom: 0; }
+  .split-pitch, .split-note { display: block; }
+  .split-pitch > p { font-size: 1.25rem; font-weight: 600; letter-spacing: -.01em; }
+  .split-pitch > ul { display: grid; gap: 1rem; max-width: 26rem; margin-top: 1.5rem; padding: 0; list-style: none; }
+  .split-pitch li { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; }
+  .split-pitch li > .icon { margin-top: .2rem; color: var(--link); }
+  .split-pitch li > span { grid-column: 2; color: var(--muted-foreground); font-size: var(--small); }
+  .split-note { color: var(--muted-foreground); font-size: .75rem; }
+  .split-main { align-content: center; padding: 2rem 1.5rem; }
+}

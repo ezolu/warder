@@ -52,12 +52,33 @@ async fn a_second_server_refuses_a_directory_in_use() {
     let data_dir = tempfile::tempdir().unwrap();
     let first = WarderProcess::start(data_dir.path());
 
-    let second = WarderProcess::start_refused(data_dir.path());
+    let second = WarderProcess::start_refused(data_dir.path(), &[]);
     assert_eq!(second.status.code(), Some(1));
     let error = second.log.last().unwrap()["fields"]["error"].as_str();
     assert!(error.unwrap().contains("in use"), "{error:?}");
 
     assert_eq!(get(first.url("/up")).await.status(), 200);
+}
+
+#[tokio::test]
+async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let base_url = [("BASE_URL", "https://example.com/warder/")];
+    let warder = WarderProcess::start_with(data_dir.path(), &base_url);
+    let dashboard = get(warder.url("/warder/")).await;
+    assert_eq!(dashboard.headers()["location"], "/warder/sign-in");
+    warder.stop();
+
+    for wrong in [
+        "example.com",
+        "ftp://example.com",
+        "https://amira:secret@example.com",
+        "https://example.com/?a=b",
+        "https://example.com//warder",
+    ] {
+        let refused = WarderProcess::start_refused(data_dir.path(), &[("BASE_URL", wrong)]);
+        assert_eq!(refused.status.code(), Some(2), "{wrong}");
+    }
 }
 
 #[tokio::test]

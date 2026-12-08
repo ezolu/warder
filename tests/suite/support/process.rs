@@ -33,7 +33,12 @@ pub struct Exited {
 impl WarderProcess {
     /// Starts the server on `data_dir` and a free port, and waits until it listens.
     pub fn start(data_dir: &Path) -> Self {
-        let mut warder = Self::spawn(data_dir);
+        Self::start_with(data_dir, &[])
+    }
+
+    /// The same, with more settings in its environment.
+    pub fn start_with(data_dir: &Path, settings: &[(&str, &str)]) -> Self {
+        let mut warder = Self::spawn(data_dir, settings);
         while warder.address.is_empty() {
             let line = warder
                 .lines
@@ -49,16 +54,17 @@ impl WarderProcess {
     }
 
     /// Starts the server on `data_dir` when it is expected to refuse, and waits for it to exit.
-    pub fn start_refused(data_dir: &Path) -> Exited {
-        Self::spawn(data_dir).wait()
+    pub fn start_refused(data_dir: &Path, settings: &[(&str, &str)]) -> Exited {
+        Self::spawn(data_dir, settings).wait()
     }
 
-    fn spawn(data_dir: &Path) -> Self {
+    fn spawn(data_dir: &Path, settings: &[(&str, &str)]) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_warder"))
             // The developer's own settings must not reach the test.
             .env_clear()
             .env("DATA_DIR", data_dir)
             .env("LISTEN_ADDR", "127.0.0.1:0")
+            .envs(settings.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .spawn()

@@ -1,0 +1,5 @@
+{%- if let Some((title, explanation)) = heading %}
+<h1>{{ title }}</h1>
+<p class="muted">{{ explanation }}</p>
+{%- endif %}
+<p><a class="btn" data-variant="secondary" href="{{ visit.links.of_installation("/") }}">Open Warder</a></p>

@@ -1,0 +1,364 @@
+//! Who may use Warder: the Organisation, its Members, and the Users who sign in.
+
+mod password;
+mod token;
+
+use std::time::Duration;
+
+use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
+
+use self::password::Passwords;
+pub use self::token::{Token, hex};
+use crate::{
+    Clock,
+    storage::{self, Storage},
+};
+
+/// How long someone stays signed in.
+pub const SESSION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The longest name of a person or an Organisation, in characters.
+pub const LONGEST_NAME: usize = 100;
+
+/// In characters.
+pub const SHORTEST_PASSWORD: usize = 12;
+
+/// The longest password that is hashed, in bytes.
+const LONGEST_PASSWORD: usize = 1024;
+
+/// What a Member may do across the whole Organisation. Each Role may do all that those before it
+/// may, so they can be compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Role {
+    Viewer,
+    Contributor,
+    Admin,
+    Owner,
+}
+
+impl Role {
+    pub const ALL: [Self; 4] = [Self::Viewer, Self::Contributor, Self::Admin, Self::Owner];
+
+    /// As pages show it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Viewer => "Viewer",
+            Self::Contributor => "Contributor",
+            Self::Admin => "Admin",
+            Self::Owner => "Owner",
+        }
+    }
+
+    /// As the database has it.
+    pub fn stored(self) -> &'static str {
+        match self {
+            Self::Viewer => "viewer",
+            Self::Contributor => "contributor",
+            Self::Admin => "admin",
+            Self::Owner => "owner",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Organisation {
+    pub name: String,
+}
+
+/// A person's sign-in.
+#[derive(Clone, Debug)]
+pub struct User {
+    pub name: String,
+    pub email: String,
+}
+
+/// A User's place in an Organisation.
+#[derive(Clone, Debug)]
+pub struct Member {
+    pub user: User,
+    pub organisation: Organisation,
+    pub role: Role,
+}
+
+/// A User who is signed in, as they are at this request.
+#[derive(Clone, Debug)]
+pub struct Session {
+    /// `None` for a User who belongs to no Organisation.
+    pub member: Option<Member>,
+}
+
+/// What first-run setup asks for.
+pub struct Setup {
+    pub organisation: String,
+    pub name: String,
+    pub email: String,
+    pub password: String,
+}
+
+/// What is wrong with each part of a [`Setup`], in words for the person who typed it.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct SetupProblems {
+    pub organisation: Option<&'static str>,
+    pub name: Option<&'static str>,
+    pub email: Option<&'static str>,
+    pub password: Option<&'static str>,
+}
+
+pub enum SetupError {
+    Problems(SetupProblems),
+    /// There is an Organisation already.
+    Closed,
+    Storage(storage::Error),
+}
+
+impl From<storage::Error> for SetupError {
+    fn from(error: storage::Error) -> Self {
+        Self::Storage(error)
+    }
+}
+
+impl From<rusqlite::Error> for SetupError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
+#[derive(Clone)]
+pub struct People {
+    storage: Storage,
+    clock: Clock,
+    passwords: Passwords,
+}
+
+impl People {
+    pub fn new(storage: Storage, clock: Clock) -> Self {
+        let passwords = Passwords::new();
+        Self {
+            storage,
+            clock,
+            passwords,
+        }
+    }
+
+    /// The one Organisation, or `None` until first-run setup has made it.
+    pub async fn organisation(&self) -> Result<Option<Organisation>, storage::Error> {
+        self.storage.read(organisation).await
+    }
+
+    /// Creates the Organisation and its first Owner, and signs them in. It works once.
+    ///
+    /// `previous` is the browser's token until now, and the returned one takes its place.
+    pub async fn set_up(&self, setup: Setup, previous: &Token) -> Result<Token, SetupError> {
+        let setup = setup.checked().map_err(SetupError::Problems)?;
+        // Asked again below, where nobody can come in between. This saves hashing for nothing.
+        if self.organisation().await?.is_some() {
+            return Err(SetupError::Closed);
+        }
+        let password_hash = self.passwords.hash(setup.password).await;
+        let sign_in = self.sign_in_to(previous);
+        let now = self.clock.now().as_millisecond();
+        let create = move |transaction: &Transaction<'_>| {
+            if organisation(transaction)?.is_some() {
+                return Err(SetupError::Closed);
+            }
+            transaction.execute(
+                "INSERT INTO organisations (name, created_at) VALUES (?1, ?2)",
+                (setup.organisation, now),
+            )?;
+            let organisation = transaction.last_insert_rowid();
+            transaction.execute(
+                "INSERT INTO users (name, email, password_hash, created_at)
+                VALUES (?1, ?2, ?3, ?4)",
+                (setup.name, setup.email, password_hash, now),
+            )?;
+            let user = transaction.last_insert_rowid();
+            transaction.execute(
+                "INSERT INTO members (organisation_id, user_id, role, created_at)
+                VALUES (?1, ?2, ?3, ?4)",
+                (organisation, user, Role::Owner.stored(), now),
+            )?;
+            Ok(sign_in(transaction, user)?)
+        };
+        self.storage.write(create).await
+    }
+
+    /// Signs a User in, or returns `None` if the email address or the password is wrong.
+    ///
+    /// `previous` is the browser's token until now, and the returned one takes its place.
+    pub async fn sign_in(
+        &self,
+        email: &str,
+        password: String,
+        previous: &Token,
+    ) -> Result<Option<Token>, storage::Error> {
+        if password.len() > LONGEST_PASSWORD {
+            return Ok(None);
+        }
+        let email = normal_email(email);
+        let find = move |transaction: &Transaction<'_>| {
+            let sql = "SELECT id, password_hash FROM users WHERE email = ?1";
+            let found = transaction.query_row(sql, [email], |row| Ok((row.get(0)?, row.get(1)?)));
+            Ok::<Option<(i64, String)>, storage::Error>(found.optional()?)
+        };
+        let (user, stored) = self.storage.read(find).await?.unzip();
+        let is_right = self.passwords.is_right(password, stored.clone()).await;
+        let (Some(user), Some(checked), true) = (user, stored, is_right) else {
+            return Ok(None);
+        };
+        let sign_in = self.sign_in_to(previous);
+        let start = move |transaction: &Transaction<'_>| {
+            // The User may have gone, or changed their password, while it was being checked.
+            let unchanged = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)",
+                (user, checked),
+                |row| row.get(0),
+            )?;
+            Ok::<_, storage::Error>(if unchanged {
+                Some(sign_in(transaction, user)?)
+            } else {
+                None
+            })
+        };
+        self.storage.write(start).await
+    }
+
+    /// What starts a session for a User, as part of a write. It ends the one `previous` had, and
+    /// clears away those that have expired.
+    fn sign_in_to(
+        &self,
+        previous: &Token,
+    ) -> impl FnOnce(&Transaction<'_>, i64) -> rusqlite::Result<Token> + Send + use<> {
+        let previous = previous.stored();
+        let now = self.clock.now();
+        move |transaction, user| {
+            transaction.execute(
+                "DELETE FROM sessions WHERE token_hash = ?1 OR expires_at <= ?2",
+                (previous, now.as_millisecond()),
+            )?;
+            let token = Token::random();
+            transaction.execute(
+                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
+                (token.stored(), user, (now + SESSION).as_millisecond()),
+            )?;
+            Ok(token)
+        }
+    }
+
+    /// Who is signed in with `token` now, with the Role they have now.
+    pub async fn session(&self, token: &Token) -> Result<Option<Session>, storage::Error> {
+        let token = token.stored();
+        let now = self.clock.now().as_millisecond();
+        let find = move |transaction: &Transaction<'_>| {
+            // With several Organisations, this would be the one they joined first.
+            let mut query = transaction.prepare_cached(
+                "SELECT users.name, users.email, members.role, organisations.name
+                FROM sessions
+                JOIN users ON users.id = sessions.user_id
+                LEFT JOIN members ON members.user_id = users.id
+                LEFT JOIN organisations ON organisations.id = members.organisation_id
+                WHERE sessions.token_hash = ?1 AND sessions.expires_at > ?2
+                ORDER BY members.id LIMIT 1",
+            )?;
+            let session = query.query_row((token, now), |row| {
+                let member = match role(row, 2)? {
+                    None => None,
+                    Some(role) => Some(Member {
+                        user: User {
+                            name: row.get(0)?,
+                            email: row.get(1)?,
+                        },
+                        organisation: Organisation { name: row.get(3)? },
+                        role,
+                    }),
+                };
+                Ok(Session { member })
+            });
+            Ok(session.optional()?)
+        };
+        self.storage.read(find).await
+    }
+
+    pub async fn sign_out(&self, token: &Token) -> Result<(), storage::Error> {
+        let token = token.stored();
+        let end = move |transaction: &Transaction<'_>| {
+            transaction.execute("DELETE FROM sessions WHERE token_hash = ?1", [token])?;
+            Ok(())
+        };
+        self.storage.write(end).await
+    }
+}
+
+impl Setup {
+    /// What to store, or what is wrong with it.
+    fn checked(self) -> Result<Self, SetupProblems> {
+        let checked = Self {
+            organisation: self.organisation.trim().to_owned(),
+            name: self.name.trim().to_owned(),
+            email: normal_email(&self.email),
+            password: self.password,
+        };
+        let problems = SetupProblems {
+            organisation: name_problem(&checked.organisation),
+            name: name_problem(&checked.name),
+            email: email_problem(&checked.email),
+            password: password_problem(&checked.password),
+        };
+        if problems == SetupProblems::default() {
+            Ok(checked)
+        } else {
+            Err(problems)
+        }
+    }
+}
+
+fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, storage::Error> {
+    let sql = "SELECT name FROM organisations ORDER BY id LIMIT 1";
+    let found = transaction.query_row(sql, [], |row| Ok(Organisation { name: row.get(0)? }));
+    Ok(found.optional()?)
+}
+
+fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Role>> {
+    let Some(stored) = row.get::<_, Option<String>>(column)? else {
+        return Ok(None);
+    };
+    let role = Role::ALL.into_iter().find(|role| role.stored() == stored);
+    let unknown = || {
+        let error = format!("unknown Role {stored}").into();
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error)
+    };
+    role.ok_or_else(unknown).map(Some)
+}
+
+fn normal_email(email: &str) -> String {
+    email.trim().to_lowercase()
+}
+
+fn name_problem(name: &str) -> Option<&'static str> {
+    if name.is_empty() {
+        Some("Enter a name.")
+    } else if name.chars().count() > LONGEST_NAME {
+        Some("Use at most 100 characters.")
+    } else if name.chars().any(char::is_control) {
+        Some("Use only ordinary characters.")
+    } else {
+        None
+    }
+}
+
+fn email_problem(email: &str) -> Option<&'static str> {
+    let unusual = |character: char| character.is_whitespace() || character.is_control();
+    let valid = email.len() <= 254
+        && !email.contains(unusual)
+        && matches!(email.rsplit_once('@'), Some((user, host)) if !user.is_empty() && !host.is_empty());
+    (!valid).then_some("Enter an email address, such as name@example.com.")
+}
+
+fn password_problem(password: &str) -> Option<&'static str> {
+    if password.chars().count() < SHORTEST_PASSWORD {
+        Some("Use at least 12 characters.")
+    } else if password.len() > LONGEST_PASSWORD {
+        Some("This password is too long.")
+    } else {
+        None
+    }
+}

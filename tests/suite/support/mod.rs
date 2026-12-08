@@ -1,3 +1,4 @@
+pub mod browser;
 pub mod process;
 pub mod server;
 

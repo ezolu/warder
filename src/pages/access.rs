@@ -1,0 +1,203 @@
+//! Who may open each address, and the checks on every request.
+//!
+//! `clippy.toml` refuses axum's own ways to add a route, so [`Routes`] is the only one, and it has
+//! none without an [`Access`].
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::{Request, State},
+    handler::Handler,
+    http::{HeaderMap, Method, Uri, header, request::Parts},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{self, MethodRouter},
+};
+use url::form_urlencoded;
+
+use super::{App, failure::Failure, frames, redirect, sign_in, visit::Visit};
+use crate::people::Role;
+
+/// The name of the field that holds each form's token.
+pub const FORM_TOKEN: &str = "form_token";
+
+/// The most a form may send, in bytes.
+const LARGEST_FORM: usize = 64 * 1024;
+
+/// Who may open an address. There is no default, on purpose.
+#[derive(Clone, Copy, Debug)]
+pub enum Access {
+    /// Anyone, signed in or not.
+    Anyone,
+    /// Any User who is signed in.
+    SignedIn,
+    /// A Member with this Role or one above it. The handler can ask for the `Member`.
+    Member(Role),
+}
+
+/// The addresses Warder answers, each with who may open it.
+pub struct Routes {
+    app: App,
+    router: Router<App>,
+}
+
+impl Routes {
+    pub fn new(app: App) -> Self {
+        let router = Router::new();
+        Self { app, router }
+    }
+
+    /// Adds a page. It must change nothing, because no form token is asked for.
+    pub fn get<T: 'static>(
+        self,
+        address: &str,
+        access: Access,
+        handler: impl Handler<T, App>,
+    ) -> Self {
+        self.add(address, access, routing::get(handler))
+    }
+
+    /// Adds what a form is sent to. The form must carry this browser's token and come from Warder.
+    pub fn post<T: 'static>(
+        self,
+        address: &str,
+        access: Access,
+        handler: impl Handler<T, App>,
+    ) -> Self {
+        self.add(address, access, routing::post(handler))
+    }
+
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "this is the one place, and takes an Access"
+    )]
+    fn add(mut self, address: &str, access: Access, methods: MethodRouter<App>) -> Self {
+        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
+        self.router = self.router.route(address, methods.route_layer(guard));
+        self
+    }
+
+    /// The finished router, which answers with and without the base URL's path in front: some
+    /// proxies remove it and some do not.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "these add no address of their own"
+    )]
+    pub fn into_router(self) -> Router {
+        let routes = self
+            .router
+            .fallback(async || Failure::NotFound)
+            .method_not_allowed_fallback(async || Failure::NotFound)
+            // Around everything, so that it also draws the page for an unknown address.
+            .layer(middleware::from_fn_with_state(
+                self.app.clone(),
+                draw_failure,
+            ))
+            .with_state(self.app.clone());
+        // A layer runs after its own router has chosen a route, so the path is cut in an outer one.
+        Router::new()
+            .fallback_service(routes)
+            .layer(middleware::from_fn_with_state(self.app, cut_base_path))
+    }
+}
+
+async fn cut_base_path(State(app): State<App>, mut request: Request, next: Next) -> Response {
+    if let Some(uri) = below(app.links.base().path(), request.uri()) {
+        *request.uri_mut() = uri;
+    }
+    next.run(request).await
+}
+
+/// `uri` without `base` at the start of its path, or `None` if it is not there.
+fn below(base: &str, uri: &Uri) -> Option<Uri> {
+    let rest = uri.path_and_query()?.as_str().strip_prefix(base)?;
+    let address = match rest.chars().next() {
+        Some('/') => rest.to_owned(),
+        None | Some('?') => format!("/{rest}"),
+        Some(_) => return None,
+    };
+    address.parse().ok()
+}
+
+/// Draws the page for a [`Failure`], whether a handler, a check or the router came to it.
+async fn draw_failure(State(app): State<App>, request: Request, next: Next) -> Response {
+    let (parts, body) = request.into_parts();
+    let mut visit = Visit::signed_out(&app, &parts);
+    let mut response = next.run(Request::from_parts(parts, body)).await;
+    let Some(failure) = response.extensions_mut().remove::<Failure>() else {
+        return response;
+    };
+    if !matches!(failure, Failure::Internal) {
+        // Only for the frame. If it fails, the page is drawn as for someone signed out.
+        let _ = visit.look_up_session(&app).await;
+    }
+    frames::failure(&visit, failure)
+}
+
+async fn guard(
+    State((app, access)): State<(App, Access)>,
+    request: Request,
+    next: Next,
+) -> Response {
+    match check(&app, access, request).await {
+        Ok(request) => next.run(request).await,
+        Err(refused) => refused,
+    }
+}
+
+/// Lets the request through, with what was found out about it, or says what to answer instead.
+async fn check(app: &App, access: Access, request: Request) -> Result<Request, Response> {
+    let (mut parts, mut body) = request.into_parts();
+    if !matches!(access, Access::Anyone) {
+        let visit = Visit::load(app, &parts)
+            .await
+            .map_err(IntoResponse::into_response)?;
+        let Some(session) = &visit.session else {
+            return Err(redirect(&sign_in::then(&app.links, &visit.here)));
+        };
+        if let Access::Member(needed) = access {
+            let member = session.member.clone();
+            let member = member.filter(|member| member.role >= needed);
+            let member = member.ok_or_else(|| Failure::Forbidden.into_response())?;
+            parts.extensions.insert(member);
+        }
+        parts.extensions.insert(visit);
+    }
+    if !matches!(parts.method, Method::GET | Method::HEAD) {
+        body = check_form(app, &parts, body)
+            .await
+            .map_err(IntoResponse::into_response)?;
+    }
+    Ok(Request::from_parts(parts, body))
+}
+
+/// Makes sure that a form was sent from a page of Warder, opened in the same browser.
+async fn check_form(app: &App, parts: &Parts, body: Body) -> Result<Body, Failure> {
+    if !sent_from_here(app.links.base().origin(), &parts.headers) {
+        return Err(Failure::WrongOrigin);
+    }
+    let body = to_bytes(body, LARGEST_FORM).await;
+    let body = body.map_err(|_| Failure::FormTooLarge)?;
+    let visit = Visit::signed_out(app, parts);
+    let mut fields = form_urlencoded::parse(&body);
+    match fields.find(|(name, _)| name == FORM_TOKEN) {
+        Some((_, token)) if visit.token.is_for_forms(&token) => Ok(Body::from(body)),
+        _ => Err(Failure::StaleForm),
+    }
+}
+
+/// What the browser itself says about where a request comes from. It is a second protection beside
+/// the token, so a browser that says nothing is let through.
+fn sent_from_here(origin: &str, headers: &HeaderMap) -> bool {
+    // The browser compared the two addresses as it sees them, so a wrong base URL does not matter.
+    // It says this only over HTTPS or to the same machine.
+    if let Some(site) = headers.get("sec-fetch-site") {
+        return site == "same-origin" || site == "none";
+    }
+    headers
+        .get(header::ORIGIN)
+        .is_none_or(|sent_from| sent_from == origin)
+}
+
+#[cfg(test)]
+mod tests;

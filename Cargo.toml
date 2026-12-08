@@ -14,15 +14,27 @@ unsafe_code = "forbid"
 [profile.release]
 strip = "symbols"
 
+# Argon2 is slow by design, and without this it is many times slower still.
+[profile.dev.package]
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+
 [dependencies]
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
+argon2 = "0.6.0"
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "query", "tokio"] }
 clap = { version = "4.6.10", features = ["derive", "env"] }
+getrandom = "0.4.4"
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+serde = { version = "1.0.229", features = ["derive"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
+url = "2.5.9"
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false }

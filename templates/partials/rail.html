@@ -1,0 +1,21 @@
+{#- The frame shows this twice, at the side and in the drawer, so nothing here may have an id. Link
+    only to pages that exist and that the Member's Role may open. -#}
+<div class="rail">
+{% include "partials/brand.html" %}
+<nav class="rail-nav" aria-label="Main">
+<a href="{{ visit.links.in_organisation(member.organisation, "/") }}"{% if section == Some(Section::Dashboard) %} aria-current="page"{% endif %}>{{ visit.icon("layout-dashboard") }}Dashboard</a>
+</nav>
+<div class="rail-bottom">
+{% include "partials/theme.html" %}
+<details class="menu up">
+<summary>{{ visit.icon("user") }}<span class="truncate">{{ member.user.name }}</span></summary>
+<div class="menu-panel">
+<p class="menu-label"><span class="truncate">{{ member.user.email }}</span><span>{{ member.role.name() }}</span></p>
+<form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
+{{ visit.form_token() }}
+<button>{{ visit.icon("log-out") }}Sign out</button>
+</form>
+</div>
+</details>
+</div>
+</div>
