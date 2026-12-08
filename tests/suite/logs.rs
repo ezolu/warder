@@ -311,6 +311,7 @@ async fn a_day_of_logs_takes_about_a_third_of_the_bytes_that_the_sdk_sent() {
     let server = TestServer::start_when(START - 60.0).await;
     let (mut browser, _) = set_up(&server).await;
     let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
+    let backlog = Connection::open(server.data_dir().join("backlog.sqlite3")).unwrap();
     let mut random = Random::new(1);
     let mut sent = Vec::new();
     for day in [0.0, DAY] {
@@ -327,6 +328,15 @@ async fn a_day_of_logs_takes_about_a_third_of_the_bytes_that_the_sdk_sent() {
                 .collect();
             bytes += logs.iter().map(|it| it.to_string().len()).sum::<usize>();
             sdk.log(&logs).await;
+            // Batches that wait are stored together. How many do decides when the index of words is merged, and so
+            // how much free space the file has at the end. One at a time, that is always the same.
+            let is_processed = async {
+                let mut waiting = backlog.prepare_cached("SELECT 1 FROM envelopes").unwrap();
+                while waiting.exists([]).unwrap() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            };
+            soon(is_processed).await;
         }
         sent.push(bytes as f64);
     }
