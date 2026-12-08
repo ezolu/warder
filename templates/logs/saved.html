@@ -1,0 +1,24 @@
+{#- Part of the list. `saves_searches` only hides what the Role cannot do. The routes refuse it. -#}
+<details class="inline"{% if name_is_refused %} open{% endif %}>
+<summary class="btn" data-variant="secondary">Saved searches</summary>
+<div>
+{%- if saved.is_empty() %}
+<p class="muted">None yet.{% if !member.saves_searches() %} Owners, Admins and Contributors can save a search for everyone.{% endif %}</p>
+{%- else %}
+<ul class="saved">
+{%- for saved in saved %}
+<li><a href="{{ self.open(saved) }}"{% if self.is_open(saved) %} aria-current="true"{% endif %}>{{ saved.name }}</a></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if can_save %}
+<form class="form-row" method="post" action="{{ self.save() }}">
+{%- call search_fields() %}{% endcall %}
+{%- for field in name %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save search</button>
+</form>
+{%- endif %}
+</div>
+</details>

@@ -7,6 +7,7 @@ mod hourly;
 mod live;
 mod patterns;
 mod reading;
+mod saved;
 mod search;
 mod sent;
 mod slices;
@@ -28,6 +29,7 @@ pub use self::{
     live::{Live, New, Watch},
     patterns::{Pattern, Patterns},
     reading::{Period, Rest},
+    saved::{Kept, SavedSearch},
     search::{
         Search, Terms, add, attribute_term, environment_term, pattern_term, release_term,
         severity_term,

@@ -10,6 +10,8 @@
 //! Text, keys and values can be in quotes, as in JSON. A value without them is a number, `true` or `false`,
 //! or a list in JSON if it looks like one, and otherwise text. A type in front decides it: `string:42`.
 
+mod written;
+
 use std::{cmp::Ordering, slice};
 
 use serde::{Deserialize, Serialize};
@@ -253,19 +255,25 @@ pub fn pattern_term(template: &str) -> Option<String> {
 }
 
 pub fn attribute_term(key: &str, value: &Value) -> Option<String> {
+    valid(format!("{}:{}", written_key(key), written_value(value)))
+}
+
+/// The key of an Attribute, as it has to be typed.
+fn written_key(key: &str) -> String {
     let is_plain = !key.starts_with('-')
         && !["AND", "OR", "NOT"].contains(&key)
         && key.chars().all(|it| !it.is_whitespace() && !ends_word(it));
     let is_taken = key.is_empty() || RESERVED.contains(&key) || key.starts_with(ATTRIBUTE);
-    let mut key = format!("{}{key}", if is_taken { ATTRIBUTE } else { "" });
-    if !is_plain {
-        key = quoted(&key);
-    }
-    let value = match value {
+    let key = format!("{}{key}", if is_taken { ATTRIBUTE } else { "" });
+    if is_plain { key } else { quoted(&key) }
+}
+
+/// Its value. Text is always in quotes.
+fn written_value(value: &Value) -> String {
+    match value {
         Value::Null | Value::Object(_) => format!("json:{}", quoted(&value.to_string())),
         other => other.to_string(),
-    };
-    valid(format!("{key}:{value}"))
+    }
 }
 
 fn quoted(text: &str) -> String {

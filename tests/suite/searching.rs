@@ -46,7 +46,7 @@ fn log_with(seconds: f64, level: &str, message: &str, attributes: &Value) -> Val
 }
 
 #[tokio::test]
-async fn a_search_finds_words_and_values_and_what_is_combined_of_them() {
+async fn a_search_finds_words_and_values_and_what_is_combined_of_them_typed_or_saved() {
     let server = TestServer::start().await;
     let (mut browser, _) = set_up(&server).await;
     let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
@@ -120,6 +120,12 @@ async fn a_search_finds_words_and_values_and_what_is_combined_of_them() {
         ("severity>warn", "Five Four Three"),
         ("severity<=warning", "Two One"),
         ("severity<9", ""),
+        ("severity<=10", "One"),
+        ("severity>=18", "Five"),
+        ("severity>unknown", "Five Four Three Two One"),
+        ("severity<unknown", ""),
+        ("severity>fatal", ""),
+        ("severity:unknown", ""),
         ("environment:production", "Three One"),
         ("environment:nowhere", ""),
         ("release:1.2.0", "One"),
@@ -144,6 +150,10 @@ async fn a_search_finds_words_and_values_and_what_is_combined_of_them() {
         ("service:till", "Three"),
         ("url:http://shop.example/a?b=c", "Three"),
         ("missing:1", ""),
+        ("missing:json:null", ""),
+        ("missing:json:\"{\\\"a\\\": 1}\"", ""),
+        ("\"-b\":1 \"OR\":2 attr.:3", ""),
+        ("url:\"string:a\"", ""),
         // Only their starts are in the index.
         (&format!("note:{long}2"), "Two"),
         (&format!("note:{long}"), ""),
@@ -183,12 +193,22 @@ async fn a_search_finds_words_and_values_and_what_is_combined_of_them() {
         ("ms>0 ms<100", "One"),
         ("user.id:42 ms>1 paid:false \"was declined\"", "One"),
     ] {
-        let found = found(&mut browser, text).await;
+        let typed = browser.open(&address("/projects/1/logs", text, &[])).await;
+        assert_eq!(typed.status, 200, "{text}: {}", typed.html);
+        let found = messages(&typed);
         let numbers: Vec<_> = found
             .iter()
             .map(|it| it.split(':').next().unwrap())
             .collect();
         assert_eq!(numbers.join(" "), expected, "{text}");
+
+        // It is opened from its stored form, which is written anew.
+        let fields = [("name", "Saved")];
+        let saved = browser.submit(&typed, "Save search", &fields).await;
+        assert_eq!(saved.status, 200, "{text}: {}", saved.html);
+        let opened = browser.open(&saved.link("Saved").unwrap()).await;
+        assert_eq!(messages(&opened), found, "{text}");
+        browser.submit(&opened, "Delete saved search", &[]).await;
     }
 }
 

@@ -80,6 +80,17 @@ impl FromRequestParts<App> for IssueId {
     }
 }
 
+/// The id of a saved search in an address, as `{saved}`. It can be any number.
+pub struct SavedId(pub i64);
+
+impl FromRequestParts<App> for SavedId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "saved").await.map(Self)
+    }
+}
+
 /// Which Log an address means, as `{day}` and `{log}`. There may be none.
 pub struct LogId {
     pub day: Day,

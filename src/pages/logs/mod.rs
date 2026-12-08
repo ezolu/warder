@@ -5,6 +5,7 @@ mod counts;
 pub mod live;
 mod patterns;
 mod rows;
+pub mod saved;
 
 use std::collections::BTreeMap;
 
@@ -25,6 +26,7 @@ use self::{
     live::Streamed,
     patterns::{Counted, Counts},
     rows::{Rows, has_days},
+    saved::Refused,
 };
 use super::{
     App, allow_script, assets, date,
@@ -37,8 +39,8 @@ use super::{
 };
 use crate::{
     links::Link,
-    logs::{self, Found, Listed, Log, Rest, Search, Severity, Terms},
-    people::{Member, hex},
+    logs::{self, Found, Kept, Listed, Log, Rest, SavedSearch, Search, Severity, Terms},
+    people::{LONGEST_NAME, Member, hex},
     projects::Project,
 };
 
@@ -60,6 +62,14 @@ struct List<'a> {
     page: &'a str,
     search: [Field<'a>; 1],
     dates: [Field<'a>; 2],
+    /// The saved searches for these Logs.
+    saved: &'a [SavedSearch],
+    /// This search, as it would be saved. `None` if it has a mistake.
+    kept: Option<Kept>,
+    can_save: bool,
+    /// For the name of one to save.
+    name: [Field<'a>; 1],
+    name_is_refused: bool,
     view: View,
     /// All are `None` if what was typed has a mistake. Otherwise there is the one for the view.
     result: Option<&'a Shown>,
@@ -131,6 +141,24 @@ impl List<'_> {
 
     fn is_search(&self) -> bool {
         !self.asked.q.trim().is_empty()
+    }
+
+    /// Whether `saved` is the search that the page shows.
+    fn is_open(&self, saved: &SavedSearch) -> bool {
+        self.kept.as_ref() == Some(&saved.kept)
+    }
+
+    fn open(&self, saved: &SavedSearch) -> Link {
+        self.to(&Asked::from(&saved.kept).address(self.page))
+    }
+
+    /// Where the form to save this search is sent.
+    fn save(&self) -> Link {
+        self.to(&format!("{}/saved", self.page))
+    }
+
+    fn delete(&self, saved: &SavedSearch) -> Link {
+        self.to(&format!("{}/saved/{}/delete", self.page, saved.id))
     }
 
     fn dates_are_open(&self) -> bool {
@@ -220,7 +248,7 @@ pub async fn list(
     open: OpenProject,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw_list(&app, &visit, &member, Some(&open), &asked).await
+    draw_list(&app, &visit, &member, Some(&open), &asked, None).await
 }
 
 pub async fn all(
@@ -229,7 +257,7 @@ pub async fn all(
     member: Member,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw_list(&app, &visit, &member, None, &asked).await
+    draw_list(&app, &visit, &member, None, &asked, None).await
 }
 
 /// Puts what was typed into the address.
@@ -252,25 +280,32 @@ pub async fn search_all(
     redirect(&app.links.in_organisation(&member.organisation, &address))
 }
 
+/// The address of the Logs of one Project or of all, without what is asked.
+fn page_of(open: Option<&OpenProject>) -> String {
+    open.map_or_else(|| "/logs".to_owned(), |open| open.project.address("logs"))
+}
+
 async fn draw_list(
     app: &App,
     visit: &Visit,
     member: &Member,
     open: Option<&OpenProject>,
     asked: &Asked,
+    refused: Option<Refused<'_>>,
 ) -> Result<Response, Failure> {
     let project = open.map(|open| &open.project);
     let projects = match project {
         Some(project) => vec![project.clone()],
         None => app.projects.all(&member.organisation).await?,
     };
-    let (title, section, page) = match open {
+    let saved = app.logs.saved(&member.organisation, project).await?;
+    let page = page_of(open);
+    let (title, section) = match open {
         Some(open) => (
             format!("{} Logs", open.project.name),
             Section::ProjectLogs(open),
-            open.project.address("logs"),
         ),
-        None => ("All Logs".to_owned(), Section::Logs, "/logs".to_owned()),
+        None => ("All Logs".to_owned(), Section::Logs),
     };
     let (mut of_search, mut of_from, mut of_until) = (None, None, None);
     let search = Search::parse(&asked.q);
@@ -291,6 +326,7 @@ async fn draw_list(
         let address = asked.address(&page);
         visit.links.in_organisation(&member.organisation, &address)
     };
+    let is_complete = search.is_some() && period.is_some();
     let (mut result, mut patterns, mut stream) = (None, None, None);
     match (search, period) {
         (Some(search), Some(period)) if view == View::Patterns => {
@@ -405,6 +441,15 @@ async fn draw_list(
                 .help("Up to 31 days after the start. Leave it empty for now.")
                 .problem(of_until),
         ]),
+        saved: &saved,
+        kept: asked.kept(),
+        can_save: is_complete && member.saves_searches(),
+        name: focus_on_problem([Field::new("Save this search as", "name", "text", "off")
+            .value(refused.as_ref().map_or("", |refused| refused.name))
+            .longest(LONGEST_NAME)
+            .help("Everyone can open it. It keeps the time and the view, too.")
+            .problem(refused.as_ref().map(|refused| refused.problem))]),
+        name_is_refused: refused.is_some(),
         view,
         result: result.as_ref(),
         patterns: patterns.as_ref(),
@@ -414,13 +459,11 @@ async fn draw_list(
     if stream.as_ref().is_some_and(|stream| stream.live.is_some()) {
         allow_script(&mut drawn);
     }
-    Ok(
-        if result.is_some() || patterns.is_some() || stream.is_some() {
-            drawn
-        } else {
-            (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response()
-        },
-    )
+    Ok(if is_complete {
+        drawn
+    } else {
+        (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response()
+    })
 }
 
 pub async fn log(

@@ -7,7 +7,7 @@ use url::form_urlencoded;
 
 use crate::{
     events,
-    logs::{Period, Position},
+    logs::{Kept, Period, Position, Search},
     pages::{date, failure::Failure},
 };
 
@@ -207,6 +207,26 @@ impl Asked {
         }
     }
 
+    /// What is saved of it. `None` if it has a mistake, except that its dates may be too far apart by now.
+    pub fn kept(&self) -> Option<Kept> {
+        let date = |typed: &str| match typed.trim() {
+            "" => Some(String::new()),
+            typed => time(typed).map(|time| time.to_string()),
+        };
+        let order = match self.view().ok()? {
+            View::Patterns if self.is_newest_first().ok()? => NEWEST,
+            _ => "",
+        };
+        Some(Kept {
+            search: Search::parse(&self.q).ok()?,
+            range: self.range().to_owned(),
+            from: date(&self.from)?,
+            until: date(&self.until)?,
+            view: self.view.clone(),
+            order: order.to_owned(),
+        })
+    }
+
     /// The page that goes on before `position`, if the one before it was opened at `now`.
     pub fn older(&self, position: Position, now: Timestamp) -> Self {
         let mut older = self.clone();
@@ -279,6 +299,20 @@ impl Asked {
                 date(&period.since),
                 date(&period.until)
             ),
+        }
+    }
+}
+
+impl From<&Kept> for Asked {
+    fn from(kept: &Kept) -> Self {
+        Self {
+            q: kept.search.text(),
+            range: kept.range.clone(),
+            from: kept.from.clone(),
+            until: kept.until.clone(),
+            view: kept.view.clone(),
+            order: kept.order.clone(),
+            ..Self::default()
         }
     }
 }

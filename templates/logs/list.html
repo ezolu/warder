@@ -1,3 +1,12 @@
+{%- macro search_fields() %}
+{{ visit.form_token() }}
+<input type="hidden" name="q" value="{{ asked.q }}">
+<input type="hidden" name="range" value="{{ asked.range }}">
+<input type="hidden" name="from" value="{{ asked.from }}">
+<input type="hidden" name="until" value="{{ asked.until }}">
+<input type="hidden" name="view" value="{{ asked.view }}">
+<input type="hidden" name="order" value="{{ asked.order }}">
+{%- endmacro -%}
 <header class="page-header">
 <div>
 <h1>{{ title }}</h1>
@@ -59,7 +68,25 @@
 <div><button>Use these dates</button></div>
 </form>
 </details>
+{% include "logs/saved.html" %}
 </div>
+{%- for saved in saved %}
+{%- if self.is_open(saved) %}
+<div class="log-ranges">
+<p class="saved-as">Saved as <b>{{ saved.name }}</b></p>
+{%- if member.saves_searches() %}
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.delete(saved) }}">
+{%- call search_fields() %}{% endcall %}
+<p>It will be gone <b>for everyone</b>. No Logs are deleted.</p>
+<div><button data-variant="destructive">Delete saved search</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+{%- endif %}
+{%- endfor %}
 {%- if let Some(patterns) = patterns %}
 {{ patterns }}
 {%- endif %}

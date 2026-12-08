@@ -414,6 +414,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let found_logs = browser.submit(&logs, "Search", &[("q", "paid")]).await;
     let found_log = browser.open(&found_logs.logs()[0].link).await;
     let unfound_logs = browser.submit(&all_logs, "Search", &[("q", "lost")]).await;
+    let fields = [("name", "Payments")];
+    let saved_search = browser.submit(&found_logs, "Save search", &fields).await;
+    let name_taken = browser.submit(&found_logs, "Save search", &fields).await;
     let no_patterns = browser.open(&logs.link("Patterns").unwrap()).await;
     let template = made_from(0.0, "Paid {order}");
     Sdk::with_dsn(&dsn).log(&[template]).await;
@@ -481,6 +484,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         found_logs,
         found_log,
         unfound_logs,
+        saved_search,
+        name_taken,
         no_patterns,
         patterns,
         no_stream,

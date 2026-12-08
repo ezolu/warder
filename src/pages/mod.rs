@@ -65,6 +65,7 @@ impl FromRef<App> for Ingest {
 
 pub fn router(app: App) -> Router {
     let reads = Access::Member(Role::Viewer);
+    let saves_searches = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
@@ -78,6 +79,22 @@ pub fn router(app: App) -> Router {
         .post("/logs", reads, logs::search_all)
         .get("/projects/{project}/logs", reads, logs::list)
         .post("/projects/{project}/logs", reads, logs::search)
+        .post("/logs/saved", saves_searches, logs::saved::save_all)
+        .post(
+            "/logs/saved/{saved}/delete",
+            saves_searches,
+            logs::saved::delete_all,
+        )
+        .post(
+            "/projects/{project}/logs/saved",
+            saves_searches,
+            logs::saved::save,
+        )
+        .post(
+            "/projects/{project}/logs/saved/{saved}/delete",
+            saves_searches,
+            logs::saved::delete,
+        )
         .get("/logs/live", reads, logs::live::of_all)
         .get(
             "/projects/{project}/logs/live",

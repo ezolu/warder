@@ -204,6 +204,13 @@ button, .btn {
 .log-ranges > .segmented { flex-wrap: wrap; }
 .log-ranges > [open] { flex-basis: 100%; }
 
+/* The saved searches, and the name of the one that is open. */
+.saved { max-height: 20rem; padding: 0; overflow-y: auto; list-style: none; }
+.saved a { display: flex; align-items: center; min-height: var(--target); overflow-wrap: anywhere; }
+.saved a:focus-visible { outline-offset: -3px; }
+.saved a[aria-current] { font-weight: 600; }
+.saved-as { align-self: center; min-width: 0; overflow-wrap: anywhere; }
+
 /* The Logs that were found and, beside them, how many have which values. On a small screen these come after
    the list, and a link leads there. */
 .log-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
