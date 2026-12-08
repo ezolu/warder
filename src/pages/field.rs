@@ -8,6 +8,8 @@ use askama::{Template, filters::HtmlSafe};
 pub struct Field<'a> {
     label: &'a str,
     name: &'a str,
+    /// The same as the name, unless the page has two fields with that.
+    id: &'a str,
     kind: &'a str,
     /// What the browser may fill in, as HTML calls it.
     autocomplete: &'a str,
@@ -32,6 +34,7 @@ impl<'a> Field<'a> {
         Self {
             label,
             name,
+            id: name,
             kind,
             autocomplete,
             value: "",
@@ -44,6 +47,10 @@ impl<'a> Field<'a> {
             problem: None,
             has_focus: false,
         }
+    }
+
+    pub fn id(self, id: &'a str) -> Self {
+        Self { id, ..self }
     }
 
     /// Never for a password.

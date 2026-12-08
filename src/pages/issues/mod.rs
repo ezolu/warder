@@ -5,6 +5,7 @@ mod breakdown;
 mod carried;
 pub mod list;
 mod preview;
+pub mod selecting;
 
 use std::slice;
 

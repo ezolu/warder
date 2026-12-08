@@ -490,6 +490,33 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
             wrong_mute.push(refused);
         }
     }
+    let select_all = all_issues.link("Select all on this page").unwrap();
+    let all_selected = browser.open(&select_all).await;
+    let selected = ["More 1", "More 2"];
+    let mut many = Vec::new();
+    for (button, field) in [
+        ("Mute selected until then", "until"),
+        ("Mute selected until that many", "events"),
+    ] {
+        let fields = [(field, "never"), ("within", "3600")];
+        let refused = browser
+            .act_on(&all_issues, &selected, button, &fields)
+            .await;
+        assert_eq!(refused.status, 422);
+        many.push(refused);
+    }
+    // One that the page does not have stays selected.
+    let (action, fields) = older_issues.form("Resolve selected");
+    let fields = fields.iter().map(|(name, value)| (&name[..], &value[..]));
+    let fields = fields.filter(|(name, _)| !["action", "until"].contains(name));
+    let gone = [("action", "mute_until"), ("until", ""), ("issue", "999:1")];
+    let fields: Vec<_> = fields.chain(gone).collect();
+    many.push(browser.post_all(&action, &fields).await);
+    assert!(many[2].html.contains("not on this page any more"));
+    let button = "Resolve selected";
+    let done = browser.act_on(&all_issues, &selected, button, &[]).await;
+    done.shows("2 Issues were resolved");
+    many.extend([all_selected, done]);
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())
@@ -522,6 +549,7 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         }
     }
     pages.extend(wrong_mute);
+    pages.extend(many);
     pages.extend([
         muted_issue,
         forgot,

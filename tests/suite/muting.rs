@@ -451,7 +451,7 @@ async fn a_mute_that_cannot_be_is_refused_with_what_was_typed() {
                 for shown in [problem, "<details class=\"inline\" open>"] {
                     assert!(refused.html.contains(shown), "{}", refused.html);
                 }
-                assert_eq!(refused.field(name).attributes["value"], wrong);
+                assert_eq!(refused.form(button).1[name], wrong);
                 // It can be put right from there.
                 assert!(refused.offers(button));
             }

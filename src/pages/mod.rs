@@ -76,12 +76,18 @@ pub fn router(app: App) -> Router {
         .post("/projects", runs_projects, projects::create)
         .get("/issues", reads, issues::list::all)
         .post("/issues", reads, issues::list::search_all)
+        .post("/issues/state", works_issues, issues::selecting::act_on_any)
         .get(
             "/projects/{project}/issues",
             reads,
             issues::list::of_project,
         )
         .post("/projects/{project}/issues", reads, issues::list::search)
+        .post(
+            "/projects/{project}/issues/state",
+            works_issues,
+            issues::selecting::act_on_those_of_project,
+        )
         .get("/projects/{project}/issues/{issue}", reads, issues::issue)
         .post(
             "/projects/{project}/issues/{issue}/state",

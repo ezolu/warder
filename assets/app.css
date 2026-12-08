@@ -173,8 +173,28 @@ button, .btn {
 @media (min-width: 1152px) {
   .issue-results:has(> .preview) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
   .issue-results:has(> .preview) .issues > li { grid-template-columns: minmax(0, 1fr) 5rem; }
+  .issue-results:has(> .preview) .issues > li:has(> .select) { grid-template-columns: auto minmax(0, 1fr) 5rem; }
   .preview { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
 }
+
+/* Those that are selected, and what to do with them. Once there is one, this stays in sight, and so does what came of
+   it. The boxes are counted here, as there is no script for it. */
+.issue-list > form { counter-reset: selected; }
+.issue-list input:checked { counter-increment: selected; }
+.on-enter { position: absolute; width: 1px; min-height: 0; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+.issue-list > form > * + * { margin-top: .5rem; }
+.issues > li:has(> .select) { grid-template-columns: auto minmax(0, 1fr) 6rem; }
+.issue-list [type=checkbox] { flex: none; width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--primary); }
+.select { display: grid; place-items: center; align-self: stretch; min-width: var(--target); min-height: var(--target); margin-left: -.5rem; cursor: pointer; }
+.elsewhere { display: grid; min-width: 0; margin: 0; padding: .5rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); overflow-wrap: anywhere; }
+.elsewhere > label { display: flex; align-items: center; gap: .75rem; min-height: var(--target); }
+.selecting { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: .75rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--popover); }
+.selecting > .key-actions { margin-top: 0; }
+.selecting > .key-actions::before { flex-basis: 100%; content: counter(selected) " selected"; font-weight: 500; }
+.issue-list:has(input:checked) .selecting, .selecting:has(> .banner) { position: sticky; z-index: 20; bottom: .5rem; max-height: 60vh; overflow-y: auto; box-shadow: 0 10px 30px -10px var(--shadow); }
+.results { padding-block: .375rem; }
+.results ul { margin-bottom: .5rem; padding-left: 2.5rem; overflow-wrap: anywhere; }
+@media (min-width: 768px) { .issues > li:has(> .select) { grid-template-columns: auto minmax(0, 1fr) 10rem; } }
 
 /* What has become of an Issue, and what to do about it. */
 .issue-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; overflow-wrap: anywhere; }
@@ -279,9 +299,9 @@ button, .btn {
 .frame-place { color: var(--muted-foreground); }
 summary.frame:hover { background: var(--muted); }
 .frames summary:focus-visible { outline-offset: -3px; }
-.event summary, .breakdown summary { list-style: none; }
-.event summary::-webkit-details-marker, .breakdown summary::-webkit-details-marker { display: none; }
-.event [open] > summary > .icon, .breakdown [open] > summary > .icon { rotate: 90deg; }
+:is(.event, .breakdown, .results) summary { list-style: none; }
+:is(.event, .breakdown, .results) summary::-webkit-details-marker { display: none; }
+:is(.event, .breakdown, .results) [open] > summary > .icon { rotate: 90deg; }
 .frames details > :not(summary, .source) { margin: .5rem .75rem; }
 .source { margin: 0; padding-block: .5rem; overflow-x: auto; border-block: 1px solid var(--border); background: var(--muted); }
 .source > code { display: grid; width: max-content; min-width: 100%; }

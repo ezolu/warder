@@ -4,18 +4,19 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Query, State as Extracted},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
 use serde::Deserialize;
 use url::form_urlencoded;
 
 use super::{
-    acting::{Actions, LIST, OF_ALL, OF_PROJECT, Refused},
+    acting::{Actions, BELOW, LIST, OF_ALL, OF_PROJECT, Refused},
     preview::Preview,
+    selecting::{self, ASK, Again, Done, Results, Selecting},
 };
 use crate::{
-    events::{Hours, Issue, Listed, Position, Search, State, Wanted},
+    events::{Action, Hours, Issue, Listed, Position, Search, State, Wanted},
     links::Link,
     pages::{
         App, allow_script, assets, date,
@@ -49,7 +50,12 @@ pub struct Asked {
     after: String,
     /// The id of the Issue that was chosen, which shows beside the list. Another list starts without one.
     preview: String,
+    /// Whether all Issues of the page are selected: empty, or [`ALL`]. Another list starts without that, too.
+    select: String,
 }
+
+/// What selects all Issues of a page.
+const ALL: &str = "all";
 
 impl Asked {
     fn state(&self) -> Result<Option<State>, Failure> {
@@ -72,18 +78,41 @@ impl Asked {
         preview.map_err(|_| Failure::NotFound)
     }
 
+    pub fn selects_all(&self) -> Result<bool, Failure> {
+        match self.select.as_str() {
+            "" => Ok(false),
+            ALL => Ok(true),
+            _ => Err(Failure::NotFound),
+        }
+    }
+
+    /// Whether the list still has an Issue that `action` has changed.
+    pub fn keeps(&self, action: Action) -> Result<bool, Failure> {
+        let state = self.state()?;
+        Ok(state.is_none_or(|state| state == action.leads_to()))
+    }
+
     /// The same page of the same list with a preview of the Issue with the id `id`.
     pub fn with_preview(&self, id: i64) -> Self {
         Self {
             preview: id.to_string(),
+            ..self.plain()
+        }
+    }
+
+    /// The same page of the same list with nothing chosen in it.
+    pub fn plain(&self) -> Self {
+        Self {
+            preview: String::new(),
+            select: String::new(),
             ..self.clone()
         }
     }
 
-    fn without_preview(&self) -> Self {
+    fn with_all_selected(&self) -> Self {
         Self {
-            preview: String::new(),
-            ..self.clone()
+            select: ALL.to_owned(),
+            ..self.plain()
         }
     }
 
@@ -103,14 +132,14 @@ impl Asked {
     fn first(&self) -> Self {
         Self {
             after: String::new(),
-            ..self.without_preview()
+            ..self.plain()
         }
     }
 
     fn next(&self, position: &Position) -> Self {
         Self {
             after: position.to_string(),
-            ..self.without_preview()
+            ..self.plain()
         }
     }
 
@@ -132,7 +161,7 @@ impl Asked {
     }
 
     /// Those that are not empty, by their names in the address.
-    fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    pub fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
         let fields = [
             ("q", self.q.trim()),
             ("state", &self.state),
@@ -140,6 +169,7 @@ impl Asked {
             ("release", self.release.trim()),
             ("after", &self.after),
             ("preview", &self.preview),
+            ("select", &self.select),
         ];
         fields.into_iter().filter(|(_, value)| !value.is_empty())
     }
@@ -163,6 +193,10 @@ struct List<'a> {
     /// `None` if the search has a mistake.
     listed: Option<&'a Listed>,
     preview: Option<&'a Preview>,
+    /// `None` if there is nothing to select, or the Member may only read.
+    selecting: Option<&'a Selecting>,
+    /// What came of the Issues that someone has just acted on.
+    results: Option<&'a Results>,
     script: Link,
 }
 
@@ -188,6 +222,15 @@ impl List<'_> {
         self.to(&format!("{chosen}#{}", row_of(issue)))
     }
 
+    /// This page with all its Issues selected, or with none if they are.
+    fn select(&self) -> Link {
+        let other = match self.asked.select.is_empty() {
+            true => self.asked.with_all_selected(),
+            false => self.asked.plain(),
+        };
+        self.to(&format!("{}#select", other.address(self.page)))
+    }
+
     fn is_chosen(&self, issue: &Issue) -> bool {
         self.preview.is_some_and(|it| it.issue.id == issue.id)
     }
@@ -200,6 +243,19 @@ impl List<'_> {
 /// The id of the row of `issue` in the page.
 fn row_of(issue: &Issue) -> String {
     row_with(issue.id)
+}
+
+/// Which row of a list to come back to once someone has acted on the Issues with the ids `acted`. It is the last of
+/// those if the list keeps them, and otherwise the one below it, or else above. `listed` are the ids in the list as they
+/// saw it.
+pub fn place_after(listed: &[i64], acted: &[i64], are_kept: bool) -> Option<i64> {
+    let last = listed.iter().rposition(|id| acted.contains(id))?;
+    let (above, below) = (&listed[..last], &listed[last + 1..]);
+    let others = below.iter().chain(above.iter().rev());
+    match are_kept {
+        true => Some(listed[last]),
+        false => others.copied().find(|id| !acted.contains(id)),
+    }
 }
 
 pub fn row_with(id: i64) -> String {
@@ -262,8 +318,10 @@ pub async fn of_project(
     member: Member,
     open: OpenProject,
     Query(asked): Query<Asked>,
+    headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, Some(&open), &asked, None).await
+    let said = Done::of(&headers).map_or(Said::Nothing, Said::Done);
+    draw(&app, &visit, &member, Some(&open), &asked, said).await
 }
 
 pub async fn all(
@@ -271,8 +329,10 @@ pub async fn all(
     visit: Visit,
     member: Member,
     Query(asked): Query<Asked>,
+    headers: HeaderMap,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, None, &asked, None).await
+    let said = Done::of(&headers).map_or(Said::Nothing, Said::Done);
+    draw(&app, &visit, &member, None, &asked, said).await
 }
 
 /// Puts what was typed into the address.
@@ -311,14 +371,23 @@ pub fn of_search(project: &Project, q: &str) -> String {
     asked.address(&project.address("issues"))
 }
 
-/// `refused` says why what someone wanted to do with the Issue in the preview was not done.
+/// What a list says about what someone has just done there.
+pub enum Said<'a> {
+    Nothing,
+    /// Why what they wanted to do with the Issue in the preview was not done.
+    Refused(&'a Refused),
+    /// Why nothing was done with those that they selected.
+    Again(&'a Again),
+    Done(Done),
+}
+
 pub async fn draw(
     app: &App,
     visit: &Visit,
     member: &Member,
     open: Option<&OpenProject>,
     asked: &Asked,
-    refused: Option<&Refused>,
+    said: Said<'_>,
 ) -> Result<Response, Failure> {
     let project = open.map(|open| &open.project);
     let projects = match project {
@@ -357,6 +426,8 @@ pub async fn draw(
         }
     }
     let page = page_of(open);
+    let issues = listed.as_ref().map_or(&[][..], |listed| &listed.issues);
+    let ids: Vec<_> = issues.iter().map(|issue| issue.id).collect();
     let preview = match asked.preview()?.filter(|_| listed.is_some()) {
         Some(id) => {
             let around = Around {
@@ -364,11 +435,31 @@ pub async fn draw(
                 of: if open.is_some() { OF_PROJECT } else { OF_ALL },
                 asked,
                 page: &page,
-                refused,
+                below: place_after(&ids, &[id], false),
+                refused: match said {
+                    Said::Refused(refused) => Some(refused),
+                    _ => None,
+                },
             };
             Some(preview(app, visit, member, id, &around).await?)
         }
         None => None,
+    };
+    let results = match &said {
+        Said::Done(done) => Some(Results::new(app, visit, member, &projects, done).await?),
+        _ => None,
+    };
+    let selecting = match member.works_issues() {
+        true => {
+            let again = match said {
+                Said::Again(again) => Some(again),
+                _ => None,
+            };
+            let to = selecting::address(&page);
+            let to = visit.links.in_organisation(&member.organisation, &to);
+            Selecting::new(app, &projects, asked, to, ids, again).await?
+        }
+        false => None,
     };
     let middle = List {
         visit,
@@ -395,12 +486,17 @@ pub async fn draw(
         ]),
         listed: listed.as_ref(),
         preview: preview.as_ref(),
+        selecting: selecting.as_ref(),
+        results: results.as_ref(),
         script: visit.links.of_installation(&assets::address("preview.js")),
     };
     let name = preview.as_ref().map_or(&title, |it| &it.issue.title);
     let mut drawn = frames::signed_in(visit, member, Some(section), name, &middle)?;
     if listed.is_some() {
         allow_script(&mut drawn);
+    }
+    if results.is_some() {
+        Done::forget(visit, &mut drawn);
     }
     Ok(match listed {
         Some(_) => drawn,
@@ -416,6 +512,8 @@ struct Around<'a> {
     asked: &'a Asked,
     /// Its address without what is asked.
     page: &'a str,
+    /// The id of the Issue that takes the place of this one if it leaves the list.
+    below: Option<i64>,
     refused: Option<&'a Refused>,
 }
 
@@ -440,6 +538,7 @@ async fn preview(
     // With these, whoever acts on it comes back to the same list.
     let fields = [(LIST, around.of)].into_iter().chain(asked.fields());
     let fields = fields.map(|(name, value)| (name, value.to_owned()));
+    let fields = fields.chain(around.below.map(|id| (BELOW, id.to_string())));
     let actions = Actions::new(
         app,
         visit,
@@ -450,7 +549,7 @@ async fn preview(
         around.refused,
     );
     let actions = actions.await?;
-    let list = asked.without_preview().address(page);
+    let list = asked.plain().address(page);
     let to = |address: &str| app.links.in_organisation(&member.organisation, address);
     let close = to(&format!("{list}#{}", row_of(issue)));
     let page = to(&project.address(&format!("issues/{id}")));

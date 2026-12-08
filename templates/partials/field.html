@@ -1,22 +1,22 @@
 <div class="field">
-<label for="{{ name }}">{{ label }}</label>
-<input id="{{ name }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
+<label for="{{ id }}">{{ label }}</label>
+<input id="{{ id }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
 {%- if let Some(shown) = when_empty %} placeholder="{{ shown }}"{% else %} required{% endif %}
-{%- if !offers.is_empty() %} list="{{ name }}-offers"{% endif %}
+{%- if !offers.is_empty() %} list="{{ id }}-offers"{% endif %}
 {%- if is_number %} inputmode="numeric"{% endif %}
 {%- if let Some(shortest) = shortest %} minlength="{{ shortest }}"{% endif %}
 {%- if let Some(longest) = longest %} maxlength="{{ longest }}"{% endif %}
-{%- if problem.is_some() || !help.is_empty() %} aria-describedby="{{ name }}-note"{% endif %}
+{%- if problem.is_some() || !help.is_empty() %} aria-describedby="{{ id }}-note"{% endif %}
 {%- if problem.is_some() %} aria-invalid="true"{% endif %}
 {%- if has_focus %} autofocus{% endif %}>
 {%- if !offers.is_empty() %}
-<datalist id="{{ name }}-offers">
+<datalist id="{{ id }}-offers">
 {%- for value in *offers %}<option value="{{ value }}"></option>{% endfor -%}
 </datalist>
 {%- endif %}
 {%- if let Some(problem) = problem %}
-<p class="field-error" id="{{ name }}-note">{{ problem }}</p>
+<p class="field-error" id="{{ id }}-note">{{ problem }}</p>
 {%- else if !help.is_empty() %}
-<p class="help" id="{{ name }}-note">{{ help }}</p>
+<p class="help" id="{{ id }}-note">{{ help }}</p>
 {%- endif %}
 </div>

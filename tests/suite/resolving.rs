@@ -506,13 +506,16 @@ async fn a_preview_offers_the_same_and_leads_back_to_its_list() {
         ] {
             let page = shop.browser.open(&address).await;
             let done = shop.browser.submit(&page, button, &chosen).await;
-            assert_eq!(
-                (done.status, done.address),
-                (200, format!("{address}#issue-2"))
-            );
-            // It is gone from those that are open, unless it waits, but can still be opened again.
+            // It is gone from those that are open, unless it waits, but can still be opened again. Then the place
+            // in the list is that of the one below it.
             let is_listed = done.html.contains("id=\"issue-2\"");
             assert_eq!(is_listed, button == "Resolve in next Release", "{button}");
+            let row = if is_listed { 2 } else { 1 };
+            assert!(done.html.contains(&format!("id=\"issue-{row}\"")));
+            assert_eq!(
+                (done.status, done.address),
+                (200, format!("{address}#issue-{row}"))
+            );
             let opened = shop.browser.open(&address).await;
             let opened = shop.browser.submit(&opened, "Open again", &[]).await;
             assert_eq!(opened.issues().len(), 3);

@@ -62,6 +62,15 @@ pub struct ListedIssue {
     pub hours: Vec<u32>,
     /// What the sparkline says to whoever cannot see it.
     pub described: String,
+    /// The box that selects it, if there is one.
+    pub select: Option<SelectBox>,
+}
+
+/// The box that selects an Issue to act on it together with others.
+#[derive(Clone, Debug)]
+pub struct SelectBox {
+    pub value: String,
+    pub is_checked: bool,
 }
 
 /// What the script of the Stream view gets, as long as the view is open. Dropping it closes the connection.
@@ -170,6 +179,38 @@ impl Browser {
             fields.insert((*name).to_owned(), (*value).to_owned());
         }
         self.post(&action, &fields).await
+    }
+
+    /// Selects exactly the Issues with these titles in the list on `page`, types `values` and presses `button`.
+    pub async fn act_on(
+        &mut self,
+        page: &Page,
+        titles: &[&str],
+        button: &str,
+        values: &[(&str, &str)],
+    ) -> Page {
+        let boxes = page.issues().into_iter().filter_map(|issue| {
+            let select = issue.select.expect("it can be selected");
+            let is_wanted = titles.contains(&issue.title.as_str());
+            is_wanted.then_some(("issue", select.value))
+        });
+        let boxes: Vec<_> = boxes.collect();
+        assert_eq!(boxes.len(), titles.len(), "{titles:?} on {}", page.address);
+        let boxes = boxes.iter().map(|(name, value)| (*name, value.as_str()));
+        let (action, fields) = page.form(button);
+        let fields = fields.iter().map(|(name, value)| (&name[..], &value[..]));
+        let fields = fields
+            .filter(|(name, _)| *name != "issue" && values.iter().all(|(typed, _)| typed != name));
+        let fields: Vec<_> = fields.chain(boxes).chain(values.iter().copied()).collect();
+        self.post_all(&action, &fields).await
+    }
+
+    /// Sends `fields`, in which a name can be more than once.
+    pub async fn post_all(&mut self, action: &str, fields: &[(&str, &str)]) -> Page {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .extend_pairs(fields)
+            .finish();
+        self.send(Method::POST, action, Some(body)).await
     }
 
     pub async fn post(&mut self, action: &str, fields: &BTreeMap<String, String>) -> Page {
@@ -358,6 +399,13 @@ impl Page {
                 last_seen: after("Last seen "),
                 hours,
                 described: first("svg").attributes["aria-label"].clone(),
+                select: tags
+                    .iter()
+                    .find(|tag| tag.name == "input")
+                    .map(|tag| SelectBox {
+                        value: tag.attributes["value"].clone(),
+                        is_checked: tag.attributes.contains_key("checked"),
+                    }),
             }
         })
         .collect()
@@ -427,7 +475,8 @@ impl Page {
         list.split("<h3").next().unwrap()
     }
 
-    /// The address and the fields of the form with `button`, as they are before anyone types.
+    /// The address and the fields of the form with `button`, as they are before anyone types. If the button has a
+    /// name, pressing it sends that too.
     #[track_caller]
     pub fn form(&self, button: &str) -> (String, BTreeMap<String, String>) {
         let forms = self.html.split("<form").skip(1);
@@ -442,8 +491,20 @@ impl Page {
             });
         let tags = tags(&format!("<form{form}"));
         assert_eq!(tags[0].attributes["method"], "post");
-        let inputs = tags.iter().filter(|tag| tag.name == "input");
-        let fields = inputs.map(|tag| {
+        let has = |tag: &Tag, name| tag.attributes.contains_key(name);
+        let inputs = tags.iter().filter(|tag| {
+            let is_box = tag
+                .attributes
+                .get("type")
+                .is_some_and(|it| it == "checkbox");
+            tag.name == "input" && (!is_box || has(tag, "checked"))
+        });
+        let mut buttons = form.split("<button").skip(1);
+        let pressed = buttons.find(|rest| rest.split("</button>").next().unwrap().contains(button));
+        let pressed = self::tags(&format!("<button{}", pressed.unwrap()));
+        let pressed = pressed.into_iter().take(1).filter(|tag| has(tag, "name"));
+        let pressed: Vec<_> = pressed.collect();
+        let fields = inputs.chain(&pressed).map(|tag| {
             let value = tag.attributes.get("value").cloned().unwrap_or_default();
             (tag.attributes["name"].clone(), value)
         });

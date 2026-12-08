@@ -11,7 +11,11 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::{Asked, list, query, short, show, span};
+use super::{
+    Asked,
+    list::{self, Said},
+    query, short, show, span,
+};
 use crate::{
     events::{
         self, Action, Issue, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED, Release, Status,
@@ -36,17 +40,20 @@ pub const LIST: &str = "list";
 pub const OF_PROJECT: &str = "project";
 pub const OF_ALL: &str = "all";
 
+/// The field with the id of the Issue whose row is shown if this one leaves the list.
+pub const BELOW: &str = "below";
+
 /// The names of the actions in the forms.
-const OPEN: &str = "open";
-const RESOLVE: &str = "resolve";
-const RESOLVE_IN_NEXT: &str = "resolve_in_next";
+pub(super) const OPEN: &str = "open";
+pub(super) const RESOLVE: &str = "resolve";
+pub(super) const RESOLVE_IN_NEXT: &str = "resolve_in_next";
 const RESOLVE_IN: &str = "resolve_in";
-const MUTE: &str = "mute";
-const MUTE_UNTIL: &str = "mute_until";
-const MUTE_UNTIL_VOLUME: &str = "mute_until_volume";
+pub(super) const MUTE: &str = "mute";
+pub(super) const MUTE_UNTIL: &str = "mute_until";
+pub(super) const MUTE_UNTIL_VOLUME: &str = "mute_until_volume";
 
 /// What the form for a Mute offers as the time within which so many Events arrive, in seconds.
-const WINDOWS: [i64; 5] = [
+pub(super) const WINDOWS: [i64; 5] = [
     60,
     60 * 60,
     24 * 60 * 60,
@@ -80,16 +87,18 @@ impl Refused {
 }
 
 /// What the forms for a Mute show.
-struct MuteForms {
+pub(super) struct MuteForms {
     until: String,
     until_problem: Option<&'static str>,
     events: String,
     events_problem: Option<String>,
-    seconds: i64,
+    pub(super) seconds: i64,
+    /// Whether they are shown before someone asks for them.
+    pub(super) are_open: bool,
 }
 
 impl MuteForms {
-    fn new(status: &Status, refused: Option<&Refused>, now: Timestamp) -> Self {
+    pub(super) fn new(status: &Status, refused: Option<&Refused>, now: Timestamp) -> Self {
         let until = match status {
             Status::Muted(Mute::Until(time)) => Some(*time),
             _ => now.checked_add(SignedDuration::from_hours(24)).ok(),
@@ -104,6 +113,7 @@ impl MuteForms {
             events: volume.events.to_string(),
             events_problem: None,
             seconds: volume.seconds,
+            are_open: matches!(refused, Some(Refused::Until(_) | Refused::Volume { .. })),
         };
         match refused {
             Some(Refused::Until(typed)) => {
@@ -121,18 +131,25 @@ impl MuteForms {
         forms
     }
 
-    /// Whether they are shown before someone asks for them.
-    fn are_open(&self) -> bool {
-        self.until_problem.is_some() || self.events_problem.is_some()
+    /// The same with all that someone typed into `fields`, because they have to send them once more.
+    pub(super) fn with_typed(mut self, fields: &Fields) -> Self {
+        self.until.clone_from(&fields.until);
+        self.events.clone_from(&fields.events);
+        if let Some(seconds) = fields.window() {
+            self.seconds = seconds;
+        }
+        let others = [RESOLVE, RESOLVE_IN_NEXT, OPEN];
+        self.are_open |= !others.contains(&fields.action.as_str());
+        self
     }
 
-    fn until(&self) -> Field<'_> {
+    pub(super) fn until(&self) -> Field<'_> {
         Field::new("Until, in UTC", "until", "datetime-local", "off")
             .value(&self.until)
             .problem(self.until_problem)
     }
 
-    fn events(&self) -> Field<'_> {
+    pub(super) fn events(&self) -> Field<'_> {
         Field::new("Events", "events", "text", "off")
             .value(&self.events)
             .number()
@@ -142,7 +159,7 @@ impl MuteForms {
 }
 
 impl Member {
-    fn works_issues(&self) -> bool {
+    pub(super) fn works_issues(&self) -> bool {
         self.role >= Role::Contributor
     }
 }
@@ -233,7 +250,7 @@ impl Actions {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Fields {
-    action: String,
+    pub(super) action: String,
     /// That of the Issue when the page was drawn.
     revision: String,
     /// The id of the Release with the fix, for [`RESOLVE_IN`].
@@ -245,17 +262,25 @@ pub struct Fields {
     within: String,
     /// [`LIST`].
     list: String,
+    /// [`BELOW`].
+    below: String,
     /// The id of the Event that the page of the Issue showed, unless it was the latest, and which frames.
     event: String,
     frames: String,
     /// What was asked of the list.
     #[serde(flatten)]
-    asked: list::Asked,
+    pub(super) asked: list::Asked,
 }
 
 impl Fields {
+    /// The time for [`MUTE_UNTIL_VOLUME`], if the form offers it.
+    fn window(&self) -> Option<i64> {
+        let seconds = self.within.parse().ok();
+        seconds.filter(|seconds| WINDOWS.contains(seconds))
+    }
+
     /// What to do, or why that cannot be done at `now`. `None` if no form sends this.
-    fn action(&self, now: Timestamp) -> Option<Result<Action, Refused>> {
+    pub(super) fn action(&self, now: Timestamp) -> Option<Result<Action, Refused>> {
         Some(Ok(match self.action.as_str() {
             OPEN => Action::Open,
             RESOLVE => Action::Resolve,
@@ -267,8 +292,7 @@ impl Fields {
                 _ => return Some(Err(Refused::Until(self.until.clone()))),
             },
             MUTE_UNTIL_VOLUME => {
-                let seconds = self.within.parse().ok();
-                let seconds = seconds.filter(|seconds| WINDOWS.contains(seconds))?;
+                let seconds = self.window()?;
                 match self.events.trim().parse() {
                     Ok(events @ 1..=MOST_MUTED_EVENTS) => {
                         Action::Mute(Mute::UntilVolume(Volume { events, seconds }))
@@ -312,6 +336,10 @@ pub async fn act(
     };
     asked.only_own()?;
     let list = fields.asked.with_preview(id);
+    let row = match &action {
+        Ok(action) if !list.keeps(*action)? => fields.below.parse().unwrap_or(id),
+        _ => id,
+    };
     let outcome = match action {
         Ok(action) => {
             let seen = (id, revision);
@@ -329,7 +357,7 @@ pub async fn act(
             let address = match (of, &fields.event[..]) {
                 (Some(of), _) => {
                     let address = list.address(&list::page_of(of));
-                    format!("{address}#{}", list::row_with(id))
+                    format!("{address}#{}", list::row_with(row))
                 }
                 (None, event) => {
                     let event = match event {
@@ -345,10 +373,23 @@ pub async fn act(
             ))
         }
         Err(refused) => {
-            let why = Some(&refused);
             let page = match of {
-                Some(of) => list::draw(&app, &visit, &member, of, &list, why).await?,
-                None => show(&app, &visit, &member, &open, (id, event), &asked, why).await?,
+                Some(of) => {
+                    let said = Said::Refused(&refused);
+                    list::draw(&app, &visit, &member, of, &list, said).await?
+                }
+                None => {
+                    show(
+                        &app,
+                        &visit,
+                        &member,
+                        &open,
+                        (id, event),
+                        &asked,
+                        Some(&refused),
+                    )
+                    .await?
+                }
             };
             Ok((refused.status(), page).into_response())
         }

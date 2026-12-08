@@ -250,7 +250,15 @@ async fn a_search_finds_text_and_tags_that_one_event_has_together() {
     }
     // The filters offer what came, the newest first.
     let offers = |page: &Page| {
-        let tags = page.tags().into_iter().filter(|tag| tag.name == "option");
+        // Those of a `select` belong to something else.
+        let mut tags = page.tags().into_iter();
+        let mut offers = Vec::new();
+        while let Some(list) = tags.find(|tag| tag.name == "datalist") {
+            assert!(list.attributes["id"].ends_with("-offers"));
+            let options = tags.by_ref().take_while(|tag| tag.name == "option");
+            offers.extend(options);
+        }
+        let tags = offers.into_iter();
         tags.map(|tag| tag.attributes["value"].clone())
             .collect::<Vec<_>>()
     };

@@ -14,6 +14,8 @@ mod search;
 mod storing;
 mod tags;
 
+use std::slice;
+
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::{sync::watch, task::spawn_blocking};
@@ -23,7 +25,7 @@ pub use self::{
     hours::Hours,
     in_trace::InTrace,
     lifecycle::{Action, End, Entry, Happening, History, Outcome, Status},
-    list::{Listed, Position, State, Wanted},
+    list::{LISTED as MOST_TOGETHER, Listed, Position, State, Wanted},
     mutes::{EndingMutes, MOST_EVENTS as MOST_MUTED_EVENTS, Mute, Volume},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
     releases::{OFFERED as RELEASES_OFFERED, Release, precedence},
@@ -50,6 +52,14 @@ pub struct Issue {
     pub last_seen_at: Timestamp,
     /// The last of them is the one in which it was last seen.
     pub hours: Hours,
+}
+
+/// Enough of an Issue to name it and to lead to it.
+#[derive(Clone, Debug)]
+pub struct Named {
+    pub id: i64,
+    pub project_id: i64,
+    pub title: String,
 }
 
 /// The names that a filter offers. Environments that are new and Releases that are high come first.
@@ -115,27 +125,70 @@ impl Issues {
     pub async fn act(
         &self,
         project: &Project,
-        (issue, revision): (i64, i64),
+        seen: (i64, i64),
         action: Action,
         member: &Member,
     ) -> Result<Outcome, storage::Error> {
-        let target = lifecycle::Target {
-            project: project.id,
-            issue,
-            revision,
-        };
+        let acting = self.act_on_many(slice::from_ref(project), vec![seen], action, member);
+        Ok(acting.await?.pop().unwrap_or(Outcome::Gone))
+    }
+
+    /// Does `action` with each Issue in `seen`, which has its id and the revision that the person saw, and returns what
+    /// came of each in the same order. One that belongs to none of `projects` is gone. It is one transaction, so give it
+    /// no more than [`MOST_TOGETHER`].
+    pub async fn act_on_many(
+        &self,
+        projects: &[Project],
+        seen: Vec<(i64, i64)>,
+        action: Action,
+        member: &Member,
+    ) -> Result<Vec<Outcome>, storage::Error> {
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
         let (member, now) = (member.clone(), self.clock.now());
         let act = move |main: &Transaction<'_>, last_envelope| {
             let moment = mutes::Moment { now, last_envelope };
-            let outcome = lifecycle::act(main, target, action, &member, moment)?;
-            Ok::<_, storage::Error>((outcome, mutes::first_end(main)?))
+            let mut outcomes = Vec::with_capacity(seen.len());
+            for (issue, revision) in seen {
+                let named = read_name(main, issue).optional()?;
+                let project = named.map(|named| named.project_id);
+                outcomes.push(match project.filter(|id| projects.contains(id)) {
+                    Some(project) => {
+                        let target = lifecycle::Target {
+                            project,
+                            issue,
+                            revision,
+                        };
+                        lifecycle::act(main, target, action, &member, moment)?
+                    }
+                    None => Outcome::Gone,
+                });
+            }
+            Ok::<_, storage::Error>((outcomes, mutes::first_end(main)?))
         };
         let next_end = self.next_end.clone();
-        let then = move |(_, first): &(Outcome, Option<Timestamp>)| {
+        let then = move |(_, first): &(Vec<Outcome>, Option<Timestamp>)| {
             next_end.send_if_modified(|next| std::mem::replace(next, *first) != *first);
         };
-        let (outcome, _) = self.storage.write_among_arrivals(act, then).await?;
-        Ok(outcome)
+        let (outcomes, _) = self.storage.write_among_arrivals(act, then).await?;
+        Ok(outcomes)
+    }
+
+    /// Those of the Issues with these ids that exist and belong to one of `projects`.
+    pub async fn named(
+        &self,
+        projects: &[Project],
+        ids: Vec<i64>,
+    ) -> Result<Vec<Named>, storage::Error> {
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
+        let find = move |main: &Transaction<'_>| {
+            let mut found = Vec::new();
+            for id in ids {
+                let named = read_name(main, id).optional()?;
+                found.extend(named.filter(|named| projects.contains(&named.project_id)));
+            }
+            Ok(found)
+        };
+        self.storage.read(find).await
     }
 
     /// What happened to the Issue with the id `issue`, the last first. A long history has several parts, and
@@ -230,6 +283,18 @@ impl Issues {
         }
         Ok(Some((issue, Some(open))))
     }
+}
+
+/// The name of the Issue with the id `id`, whatever Project it belongs to.
+fn read_name(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Named> {
+    let mut query = main.prepare_cached("SELECT project_id, title FROM issues WHERE id = ?1")?;
+    query.query_row([id], |row| {
+        Ok(Named {
+            id,
+            project_id: row.get(0)?,
+            title: row.get(1)?,
+        })
+    })
 }
 
 /// The Issue with the id `id`, whatever Project it belongs to.

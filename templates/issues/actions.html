@@ -1,4 +1,5 @@
 {#- On the page of an Issue and in its preview. The Role only hides what it cannot do. The route refuses it. -#}
+{%- import "issues/mute.html" as mutes -%}
 {%- macro start(action) %}
 <form method="post" action="{{ to }}">
 {{ visit.form_token() }}
@@ -49,7 +50,7 @@
 </form>
 </details>
 {%- endif %}
-<details class="inline"{% if mute.are_open() %} open{% endif %}>
+<details class="inline"{% if mute.are_open %} open{% endif %}>
 <summary class="btn" data-variant="secondary">{% if self.is_muted() %}Change Mute{% else %}Mute{% endif %}</summary>
 <div>
 <p class="help">A muted Issue still takes Events and counts them. It opens when the Mute ends.</p>
@@ -67,14 +68,7 @@
 {%- call start(MUTE_UNTIL_VOLUME) %}{% endcall %}
 <div class="mute-fields">
 {{ mute.events() }}
-<div class="field">
-<label for="within">Arrive within</label>
-<select id="within" name="within">
-{%- for seconds in WINDOWS %}
-<option value="{{ seconds }}"{% if seconds == mute.seconds %} selected{% endif %}>{{ self::span(seconds) }}</option>
-{%- endfor %}
-</select>
-</div>
+{%- call mutes::within("within", mute.seconds) %}{% endcall %}
 </div>
 <button>Mute until that many arrive</button>
 </form>

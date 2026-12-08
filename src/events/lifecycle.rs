@@ -77,6 +77,17 @@ pub enum Action {
     Mute(Mute),
 }
 
+impl Action {
+    /// The state of an Issue that this has changed.
+    pub fn leads_to(self) -> State {
+        match self {
+            Self::Open | Self::ResolveInNextRelease => State::Open,
+            Self::Resolve | Self::ResolveIn(_) => State::Resolved,
+            Self::Mute(_) => State::Muted,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
     Changed,
