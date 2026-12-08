@@ -32,6 +32,7 @@ use crate::{
     events::Issues,
     ingest::{self, Ingest},
     links::{Link, Links},
+    losses::Losses,
     people::{People, Role},
     projects::Projects,
 };
@@ -43,6 +44,7 @@ pub struct App {
     pub people: People,
     pub projects: Projects,
     pub issues: Issues,
+    pub losses: Losses,
     pub ingest: Ingest,
 }
 

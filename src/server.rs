@@ -18,6 +18,7 @@ use crate::{
     events::{Issues, Processing},
     ingest::Ingest,
     links::Links,
+    losses::{Losses, Saving},
     pages::{self, App},
     people::People,
     projects::Projects,
@@ -57,6 +58,7 @@ pub struct Server {
     stop: oneshot::Sender<()>,
     http: JoinHandle<io::Result<()>>,
     processing: Processing,
+    saving_losses: Saving,
 }
 
 impl Server {
@@ -81,11 +83,20 @@ impl Server {
         let links = Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(address)));
         let people = People::new(storage.clone(), clock.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
+        let losses = Losses::new(storage.clone(), clock.clone());
+        let ingest = Ingest::new(
+            projects.clone(),
+            losses.clone(),
+            storage.clone(),
+            clock.clone(),
+        );
+        let saving_losses = Saving::start(losses.clone());
         let app = App {
             links,
             people,
             issues: Issues::new(storage.clone()),
-            ingest: Ingest::new(projects.clone(), storage.clone(), clock.clone()),
+            ingest,
+            losses,
             projects,
         };
         let processing = Processing::start(storage.clone(), clock.clone());
@@ -105,6 +116,7 @@ impl Server {
             stop,
             http,
             processing,
+            saving_losses,
         })
     }
 
@@ -126,6 +138,7 @@ impl Server {
             }
         }
         self.processing.stop().await;
+        self.saving_losses.stop().await;
         self.storage.close().await;
     }
 }

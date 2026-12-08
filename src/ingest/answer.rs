@@ -142,7 +142,7 @@ impl Outcome {
             return Some((status, why.to_owned()));
         }
         let limits = self.limits.iter();
-        let limits = limits.map(|it| format!("{} {}", it.kind.words(), it.reason.words()));
+        let limits = limits.map(|it| format!("{} {}", it.kind.words().1, it.reason.words()));
         let why = format!("refused: {}", limits.collect::<Vec<_>>().join(", "));
         Some((StatusCode::TOO_MANY_REQUESTS, why))
     }
@@ -189,7 +189,7 @@ impl IntoResponse for Outcome {
             seconds,
         } in &self.limits
         {
-            let (category, reason) = (kind.category(), reason.name());
+            let (category, reason) = (kind.name(), reason.name());
             limits.push(format!("{seconds}:{category}:project:{reason}"));
         }
         // Never on every answer: the .NET SDK sends less and less while it keeps seeing the header.

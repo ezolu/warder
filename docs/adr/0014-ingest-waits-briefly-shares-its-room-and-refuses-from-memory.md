@@ -30,6 +30,6 @@ Every Project sends to one process with one writer (ADR 0002). One Project in a 
 ## Consequences
 
 - An envelope refused after the wait is lost: SDKs do not send it again.
-- A crash loses up to 10 seconds of refusal counts, never accepted data. The minute counted for a Rate limit starts again after a restart.
+- A crash loses up to 10 seconds of refusal counts, never accepted data. The counts that SDKs send in `client_report` items (ADR 0005) are saved with them, and lost with them: writing each to the Backlog would let a refused Project load the writer. The minute counted for a Rate limit starts again after a restart.
 - The keys of all DSNs are held in memory, and a key that is rotated or revoked takes effect there at once.
 - A release is tested with one Project flooding and others quiet: the quiet ones lose nothing.

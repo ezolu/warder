@@ -23,7 +23,7 @@ use self::{
 use crate::{
     Clock,
     events::{hex_id, parse_payload},
-    losses::{Kind, Reason},
+    losses::{Kind, Loss, Losses, Reason},
     projects::{OverLimit, Projects},
     storage::{Envelope, Storage},
 };
@@ -32,6 +32,8 @@ use crate::{
 const LARGEST_EVENT: usize = 1024 * 1024;
 /// The largest batch of Logs, in bytes.
 const LARGEST_LOGS: usize = 2 * 1024 * 1024;
+/// The largest report of what an SDK dropped, in bytes. They have a few lines.
+const LARGEST_REPORT: usize = 64 * 1024;
 /// The longest header of an envelope or of an item, in bytes.
 const LONGEST_HEADER: usize = 64 * 1024;
 
@@ -41,6 +43,7 @@ const AUTH: HeaderName = HeaderName::from_static("x-sentry-auth");
 #[derive(Clone)]
 pub struct Ingest {
     projects: Projects,
+    losses: Losses,
     storage: Storage,
     clock: Clock,
 }
@@ -53,9 +56,10 @@ struct Sender {
 }
 
 impl Ingest {
-    pub fn new(projects: Projects, storage: Storage, clock: Clock) -> Self {
+    pub fn new(projects: Projects, losses: Losses, storage: Storage, clock: Clock) -> Self {
         Self {
             projects,
+            losses,
             storage,
             clock,
         }
@@ -110,16 +114,17 @@ impl Ingest {
         let key = key_of_request(parts).ok_or(Refusal::Key)?;
         let sender = self.sender(project, &key)?;
         if let Err(over) = self.projects.check_rate_limit(sender.project_id) {
-            return Ok(over_rate_limit(over).into());
+            return Ok(self.over_rate_limit(sender, over).into());
         }
         let mut body = Body::new(&parts.headers, body).await?;
         let mut payload = Vec::new();
         if body.read(End::OfBody, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
+            self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
             return Err(Refusal::EventTooLarge);
         }
         let event_id = Some(check_event(None, &payload)?);
         if let Err(over) = self.projects.count_event(sender.project_id) {
-            return Ok(over_rate_limit(over).into());
+            return Ok(self.over_rate_limit(sender, over).into());
         }
         let mut items = Vec::new();
         envelope::add_event(&mut items, &payload);
@@ -156,8 +161,9 @@ impl Ingest {
                     let limit = if may_send.is_ok() { LARGEST_EVENT } else { 0 };
                     let size = body.read(end, limit, &mut payload).await?;
                     if let Err(over) = may_send {
-                        outcome.add_limit(over_rate_limit(over));
+                        outcome.add_limit(self.over_rate_limit(sender, over));
                     } else if size > LARGEST_EVENT {
+                        self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
                         outcome.refusal.get_or_insert(Refusal::EventTooLarge);
                     } else if outcome.event_id.is_some() {
                         // The format allows one Event in an envelope.
@@ -170,13 +176,21 @@ impl Ingest {
                                 outcome.event_id = Some(id);
                                 envelope::add_event(&mut kept, &payload);
                             }
-                            Err(over) => outcome.add_limit(over_rate_limit(over)),
+                            Err(over) => outcome.add_limit(self.over_rate_limit(sender, over)),
                         }
                     }
                 }
                 envelope::LOGS => {
                     if body.read(end, 0, &mut payload).await? > LARGEST_LOGS {
+                        self.count_refused(sender, Kind::Logs, Reason::TooLarge, item.logs());
                         outcome.refusal.get_or_insert(Refusal::LogsTooLarge);
+                    }
+                }
+                envelope::CLIENT_REPORT => {
+                    body.read(end, LARGEST_REPORT, &mut payload).await?;
+                    for loss in envelope::dropped(&payload) {
+                        let (organisation, project) = (sender.organisation_id, sender.project_id);
+                        self.losses.dropped(organisation, project, loss);
                     }
                 }
                 kind => {
@@ -209,7 +223,34 @@ impl Ingest {
             items,
         };
         let saved = self.storage.accept(envelope).await;
-        saved.map_err(|_| Refusal::NotSaved)
+        saved.map_err(|_| {
+            if event_id.is_some() {
+                self.count_refused(sender, Kind::Events, Reason::NotSaved, 1);
+            }
+            Refusal::NotSaved
+        })
+    }
+
+    /// Refuses one Event.
+    fn over_rate_limit(&self, sender: Sender, over: OverLimit) -> Limit {
+        let (kind, reason) = (Kind::Events, Reason::RateLimit);
+        self.count_refused(sender, kind, reason, 1);
+        Limit {
+            kind,
+            reason,
+            seconds: over.seconds,
+        }
+    }
+
+    /// Counts what is refused, for the Project's pages.
+    fn count_refused(&self, sender: Sender, kind: Kind, reason: Reason, quantity: i64) {
+        let (organisation, project) = (sender.organisation_id, sender.project_id);
+        let loss = Loss {
+            quantity,
+            kind,
+            reason,
+        };
+        self.losses.refused(organisation, project, loss);
     }
 }
 
@@ -231,14 +272,6 @@ pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
     // If it was refused, there may be more to come.
     body::discard(&mut body).await;
     taken.unwrap_or_else(Outcome::from).into_response()
-}
-
-fn over_rate_limit(OverLimit { seconds }: OverLimit) -> Limit {
-    Limit {
-        kind: Kind::Events,
-        reason: Reason::RateLimit,
-        seconds,
-    }
 }
 
 /// The key in the headers or the query. Browsers use the query, as it needs no permission.

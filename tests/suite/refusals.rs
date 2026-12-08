@@ -7,9 +7,10 @@ use serde_json::json;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::set_up,
+    people::{PASSWORD, set_up},
     sdk::{Answer, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
+    soon,
 };
 
 const STOP_LIST: &str = "86400:transaction;span;replay;profile;profile_chunk;profile_chunk_ui;\
@@ -144,4 +145,313 @@ async fn a_limit_is_named_once_and_in_a_429_whatever_else_is_refused() {
     ] {
         is_over_the_limit(&sdk.send(envelope).await, 60);
     }
+}
+
+const REFUSED: &str = "Refused in the last 24 hours:";
+
+/// The line about what was refused, as a person reads it, if the page has one.
+fn refused(page: &Page) -> Option<String> {
+    assert_eq!(page.status, 200);
+    let (_, line) = page.html.split_once(REFUSED)?;
+    let line = line.split_once("</p>").unwrap().0.replace("</b>", "");
+    Some(line.trim().to_owned())
+}
+
+/// Waits until the server sleeps before it saves what it counted, and lets that time pass.
+async fn let_it_save(server: &TestServer) {
+    let due = soon(server.clock.next_deadline()).await;
+    let wait = due.duration_since(server.clock.now());
+    server.clock.advance(wait.try_into().unwrap());
+}
+
+#[tokio::test]
+async fn every_member_sees_for_24_hours_how_much_was_refused_and_why() {
+    let server = TestServer::start_at("http://example.com").await;
+    let (mut browser, _) = set_up(&server).await;
+    let (_, mut sdk) = create_limited(&mut browser, "Checkout", "1").await;
+    create_project(&mut browser, "Storefront").await;
+    let host = server.address();
+    sdk.dsn.set_host(Some("127.0.0.1")).unwrap();
+    sdk.dsn.set_port(Some(host.port())).unwrap();
+    assert_eq!(sdk.send(event(1)).await.status, 200);
+    open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
+    // Nothing was counted, so there is nothing to save.
+    assert_eq!(server.clock.deadlines(), []);
+
+    for number in 0..1_200 {
+        is_over_the_limit(&sdk.send(event(number)).await, 60);
+    }
+    let due = soon(server.clock.next_deadline()).await;
+    assert_eq!(due.to_string(), "2030-01-01T00:00:10Z");
+    server.clock.advance(Duration::from_millis(9_999));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(refused(&browser.open("/projects/1/issues").await), None);
+    server.clock.advance(Duration::from_millis(1));
+    open_until_it_shows(&mut browser, "/projects/1/issues", REFUSED).await;
+    // Time to start waiting again, which it must not.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.clock.deadlines(), []);
+
+    // They are added to what was saved before.
+    is_over_the_limit(&sdk.send(event(1)).await, 50);
+    let_it_save(&server).await;
+    let line = "1,201 Events over the Rate limit.";
+    open_until_it_shows(&mut browser, "/projects/1/issues", line).await;
+
+    let mut server = server;
+    for role in ["viewer", "contributor", "admin", "owner"] {
+        server = server.stop().await.with_role(role).await.start().await;
+        let mut browser = browser.on(&server);
+        for page in ["issues", "issues/1", "settings"] {
+            let page = browser.open(&format!("/projects/1/{page}")).await;
+            assert_eq!(refused(&page).as_deref(), Some(line), "{role}");
+        }
+        for other in [
+            "/",
+            "/projects",
+            "/projects/2/issues",
+            "/projects/2/settings",
+        ] {
+            assert_eq!(refused(&browser.open(other).await), None, "{role}: {other}");
+        }
+    }
+    let mut browser = browser.on(&server);
+    server.clock.advance(Duration::from_secs(24 * 60 * 60 - 20));
+    let page = browser.open("/projects/1/issues").await;
+    assert_eq!(refused(&page).as_deref(), Some(line));
+    // They are counted for every 10 minutes.
+    server.clock.advance(Duration::from_secs(10 * 60));
+    assert_eq!(refused(&browser.open("/projects/1/issues").await), None);
+}
+
+#[tokio::test]
+async fn what_was_refused_is_not_forgotten_when_the_server_stops_or_cannot_save_it() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let (_, sdk) = create_limited(&mut browser, "Checkout", "1").await;
+    assert_eq!(sdk.send(event(1)).await.status, 200);
+    is_over_the_limit(&sdk.send(event(2)).await, 60);
+
+    let server = server.stop().await.start().await;
+    let mut browser = browser.on(&server);
+    let settings = browser.open("/projects/1/settings").await;
+    let one = "1 Event over the Rate limit.";
+    assert_eq!(refused(&settings).as_deref(), Some(one));
+
+    let sdk = Sdk::new(&settings);
+    assert_eq!(sdk.send(event(1)).await.status, 200);
+    is_over_the_limit(&sdk.send(event(2)).await, 60);
+    let database = Connection::open(server.data_dir().join("warder.sqlite3")).unwrap();
+    let rename = |from, to| {
+        let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+        database.execute_batch(&sql).unwrap();
+    };
+    rename("losses", "away");
+    let_it_save(&server).await;
+    // It sleeps again, so it has tried.
+    let due = soon(server.clock.next_deadline()).await;
+    assert_eq!(due.to_string(), "2030-01-01T00:00:20Z");
+    is_over_the_limit(&sdk.send(event(3)).await, 50);
+    rename("away", "losses");
+    let_it_save(&server).await;
+    let three = "3 Events over the Rate limit.";
+    open_until_it_shows(&mut browser, "/projects/1/issues", three).await;
+    assert_eq!(server.clock.deadlines(), []);
+}
+
+#[tokio::test]
+async fn members_learn_of_events_and_logs_that_were_too_large_or_could_not_be_saved() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let large = "a".repeat(2 * 1024 * 1024 + 1);
+    let logs = |header: &str| format!("{{}}\n{{\"type\":\"log\"{header}}}\n{large}");
+    for envelope in [
+        format!("{{}}\n{{\"type\":\"event\"}}\n{large}"),
+        logs(",\"item_count\":1000"),
+        // Without a number that makes sense, there was at least one.
+        logs(""),
+        logs(",\"item_count\":\"many\""),
+        logs(",\"item_count\":0"),
+    ] {
+        assert_eq!(sdk.send(envelope).await.status, 413);
+    }
+    let store = format!("{}?sentry_key={}", sdk.store_address(), sdk.dsn.username());
+    let alone = reqwest::Client::new().post(store).body(large.clone());
+    assert_eq!(answer(alone).await.status, 413);
+    let backlog = Connection::open(server.data_dir().join("backlog.sqlite3")).unwrap();
+    backlog.execute("DROP TABLE envelopes", []).unwrap();
+    assert_eq!(sdk.send(event(1)).await.status, 500);
+
+    let_it_save(&server).await;
+    let page = open_until_it_shows(&mut browser, "/projects/1/issues", REFUSED).await;
+    let line = "1,003 Logs too large, 2 Events too large, 1 Event that could not be saved.";
+    assert_eq!(refused(&page).as_deref(), Some(line));
+}
+
+/// What the settings say the SDKs dropped, each with why.
+fn dropped(settings: &Page) -> Vec<(String, String)> {
+    let (_, section) = settings.html.split_once("id=\"dropped\"").unwrap();
+    let section = section.split_once("</section>").unwrap().0;
+    let rows = section.split("<dt>").skip(1).map(|row| {
+        let (amount, rest) = row.split_once("</dt><dd>").unwrap();
+        let why = rest.split_once("</dd>").unwrap().0;
+        (amount.to_owned(), why.to_owned())
+    });
+    rows.collect()
+}
+
+/// An envelope with a report of what an SDK dropped: how much, of what, and why.
+fn report(dropped: &[(i64, &str, &str)]) -> String {
+    let dropped = dropped.iter().map(|(quantity, category, reason)| {
+        json!({ "quantity": quantity, "category": category, "reason": reason })
+    });
+    let report = json!({
+        "timestamp": "2030-01-01T00:00:00Z",
+        "discarded_events": dropped.collect::<Vec<_>>(),
+    });
+    format!("{{}}\n{{\"type\":\"client_report\"}}\n{report}\n")
+}
+
+#[tokio::test]
+async fn every_member_sees_what_the_sdks_dropped() {
+    let server = TestServer::start_at("http://example.com").await;
+    let (mut browser, _) = set_up(&server).await;
+    let settings = create_project(&mut browser, "Checkout").await;
+    create_project(&mut browser, "Storefront").await;
+    assert_eq!(dropped(&settings), []);
+    settings.shows("No SDK has reported any");
+    let dsn = format!(
+        "http://{}@{}/1",
+        Sdk::new(&settings).dsn.username(),
+        server.address()
+    );
+    let sdk = Sdk::with_dsn(&dsn);
+
+    let first = report(&[
+        (3, "session", "ratelimit_backoff"),
+        (1, "error", "before_send"),
+        (1_500, "error", "sample_rate"),
+        (40, "log_item", "ratelimit_backoff"),
+        (9_000, "log_byte", "ratelimit_backoff"),
+        (2, "monitor", "network_error"),
+        (7, "new_category", "new_reason"),
+        (8, "newer_category", "newer_reason"),
+    ]);
+    let answer = sdk.send(first).await;
+    assert_eq!(
+        (answer.status, answer.header("x-sentry-rate-limits")),
+        (200, None)
+    );
+    let_it_save(&server).await;
+    open_until_it_shows(&mut browser, "/projects/1/settings", "1,500 Events").await;
+    server.clock.advance(Duration::from_secs(24 * 60 * 60));
+    assert_eq!(
+        sdk.send(report(&[(1, "error", "sample_rate")]))
+            .await
+            .status,
+        200
+    );
+    // Saved by a clean stop, as refusals are.
+    let mut server = server;
+    for role in ["viewer", "contributor", "admin", "owner"] {
+        server = server.stop().await.with_role(role).await.start().await;
+        let mut browser = browser.on(&server);
+        let settings = browser.open("/projects/1/settings").await;
+        let shown = [
+            ("1,501 Events", "Left out by the SDK’s sample rate"),
+            ("1 Event", "Dropped by the application’s own filter"),
+            ("40 Logs", "Warder had told the SDK to wait or stop"),
+            (
+                "9,000 bytes of Logs",
+                "Warder had told the SDK to wait or stop",
+            ),
+            ("2 Check-ins", "Warder could not be reached"),
+            ("3 sessions", "Warder had told the SDK to wait or stop"),
+            ("15 of other data", "Another reason"),
+        ];
+        let shown = shown.map(|(amount, why)| (amount.to_owned(), why.to_owned()));
+        assert_eq!(dropped(&settings), shown, "{role}");
+        // Warder refused nothing.
+        assert_eq!(refused(&settings), None);
+        assert_eq!(dropped(&browser.open("/projects/2/settings").await), []);
+    }
+    let mut browser = browser.on(&server);
+    for (days, left) in [(6, 1), (1, 0)] {
+        server
+            .clock
+            .advance(Duration::from_secs(days * 24 * 60 * 60));
+        // The session has ended by then.
+        let sign_in = browser.open("/projects/1/settings").await;
+        let settings = if sign_in.offers("Sign in") {
+            let fields = [("email", "amira@example.com"), ("password", PASSWORD)];
+            browser.submit(&sign_in, "Sign in", &fields).await
+        } else {
+            sign_in
+        };
+        assert_eq!(dropped(&settings).len(), left);
+    }
+}
+
+#[tokio::test]
+async fn a_report_beside_an_event_over_the_rate_limit_is_taken() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let (_, sdk) = create_limited(&mut browser, "Checkout", "1").await;
+    assert_eq!(sdk.send(event(1)).await.status, 200);
+    let report = report(&[(5, "error", "ratelimit_backoff")]);
+    let (_, report) = report.split_once('\n').unwrap();
+    let event = event(2);
+    let (header, item) = event.split_once('\n').unwrap();
+    for envelope in [
+        format!("{header}\n{item}{report}"),
+        format!("{header}\n{report}{item}"),
+    ] {
+        is_over_the_limit(&sdk.send(envelope).await, 60);
+    }
+    let_it_save(&server).await;
+    let settings = open_until_it_shows(&mut browser, "/projects/1/settings", REFUSED).await;
+    assert_eq!(refused(&settings).unwrap(), "2 Events over the Rate limit.");
+    assert_eq!(dropped(&settings)[0].0, "10 Events");
+}
+
+#[tokio::test]
+async fn a_report_that_makes_no_sense_costs_nothing_else() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let start = "{}\n{\"type\":\"client_report\"}\n";
+    for nonsense in [
+        "x".to_owned(),
+        "[]".to_owned(),
+        r#"{"discarded_events":{"reason":"sample_rate"}}"#.to_owned(),
+        r#"{"discarded_events":[1,{"reason":1,"category":"error","quantity":1}]}"#.to_owned(),
+        r#"{"discarded_events":[{"reason":"sample_rate","category":"error","quantity":"1"}]}"#
+            .to_owned(),
+        " ".repeat(3 * 1024 * 1024),
+    ] {
+        assert_eq!(sdk.send(format!("{start}{nonsense}")).await.status, 200);
+    }
+    for quantity in [-5, 0] {
+        let report = report(&[(quantity, "error", "sample_rate")]);
+        assert_eq!(sdk.send(report).await.status, 200);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(server.clock.deadlines(), []);
+
+    // However much an SDK claims, what others count can still be saved and shown.
+    for shown in ["<dt>3 Events", "<dt>6 Events", "<dt>9 Events"] {
+        for _ in 0..3 {
+            let claims = [
+                (i64::MAX, "error", "sample_rate"),
+                (1, "error", "before_send"),
+            ];
+            assert_eq!(sdk.send(report(&claims)).await.status, 200);
+        }
+        let_it_save(&server).await;
+        open_until_it_shows(&mut browser, "/projects/1/settings", shown).await;
+        server.clock.advance(Duration::from_secs(24 * 60 * 60));
+    }
+    let settings = browser.open("/projects/1/settings").await;
+    assert_eq!(dropped(&settings).len(), 2);
 }

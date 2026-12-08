@@ -22,6 +22,7 @@ use super::{
     visit::Visit,
 };
 use crate::{
+    losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
     people::{LONGEST_NAME, Member, Role},
     projects::{Key, NameError, Project},
 };
@@ -32,6 +33,8 @@ pub struct OpenProject {
     pub project: Project,
     /// Every Project of the Organisation, this one too, for the switcher.
     pub all: Vec<Project>,
+    /// What Warder refused of it lately. The frame says so on each of its pages.
+    pub refused: Vec<Loss<Reason>>,
 }
 
 impl FromRequestParts<App> for OpenProject {
@@ -43,7 +46,12 @@ impl FromRequestParts<App> for OpenProject {
         let all = app.projects.all(&member.organisation).await?;
         let project = all.iter().find(|project| project.id == id).cloned();
         let project = project.ok_or(Failure::NotFound)?;
-        Ok(Self { project, all })
+        let refused = app.losses.refused_lately(&project).await?;
+        Ok(Self {
+            project,
+            all,
+            refused,
+        })
     }
 }
 
@@ -83,6 +91,15 @@ impl Project {
     /// The address of one of its pages, for the functions that build links.
     pub fn address(&self, page: &str) -> String {
         format!("/projects/{}/{page}", self.id)
+    }
+}
+
+impl<R> Loss<R> {
+    /// How much it was: "1,234 Events".
+    pub fn amount(&self) -> String {
+        let (one, more) = self.kind.words();
+        let kind = if self.quantity == 1 { one } else { more };
+        format!("{} {kind}", number(self.quantity))
     }
 }
 
@@ -147,6 +164,7 @@ struct Settings<'a> {
     dsn: Option<&'a str>,
     snippets: Vec<Snippet>,
     keys: &'a [Key],
+    dropped: &'a [Loss<SdkReason>],
 }
 
 fn name_field<'a>(typed: &'a str, problem: Option<&'a str>) -> [Field<'a>; 1] {
@@ -330,6 +348,7 @@ async fn draw_settings(
         dsn: dsn.as_deref(),
         snippets: dsn.as_deref().map(snippets::all).unwrap_or_default(),
         keys,
+        dropped: &app.losses.dropped_lately(project).await?,
     };
     let title = format!("{} settings", project.name);
     let section = Some(Section::ProjectSettings(open));

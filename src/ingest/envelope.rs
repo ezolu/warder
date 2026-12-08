@@ -2,12 +2,17 @@
 //! its own header, and a payload that ends after the length given there, or else with its line.
 
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
+
+use crate::losses::{Kind, Loss, SdkReason};
 
 /// The type of the item that holds an Event.
 pub const EVENT: &str = "event";
 /// The type of the item that holds a batch of Logs.
 pub const LOGS: &str = "log";
+
+/// The type of the item in which an SDK reports what it dropped.
+pub const CLIENT_REPORT: &str = "client_report";
 
 /// Whether the Stop list tells SDKs to send no more items of the type `kind`. Others that Warder does
 /// not know are dropped without a word.
@@ -46,12 +51,36 @@ pub struct Header {
 pub struct ItemHeader {
     pub r#type: String,
     pub length: Option<usize>,
+    /// How many Logs are in a batch, if it is a number.
+    #[serde(default)]
+    item_count: Value,
+}
+
+impl ItemHeader {
+    /// How many Logs there are in a batch that was not read. There is at least one.
+    pub fn logs(&self) -> i64 {
+        self.item_count.as_i64().unwrap_or(1).max(1)
+    }
 }
 
 #[derive(Debug)]
 pub struct Item<'a> {
     pub kind: String,
     pub payload: &'a [u8],
+}
+
+/// What a client report says was dropped. Whatever in it makes no sense is left out.
+pub fn dropped(report: &[u8]) -> Vec<Loss<SdkReason>> {
+    let report: Value = serde_json::from_slice(report).unwrap_or_default();
+    let rows = report["discarded_events"].as_array();
+    let losses = rows.into_iter().flatten().filter_map(|row| {
+        Some(Loss {
+            quantity: row["quantity"].as_i64().filter(|it| *it > 0)?,
+            kind: Kind::named(row["category"].as_str()?).unwrap_or(Kind::Other),
+            reason: SdkReason::named(row["reason"].as_str()?).unwrap_or(SdkReason::Other),
+        })
+    });
+    losses.collect()
 }
 
 /// The items in the Backlog, one after the other. After an error there are no more.

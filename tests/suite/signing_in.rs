@@ -10,6 +10,7 @@ use crate::support::{
     people::{AMIRA, PASSWORD, set_up},
     sdk::{Sdk, event_id, open_until_it_shows},
     server::TestServer,
+    soon,
 };
 
 const SIGN_IN: [(&str, &str); 2] = [("email", "amira@example.com"), ("password", PASSWORD)];
@@ -382,6 +383,19 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     Sdk::with_dsn(&dsn).capture(&event_id(1), &event).await;
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
+    // Refused, and so there is a line about it on each page of the Project.
+    let dropped = json!({ "quantity": 2, "category": "error", "reason": "sample_rate" });
+    let envelope = format!(
+        "{{}}\n{{\"type\":\"client_report\"}}\n{{\"discarded_events\":[{dropped}]}}\n\
+        {{\"type\":\"event\"}}\n{}",
+        "a".repeat(1024 * 1024 + 1)
+    );
+    assert_eq!(Sdk::with_dsn(&dsn).send(envelope).await.status, 413);
+    soon(server.clock.next_deadline()).await;
+    server.clock.advance(Duration::from_secs(10));
+    let refused = open_until_it_shows(&mut browser, &address, "1 Event too large").await;
+    let settings = format!("{path}/projects/1/settings");
+    let dropped = open_until_it_shows(&mut browser, &settings, "2 Events").await;
     let without_key = browser.submit(&project, "Revoke key", &[]).await;
     vec![
         browser.open(&format!("{path}/")).await,
@@ -394,6 +408,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         without_key,
         no_issues,
         issues,
+        refused,
+        dropped,
         browser.open(&format!("{path}/projects/1/issues/1")).await,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,

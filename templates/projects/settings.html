@@ -46,6 +46,21 @@
 </div>
 </section>
 {%- endif %}
+<section class="section-row" aria-labelledby="dropped">
+<div>
+<h2 id="dropped">Dropped by the SDKs</h2>
+<p class="help">What the application’s SDKs say they did not send in the last {{ DAYS_OF_DROPS }} days. Not every SDK reports it. Warder tells them not to send what it does not store.</p>
+</div>
+{%- if dropped.is_empty() %}
+<p>No SDK has reported any.</p>
+{%- else %}
+<dl class="facts">
+{%- for loss in dropped %}
+<dt>{{ loss.amount() }}</dt><dd>{{ loss.reason.words() }}</dd>
+{%- endfor %}
+</dl>
+{%- endif %}
+</section>
 <section class="section-row" aria-labelledby="rate-limit">
 <div>
 <h2 id="rate-limit">Rate limit</h2>
