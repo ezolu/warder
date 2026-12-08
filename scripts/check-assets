@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Checks the contrast of the colours in assets/app.css, light and dark, and the size of assets/.
+
+Text needs a contrast of 4.5:1 with what is behind it, and a line that carries meaning 3:1: level AA
+of WCAG 2.2.
+"""
+
+import re
+import sys
+from pathlib import Path
+
+ASSETS = Path(__file__).resolve().parent.parent / "assets"
+
+# The most that a file may weigh, in KB of 1,024 bytes. A file without a limit is refused.
+LIMITS = {"app.css": 48, "icons.svg": 20, "logo.svg": 1, "icons-licence.txt": 4}
+
+SURFACES = ["page", "background", "card", "popover", "muted"]
+TEXT = 4.5
+LINE = 3.0
+# Which colours are used on which. Add a pair when a style uses a new one.
+PAIRS = [
+    ("foreground", SURFACES, TEXT),
+    ("muted-foreground", SURFACES, TEXT),
+    ("link", SURFACES, TEXT),
+    ("destructive-text", ["page", "background", "card"], TEXT),
+    ("primary-foreground", ["primary", "primary-hover"], TEXT),
+    ("destructive-foreground", ["destructive", "destructive-hover"], TEXT),
+    ("info-soft-foreground", ["info-soft"], TEXT),
+    ("success-soft-foreground", ["success-soft"], TEXT),
+    ("warning-soft-foreground", ["warning-soft"], TEXT),
+    ("destructive-soft-foreground", ["destructive-soft"], TEXT),
+    ("input", SURFACES, LINE),
+    ("ring", SURFACES, LINE),
+]
+# These carry no meaning, so nobody has to see them.
+DECORATION = {"border", "shadow", "backdrop"}
+
+COLOUR = re.compile(r"--([\w-]+):\s*light-dark\((#[0-9a-f]+), (#[0-9a-f]+)\);")
+LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|color-mix|light-dark)\(")
+
+
+def luminance(colour):
+    channels = [int(colour[at : at + 2], 16) / 255 for at in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def contrast(one, other):
+    lighter, darker = sorted((luminance(one), luminance(other)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
+
+
+def check_colours(css):
+    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    colours = {name: {"light": light, "dark": dark} for name, light, dark in COLOUR.findall(css)}
+    checked = set(DECORATION)
+    count = 0
+    for name, surfaces, needed in PAIRS:
+        for surface in surfaces:
+            checked |= {name, surface}
+            for theme in ("light", "dark"):
+                pair = [colours.get(part, {}).get(theme, "") for part in (name, surface)]
+                if not all(re.fullmatch("#[0-9a-f]{6}", colour) for colour in pair):
+                    yield f"--{name} and --{surface} must both be light-dark(#rrggbb, #rrggbb)"
+                    break
+                count += 1
+                found = contrast(*pair)
+                if found < needed:
+                    yield f"{theme}: --{name} on --{surface} is {found:.2f}:1, needs {needed}:1"
+    for name in sorted(colours.keys() - checked):
+        yield f"--{name} is in no pair of {Path(__file__).name}, so nothing checks its contrast"
+    for literal in LITERAL.findall(COLOUR.sub("", css)):
+        yield f"{literal} is not named: use one of the colours at the top of app.css"
+    for name in sorted(set(re.findall(r"var\(--([\w-]+)", css)) - set(re.findall(r"--([\w-]+):", css))):
+        yield f"--{name} is used but not defined"
+    print(f"app.css: {count} pairs of colours checked")
+
+
+def check_sizes():
+    for path in sorted(path for path in ASSETS.rglob("*") if path.is_file() and path.name[0] != "."):
+        name = path.relative_to(ASSETS).as_posix()
+        size = path.stat().st_size / 1024
+        limit = LIMITS.get(name)
+        if limit is None:
+            yield f"{name} has no limit in {Path(__file__).name}"
+        elif size > limit:
+            yield f"{name} is {size:.1f} KB, over its limit of {limit} KB"
+        else:
+            print(f"{name}: {size:.1f} of {limit} KB")
+
+
+def main():
+    problems = [*check_colours((ASSETS / "app.css").read_text()), *check_sizes()]
+    for problem in problems:
+        print(problem, file=sys.stderr)
+    sys.exit(1 if problems else 0)
+
+
+if __name__ == "__main__":
+    main()

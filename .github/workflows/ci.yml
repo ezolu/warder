@@ -25,5 +25,7 @@ jobs:
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
         run: cargo test --locked
+      - name: Contrast of the colours and size of the assets
+        run: scripts/check-assets
       - name: Licences
         run: scripts/check-licences
