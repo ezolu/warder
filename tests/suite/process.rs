@@ -2,6 +2,7 @@ use std::{
     collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
+    sync::mpsc,
     time::{Duration, SystemTime},
 };
 
@@ -10,6 +11,7 @@ use serde_json::json;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
+    task::JoinSet,
 };
 
 use crate::support::{
@@ -17,7 +19,8 @@ use crate::support::{
     get,
     people::set_up_in,
     process::WarderProcess,
-    sdk::{Sdk, create_project, event_id, open_until_it_shows},
+    sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
+    soon,
 };
 
 /// Sets Warder up, and returns the Owner's browser and the SDK of a Project.
@@ -177,6 +180,66 @@ async fn what_is_not_stored_takes_no_memory_however_much_arrives_at_once() {
     if let Some(used) = warder.most_memory() {
         assert!(used < 100 * 1024, "{used} KB");
     }
+}
+
+#[tokio::test]
+async fn a_project_that_floods_warder_costs_the_others_nothing() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    let (mut browser, noisy) = set_up(&warder).await;
+    let mut quiet = Vec::new();
+    for _ in 0..3 {
+        quiet.push(Sdk::new(&create_project(&mut browser, "Quiet").await));
+    }
+    // 50 at a time, each of nearly 1 MB, and nobody waits when told to.
+    let more = "a".repeat(1024 * 1024 - 100);
+    let large = envelope("ID", &json!({ "message": "It broke", "extra": more }));
+    let mut flood = JoinSet::new();
+    let (flooded, answers) = mpsc::channel();
+    for sender in 0..50 {
+        let (noisy, large, flooded) = (noisy.clone(), large.clone(), flooded.clone());
+        flood.spawn(async move {
+            for number in 0..1_000_000 {
+                let id = event_id(sender * 1_000_000 + number);
+                let status = noisy.send(large.replacen("ID", &id, 1)).await.status;
+                flooded.send(status).unwrap();
+            }
+        });
+    }
+    let mut seen = Vec::new();
+    let mut stalled = Vec::new();
+    for round in 1..=10 {
+        let expected = if round <= 5 { 200 } else { 429 };
+        if round == 6 {
+            // They keep all the memory that the Project can have.
+            let start = large.replacen("ID", &event_id(1), 1);
+            for _ in 0..17 {
+                let (noisy, start) = (noisy.clone(), start.clone());
+                let stall = async move { noisy.stall("", start.as_bytes()).await };
+                stalled.push(tokio::spawn(stall));
+            }
+        }
+        let is_flooded = async {
+            while !seen.contains(&expected) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                seen.extend(answers.try_iter());
+            }
+        };
+        soon(is_flooded).await;
+        for (number, sdk) in quiet.iter().enumerate() {
+            let event = json!({ "message": format!("It broke {round} times") });
+            let issues = format!("/projects/{}/issues", number + 2);
+            let shown = async {
+                sdk.capture(&event_id(round), &event).await;
+                open_until_it_shows(&mut browser, &issues, &format!("{round} Event")).await
+            };
+            let on_time = tokio::time::timeout(Duration::from_secs(5), shown).await;
+            assert!(!on_time.unwrap().html.contains("Refused in the last"));
+        }
+    }
+    flood.shutdown().await;
+    seen.extend(answers.try_iter());
+    assert!(seen.iter().all(|it| [200, 429].contains(it)), "{seen:?}");
 }
 
 #[tokio::test]

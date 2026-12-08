@@ -21,22 +21,27 @@ use std::{
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, PoisonError},
 };
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, Transaction, types::Type};
 use tokio::sync::Notify;
 
-pub(crate) use self::{
-    backlog::{Envelope, Waiting},
-    payloads::Payloads,
-};
 use self::{
+    backlog::Turns,
     readers::Readers,
     writer::{Writable, Writer},
 };
-use crate::Clock;
+pub(crate) use self::{
+    backlog::{Envelope, Waiting},
+    payloads::Payloads,
+    writer::EnvelopeRoom,
+};
+use crate::{
+    Clock,
+    room::{Room, Sharing},
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -65,6 +70,8 @@ struct Inner {
     payloads: Payloads,
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
+    backlog_room: Room,
+    turns: Arc<Mutex<Turns>>,
 }
 
 impl Storage {
@@ -88,6 +95,8 @@ impl Storage {
         let (main, main_readers) = open("warder.sqlite3", migrations::MAIN, 4)?;
         // Only processing reads it, one batch at a time.
         let (backlog, backlog_readers) = open("backlog.sqlite3", migrations::BACKLOG, 1)?;
+        let backlog_room = Room::new(backlog::SIZE, Sharing::Projects);
+        backlog::count(&backlog, &backlog_room)?;
         let writable = Writable {
             main,
             backlog,
@@ -101,6 +110,8 @@ impl Storage {
             backlog: backlog_readers,
             payloads: Payloads::new(data_dir),
             arrived,
+            backlog_room,
+            turns: Arc::default(),
         })))
     }
 
@@ -164,9 +175,14 @@ impl Storage {
     /// Saves an envelope in the Backlog. Once this returns `Ok`, it is safely on disk.
     ///
     /// Everything that waits to be saved is saved in one transaction, with one sync. Once queued, it
-    /// is saved even if the caller goes away.
-    pub(crate) async fn accept(&self, envelope: Envelope) -> Result<(), Error> {
-        self.0.writer.accept(envelope).await
+    /// is saved even if the caller goes away. `room` is taken from [`Storage::backlog_room`] before.
+    pub(crate) async fn accept(&self, envelope: Envelope, room: EnvelopeRoom) -> Result<(), Error> {
+        self.0.writer.accept(envelope, room).await
+    }
+
+    /// The room for envelopes in the Backlog. What waits there since before a restart is counted.
+    pub(crate) fn backlog_room(&self) -> &Room {
+        &self.0.backlog_room
     }
 
     /// Returns once something was saved in the Backlog; at once if that happened since the last
@@ -175,15 +191,20 @@ impl Storage {
         self.0.arrived.notified().await;
     }
 
-    /// The envelopes in the Backlog to process next, the oldest first. They stay there until
+    /// The envelopes in the Backlog to process next. Organisations take turns, and so do the Projects
+    /// of each; those of one Project come in order. They stay there until
     /// [`Storage::write_processed`].
     pub(crate) async fn waiting(&self) -> Result<Vec<Waiting>, Error> {
-        let next = |backlog: &mut Connection| backlog::next(&backlog.transaction()?);
+        let turns = self.0.turns.clone();
+        let next = move |backlog: &mut Connection| {
+            let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
+            backlog::next(&backlog.transaction()?, &mut turns)
+        };
         self.0.backlog.run(next).await?
     }
 
     /// Like [`Storage::write`], for what came of processing the envelopes with the ids `processed`.
-    /// Once the changes are on disk, the envelopes leave the Backlog.
+    /// Once the changes are on disk, the envelopes leave the Backlog and give back their room.
     ///
     /// If Warder stops in between, they are handed out again although `work` was done, so it must
     /// be safe to repeat.
@@ -195,11 +216,12 @@ impl Storage {
     where
         E: From<Error> + Send + 'static,
     {
+        let room = self.0.backlog_room.clone();
         let in_transactions = move |writable: &mut Writable| {
             let transaction = writable.main.transaction().map_err(Error::from)?;
             work(&transaction)?;
             transaction.commit().map_err(Error::from)?;
-            Ok(backlog::remove(&mut writable.backlog, &processed)?)
+            Ok(backlog::remove(&mut writable.backlog, &processed, &room)?)
         };
         self.0.writer.run(in_transactions).await?
     }

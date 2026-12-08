@@ -5,6 +5,7 @@ use std::{
     io,
     pin::Pin,
     task::{Context, Poll, ready},
+    time::Duration,
 };
 
 use async_compression::tokio::bufread::{BrotliDecoder, GzipDecoder, ZlibDecoder};
@@ -12,20 +13,29 @@ use axum::{
     body::{self, Bytes, HttpBody},
     http::{HeaderMap, header},
 };
+use jiff::Timestamp;
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, BufReader, ReadBuf},
     task::coop::consume_budget,
 };
 
 use super::Refusal;
+use crate::Clock;
 
 /// The most that one request may send, in bytes: as it is received, and again once decompressed. A
 /// small body can expand to a thousand times its size and more.
 const LARGEST_REQUEST: usize = 20 * 1024 * 1024;
 
+/// How long one request may take to arrive. Otherwise a sender that stalls would keep its room for as
+/// long as it likes. Many SDKs give up sooner.
+const LONGEST_REQUEST: Duration = Duration::from_secs(30);
+
 /// What is being received.
 pub struct Body<'a> {
     decompressed: Box<dyn AsyncBufRead + Send + Unpin + 'a>,
+    window: usize,
+    /// How many bytes there are at most, once decompressed.
+    size: usize,
     /// How many bytes were read of it.
     read: usize,
 }
@@ -41,18 +51,29 @@ pub enum End {
 }
 
 impl<'a> Body<'a> {
-    pub async fn new(headers: &HeaderMap, body: &'a mut body::Body) -> Result<Self, Refusal> {
+    pub async fn new(
+        headers: &HeaderMap,
+        body: &'a mut body::Body,
+        deadline: &Deadline,
+    ) -> Result<Self, Refusal> {
         let mut encodings = headers.get_all(header::CONTENT_ENCODING).iter();
         let encoding = match (encodings.next(), encodings.next()) {
             (None, _) => "",
             (Some(encoding), None) => encoding.to_str().map_err(|_| Refusal::Encoding)?.trim(),
             (Some(_), Some(_)) => return Err(Refusal::Encoding),
         };
-        let mut received = Received::new(body);
+        let mut received = Received::new(body, deadline);
+        let mut window = 0;
+        let mut size = LARGEST_REQUEST;
         let decompressed: Box<dyn AsyncBufRead + Send + Unpin> =
             match encoding.to_ascii_lowercase().as_str() {
                 // Some SDKs leave it empty or name the character set.
-                "" | "identity" | "utf-8" => Box::new(received),
+                "" | "identity" | "utf-8" => {
+                    let length = received.body.size_hint().upper();
+                    let length = length.and_then(|it| usize::try_from(it).ok());
+                    size = size.min(length.unwrap_or(size));
+                    Box::new(received)
+                }
                 "gzip" => {
                     let mut decoder = GzipDecoder::new(received);
                     // The format allows several in a row.
@@ -62,7 +83,8 @@ impl<'a> Body<'a> {
                 "deflate" => Box::new(BufReader::new(ZlibDecoder::new(received))),
                 "br" => {
                     let start = received.fill_buf().await.map_err(refusal)?;
-                    if start.first().copied().is_some_and(has_large_window) {
+                    window = start.first().map_or(0, |first| window_size(*first));
+                    if window > LARGEST_WINDOW {
                         return Err(Refusal::Encoding);
                     }
                     Box::new(BufReader::new(BrotliDecoder::new(received)))
@@ -71,8 +93,24 @@ impl<'a> Body<'a> {
             };
         Ok(Self {
             decompressed,
+            window,
+            size,
             read: 0,
         })
+    }
+
+    /// How many bytes of memory it takes to decompress it, if that is a lot. Nothing is decompressed
+    /// before something is read.
+    pub fn window(&self) -> usize {
+        self.window
+    }
+
+    /// The most bytes there can be up to `end`.
+    pub fn at_most(&self, end: End) -> usize {
+        match end {
+            End::After(length) => length,
+            End::OfLine | End::OfBody => self.size.saturating_sub(self.read),
+        }
     }
 
     /// Reads up to `end`, and returns how many bytes there were. They are added to `kept` if they
@@ -107,6 +145,12 @@ impl<'a> Body<'a> {
             let length = line_break.unwrap_or(next.len().min(wanted));
             size += length;
             if size <= limit {
+                let (needed, capacity) = (kept.len() + length, kept.capacity());
+                if needed > capacity {
+                    // Twice as much each time, so that little is copied, but never above the limit.
+                    let larger = needed.max((capacity * 2).min(start + limit));
+                    kept.reserve_exact(larger - kept.len());
+                }
                 kept.extend_from_slice(&next[..length]);
             } else {
                 kept.truncate(start);
@@ -150,23 +194,51 @@ impl<'a> Body<'a> {
 fn refusal(error: io::Error) -> Refusal {
     match error.kind() {
         io::ErrorKind::FileTooLarge => Refusal::RequestTooLarge,
+        io::ErrorKind::TimedOut => Refusal::TooSlow,
         _ => Refusal::Malformed,
     }
 }
 
-/// Whether a brotli body that starts with `first` needs more than 4 MB to be decompressed in, however
-/// small it is. SDKs use at most that, which is the usual setting, but the format allows 16 MB.
-///
-/// RFC 7932, section 9.1: if the lowest bit is set and the next three are not all zero, those plus 17
-/// are the power of two. Every other start means less.
-fn has_large_window(first: u8) -> bool {
-    first & 1 == 1 && 17 + (first >> 1 & 0b111) > 22
+/// The most that a brotli body may need to be decompressed in, in bytes. SDKs use at most that, which
+/// is the usual setting, but the format allows 16 MB.
+const LARGEST_WINDOW: usize = 4 * 1024 * 1024;
+
+/// How many bytes a brotli body that starts with `first` may need to be decompressed in, however small
+/// it is. RFC 7932, section 9.1, says which power of two each start means.
+fn window_size(first: u8) -> usize {
+    let power = match (first & 1, first >> 1 & 0b111, first >> 4 & 0b111) {
+        (0, ..) => 16,
+        // The second of them is not valid, and is refused when it is decompressed.
+        (_, 0, 0 | 1) => 17,
+        (_, 0, more) => 8 + more,
+        (_, more, _) => 17 + more,
+    };
+    1 << power
+}
+
+/// When a request must be all there.
+#[derive(Clone)]
+pub struct Deadline {
+    clock: Clock,
+    at: Timestamp,
+}
+
+impl Deadline {
+    /// For a request that starts to arrive now.
+    pub fn new(clock: Clock) -> Self {
+        let at = clock.now() + LONGEST_REQUEST;
+        Self { clock, at }
+    }
+
+    async fn passes(self) {
+        self.clock.sleep_until(self.at).await;
+    }
 }
 
 /// Receives what is left of `body` and drops it. If Warder closed the connection while the SDK is
 /// still sending, the SDK might never see its answer.
-pub async fn discard(body: &mut body::Body) {
-    let mut received = Received::new(body);
+pub async fn discard(body: &mut body::Body, deadline: &Deadline) {
+    let mut received = Received::new(body, deadline);
     while let Ok(next) = received.fill_buf().await
         && !next.is_empty()
     {
@@ -175,17 +247,22 @@ pub async fn discard(body: &mut body::Body) {
     }
 }
 
-/// The body as it comes in, up to [`LARGEST_REQUEST`].
+/// The body as it comes in, up to [`LARGEST_REQUEST`] and for as long as the deadline allows.
 struct Received<'a> {
     body: &'a mut body::Body,
+    deadline: Deadline,
+    /// Waits for the deadline, once there was nothing to read.
+    too_late: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
     next: Bytes,
     size: usize,
 }
 
 impl<'a> Received<'a> {
-    fn new(body: &'a mut body::Body) -> Self {
+    fn new(body: &'a mut body::Body, deadline: &Deadline) -> Self {
         Self {
             body,
+            deadline: deadline.clone(),
+            too_late: None,
             next: Bytes::new(),
             size: 0,
         }
@@ -196,7 +273,17 @@ impl AsyncBufRead for Received<'_> {
     fn poll_fill_buf(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<&[u8]>> {
         let this = self.get_mut();
         while this.next.is_empty() {
-            let Some(frame) = ready!(Pin::new(&mut *this.body).poll_frame(context)) else {
+            let Poll::Ready(frame) = Pin::new(&mut *this.body).poll_frame(context) else {
+                let deadline = &this.deadline;
+                let too_late = this
+                    .too_late
+                    .get_or_insert_with(|| Box::pin(deadline.clone().passes()));
+                ready!(too_late.as_mut().poll(context));
+                this.too_late = None;
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            };
+            this.too_late = None;
+            let Some(frame) = frame else {
                 break;
             };
             if let Ok(data) = frame.map_err(io::Error::other)?.into_data() {

@@ -17,7 +17,7 @@ use url::{Url, form_urlencoded};
 
 use self::{
     answer::{Limit, Outcome, Refusal},
-    body::{Body, End},
+    body::{Body, Deadline, End},
     envelope::{Header, ItemHeader, Malformed},
 };
 use crate::{
@@ -25,9 +25,13 @@ use crate::{
     events::{hex_id, parse_payload},
     losses::{Kind, Loss, Losses, Reason},
     projects::{OverLimit, Projects},
-    storage::{Envelope, Storage},
+    room::{NoRoom, Patience, Room, Sender, Sharing},
+    storage::{Envelope, EnvelopeRoom, Storage},
 };
 
+/// The room in memory for what is received and not saved yet, in bytes. Only what Warder stores counts,
+/// and what brotli bodies are decompressed in, which can be as much.
+const MEMORY: usize = 32 * 1024 * 1024;
 /// The largest payload of an Event, in bytes.
 const LARGEST_EVENT: usize = 1024 * 1024;
 /// The largest batch of Logs, in bytes.
@@ -46,13 +50,44 @@ pub struct Ingest {
     losses: Losses,
     storage: Storage,
     clock: Clock,
+    /// The room for what is being received.
+    memory: Room,
 }
 
-/// Whose data it is.
-#[derive(Clone, Copy)]
-struct Sender {
-    organisation_id: i64,
-    project_id: i64,
+/// Who shares the memory while the key is still to be read, in the body. No Project has this id.
+const UNKNOWN: Sender = Sender {
+    organisation_id: 0,
+    project_id: 0,
+};
+
+/// What is kept of one request, with its room.
+struct Kept {
+    /// Framed for the Backlog.
+    items: Vec<u8>,
+    /// What the body is decompressed in, in bytes, as long as it is read.
+    window: usize,
+    room: EnvelopeRoom,
+    patience: Patience,
+}
+
+impl Kept {
+    /// Returns once there is room for an Event of up to `size` bytes, in memory and for some of it in
+    /// the Backlog. All the memory is taken before any of it is read, so that those who have some never
+    /// wait for each other.
+    async fn wait_for_event(&mut self, size: usize) -> Result<(), NoRoom> {
+        let EnvelopeRoom { memory, backlog } = &mut self.room;
+        let more = Envelope::size_with(0).saturating_sub(backlog.bytes());
+        backlog.grow(more, &mut self.patience).await?;
+        let needed = self.window + self.items.capacity() + size;
+        let more = needed.saturating_sub(memory.bytes());
+        memory.grow(more, &mut self.patience).await
+    }
+
+    /// Gives back the memory that is no longer used.
+    fn give_back_memory(&mut self) {
+        let used = self.window + self.items.capacity();
+        self.room.memory.shrink_to(used);
+    }
 }
 
 impl Ingest {
@@ -62,6 +97,7 @@ impl Ingest {
             losses,
             storage,
             clock,
+            memory: Room::new(MEMORY, Sharing::Projects),
         }
     }
 
@@ -80,13 +116,25 @@ impl Ingest {
         project: &str,
         parts: &Parts,
         body: &mut axum::body::Body,
+        deadline: &Deadline,
     ) -> Result<Outcome, Refusal> {
         let received_at = self.clock.now();
         // Checked before anything is received, if it is there.
         let sender = key_of_request(parts)
             .map(|key| self.sender(project, &key))
             .transpose()?;
-        let mut body = Body::new(&parts.headers, body).await?;
+        let mut body = Body::new(&parts.headers, body, deadline).await?;
+        let kept = self
+            .start_to_keep(sender.unwrap_or(UNKNOWN), body.window())
+            .await;
+        let Ok(mut kept) = kept else {
+            return Ok(match sender {
+                Some(sender) => self.without_room(sender),
+                // Nobody's page could show it.
+                None => no_room(),
+            }
+            .into());
+        };
         let header: Result<Header, _> = read_header(&mut body).await;
         let sender = match sender {
             Some(sender) => sender,
@@ -97,8 +145,14 @@ impl Ingest {
             }
         };
         let id = header?.event_id;
-        let (outcome, items) = self.what_to_keep(sender, id.as_deref(), &mut body).await?;
-        self.accept(sender, received_at, outcome.event_id, items)
+        kept.room.backlog = self.storage.backlog_room().hold(sender);
+        let outcome = self
+            .what_to_keep(sender, id.as_deref(), &mut body, &mut kept)
+            .await?;
+        drop(body);
+        kept.window = 0;
+        kept.give_back_memory();
+        self.accept(sender, received_at, outcome.event_id, kept)
             .await?;
         Ok(outcome)
     }
@@ -109,6 +163,7 @@ impl Ingest {
         project: &str,
         parts: &Parts,
         body: &mut axum::body::Body,
+        deadline: &Deadline,
     ) -> Result<Outcome, Refusal> {
         let received_at = self.clock.now();
         let key = key_of_request(parts).ok_or(Refusal::Key)?;
@@ -116,70 +171,144 @@ impl Ingest {
         if let Err(over) = self.projects.check_rate_limit(sender.project_id) {
             return Ok(self.over_rate_limit(sender, over).into());
         }
-        let mut body = Body::new(&parts.headers, body).await?;
-        let mut payload = Vec::new();
-        if body.read(End::OfBody, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
-            self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
-            return Err(Refusal::EventTooLarge);
-        }
+        let mut body = Body::new(&parts.headers, body, deadline).await?;
+        let Ok(mut kept) = self.start_to_keep(sender, body.window()).await else {
+            return Ok(self.without_room(sender).into());
+        };
+        let payload = self
+            .read_event(sender, &mut body, End::OfBody, &mut kept)
+            .await?;
+        drop(body);
+        kept.window = 0;
+        let payload = match payload {
+            Ok(payload) => payload,
+            Err(outcome) => return Ok(outcome),
+        };
         let event_id = Some(check_event(None, &payload)?);
-        if let Err(over) = self.projects.count_event(sender.project_id) {
-            return Ok(self.over_rate_limit(sender, over).into());
+        if let Err(limit) = self.keep_event(sender, payload, &mut kept).await {
+            return Ok(limit.into());
         }
-        let mut items = Vec::new();
-        envelope::add_event(&mut items, &payload);
-        self.accept(sender, received_at, event_id, items).await?;
+        self.accept(sender, received_at, event_id, kept).await?;
         Ok(Outcome {
             event_id,
             ..Outcome::default()
         })
     }
 
-    /// Reads the items of an envelope. Returns what became of them, and those that Warder stores,
-    /// framed for the Backlog. The others are dropped as they are read.
+    /// Nothing is kept yet. If decompressing the body takes much memory, as `window` says, this waits for
+    /// that and for an Event. Without it, nothing in the body can be read.
+    async fn start_to_keep(&self, sender: Sender, window: usize) -> Result<Kept, NoRoom> {
+        let mut memory = self.memory.hold(sender);
+        let mut patience = Patience::new(self.clock.clone());
+        if window > 0 {
+            let needed = window + LARGEST_EVENT;
+            memory.grow(needed, &mut patience).await?;
+        }
+        let backlog = self.storage.backlog_room().hold(sender);
+        Ok(Kept {
+            items: Vec::new(),
+            window,
+            room: EnvelopeRoom { memory, backlog },
+            patience,
+        })
+    }
+
+    /// Reads the payload of an Event. If it is refused, it is dropped as it is read, and this returns
+    /// what to answer if there is nothing else.
+    async fn read_event(
+        &self,
+        sender: Sender,
+        body: &mut Body<'_>,
+        end: End,
+        kept: &mut Kept,
+    ) -> Result<Result<Vec<u8>, Outcome>, Refusal> {
+        let mut payload = Vec::new();
+        let size = match end {
+            // It will be dropped.
+            End::After(length) if length > LARGEST_EVENT => 0,
+            end => body.at_most(end).min(LARGEST_EVENT),
+        };
+        // Asked before it is read, so that a refusal costs almost nothing.
+        let refused = match self.projects.check_rate_limit(sender.project_id) {
+            Err(over) => Some(self.over_rate_limit(sender, over)),
+            Ok(()) => {
+                let room = kept.wait_for_event(size).await;
+                room.err().map(|NoRoom| self.without_room(sender))
+            }
+        };
+        if let Some(limit) = refused {
+            body.read(end, 0, &mut payload).await?;
+            return Ok(Err(limit.into()));
+        }
+        if body.read(end, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
+            drop(payload);
+            kept.give_back_memory();
+            self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
+            return Ok(Err(Refusal::EventTooLarge.into()));
+        }
+        Ok(Ok(payload))
+    }
+
+    /// Adds an Event to what is kept, if there is room in the Backlog and the Rate limit still allows
+    /// it: others may have been taken while this one was read.
+    async fn keep_event(
+        &self,
+        sender: Sender,
+        payload: Vec<u8>,
+        kept: &mut Kept,
+    ) -> Result<(), Limit> {
+        let before = kept.items.len();
+        envelope::add_event(&mut kept.items, &payload);
+        drop(payload);
+        kept.give_back_memory();
+        let more = kept.items.len() - before;
+        let room = kept.room.backlog.grow(more, &mut kept.patience).await;
+        let is_kept = match room {
+            Err(NoRoom) => Err(self.without_room(sender)),
+            Ok(()) => {
+                let counted = self.projects.count_event(sender.project_id);
+                counted.map_err(|over| self.over_rate_limit(sender, over))
+            }
+        };
+        if is_kept.is_err() {
+            kept.items.truncate(before);
+            kept.room.backlog.shrink_to(Envelope::size_with(before));
+        }
+        is_kept
+    }
+
+    /// Reads the items of an envelope, and returns what became of them. Those that Warder stores are
+    /// added to `kept`, framed for the Backlog. The others are dropped as they are read.
     async fn what_to_keep(
         &self,
         sender: Sender,
         id_in_header: Option<&str>,
         body: &mut Body<'_>,
-    ) -> Result<(Outcome, Vec<u8>), Refusal> {
+        kept: &mut Kept,
+    ) -> Result<Outcome, Refusal> {
         let mut outcome = Outcome::default();
-        let mut kept = Vec::new();
         loop {
             // Some SDKs end with more than one line break.
             body.skip_line_breaks().await?;
             if body.peek().await?.is_none() {
-                return Ok((outcome, kept));
+                return Ok(outcome);
             }
             let item: ItemHeader = read_header(body).await?;
             let end = item.length.map_or(End::OfLine, End::After);
             let mut payload = Vec::new();
             match item.r#type.as_str() {
-                envelope::EVENT => {
-                    // Asked before it is read, so that a refusal costs almost nothing.
-                    let may_send = self.projects.check_rate_limit(sender.project_id);
-                    let limit = if may_send.is_ok() { LARGEST_EVENT } else { 0 };
-                    let size = body.read(end, limit, &mut payload).await?;
-                    if let Err(over) = may_send {
-                        outcome.add_limit(self.over_rate_limit(sender, over));
-                    } else if size > LARGEST_EVENT {
-                        self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
-                        outcome.refusal.get_or_insert(Refusal::EventTooLarge);
-                    } else if outcome.event_id.is_some() {
-                        // The format allows one Event in an envelope.
-                        return Err(Refusal::Malformed);
-                    } else {
+                envelope::EVENT => match self.read_event(sender, body, end, kept).await? {
+                    Err(refused) => outcome.add_refused(refused),
+                    // The format allows one Event in an envelope.
+                    Ok(_) if outcome.event_id.is_some() => return Err(Refusal::Malformed),
+                    Ok(payload) => {
                         let id = check_event(id_in_header, &payload)?;
-                        // Others may have been taken while this one was read.
-                        match self.projects.count_event(sender.project_id) {
-                            Ok(()) => {
-                                outcome.event_id = Some(id);
-                                envelope::add_event(&mut kept, &payload);
-                            }
-                            Err(over) => outcome.add_limit(self.over_rate_limit(sender, over)),
+                        match self.keep_event(sender, payload, kept).await {
+                            Ok(()) => outcome.event_id = Some(id),
+                            Err(limit) => outcome.add_limit(limit),
                         }
                     }
-                }
+                },
                 envelope::LOGS => {
                     if body.read(end, 0, &mut payload).await? > LARGEST_LOGS {
                         self.count_refused(sender, Kind::Logs, Reason::TooLarge, item.logs());
@@ -204,14 +333,15 @@ impl Ingest {
         }
     }
 
-    /// Returns once `items` are safely on disk.
+    /// Returns once what is kept is safely on disk.
     async fn accept(
         &self,
         sender: Sender,
         received_at: Timestamp,
         event_id: Option<[u8; 16]>,
-        items: Vec<u8>,
+        kept: Kept,
     ) -> Result<(), Refusal> {
+        let Kept { items, room, .. } = kept;
         if items.is_empty() {
             return Ok(());
         }
@@ -222,7 +352,7 @@ impl Ingest {
             event_id,
             items,
         };
-        let saved = self.storage.accept(envelope).await;
+        let saved = self.storage.accept(envelope, room).await;
         saved.map_err(|_| {
             if event_id.is_some() {
                 self.count_refused(sender, Kind::Events, Reason::NotSaved, 1);
@@ -242,6 +372,13 @@ impl Ingest {
         }
     }
 
+    /// Refuses one Event, or a request that cannot be read and may have had one.
+    fn without_room(&self, sender: Sender) -> Limit {
+        let limit = no_room();
+        self.count_refused(sender, limit.kind, limit.reason, 1);
+        limit
+    }
+
     /// Counts what is refused, for the Project's pages.
     fn count_refused(&self, sender: Sender, kind: Kind, reason: Reason, quantity: i64) {
         let (organisation, project) = (sender.organisation_id, sender.project_id);
@@ -257,21 +394,34 @@ impl Ingest {
 /// Answers everything below `/api/`. `200` means that what Warder stores of it is safely on disk.
 pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
     let (parts, mut body) = request.into_parts();
+    let deadline = Deadline::new(ingest.clock.clone());
     let address: Vec<_> = parts.uri.path().split('/').collect();
     let taken = match address[..] {
         ["", "api", project, endpoint @ ("envelope" | "store"), ""] if !project.is_empty() => {
             match (&parts.method, endpoint) {
                 (&Method::OPTIONS, _) => return answer::preflight(),
-                (&Method::POST, "store") => ingest.event(project, &parts, &mut body).await,
-                (&Method::POST, _) => ingest.envelope(project, &parts, &mut body).await,
+                (&Method::POST, "store") => {
+                    ingest.event(project, &parts, &mut body, &deadline).await
+                }
+                (&Method::POST, _) => ingest.envelope(project, &parts, &mut body, &deadline).await,
                 _ => Err(Refusal::Method),
             }
         }
         _ => Err(Refusal::Address),
     };
     // If it was refused, there may be more to come.
-    body::discard(&mut body).await;
+    body::discard(&mut body, &deadline).await;
     taken.unwrap_or_else(Outcome::from).into_response()
+}
+
+/// Asks for a pause that is not the same for all, so that they do not all come back at once.
+fn no_room() -> Limit {
+    let random = getrandom::u32().expect("the system has random bytes");
+    Limit {
+        kind: Kind::Events,
+        reason: Reason::NoRoom,
+        seconds: 5 + random % 11,
+    }
 }
 
 /// The key in the headers or the query. Browsers use the query, as it needs no permission.

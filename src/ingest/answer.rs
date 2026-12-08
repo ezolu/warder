@@ -57,6 +57,8 @@ pub enum Refusal {
     /// Warder does not know it, or it would take too much memory.
     Encoding,
     RequestTooLarge,
+    /// It was not all there in time.
+    TooSlow,
     /// The rest of the envelope was taken.
     EventTooLarge,
     /// The rest of the envelope was taken.
@@ -86,6 +88,10 @@ impl Refusal {
             Self::RequestTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "the request is larger than 20 MB",
+            ),
+            Self::TooSlow => (
+                StatusCode::REQUEST_TIMEOUT,
+                "the request took more than 30 seconds to arrive",
             ),
             Self::EventTooLarge => (
                 StatusCode::PAYLOAD_TOO_LARGE,
@@ -133,6 +139,14 @@ impl Outcome {
             Some(known) => *known = limit,
             None => self.limits.push(limit),
         }
+    }
+
+    /// Something was not taken, as `refused` says.
+    pub fn add_refused(&mut self, refused: Self) {
+        for limit in refused.limits {
+            self.add_limit(limit);
+        }
+        self.refusal = self.refusal.or(refused.refusal);
     }
 
     /// The status of a refusal, and what to tell whoever set up the SDK.

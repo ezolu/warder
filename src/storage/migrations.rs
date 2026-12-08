@@ -32,7 +32,11 @@ pub(super) const MAIN: &[Migration] = migrations![
 ];
 
 /// The Backlog's.
-pub(super) const BACKLOG: &[Migration] = migrations!["migrations/backlog/": "0001_envelopes"];
+pub(super) const BACKLOG: &[Migration] = migrations![
+    "migrations/backlog/":
+    "0001_envelopes",
+    "0002_turns",
+];
 
 /// Runs the migrations the database does not have yet, each in a transaction of its own.
 ///

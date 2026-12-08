@@ -13,9 +13,7 @@ use super::{
     Error, Lock,
     backlog::{self, Envelope},
 };
-
-/// How much work may wait for the writer before those who ask for more wait to be queued.
-const QUEUE: usize = 64;
+use crate::room::Held;
 
 /// How many bytes of envelopes are saved together, before other work gets its turn.
 const SAVED_TOGETHER: usize = 4 * 1024 * 1024;
@@ -30,8 +28,21 @@ pub(super) struct Writable {
 
 type Work = Box<dyn FnOnce(&mut Writable) + Send>;
 
+/// The room that an envelope takes. It goes where the envelope goes, even if whoever sent it has gone.
+pub(crate) struct EnvelopeRoom {
+    /// Given back once the envelope is saved, or could not be.
+    pub memory: Held,
+    /// As much as [`Envelope::size`]. Once the envelope is saved, it stays taken until that leaves the
+    /// Backlog.
+    pub backlog: Held,
+}
+
 /// An envelope to save in the Backlog, and whom to tell once it is safe.
-type Accepted = (Envelope, oneshot::Sender<Result<(), Error>>);
+struct Accepted {
+    envelope: Envelope,
+    room: EnvelopeRoom,
+    saved: oneshot::Sender<Result<(), Error>>,
+}
 
 enum Message {
     Work(Work),
@@ -40,12 +51,12 @@ enum Message {
 }
 
 /// The one thread that writes. It sleeps until there is work, and ends when this is dropped.
-pub(super) struct Writer(mpsc::Sender<Message>);
+pub(super) struct Writer(mpsc::UnboundedSender<Message>);
 
 impl Writer {
     /// `arrived` is notified whenever something was saved in the Backlog.
     pub fn start(mut writable: Writable, arrived: Arc<Notify>) -> io::Result<Self> {
-        let (sender, messages) = mpsc::channel(QUEUE);
+        let (sender, messages) = mpsc::unbounded_channel();
         thread::Builder::new()
             .name("writer".to_owned())
             .spawn(move || {
@@ -60,13 +71,17 @@ impl Writer {
 
     /// Saves `envelope` in the Backlog, together with all others that wait for the writer then.
     /// Once this returns `Ok`, it is on disk.
-    pub async fn accept(&self, envelope: Envelope) -> Result<(), Error> {
-        let (sender, saved) = oneshot::channel();
+    pub async fn accept(&self, envelope: Envelope, room: EnvelopeRoom) -> Result<(), Error> {
+        let (sender, is_saved) = oneshot::channel();
+        let accepted = Accepted {
+            envelope,
+            room,
+            saved: sender,
+        };
         self.0
-            .send(Message::Accepted((envelope, sender)))
-            .await
+            .send(Message::Accepted(accepted))
             .map_err(|_| Error::Closed)?;
-        saved.await.map_err(|_| Error::Closed)?
+        is_saved.await.map_err(|_| Error::Closed)?
     }
 
     /// Runs `work` after all other work queued before it. A panic in it goes to the caller, and the
@@ -82,7 +97,6 @@ impl Writer {
         });
         self.0
             .send(Message::Work(work))
-            .await
             .map_err(|_| Error::Closed)?;
         match result.await.map_err(|_| Error::Closed)? {
             Ok(value) => Ok(value),
@@ -93,24 +107,25 @@ impl Writer {
     /// Returns once everything queued is done and the databases are closed.
     pub async fn close(&self) {
         let (sender, closed) = oneshot::channel();
-        if self.0.send(Message::Close(sender)).await.is_ok() {
+        if self.0.send(Message::Close(sender)).is_ok() {
             let _ = closed.await;
         }
     }
 }
 
-/// Alternates between saving every envelope that waits and one piece of other work, so that neither
-/// holds up the other for long. Returns whom to tell that it has ended.
+/// Alternates between saving envelopes that wait and one piece of other work, so that neither holds up
+/// the other for long, however much of it there is. Returns whom to tell that it has ended.
 fn write_until_closed(
     writable: &mut Writable,
-    mut messages: mpsc::Receiver<Message>,
+    mut messages: mpsc::UnboundedReceiver<Message>,
     arrived: &Notify,
 ) -> Vec<oneshot::Sender<()>> {
     let mut work = VecDeque::new();
+    let mut accepted = VecDeque::new();
     let mut closing = Vec::new();
     loop {
         // Sleeps only if there is nothing to do, and never for more to come.
-        let mut next = if work.is_empty() {
+        let mut next = if work.is_empty() && accepted.is_empty() {
             match messages.blocking_recv() {
                 None => return closing,
                 message => message,
@@ -118,30 +133,21 @@ fn write_until_closed(
         } else {
             messages.try_recv().ok()
         };
-        let mut accepted = Vec::new();
-        let mut bytes = 0;
+        // All of them, as work may have come after many envelopes.
         while let Some(message) = next {
             match message {
                 Message::Work(one) => work.push_back(one),
-                Message::Accepted(one) => {
-                    bytes += one.0.items.len();
-                    accepted.push(one);
-                }
+                Message::Accepted(one) => accepted.push_back(one),
                 Message::Close(closed) => {
                     // What is already queued still comes.
                     messages.close();
                     closing.push(closed);
                 }
             }
-            let is_enough = bytes >= SAVED_TOGETHER || work.len() >= QUEUE;
-            next = if is_enough {
-                None
-            } else {
-                messages.try_recv().ok()
-            };
+            next = messages.try_recv().ok();
         }
         if !accepted.is_empty() {
-            save(writable, accepted, arrived);
+            save(writable, &mut accepted, arrived);
         }
         if let Some(work) = work.pop_front() {
             work(writable);
@@ -149,20 +155,42 @@ fn write_until_closed(
     }
 }
 
-fn save(writable: &mut Writable, accepted: Vec<Accepted>, arrived: &Notify) {
-    let envelopes = accepted.iter().map(|(envelope, _)| envelope);
-    let saved = backlog::save(&mut writable.backlog, envelopes);
-    match &saved {
+/// Saves the first of the envelopes that wait, up to [`SAVED_TOGETHER`].
+fn save(writable: &mut Writable, waiting: &mut VecDeque<Accepted>, arrived: &Notify) {
+    let mut bytes = 0;
+    let before = waiting.iter().take_while(|one| {
+        let is_enough = bytes >= SAVED_TOGETHER;
+        bytes += one.envelope.items.len();
+        !is_enough
+    });
+    let count = before.count();
+    let accepted: Vec<_> = waiting.drain(..count).collect();
+    let envelopes = accepted.iter().map(|one| &one.envelope);
+    let result = backlog::save(&mut writable.backlog, envelopes);
+    match &result {
         Ok(()) => arrived.notify_one(),
         Err(error) => tracing::error!(%error, "the Backlog could not be written"),
     }
-    for (_, sender) in accepted {
-        let answer = if saved.is_ok() {
-            Ok(())
-        } else {
-            Err(Error::NotSaved)
+    for Accepted {
+        envelope,
+        room,
+        saved,
+    } in accepted
+    {
+        debug_assert_eq!(room.backlog.bytes(), envelope.size());
+        drop(envelope);
+        drop(room.memory);
+        let answer = match result {
+            Ok(()) => {
+                room.backlog.keep();
+                Ok(())
+            }
+            Err(_) => {
+                drop(room.backlog);
+                Err(Error::NotSaved)
+            }
         };
         // Whoever sent it may have gone.
-        let _ = sender.send(answer);
+        let _ = saved.send(answer);
     }
 }

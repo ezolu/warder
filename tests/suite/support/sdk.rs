@@ -6,6 +6,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use tokio::{io::AsyncWriteExt, net::TcpStream};
 use url::Url;
 
 use super::{
@@ -125,6 +126,23 @@ impl Sdk {
             .post(self.address())
             .header("content-type", "application/x-sentry-envelope")
             .header("x-sentry-auth", auth)
+    }
+
+    /// Sends the start of a request that promises more than `body`, and then nothing.
+    pub async fn stall(&self, encoding: &str, body: &[u8]) -> TcpStream {
+        let address = self.address_with_key();
+        let head = format!(
+            "POST {}?{} HTTP/1.1\r\nhost: localhost\r\ncontent-encoding: {encoding}\r\n\
+            content-length: {}\r\n\r\n",
+            address.path(),
+            address.query().unwrap(),
+            body.len() + 10
+        );
+        let server = address.socket_addrs(|| None).unwrap()[0];
+        let mut connection = TcpStream::connect(server).await.unwrap();
+        connection.write_all(head.as_bytes()).await.unwrap();
+        connection.write_all(body).await.unwrap();
+        connection
     }
 
     pub async fn send_with(&self, key_in: KeyIn, envelope: &str) -> Answer {

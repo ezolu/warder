@@ -5,8 +5,11 @@ use std::{sync::mpsc, time::Duration};
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use super::{Envelope, Error, Storage, lock, migrations};
-use crate::{Clock, ManualClock};
+use super::{Envelope, EnvelopeRoom, Error, Storage, lock, migrations};
+use crate::{
+    Clock, ManualClock,
+    room::{Patience, Room, Sender, Sharing},
+};
 
 fn clock() -> Clock {
     ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock()
@@ -157,6 +160,22 @@ fn envelope(project_id: i64) -> Envelope {
     }
 }
 
+/// Saves the envelope once there is room for it, as ingest does.
+async fn accept(storage: &Storage, envelope: Envelope) -> Result<(), Error> {
+    let sender = Sender {
+        organisation_id: envelope.organisation_id,
+        project_id: envelope.project_id,
+    };
+    let mut room = EnvelopeRoom {
+        memory: Room::new(0, Sharing::Projects).hold(sender),
+        backlog: storage.backlog_room().hold(sender),
+    };
+    let mut patience = Patience::new(clock());
+    let grown = room.backlog.grow(envelope.size(), &mut patience);
+    grown.await.unwrap();
+    storage.accept(envelope, room).await
+}
+
 #[tokio::test]
 async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
     let (data_dir, storage) = open();
@@ -180,7 +199,7 @@ async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
         let mut accepting = tokio::task::JoinSet::new();
         for project in 0..50 {
             let storage = storage.clone();
-            accepting.spawn(async move { storage.accept(envelope(project)).await });
+            accepting.spawn(async move { accept(&storage, envelope(project)).await });
         }
         // Each gets as far as it can.
         for _ in 0..50 {
@@ -209,7 +228,7 @@ async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
 async fn an_envelope_waits_until_what_came_of_it_is_written() {
     let (data_dir, storage) = open();
     for project in [7, 8] {
-        storage.accept(envelope(project)).await.unwrap();
+        accept(&storage, envelope(project)).await.unwrap();
     }
     let ids = async |storage: &Storage| {
         let waiting = storage.waiting().await.unwrap();
@@ -231,6 +250,87 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
     written.await.unwrap();
     assert_eq!(ids(&storage).await, both[1..]);
     assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
+}
+
+/// No server holds more than one Organisation yet.
+#[tokio::test]
+async fn organisations_take_turns_and_so_do_the_projects_of_each() {
+    let (_data_dir, storage) = open();
+    let of = |organisation_id, project_id| Envelope {
+        organisation_id,
+        ..envelope(project_id)
+    };
+    for (organisation, project, count) in [(1, 11, 100), (1, 12, 2), (2, 21, 2), (2, 22, 1)] {
+        for _ in 0..count {
+            accept(&storage, of(organisation, project)).await.unwrap();
+        }
+    }
+    let waiting = storage.waiting().await.unwrap();
+    let projects: Vec<_> = waiting.iter().map(|it| it.envelope.project_id).collect();
+    assert_eq!(projects[..9], [11, 21, 12, 22, 11, 21, 12, 11, 11]);
+    assert!(projects[9..].iter().all(|project| *project == 11));
+    let noisy = waiting.iter().filter(|it| it.envelope.project_id == 11);
+    let noisy: Vec<_> = noisy.map(|it| it.id).collect();
+    assert_eq!(noisy, (1..=noisy.len() as i64).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn whoever_had_no_turn_comes_next() {
+    for by_organisation in [true, false] {
+        let (_data_dir, storage) = open();
+        for number in (0..40).chain(0..40) {
+            let mut envelope = envelope(number);
+            if by_organisation {
+                envelope.organisation_id = number;
+            }
+            accept(&storage, envelope).await.unwrap();
+        }
+        let mut turns = Vec::new();
+        while turns.len() < 80 {
+            let waiting = storage.waiting().await.unwrap();
+            turns.extend(waiting.iter().map(|it| it.envelope.project_id));
+            let ids = waiting.iter().map(|it| it.id).collect();
+            let written = storage.write_processed(ids, |_| Ok::<_, Error>(()));
+            written.await.unwrap();
+        }
+        assert_eq!(turns, (0..40).chain(0..40).collect::<Vec<_>>());
+    }
+}
+
+#[tokio::test]
+async fn other_work_does_not_wait_until_all_envelopes_are_saved() {
+    let (data_dir, storage) = open();
+    let (release, released) = mpsc::channel::<()>();
+    let (begun, has_begun) = tokio::sync::oneshot::channel();
+    let busy = storage.write(move |_| {
+        begun.send(()).unwrap();
+        released.recv().unwrap();
+        Ok::<_, Error>(())
+    });
+    // As much as is saved together.
+    let accept = |project| {
+        let mut envelope = envelope(project);
+        envelope.items = vec![b'a'; 4 * 1024 * 1024];
+        accept(&storage, envelope)
+    };
+    let path = data_dir.path().join("backlog.sqlite3");
+    let count_saved = storage.write(move |_| {
+        let backlog = Connection::open(path)?;
+        let sql = "SELECT count(*) FROM envelopes";
+        Ok::<i64, Error>(backlog.query_row(sql, [], |row| row.get(0))?)
+    });
+    let queue = async {
+        has_begun.await.unwrap();
+        // `join!` polls in this order, so that the work comes after the envelopes.
+        tokio::join!(accept(1), accept(2), accept(3), count_saved, async {
+            release.send(()).unwrap()
+        })
+    };
+    let (_, (first, second, third, saved, ())) = tokio::join!(busy, queue);
+    assert_eq!(saved.unwrap(), 1);
+    for accepted in [first, second, third] {
+        accepted.unwrap();
+    }
 }
 
 /// Tables that hold nothing of any one Organisation's. A User is a person's

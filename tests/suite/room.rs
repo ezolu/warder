@@ -1,0 +1,304 @@
+//! How Projects share the room there is for what they send: 32 MB in memory while it is received, and
+//! 256 MB in the Backlog until it is processed.
+
+use std::{io::ErrorKind, time::Duration};
+
+use async_compression::tokio::write::BrotliEncoder;
+use rusqlite::Connection;
+use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    task::JoinHandle,
+};
+
+use crate::support::{
+    people::set_up,
+    sdk::{Answer, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
+    server::TestServer,
+    soon,
+};
+
+const MB: usize = 1024 * 1024;
+
+/// An envelope with an Event of nearly 1 MB, which is the most it may have.
+fn large(number: usize) -> String {
+    let event = json!({ "message": "It broke", "extra": "a".repeat(MB - 100) });
+    envelope(&event_id(number), &event)
+}
+
+fn small(number: usize) -> String {
+    envelope(&event_id(number), &json!({ "message": "It broke" }))
+}
+
+fn send(sdk: &Sdk, envelope: String) -> JoinHandle<Answer> {
+    let sdk = sdk.clone();
+    tokio::spawn(async move { sdk.send(envelope).await })
+}
+
+async fn brotli(text: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    let mut encoder = BrotliEncoder::new(&mut body);
+    encoder.write_all(text).await.unwrap();
+    encoder.shutdown().await.unwrap();
+    body
+}
+
+/// Checks that only Events were refused, for lack of room.
+#[track_caller]
+fn had_no_room(answer: &Answer) {
+    assert_eq!(answer.status, 429, "{answer:?}");
+    let limits = answer.header("x-sentry-rate-limits").unwrap();
+    let (first, stop_list) = limits.split_once(',').unwrap();
+    let (seconds, what) = first.split_once(':').unwrap();
+    assert_eq!(what, "error:project:no_room");
+    assert!(stop_list.starts_with("86400:transaction;"), "{answer:?}");
+    assert!((5..=15).contains(&seconds.parse().unwrap()), "{answer:?}");
+    assert_eq!(answer.header("retry-after"), Some(seconds));
+    assert!(!answer.body.contains("\"id\""), "{answer:?}");
+}
+
+/// How many requests wait for room, which they do for a second.
+fn waiting(server: &TestServer) -> usize {
+    let until = server.clock.now() + Duration::from_secs(1);
+    let deadlines = server.clock.deadlines();
+    deadlines.iter().filter(|it| **it == until).count()
+}
+
+async fn until(is_so: impl Fn() -> bool) {
+    let wait = async {
+        while !is_so() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    soon(wait).await;
+}
+
+/// A body in brotli can ask for 4 MB to be decompressed in, however small it is, and gets them at once.
+#[tokio::test]
+async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refused() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let noisy = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let quiet = Sdk::new(&create_project(&mut browser, "Storefront").await);
+    let body = brotli(small(1).as_bytes()).await;
+    let compressed = |sdk: &Sdk| {
+        let request = sdk.post().header("content-encoding", "br");
+        tokio::spawn(answer(request.body(body.clone())))
+    };
+    let mut stalled = Vec::new();
+    // Each takes 1 MB more for an Event. While 15 MB are held, 17 MB are free. The last two wait.
+    for _ in 0..6 {
+        stalled.push(noisy.stall("br", &body[..10]).await);
+    }
+    until(|| waiting(&server) == 2).await;
+    let mut refused = vec![send(&noisy, small(1)), compressed(&noisy)];
+    let store = format!(
+        "{}?sentry_key={}",
+        noisy.store_address(),
+        noisy.dsn.username()
+    );
+    let alone = reqwest::Client::new().post(store).body("{}");
+    refused.push(tokio::spawn(answer(alone)));
+    until(|| waiting(&server) == 5).await;
+    for number in 0..10 {
+        assert_eq!(quiet.send(large(number)).await.status, 200);
+        assert_eq!(soon(compressed(&quiet)).await.unwrap().status, 200);
+    }
+    server.clock.advance(Duration::from_millis(999));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(refused.iter().all(|it| !it.is_finished()));
+    server.clock.advance(Duration::from_millis(1));
+    for refused in refused {
+        had_no_room(&soon(refused).await.unwrap());
+    }
+    // What takes no room is taken.
+    let others = "{}\n{\"type\":\"client_report\"}\n{}\n{\"type\":\"session\"}\n{}\n";
+    assert_eq!(noisy.send(others).await.status, 200);
+
+    // One that waits gets the room that others give back when they go.
+    let waits = send(&noisy, large(2));
+    until(|| waiting(&server) == 1).await;
+    drop(stalled);
+    assert_eq!(soon(waits).await.unwrap().status, 200);
+    for number in 3..40 {
+        assert_eq!(noisy.send(large(number)).await.status, 200);
+        assert_eq!(soon(compressed(&noisy)).await.unwrap().status, 200);
+    }
+    server.clock.advance(Duration::from_secs(10));
+    // Two of those that stalled were refused as well.
+    let line = "5 Events that Warder had no room for.";
+    open_until_it_shows(&mut browser, "/projects/1/issues", line).await;
+    let other = browser.open("/projects/2/issues").await;
+    assert!(!other.html.contains("Refused in the last"));
+}
+
+/// Those that were let in must never wait for each other. Time stands still, so they would for ever.
+#[tokio::test]
+async fn requests_that_come_at_once_wait_for_room_and_are_all_taken() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    for encoding in ["", "br"] {
+        let mut requests = Vec::new();
+        for number in 0..40 {
+            let mut body = large(number).into_bytes();
+            if encoding == "br" {
+                body = brotli(&body).await;
+            }
+            let request = sdk.post().header("content-encoding", encoding);
+            requests.push(tokio::spawn(answer(request.body(body))));
+        }
+        for request in requests {
+            assert_eq!(soon(request).await.unwrap().status, 200, "{encoding:?}");
+        }
+    }
+    open_until_it_shows(&mut browser, "/projects/1/issues", "40 Events").await;
+}
+
+#[tokio::test]
+async fn whoever_takes_more_than_30_seconds_to_send_a_request_loses_its_room() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let mut stalled = Vec::new();
+    for number in 0..30 {
+        let sdk = sdk.clone();
+        // The server does not read on while it has no room.
+        stalled.push(tokio::spawn(async move {
+            let start = &large(number)[..MB - 200];
+            sdk.stall("", start.as_bytes()).await
+        }));
+    }
+    // All of them have begun, and some found no room.
+    until(|| server.clock.deadlines().len() == 30 && waiting(&server) > 0).await;
+    server.clock.advance(Duration::from_millis(29_999));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let mut connections = Vec::new();
+    for connection in stalled {
+        let connection = soon(connection).await.unwrap();
+        let read = connection.try_read(&mut [0]);
+        assert!(read.is_err_and(|error| error.kind() == ErrorKind::WouldBlock));
+        connections.push(connection);
+    }
+    server.clock.advance(Duration::from_millis(1));
+    for mut connection in connections {
+        let mut answer = vec![0; 1000];
+        let length = soon(connection.read(&mut answer)).await.unwrap();
+        let answer = String::from_utf8_lossy(&answer[..length]);
+        assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
+        assert!(answer.contains("x-sentry-rate-limits: 86400:"), "{answer}");
+    }
+    for number in 0..30 {
+        assert_eq!(sdk.send(large(number)).await.status, 200);
+    }
+}
+
+/// Lets processing store `events` in all and then fail, as if the disk did, until it is let on.
+fn hold_processing(server: &TestServer, events: usize) {
+    let main = Connection::open(server.data_dir().join("warder.sqlite3")).unwrap();
+    let sql = format!(
+        "DROP TRIGGER IF EXISTS held;
+        CREATE TRIGGER held BEFORE INSERT ON events
+        WHEN (SELECT count(*) FROM events) >= {events}
+        BEGIN SELECT raise(ABORT, 'held by the test'); END"
+    );
+    main.execute_batch(&sql).unwrap();
+}
+
+/// Returns once processing has failed. It tries again after 10 seconds.
+async fn until_processing_failed(server: &TestServer) {
+    let again = server.clock.now() + Duration::from_secs(10);
+    until(|| server.clock.deadlines().contains(&again)).await;
+}
+
+#[tokio::test]
+async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_processed() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let noisy = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let quiet = Sdk::new(&create_project(&mut browser, "Storefront").await);
+    hold_processing(&server, 0);
+    // While 128 MB are held, less than 128 MB are free.
+    let mut taken = 0;
+    let refused = loop {
+        let mut sent = send(&noisy, large(taken));
+        tokio::select! {
+            answer = &mut sent => assert_eq!(answer.unwrap().status, 200),
+            () = until(|| waiting(&server) == 1) => break sent,
+        }
+        taken += 1;
+        assert!(taken <= 130, "there is no end to it");
+    };
+    assert!(taken >= 128, "{taken}");
+    for number in 0..5 {
+        assert_eq!(quiet.send(large(number)).await.status, 200);
+    }
+    server.clock.advance(Duration::from_secs(1));
+    had_no_room(&soon(refused).await.unwrap());
+
+    // What is in the Backlog still counts after a restart.
+    let server = server.stop().await.start().await;
+    let mut browser = browser.on(&server);
+    let noisy = Sdk::new(&browser.open("/projects/1/settings").await);
+    let quiet = Sdk::new(&browser.open("/projects/2/settings").await);
+    until_processing_failed(&server).await;
+    let refused = send(&noisy, small(1000));
+    until(|| waiting(&server) == 1).await;
+    assert_eq!(quiet.send(large(5)).await.status, 200);
+    server.clock.advance(Duration::from_secs(1));
+    had_no_room(&soon(refused).await.unwrap());
+
+    // The one that waits gets the room that processing gives back.
+    hold_processing(&server, 1_000_000);
+    server.clock.advance(Duration::from_millis(8_500));
+    let waits = send(&noisy, small(taken));
+    until(|| waiting(&server) == 1).await;
+    server.clock.advance(Duration::from_millis(500));
+    assert_eq!(soon(waits).await.unwrap().status, 200);
+    let all = format!("{} Events", taken + 1);
+    open_until_it_shows(&mut browser, "/projects/1/issues", &all).await;
+    open_until_it_shows(&mut browser, "/projects/2/issues", "6 Events").await;
+}
+
+#[tokio::test]
+async fn what_could_not_be_saved_takes_no_room() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let backlog = Connection::open(server.data_dir().join("backlog.sqlite3")).unwrap();
+    let refuse = "CREATE TRIGGER full BEFORE INSERT ON envelopes
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    backlog.execute_batch(refuse).unwrap();
+    for number in 0..135 {
+        assert_eq!(sdk.send(large(number)).await.status, 500);
+    }
+    backlog.execute_batch("DROP TRIGGER full").unwrap();
+    assert_eq!(sdk.send(large(1)).await.status, 200);
+    open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
+}
+
+#[tokio::test]
+async fn an_event_does_not_wait_until_all_that_another_project_sent_is_processed() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let noisy = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    hold_processing(&server, 0);
+    for number in 0..200 {
+        assert_eq!(noisy.send(small(number)).await.status, 200);
+    }
+    for project in 2..5 {
+        let quiet = Sdk::new(&create_project(&mut browser, "Quiet").await);
+        assert_eq!(quiet.send(small(project)).await.status, 200);
+    }
+    until_processing_failed(&server).await;
+    hold_processing(&server, 100);
+    server.clock.advance(Duration::from_secs(10));
+    for project in 2..5 {
+        let issues = format!("/projects/{project}/issues");
+        open_until_it_shows(&mut browser, &issues, "It broke").await;
+    }
+    until_processing_failed(&server).await;
+    hold_processing(&server, 1_000_000);
+    server.clock.advance(Duration::from_secs(10));
+    open_until_it_shows(&mut browser, "/projects/1/issues", "200 Events").await;
+}

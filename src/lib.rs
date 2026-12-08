@@ -10,6 +10,7 @@ mod losses;
 mod pages;
 mod people;
 mod projects;
+mod room;
 mod server;
 pub mod storage;
 

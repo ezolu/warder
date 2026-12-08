@@ -62,6 +62,7 @@ named! {
     Reason: &'static str {
         RateLimit = "rate_limit", "over the Rate limit";
         TooLarge = "too_large", "too large";
+        NoRoom = "no_room", "that Warder had no room for";
         NotSaved = "not_saved", "that could not be saved";
     }
 }
