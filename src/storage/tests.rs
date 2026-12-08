@@ -674,6 +674,40 @@ fn the_tags_of_events_from_before_they_were_counted_are_counted() {
 }
 
 #[test]
+fn events_from_before_the_dashboard_counted_them_are_counted() {
+    let mut main = Connection::open_in_memory().unwrap();
+    let before = migrations::MAIN
+        .iter()
+        .position(|it| it.name == "0017_dashboard");
+    migrations::run(&mut main, &migrations::MAIN[..before.unwrap()], &clock()).unwrap();
+    // An hour has 3,600,000 milliseconds. The Event of the last Regression is deleted.
+    let fill = "INSERT INTO organisations (id, name, created_at) VALUES (1, 'Acme', 0);
+        INSERT INTO projects (id, organisation_id, name, created_at)
+        VALUES (1, 1, 'Shop', 0), (2, 1, 'Till', 0);
+        INSERT INTO issues (id, organisation_id, project_id, title, event_count, first_seen_at, last_seen_at)
+        VALUES (4, 1, 1, 'Not paid', 3, 3600000, 7200000), (5, 1, 2, 'Closed', 2, -1, 10);
+        INSERT INTO events (id, organisation_id, project_id, issue_id, number, event_id, happened_at,
+            received_at, payload)
+        VALUES (1, 1, 1, 4, 1, x'01', 3600000, 3600000, ''), (2, 1, 1, 4, 2, x'02', 7199999, 7200000, ''),
+            (3, 1, 1, 4, 3, x'03', 7200000, 7200005, ''), (4, 1, 2, 5, 1, x'04', -1, 0, '');
+        INSERT INTO issue_history (organisation_id, issue_id, kind, happened_at, event)
+        VALUES (1, 4, 'new', 3600000, 1), (1, 4, 'resolved', 7200001, NULL),
+            (1, 4, 'regression', 7200009, 3), (1, 5, 'regression', 20, 99);";
+    main.execute_batch(fill).unwrap();
+    migrations::run(&mut main, migrations::MAIN, &clock()).unwrap();
+
+    let read = |sql: &str| {
+        let mut query = main.prepare(sql).unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap().join(" ")
+    };
+    let hours = "SELECT concat_ws(':', project_id, hour_at, events, new_issues) FROM event_hours";
+    assert_eq!(read(hours), "1:3600000:2:1 1:7200000:1:0 2:-3600000:1:1");
+    let regressions = "SELECT concat_ws(':', project_id, arrived_at, issue_id) FROM regressions";
+    assert_eq!(read(regressions), "1:7200005:4 2:20:5");
+}
+
+#[test]
 fn every_table_with_an_organisations_data_has_its_id() {
     for migrations in [migrations::MAIN, migrations::BACKLOG] {
         let mut database = Connection::open_in_memory().unwrap();

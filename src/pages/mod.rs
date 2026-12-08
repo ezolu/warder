@@ -6,6 +6,7 @@
 
 mod access;
 mod assets;
+mod bars;
 mod dashboard;
 mod failure;
 mod field;

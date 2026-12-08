@@ -8,12 +8,13 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::{
-    Issues, Listed, NewEvent, Search, State, Wanted,
+    Had, Issues, Listed, NewEvent, Period, Search, State, Wanted,
     lifecycle::AWAITING_RELEASE,
-    list::{BELOW, BELOW_WITH_LABEL, LAST_BEFORE, MOVED, MOVED_WITH_LABEL, NAMES},
+    list::{LAST_BEFORE, NAMES, Read, part},
     mutes::{FIRST_END, OVER},
     releases::HIGHEST,
     store,
+    summary::{HOURS, NEWEST, REGRESSIONS},
 };
 use crate::{
     ManualClock,
@@ -50,16 +51,19 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
     let check = |main: &Transaction<'_>| {
         let place = params![1, "open", 5, 5, 50];
         let with_label = params![1, "open", 5, 5, 50, 1];
-        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 10] = [
-            (BELOW, place, "COVERING INDEX issues_by_last_seen"),
-            (MOVED, place, "COVERING INDEX issues_by_last_seen"),
+        let [below, below_with_label] = [false, true].map(|it| part(Read::Below, it, None));
+        let [moved, moved_with_label] = [false, true].map(|it| part(Read::Moved, it, None));
+        let project = params![1, 5, 50];
+        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 13] = [
+            (&below, place, "COVERING INDEX issues_by_last_seen"),
+            (&moved, place, "COVERING INDEX issues_by_last_seen"),
             (
-                BELOW_WITH_LABEL,
+                &below_with_label,
                 with_label,
                 "COVERING INDEX issues_by_label",
             ),
             (
-                MOVED_WITH_LABEL,
+                &moved_with_label,
                 with_label,
                 "COVERING INDEX issues_by_label",
             ),
@@ -77,6 +81,13 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
             ),
             (FIRST_END, params![], "INDEX mutes_by_end"),
             (OVER, params![1, 5], "INDEX mutes_by_end"),
+            (HOURS, project, "PRIMARY KEY"),
+            (REGRESSIONS, project, "PRIMARY KEY"),
+            (
+                NEWEST,
+                params![1, 5, 50, 5],
+                "COVERING INDEX issues_by_first_seen",
+            ),
         ];
         for (sql, values, index) in queries {
             let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
@@ -86,6 +97,33 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
             assert_eq!(steps.len(), 1, "{sql}: {steps:?}");
             assert!(steps[0].starts_with("SEARCH"), "{sql}: {steps:?}");
             assert!(steps[0].contains(index), "{sql}: {steps:?}");
+        }
+        // The lists that the figures of the Dashboard open also end with their time, and look at other rows only for
+        // some Issues.
+        for (has_label, had) in [false, true]
+            .into_iter()
+            .flat_map(|it| [(it, Had::Start), (it, Had::Event)])
+        {
+            for read in [Read::Below, Read::Moved] {
+                let sql = part(read, has_label, Some(had));
+                let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
+                let values = params![1, "open", 5, 5, 50, 1, 5, 50];
+                let steps = query.query_map(values, |row| row.get::<_, String>(3))?;
+                let steps: Vec<_> = steps.collect::<Result<_, _>>()?;
+                let index = match has_label {
+                    false => "COVERING INDEX issues_by_last_seen",
+                    true => "COVERING INDEX issues_by_label",
+                };
+                assert!(steps[0].contains(index), "{sql}: {steps:?}");
+                if let Read::Below = read {
+                    let ends = steps[0].contains("last_seen_at>?");
+                    assert!(ends, "{sql}: {steps:?}");
+                }
+                for step in &steps {
+                    let is_quick = step.starts_with("SEARCH") || step.starts_with("CORRELATED");
+                    assert!(is_quick, "{sql}: {steps:?}");
+                }
+            }
         }
         Ok::<_, Error>(())
     };
@@ -197,7 +235,9 @@ async fn lists_stay_quick_with_many_issues_and_events() {
             VALUES (1, 1, 'Often', 'often'), (2, 1, 'Seldom', 'seldom');
             INSERT INTO issue_labels
             SELECT issues.id, labels.id, 1, project_id, state, last_seen_at, last_event
-            FROM issues JOIN labels ON issues.id % iif(labels.id = 1, 3, 1000) = 0";
+            FROM issues JOIN labels ON issues.id % iif(labels.id = 1, 3, 1000) = 0;
+            INSERT INTO regressions
+            SELECT project_id, last_seen_at, id, 1 FROM issues WHERE id % 20 = 0";
         Ok::<_, Error>(main.execute_batch(sql)?)
     };
     storage.write(add_labels).await.unwrap();
@@ -236,6 +276,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
                 let wanted = Wanted {
                     state: Some(State::Open),
                     label,
+                    had: None,
                     search: Search::parse(text).unwrap(),
                     after,
                 };
@@ -263,10 +304,41 @@ async fn lists_stay_quick_with_many_issues_and_events() {
         }
     }
 
+    // The Dashboard, and the first page of each list that it opens. The earlier time is one whose link was kept.
+    let month = Period::last_hours(30 * 24, end).unwrap();
+    let earlier = Period::last_hours(24, end - SignedDuration::from_hours(60 * 24)).unwrap();
+    #[expect(clippy::disallowed_methods, reason = "it measures real time")]
+    for (name, period) in [("30 days", month), ("a day, 60 days ago", earlier)] {
+        let started = std::time::Instant::now();
+        let summary = lists.summary(&projects, period, 24).await.unwrap();
+        let took = started.elapsed();
+        longest = longest.max(took);
+        let new: i64 = summary.projects.iter().map(|it| it.new).sum();
+        println!("the Dashboard for {name}, {new} new Issues: {took:.2?}");
+        for had in [Had::Start, Had::Regression, Had::Event] {
+            for (text, label) in [("", None), ("some:yes", None), ("", Some(1))] {
+                let wanted = Wanted {
+                    state: None,
+                    label,
+                    had: Some((had, period)),
+                    search: Search::parse(text).unwrap(),
+                    after: None,
+                };
+                let started = std::time::Instant::now();
+                let page = lists.list(&projects, wanted).await.unwrap();
+                let took = started.elapsed();
+                longest = longest.max(took);
+                let found = page.issues.len();
+                println!("{name}, {had:?}, {text:?}, {label:?}: {found} on a page, {took:.2?}");
+            }
+        }
+    }
+
     // Someone opens a page, and goes on to the next after many more Events.
     let unsearched = |after| Wanted {
         state: Some(State::Open),
         label: None,
+        had: None,
         search: Search::default(),
         after,
     };

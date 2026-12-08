@@ -16,13 +16,17 @@ use std::{
     str::FromStr,
 };
 
-use rusqlite::{OptionalExtension, Row, ToSql, Transaction, types::Type};
+use rusqlite::{
+    OptionalExtension, Row, Transaction, params_from_iter,
+    types::{Type, Value},
+};
 
 use super::{
     Issue,
     index::{self, Within},
     search::Search,
     storing::ENVIRONMENT,
+    summary::{self, Had, Period},
 };
 use crate::{projects::Project, storage};
 
@@ -84,6 +88,8 @@ pub struct Wanted {
     pub state: Option<State>,
     /// Only those that have the Label with this id.
     pub label: Option<i64>,
+    /// Only those that had this in this time, whatever came later.
+    pub had: Option<(Had, Period)>,
     pub search: Search,
     /// The last Issue of the page before.
     pub after: Option<Position>,
@@ -161,12 +167,14 @@ pub fn list(
         projects,
         states,
         label: wanted.label,
+        had: wanted.had,
         opened,
         after: wanted.after.map(|position| position.place),
     };
-    let mut places = match wanted.search.is_empty() {
-        true => list.unsearched()?,
-        false => list.searched(&wanted.search)?,
+    let mut places = match wanted.had {
+        Some((Had::Regression, period)) => list.regressed(period, &wanted.search)?,
+        _ if wanted.search.is_empty() => list.unsearched()?,
+        _ => list.searched(&wanted.search)?,
     };
     let rest = (places.len() > LISTED).then(|| Position {
         opened,
@@ -206,6 +214,7 @@ struct List<'a> {
     projects: &'a [Project],
     states: &'a [State],
     label: Option<i64>,
+    had: Option<(Had, Period)>,
     /// As in [`Position`].
     opened: i64,
     after: Option<Place>,
@@ -247,6 +256,20 @@ impl List<'_> {
         }
     }
 
+    /// The same for those that also had a Regression in `period`. There are never many: someone has to resolve an Issue
+    /// before each.
+    fn regressed(&self, period: Period, search: &Search) -> Result<Vec<Place>, storage::Error> {
+        let mut issues = BTreeSet::new();
+        for project in self.projects {
+            for (_, issue) in summary::regressed(self.main, project.id, period)? {
+                if search.is_empty() || self.matches(search, issue)? {
+                    issues.insert(issue);
+                }
+            }
+        }
+        self.places(&issues)
+    }
+
     /// Whether `search` is true of an Event of `issue`.
     fn matches(&self, search: &Search, issue: i64) -> rusqlite::Result<bool> {
         let mut query = self
@@ -258,21 +281,23 @@ impl List<'_> {
     /// The next places, if the list has no other Issues than `issues`.
     fn places(&self, issues: &BTreeSet<i64>) -> Result<Vec<Place>, storage::Error> {
         let mut query = self.main.prepare_cached(
-            "SELECT project_id, state, last_seen_at, last_event FROM issues WHERE id = ?1",
+            "SELECT project_id, state, last_seen_at, last_event, first_seen_at FROM issues WHERE id = ?1",
         )?;
         let mut places = Vec::new();
         for id in issues {
             let found = query.query_row([id], |row| {
                 let state = State::stored(1, &row.get::<_, String>(1)?)?;
-                Ok((row.get::<_, i64>(0)?, state, row.get(2)?, row.get(3)?))
+                let seen = (row.get(4)?, row.get(2)?);
+                Ok((row.get::<_, i64>(0)?, state, seen, row.get(3)?))
             });
-            let Some((project, state, last_seen_at, last_event)) = found.optional()? else {
+            let Some((project, state, seen, last_event)) = found.optional()? else {
                 continue;
             };
             if self.projects.iter().any(|it| it.id == project)
                 && self.states.contains(&state)
                 && self.has_label(*id)?
-                && let Some(place) = self.place((last_seen_at, *id), last_event)?
+                && self.had(*id, seen)?
+                && let Some(place) = self.place((seen.1, *id), last_event)?
                 && self.is_next(place)
             {
                 places.push(place);
@@ -290,6 +315,48 @@ impl List<'_> {
         };
         let sql = "SELECT 1 FROM issue_labels WHERE issue_id = ?1 AND label_id = ?2";
         self.main.prepare_cached(sql)?.exists([issue, label])
+    }
+
+    /// Whether `issue`, which was first and last seen at `seen`, had what the list is for. [`part`] asks the same.
+    fn had(&self, issue: i64, (first_seen_at, last_seen_at): (i64, i64)) -> rusqlite::Result<bool> {
+        let Some((had, period)) = self.had else {
+            return Ok(true);
+        };
+        let (start, end) = period.stored();
+        match had {
+            Had::Start => Ok((start..end).contains(&first_seen_at)),
+            Had::Event if last_seen_at < end => Ok(last_seen_at >= start),
+            Had::Event => {
+                let sql = "SELECT 1 FROM events
+                    WHERE issue_id = ?1 AND happened_at >= ?2 AND happened_at < ?3";
+                self.main.prepare_cached(sql)?.exists((issue, start, end))
+            }
+            // Only those come here that did.
+            Had::Regression => Ok(true),
+        }
+    }
+
+    fn sql(&self, read: Read) -> String {
+        part(read, self.label.is_some(), self.had.map(|(had, _)| had))
+    }
+
+    /// The values for [`part`]. SQLite takes no more than up to the last that the query has.
+    fn key(&self, project: i64, state: State, place: Place, last: i64) -> Vec<Value> {
+        let mut key: Vec<Value> = vec![
+            project.into(),
+            state.name().to_owned().into(),
+            place.0.into(),
+            place.1.into(),
+            last.into(),
+        ];
+        if self.label.is_some() || self.had.is_some() {
+            key.push(self.label.into());
+        }
+        if let Some((_, period)) = self.had {
+            let (start, end) = period.stored();
+            key.extend([start.into(), end.into()]);
+        }
+        key
     }
 
     /// Whether the pages before this one do not have `place`.
@@ -388,14 +455,9 @@ impl<'a> Down<'a> {
         after: Place,
     ) -> Result<(), storage::Error> {
         let (main, opened) = (self.list.main, self.list.opened);
-        let (state, label) = (state.name(), self.list.label);
-        let key: [&dyn ToSql; 6] = [&project, &state, &after.0, &after.1, &opened, &label];
-        let (sql, key) = match label {
-            None => (MOVED, &key[..5]),
-            Some(_) => (MOVED_WITH_LABEL, &key[..]),
-        };
-        let mut query = main.prepare_cached(sql)?;
-        let mut rows = query.query(key)?;
+        let mut query = main.prepare_cached(&self.list.sql(Read::Moved))?;
+        let key = self.list.key(project, state, after, opened);
+        let mut rows = query.query(params_from_iter(key))?;
         while let Some(row) = rows.next()? {
             let place = self
                 .list
@@ -414,14 +476,11 @@ impl<'a> Down<'a> {
         let part = &mut self.parts[number];
         if let (true, Some(below)) = (part.read.is_empty(), part.below) {
             let most = READ_TOGETHER as i64;
-            let (project, state, label) = (part.project, part.state.name(), self.list.label);
-            let key: [&dyn ToSql; 6] = [&project, &state, &below.0, &below.1, &most, &label];
-            let (sql, key) = match label {
-                None => (BELOW, &key[..5]),
-                Some(_) => (BELOW_WITH_LABEL, &key[..]),
-            };
-            let mut query = self.list.main.prepare_cached(sql)?;
-            let rows = query.query_map(key, |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
+            let mut query = self.list.main.prepare_cached(&self.list.sql(Read::Below))?;
+            let key = self.list.key(part.project, part.state, below, most);
+            let rows = query.query_map(params_from_iter(key), |row| {
+                Ok(((row.get(0)?, row.get(1)?), row.get(2)?))
+            })?;
             part.read = rows.collect::<Result<_, _>>()?;
             let is_end = part.read.len() < READ_TOGETHER;
             let last = part.read.back().map(|(place, _)| *place);
@@ -455,25 +514,53 @@ impl<'a> Down<'a> {
     }
 }
 
-/// The next of a part, below a place.
-pub(super) const BELOW: &str = "SELECT last_seen_at, id, last_event FROM issues
-    WHERE project_id = ?1 AND state = ?2 AND (last_seen_at, id) < (?3, ?4)
-    ORDER BY last_seen_at DESC, id DESC LIMIT ?5";
+/// What is read of a part.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Read {
+    /// The next, below a place.
+    Below,
+    /// Those from a place up that got Events since. This goes through all of the pages before, but only in the index.
+    Moved,
+}
 
-/// Those of a part from a place up that got Events since. This goes through all of the pages before, but only in
-/// the index.
-pub(super) const MOVED: &str = "SELECT last_seen_at, id, last_event FROM issues
-    WHERE project_id = ?1 AND state = ?2 AND (last_seen_at, id) >= (?3, ?4) AND last_event > ?5";
-
-/// The same two for the Issues with a Label, which has an index of its own in the same order.
-pub(super) const BELOW_WITH_LABEL: &str = "SELECT last_seen_at, issue_id, last_event
-    FROM issue_labels
-    WHERE label_id = ?6 AND project_id = ?1 AND state = ?2 AND (last_seen_at, issue_id) < (?3, ?4)
-    ORDER BY last_seen_at DESC, issue_id DESC LIMIT ?5";
-pub(super) const MOVED_WITH_LABEL: &str = "SELECT last_seen_at, issue_id, last_event
-    FROM issue_labels
-    WHERE label_id = ?6 AND project_id = ?1 AND state = ?2 AND (last_seen_at, issue_id) >= (?3, ?4)
-        AND last_event > ?5";
+/// The query for it, with the values of [`List::key`]. The Issues with a Label have an index of their own, in the same
+/// order. An Issue that was first seen in a time, or had an Event in it, was last seen after it began, so a list of
+/// those ends there. Whoever was last seen in it had an Event in it, also if its Events are deleted by now.
+pub(super) fn part(read: Read, has_label: bool, had: Option<Had>) -> String {
+    let (table, id, label, first_seen_at) = match has_label {
+        false => ("issues", "id", "", "first_seen_at"),
+        true => (
+            "issue_labels",
+            "issue_id",
+            "label_id = ?6 AND ",
+            "(SELECT first_seen_at FROM issues WHERE id = issue_id)",
+        ),
+    };
+    let had = match had {
+        None | Some(Had::Regression) => String::new(),
+        Some(Had::Start) => {
+            format!("AND last_seen_at >= ?7 AND {first_seen_at} >= ?7 AND {first_seen_at} < ?8")
+        }
+        Some(Had::Event) => format!(
+            "AND last_seen_at >= ?7 AND (last_seen_at < ?8 OR EXISTS (
+                SELECT 1 FROM events WHERE events.issue_id = {table}.{id}
+                    AND happened_at >= ?7 AND happened_at < ?8
+            ))"
+        ),
+    };
+    let (compared, rest) = match read {
+        Read::Below => (
+            "<",
+            format!("ORDER BY last_seen_at DESC, {id} DESC LIMIT ?5"),
+        ),
+        Read::Moved => (">=", "AND last_event > ?5".to_owned()),
+    };
+    format!(
+        "SELECT last_seen_at, {id}, last_event FROM {table}
+        WHERE {label}project_id = ?1 AND state = ?2 AND (last_seen_at, {id}) {compared} (?3, ?4)
+            {had} {rest}"
+    )
+}
 
 /// Has the index name the Issues that a search is true of, in the order of their ids.
 struct Matches<'a> {

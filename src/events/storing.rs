@@ -11,7 +11,7 @@ use super::{
     hours::{self, Hours},
     index::{self, NewRows, Owner},
     lifecycle::{self, Stored},
-    payload, releases,
+    payload, releases, summary,
     tags::tags,
 };
 use crate::{
@@ -146,7 +146,7 @@ fn store_one(
         "UPDATE issues SET event_count = ?2, hours = ?3, last_event = ?4,
             first_event = CASE ?2 WHEN 1 THEN ?4 ELSE first_event END,
             left_at = CASE WHEN ?6 THEN last_seen_at ELSE left_at END,
-            first_seen_at = min(first_seen_at, ?5), last_seen_at = max(last_seen_at, ?5)
+            last_seen_at = max(last_seen_at, ?5)
         WHERE id = ?1",
     )?
     .execute((
@@ -157,6 +157,15 @@ fn store_one(
         event.happened_at.as_millisecond(),
         !issue.has_events,
     ))?;
+    if event.happened_at < issue.first_seen_at {
+        // SQLite writes the indexes of each column that is set, also if it stays the same.
+        let sql = "UPDATE issues SET first_seen_at = ?2 WHERE id = ?1";
+        let happened_at = event.happened_at.as_millisecond();
+        main.prepare_cached(sql)?.execute((issue.id, happened_at))?;
+    }
+    let project = (event.organisation_id, event.project_id);
+    let first_seen_at = (number > 1).then_some(issue.first_seen_at);
+    summary::count(main, project, event.happened_at, first_seen_at)?;
     let mut add_tag = main.prepare_cached(
         "INSERT INTO event_tags (event, key, value, organisation_id) VALUES (?1, ?2, ?3, ?4)",
     )?;
@@ -167,7 +176,6 @@ fn store_one(
     if let Some(environment) = &event.environment {
         add_environment(main, event, environment)?;
     }
-    let project = (event.organisation_id, event.project_id);
     let seen = event.release.as_ref();
     let seen = seen
         .map(|name| releases::see(main, project, name))
@@ -214,6 +222,7 @@ struct Counted {
     event_count: i64,
     /// Whether any of them is still there.
     has_events: bool,
+    first_seen_at: Timestamp,
     last_seen_at: Timestamp,
     hours: Hours,
 }
@@ -227,7 +236,7 @@ fn issue_of(
     let found = main
         .prepare_cached(
             "SELECT id, event_count, last_seen_at, hours,
-                EXISTS (SELECT 1 FROM events WHERE issue_id = issues.id)
+                EXISTS (SELECT 1 FROM events WHERE issue_id = issues.id), first_seen_at
             FROM issues WHERE id = (
                 SELECT issue_id FROM grouping_keys
                 WHERE project_id = ?1 AND version = ?2 AND hash = ?3
@@ -240,6 +249,7 @@ fn issue_of(
                 last_seen_at: timestamp(2, row.get(2)?)?,
                 hours: Hours::from(row.get::<_, hours::Stored>(3)?),
                 has_events: row.get(4)?,
+                first_seen_at: timestamp(5, row.get(5)?)?,
             })
         })
         .optional()?;
@@ -275,6 +285,7 @@ fn issue_of(
         id: issue,
         event_count: 0,
         has_events: false,
+        first_seen_at: event.happened_at,
         last_seen_at: event.happened_at,
         hours: Hours::default(),
     })

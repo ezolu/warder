@@ -7,6 +7,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 use url::form_urlencoded;
 
@@ -16,10 +17,15 @@ use super::{
     selecting::{self, ASK, Again, Done, Results, Selecting},
 };
 use crate::{
-    events::{Action, Hours, Issue, Label, Listed, Position, Search, State, Wanted},
+    events::{
+        self, Action, HOURS, Had, Hours, Issue, Label, Listed, Period, Position, Search, State,
+        Wanted,
+    },
     links::Link,
     pages::{
-        App, allow_script, assets, date,
+        App, allow_script, assets,
+        bars::{bars, most},
+        date,
         failure::Failure,
         field::{Field, focus_on_problem},
         frames::{self, Section},
@@ -49,6 +55,11 @@ pub struct Asked {
     release: String,
     /// The id of a Label.
     label: String,
+    /// What the Issues had from `start` until `end`: empty, or one of [`HAD`]. The figures of the Dashboard lead here with
+    /// it. The times are fixed, so that a list stays what its figure counted.
+    had: String,
+    start: String,
+    end: String,
     /// The page has the Issues after this [`Position`].
     after: String,
     /// The id of the Issue that was chosen, which shows beside the list. Another list starts without one.
@@ -56,6 +67,17 @@ pub struct Asked {
     /// Whether all Issues of the page are selected: empty, or [`ALL`]. Another list starts without that, too.
     select: String,
 }
+
+/// Each with its name in the address, and how the list says it.
+const HAD: [(&str, &str, Had); 3] = [
+    ("new", "New Issues, first seen", Had::Start),
+    (
+        "regression",
+        "Regressed Issues, with a Regression",
+        Had::Regression,
+    ),
+    ("events", "Issues with Events", Had::Event),
+];
 
 /// What selects all Issues of a page.
 const ALL: &str = "all";
@@ -79,6 +101,32 @@ impl Asked {
         let label = Some(&self.label).filter(|it| !it.is_empty());
         let label = label.map(|id| id.parse()).transpose();
         label.map_err(|_| Failure::NotFound)
+    }
+
+    fn had(&self) -> Result<Option<(Had, Period)>, Failure> {
+        if self.had.is_empty() {
+            return Ok(None);
+        }
+        let mut all = HAD.iter();
+        let (.., had) = all
+            .find(|(name, ..)| *name == self.had)
+            .ok_or(Failure::NotFound)?;
+        let time = |text: &str| events::time(&text.into()).ok_or(Failure::NotFound);
+        let period = Period {
+            start: time(&self.start)?,
+            end: time(&self.end)?,
+        };
+        Ok(Some((*had, period)))
+    }
+
+    /// The first page of the same list, whenever the Issues had anything.
+    fn of_any_time(&self) -> Self {
+        Self {
+            had: String::new(),
+            start: String::new(),
+            end: String::new(),
+            ..self.first()
+        }
     }
 
     fn preview(&self) -> Result<Option<i64>, Failure> {
@@ -182,6 +230,9 @@ impl Asked {
             ("environment", self.environment.trim()),
             ("release", self.release.trim()),
             ("label", &self.label),
+            ("had", &self.had),
+            ("start", &self.start),
+            ("end", &self.end),
             ("after", &self.after),
             ("preview", &self.preview),
             ("select", &self.select),
@@ -208,6 +259,8 @@ struct List<'a> {
     /// Those to filter by, and the id of the one that is chosen, which may be deleted.
     labels: &'a [Label],
     label: Option<i64>,
+    /// What the Issues had and when, in words.
+    had: Option<String>,
     /// `None` if the search has a mistake.
     listed: Option<&'a Listed>,
     preview: Option<&'a Preview>,
@@ -232,6 +285,10 @@ impl List<'_> {
             let link = self.to(&self.asked.in_state(state).address(self.page));
             (state.map_or("All", State::shown), link, state == self.state)
         })
+    }
+
+    fn any_time(&self) -> Link {
+        self.to(&self.asked.of_any_time().address(self.page))
     }
 
     /// Whether the list is filtered by `label`.
@@ -306,36 +363,20 @@ impl State {
     }
 }
 
-/// How wide the place of an hour is in the sparkline, and how high its highest bar.
-const HOUR_WIDTH: usize = 10;
-const HIGHEST: u64 = 100;
-/// So that a single Event can be seen beside many.
-const LOWEST: u64 = 6;
-
 impl Hours {
-    /// The bar of each hour that had Events: where it starts from the left and from the top, and its height.
-    fn bars(&self) -> Vec<(usize, u64, u64)> {
-        let most = u64::from(self.most());
-        let hours = self.0.iter().enumerate().filter(|(_, events)| **events > 0);
-        hours
-            .map(|(hour, events)| {
-                let height = (u64::from(*events) * HIGHEST / most).max(LOWEST);
-                (hour * HOUR_WIDTH, HIGHEST - height, height)
-            })
-            .collect()
-    }
-
-    fn most(&self) -> u32 {
-        self.0.iter().copied().max().unwrap_or_default()
+    fn counts(&self) -> [i64; HOURS] {
+        self.0.map(i64::from)
     }
 
     /// The same in words.
     fn described(&self) -> String {
-        let all = self.0.iter().map(|events| i64::from(*events)).sum::<i64>();
+        let counts = self.counts();
+        let all = counts.iter().sum::<i64>();
+        let most = most(&counts);
         format!(
             "{} in all, at most {} in an hour",
             number(all),
-            number(self.most())
+            number(most)
         )
     }
 }
@@ -409,6 +450,30 @@ pub fn of_label(label: &Label) -> String {
     asked.address(&page_of(None))
 }
 
+/// The address of the Issues of `project`, or of all, that had `had` in `period`, in whatever state.
+pub fn of_figure(project: Option<&Project>, had: Had, period: Period) -> String {
+    let mut all = HAD.iter();
+    let name = all.find(|(.., it)| *it == had).map(|(name, ..)| *name);
+    let time = |time: Timestamp| time.strftime("%Y-%m-%dT%H:%M").to_string();
+    let asked = Asked {
+        state: ANY_STATE.to_owned(),
+        had: name.unwrap_or_default().to_owned(),
+        start: time(period.start),
+        end: time(period.end),
+        ..Asked::default()
+    };
+    let of_project = project.map(|project| project.address("issues"));
+    asked.address(&of_project.unwrap_or_else(|| page_of(None)))
+}
+
+/// In words that start a sentence.
+fn in_words((had, period): (Had, Period)) -> String {
+    let mut all = HAD.iter();
+    let shown = all.find(|(.., it)| *it == had).map(|(_, shown, _)| *shown);
+    let (start, end) = (date(&period.start), date(&period.end));
+    format!("{} from {start} to {end}", shown.unwrap_or_default())
+}
+
 /// What a list says about what someone has just done there.
 pub enum Said<'a> {
     Nothing,
@@ -440,6 +505,7 @@ pub async fn draw(
         None => ("All Issues".to_owned(), Section::Issues),
     };
     let (state, label, after) = (asked.state()?, asked.label()?, asked.after()?);
+    let had = asked.had()?;
     let labels = app.issues.labels(&member.organisation).await?;
     let names = app.issues.names(&projects).await?;
     let mut problem = None;
@@ -459,6 +525,7 @@ pub async fn draw(
             let wanted = Wanted {
                 state,
                 label,
+                had,
                 search,
                 after,
             };
@@ -526,6 +593,7 @@ pub async fn draw(
         ]),
         labels: &labels,
         label,
+        had: had.map(in_words),
         listed: listed.as_ref(),
         preview: preview.as_ref(),
         selecting: selecting.as_ref(),

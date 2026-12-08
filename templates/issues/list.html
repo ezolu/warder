@@ -8,6 +8,11 @@
 <form class="issue-search" method="post" action="{{ self.to(page) }}" role="search">
 {{ visit.form_token() }}
 <input type="hidden" name="state" value="{{ asked.state }}">
+{%- if had.is_some() %}
+<input type="hidden" name="had" value="{{ asked.had }}">
+<input type="hidden" name="start" value="{{ asked.start }}">
+<input type="hidden" name="end" value="{{ asked.end }}">
+{%- endif %}
 {%- for field in fields %}
 {{ field }}
 {%- endfor %}
@@ -40,6 +45,9 @@
 <a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
 {%- endfor %}
 </nav>
+{%- if let Some(had) = had %}
+<p>{{ had }}. <a href="{{ self.any_time() }}">Show any time</a></p>
+{%- endif %}
 {%- if let Some(listed) = listed %}
 {#- On a small screen, a preview is there instead of the list. -#}
 <div class="issue-results" data-address="{{ self.to(&asked.address(page)) }}">
@@ -83,7 +91,7 @@
 {%- endif %}
 </div>
 <svg class="sparkline" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="Events in each of 24 hours, up to {{ self::date(issue.last_seen_at) }}: {{ issue.hours.described() }}">
-{%- for (x, y, height) in issue.hours.bars() %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
+{%- for (x, y, height) in self::bars(&issue.hours.counts()) %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
 </svg>
 </li>
 {%- endfor %}
@@ -107,6 +115,8 @@
 {%- else if asked.is_search() %}
 <h2 id="empty">No Issues match</h2>
 <p>Search with fewer conditions, or in another state. The words, Tags, Environment and Release have to be true of the same Event, and Events are not kept forever.</p>
+{%- else if had.is_some() %}
+<h2 id="empty">No such Issues in this time</h2>
 {%- else %}
 <h2 id="empty">No Issues {% if label.is_some() %}with this Label {% endif %}in this state</h2>
 {%- endif %}

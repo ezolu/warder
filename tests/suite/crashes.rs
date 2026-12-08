@@ -411,6 +411,28 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             .collect();
         assert_eq!(found.len(), count);
         assert_eq!(found.remove("The end").unwrap().events, "1 Event");
+        // The Dashboard counted each of them once as well, whatever has become of its Issue.
+        let mut page = browser.open(&format!("{address}/issues?state=all")).await;
+        let mut all = page.issues();
+        while let Some(older) = page.link("Older Issues") {
+            page = browser.open(&older).await;
+            all.extend(page.issues());
+        }
+        let events = all.iter().map(|issue| {
+            let (count, _) = issue.events.split_once(' ').unwrap();
+            count.parse::<usize>().unwrap()
+        });
+        let expected = [all.len(), 1, events.sum()];
+        let dashboard = browser.open("/").await;
+        // The Projects have the same name, but each links to its own lists.
+        let figures = ["new", "regressed", "events"].map(|what| {
+            let start = format!("data-figure=\"{what}\" href=\"{address}/issues?");
+            let (_, figure) = dashboard.html.split_once(&start).unwrap();
+            let (_, count) = figure.split_once("<b>").unwrap();
+            let count = count.split('<').next().unwrap().replace(',', "");
+            count.parse::<usize>().unwrap()
+        });
+        assert_eq!(figures, expected);
         // It was reopened once each time that it had been resolved, and each time by another Event.
         let all = format!("{address}/issues?state=all");
         let history = history(&mut browser, &all, RESOLVED).await;

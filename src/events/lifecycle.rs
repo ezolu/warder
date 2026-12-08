@@ -11,6 +11,7 @@ use super::{
     EventId, State,
     mutes::{self, Moment, Mute},
     releases::{self, Release, Seen},
+    summary,
 };
 use crate::{
     people::{Member, hex},
@@ -342,6 +343,9 @@ pub fn follow(
         _ => None,
     };
     if let Some(happening) = reopens {
+        if happening == Happening::Regression {
+            summary::add_regression(main, event.issue, event.arrival.1)?;
+        }
         change(main, event.issue, &Status::Open, entry(happening, this))?;
     }
     Ok(())

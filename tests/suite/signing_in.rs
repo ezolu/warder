@@ -534,6 +534,12 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         let filtered = format!("{path}/issues?state=all&label={label}");
         labelled.push(browser.open(&filtered).await);
     }
+    for had in ["new", "regression", "events"] {
+        let counted = format!("{path}/issues?had={had}&start=2029-12-31&end=2030-01-02");
+        let counted = browser.open(&counted).await;
+        counted.shows("Show any time");
+        labelled.push(counted);
+    }
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())

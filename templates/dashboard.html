@@ -1,14 +1,72 @@
+{%- macro chart(figures) -%}
+<svg class="sparkline" viewBox="0 0 {{ range.bars * 10 }} 100" preserveAspectRatio="none" role="img" aria-label="{{ figures.described(range) }}">
+{%- for (x, y, height) in self::bars(&figures.counted.events) %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
+</svg>
+{%- endmacro -%}
+{%- macro issues(listed) -%}
+<ul class="rows">
+{%- for (issue, at) in listed %}
+<li><a href="{{ self.issue(issue) }}"><b>{{ issue.title }}</b></a>
+<p class="help">{{ self.project_name(issue) }} · {{ self::date(at) }}{% if let Some(state) = Self::state(issue) %} · {{ state }}{% endif %}</p></li>
+{%- endfor %}
+</ul>
+{%- endmacro -%}
 <header class="page-header">
 <div>
 <h1>Dashboard</h1>
-<p class="muted">{{ organisation }}</p>
+<p class="muted">{{ member.organisation.name }} · From {{ self::date(period.start) }} until now</p>
 </div>
+<nav class="segmented" aria-label="The last">
+{%- for (shown, link, is_this) in self.ranges() %}
+<a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
+{%- endfor %}
+</nav>
 </header>
-{%- if let Some(first_project) = first_project %}
-{{ first_project }}
-{%- else %}
-<section class="empty" aria-labelledby="empty">
-<h2 id="empty">Nothing to show yet</h2>
-<p>The new Issues, Regressed Issues and Event volume of every Project will be here.</p>
+<div class="figures">
+{%- for (name, count, shown, had) in all.each() %}
+<a data-figure="{{ name }}" href="{{ self.list(None, *had) }}"><span>{{ shown }}</span> <b>{{ self::number(*count) }}</b></a>
+{%- endfor %}
+</div>
+<section class="events-chart" aria-labelledby="events">
+<h2 id="events">Events in each {{ range.bar }}</h2>
+{% call chart(all) %}{% endcall %}
+<p class="help"><span>{{ self::date(period.start) }}</span> <span>Now</span></p>
 </section>
+<div class="attention">
+<section aria-labelledby="regressions">
+<h2 id="regressions">Recent Regressions</h2>
+{%- if regressions.is_empty() %}
+<p class="help">No Regressions in the last {{ range.shown }}.</p>
+{%- else %}
+{% call issues(regressions) %}{% endcall %}
 {%- endif %}
+</section>
+<section aria-labelledby="newest">
+<h2 id="newest">Newest Issues</h2>
+{%- if newest.is_empty() %}
+<p class="help">No new Issues in the last {{ range.shown }}.</p>
+{%- else %}
+{% call issues(newest) %}{% endcall %}
+{%- endif %}
+</section>
+</div>
+<section aria-labelledby="projects">
+<h2 id="projects">Projects</h2>
+<table class="projects">
+<thead><tr><th scope="col">Project</th><th scope="col">Events in each {{ range.bar }}</th><th scope="col">New Issues</th><th scope="col">Regressed Issues</th><th scope="col">Events</th></tr></thead>
+<tbody>
+{%- for figures in projects %}
+{%- if let Some(project) = figures.project %}
+<tr>
+<th scope="row"><a href="{{ self.to(&project.address("issues")) }}">{{ project.name }}</a>
+{%- if !figures.counted.has_any %}<p class="help">Waiting for the first Event. <a href="{{ self.to(&project.address("settings")) }}">Open the DSN</a></p>{% endif %}</th>
+<td>{% call chart(figures) %}{% endcall %}</td>
+{%- for (name, count, shown, had) in figures.each() %}
+<td><a data-figure="{{ name }}" href="{{ self.list(Some(project), *had) }}"><b>{{ self::number(*count) }}</b><span> {{ shown }}</span></a></td>
+{%- endfor %}
+</tr>
+{%- endif %}
+{%- endfor %}
+</tbody>
+</table>
+</section>

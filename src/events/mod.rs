@@ -13,6 +13,7 @@ mod payload;
 mod releases;
 mod search;
 mod storing;
+mod summary;
 mod tags;
 
 use std::slice;
@@ -23,7 +24,7 @@ use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
-    hours::Hours,
+    hours::{HOURS, Hours},
     in_trace::InTrace,
     labels::Label,
     lifecycle::{Action, End, Entry, Happening, History, Outcome, Status},
@@ -33,6 +34,7 @@ pub use self::{
     releases::{OFFERED as RELEASES_OFFERED, Release, precedence},
     search::Search,
     storing::{NewEvent, known, store},
+    summary::{Counted, Had, Period, Summary},
 };
 use crate::{
     Clock,
@@ -222,6 +224,19 @@ impl Issues {
         let projects = projects.to_vec();
         let list = move |main: &Transaction<'_>| list::list(main, &projects, &wanted);
         self.storage.read(list).await
+    }
+
+    /// What the Dashboard shows of `projects` over `period`, which has whole hours, with their Events in each of `parts`
+    /// of the same length.
+    pub async fn summary(
+        &self,
+        projects: &[Project],
+        period: Period,
+        parts: usize,
+    ) -> Result<Summary, storage::Error> {
+        let projects = projects.to_vec();
+        let read = move |main: &Transaction<'_>| summary::read(main, &projects, period, parts);
+        self.storage.read(read).await
     }
 
     /// The Environments and Releases that Events of `projects` came with.

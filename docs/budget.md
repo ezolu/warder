@@ -85,6 +85,7 @@ Memory steps up by about 4 MB when the day changes, probably because both days' 
 - **Finding Issues** came after these results too, and was measured apart from them: 6,000 of the same Events one after the other, to 8 Projects, on a Docker volume and without limits. Each Event writes about 40 KB more to disk with the search, the sparkline and the rest of what the lists need, 432 instead of 392 without any other Event to share a sync with. That is 0.4 MB/s at 10 Events a second. CPU did not change, at 2.7 ms an Event. The database was nearly empty, and a large one writes more. Over 20,000 Events with the data in memory, the process stayed between 25 and 30 MB.
 - **Counting Tags** for the breakdown of an Issue came after these results too, and was measured apart from them, on macOS: 3,000 Events with the same 11 Tags as here but only 8 KB, to 8 Projects, each processed before the next was sent. The last 1,000 wrote 20 KB more each with it, 195 instead of 175, and the first 1,000 wrote 13 KB more, as there is more to write once an Issue has many values. With all Events in 8 Issues, which then have as many values as are kept, it was 14 KB. That is 0.2 MB/s at 10 Events a second. CPU rose by 8%, from 2.3 to 2.5 ms an Event. Keeping 10 values of each Tag instead of 30 would save 5 KB.
 - **Finding the Issues of a trace** needs an index on the Events, which came after these results too, and was measured apart from them, on macOS: 3,000 Events of 8 KB with 9 Tags and a trace of their own, to 8 Projects, each processed before the next was sent. Each wrote 6 to 10 KB more to disk with it, 198 instead of 188 for the last 1,000. That is 0.1 MB/s at 10 Events a second. Logs already had their index.
+- **Counting for the Dashboard** came after these results too, and was measured apart from them, on macOS: 3,000 Events of about 8 KB with 11 Tags, to 8 Projects, each processed before the next was sent. Each wrote 6 to 7 KB more to disk with it, 199 instead of 193 for the last 1,000, and the same in each of four runs. That is 0.07 MB/s at 10 Events a second. A difference in CPU was too small to tell from chance.
 - **Counting Log patterns** came after these results too, and was measured apart from them: the same limits, a dynamic build with glibc, 300,000 Logs over 30 days in 4 Projects, and for a minute 10 Events of 40 KB and 200 Logs a second. One count over the 30 days followed the other all the time, each reading every Log for about 0.8 s. Nothing was refused. 99% of the answers to Events took up to 6.6 ms with the counts and 10.5 ms without, so ingest was not slower. Three people who counted at once waited for each other, 2.4 s each, and changed nothing for ingest. After a restart, 20 counts added 2 MB to the process. The test of the budget itself does not count yet.
 - **Space.** A day of this load is about 9 GB of Logs and 10 GB of payloads.
 - **Not covered:** amd64, a main database with months of Events, people who read pages meanwhile, and whatever Warder does not have yet.
@@ -105,6 +106,12 @@ With 50,000 Issues and 500,000 Events in 2 Projects, on the same computer but on
 | Two Tags that many Events have, but none has both | 0 | 24 ms | 24 ms |
 
 The last grows with the number of Events, as the index has to go through all that have either. The next page took 89 ms after 50,000 more Events had come since the first.
+
+The lists that the figures of the Dashboard open took up to 7 ms for their first page, and 95 ms for a search among 30 days with a Regression of every 20th Issue.
+
+### Reading the Dashboard
+
+With 200 Projects that had Events in every hour, and 20,000 Issues, on the same computer, over HTTP: 3 ms for 24 hours, 5 ms for 7 days and 11 ms for 30 days.
 
 ### With a flood
 
