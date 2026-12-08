@@ -1,0 +1,20 @@
+<header class="page-header"><h1>{{ project.name }} Issues</h1></header>
+{%- if issues.is_empty() %}
+<section class="empty" aria-labelledby="empty">
+<h2 id="empty">No Issues yet</h2>
+<p>Put this Project’s DSN into the application’s Sentry SDK. Its first error will show here.</p>
+<a class="btn" data-variant="secondary" href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}">Open the DSN</a>
+</section>
+{%- else %}
+<ul class="rows">
+{%- for issue in issues %}
+<li>
+<a href="{{ visit.links.in_organisation(member.organisation, &project.address(&format!("issues/{}", issue.id))) }}"><b>{{ issue.title }}</b></a>
+<p class="help"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
+</li>
+{%- endfor %}
+</ul>
+{%- if issues.len() == LISTED %}
+<p class="help">Only the {{ LISTED }} Issues that were seen last are listed.</p>
+{%- endif %}
+{%- endif %}

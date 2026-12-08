@@ -1,0 +1,636 @@
+[
+  {
+    "why": "The same call in the application's own code, whatever the value, the lines and the libraries",
+    "title": "ValueError: cart 17 is empty",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ValueError",
+              "value": "cart 17 is empty",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": false,
+                    "module": "wsgi",
+                    "function": "run"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "shop.cart",
+                    "function": "total",
+                    "lineno": 10
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ValueError",
+              "value": "something else entirely",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "shop.cart",
+                    "function": "total",
+                    "lineno": 99
+                  },
+                  {
+                    "in_app": false,
+                    "module": "decimal",
+                    "function": "parse"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "Another function",
+    "title": "ValueError: cart 18 is empty",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ValueError",
+              "value": "cart 18 is empty",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "shop.cart",
+                    "function": "discount"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "Another type at the same place",
+    "title": "TypeError: cart 17 is empty",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "TypeError",
+              "value": "cart 17 is empty",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "shop.cart",
+                    "function": "total"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "Only the five newest own frames count",
+    "title": "DeepError: one",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "DeepError",
+              "value": "one",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "old"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f0"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f1"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f2"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f3"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f4"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "DeepError",
+              "value": "two",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "b",
+                    "function": "older"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "b",
+                    "function": "old"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f0"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f1"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f2"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f3"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f4"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "The fifth newest differs",
+    "title": "DeepError: three",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "DeepError",
+              "value": "three",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "other"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f1"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f2"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f3"
+                  },
+                  {
+                    "in_app": true,
+                    "module": "a",
+                    "function": "f4"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "A script from another host and with another query",
+    "title": "ReferenceError: x is not defined",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ReferenceError",
+              "value": "x is not defined",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "filename": "https://example.com/js/app.js?v=1",
+                    "function": "save"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ReferenceError",
+              "value": "y is not defined",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "filename": "https://cdn.example.com/js/app.js?v=2",
+                    "function": "save"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "A file that only has an absolute path, and a frame that only has a function",
+    "title": "PathError: one",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "PathError",
+              "value": "one",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "function": "main"
+                  },
+                  {
+                    "in_app": true,
+                    "abs_path": "/srv/app/run.rb",
+                    "function": "call"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "PathError",
+              "value": "two",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "function": "main"
+                  },
+                  {
+                    "in_app": true,
+                    "abs_path": "/srv/app/run.rb",
+                    "function": "call"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "No frames of its own, so the value counts, without what differs each time",
+    "title": "LookupError: order 12 of amira@example.com from 192.0.2.7",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "LookupError",
+              "value": "order 12 of amira@example.com from 192.0.2.7"
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "LookupError",
+              "value": "order 9876 of bo@example.org, from 2001:db8::1",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": false,
+                    "module": "shop.cart",
+                    "function": "total"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "Another value",
+    "title": "LookupError: no such customer",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "LookupError",
+              "value": "no such customer"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "A type without a value",
+    "title": "Interrupted",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "Interrupted"
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "Interrupted",
+              "value": ""
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "The outermost exception counts, not its cause",
+    "title": "OuterError: gave up",
+    "events": [
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "InnerError",
+              "value": "a"
+            },
+            {
+              "type": "OuterError",
+              "value": "gave up"
+            }
+          ]
+        }
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "AnotherError",
+              "value": "b"
+            },
+            {
+              "type": "OuterError",
+              "value": "gave up"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "Exceptions in a plain list",
+    "title": "ListedError: one 1",
+    "events": [
+      {
+        "exception": [
+          {
+            "type": "ListedError",
+            "value": "one 1"
+          }
+        ]
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "ListedError",
+              "value": "one 2"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  {
+    "why": "A message, however it is sent",
+    "title": "job 7 took 1.5s, retry=3",
+    "events": [
+      {
+        "message": "job 7 took 1.5s, retry=3"
+      },
+      {
+        "logentry": {
+          "message": "job %s took %ss, retry=%s",
+          "formatted": "job 12 took 20s, retry=-1"
+        }
+      },
+      {
+        "message": {
+          "formatted": "job  900 took +2e3s, retry=0"
+        }
+      }
+    ]
+  },
+  {
+    "why": "Ids and addresses in a message",
+    "title": "GET https://example.com/a?b=1 as 550e8400-e29b-41d4-a716-446655440000 (0xdeadbeefcafe)",
+    "events": [
+      {
+        "message": "GET https://example.com/a?b=1 as 550e8400-e29b-41d4-a716-446655440000 (0xdeadbeefcafe)"
+      },
+      {
+        "message": "GET http://example.org/ as 123e4567-e89b-12d3-a456-426614174000 0123456789abcdef"
+      }
+    ]
+  },
+  {
+    "why": "Short words that could be hex stay",
+    "title": "cafe is closed",
+    "events": [
+      {
+        "message": "cafe is closed"
+      }
+    ]
+  },
+  {
+    "why": "Another such word",
+    "title": "face is closed",
+    "events": [
+      {
+        "message": "face is closed"
+      }
+    ]
+  },
+  {
+    "why": "A Fingerprint wins over everything else",
+    "title": "one thing",
+    "events": [
+      {
+        "message": "one thing",
+        "fingerprint": [
+          "gateway",
+          "down"
+        ]
+      },
+      {
+        "exception": {
+          "values": [
+            {
+              "type": "IOError",
+              "value": "refused",
+              "stacktrace": {
+                "frames": [
+                  {
+                    "in_app": true,
+                    "module": "shop.pay",
+                    "function": "charge"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "fingerprint": [
+          "gateway",
+          "down"
+        ]
+      }
+    ]
+  },
+  {
+    "why": "The values of a Fingerprint are kept apart",
+    "title": "gateway|down",
+    "events": [
+      {
+        "message": "gateway|down",
+        "fingerprint": [
+          "gateway|down"
+        ]
+      }
+    ]
+  },
+  {
+    "why": "A Fingerprint that adds to the default",
+    "title": "lookup 1 failed",
+    "events": [
+      {
+        "message": "lookup 1 failed",
+        "fingerprint": [
+          "eu",
+          "{{ default }}"
+        ]
+      },
+      {
+        "message": "lookup 2 failed",
+        "fingerprint": [
+          "eu",
+          "{{default}}"
+        ]
+      }
+    ]
+  },
+  {
+    "why": "The same addition to another default",
+    "title": "write 1 failed",
+    "events": [
+      {
+        "message": "write 1 failed",
+        "fingerprint": [
+          "eu",
+          "{{ default }}"
+        ]
+      }
+    ]
+  },
+  {
+    "why": "The same default without the addition; an empty Fingerprint is none",
+    "title": "lookup 3 failed",
+    "events": [
+      {
+        "message": "lookup 3 failed"
+      },
+      {
+        "message": "lookup 4 failed",
+        "fingerprint": []
+      }
+    ]
+  },
+  {
+    "why": "An Event that says nothing",
+    "title": "Event",
+    "events": [
+      {},
+      {
+        "level": "error"
+      }
+    ]
+  }
+]

@@ -1,0 +1,163 @@
+//! What a Sentry SDK does: it has a DSN, and sends envelopes to the address it finds there.
+
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant},
+};
+
+use serde_json::{Value, json};
+use url::Url;
+
+use super::{
+    PATIENCE,
+    browser::{Browser, Page},
+};
+
+/// Creates a Project on the Projects page, and returns the settings it leads to.
+pub async fn create_project(browser: &mut Browser, name: &str) -> Page {
+    let projects = browser.open("/projects").await;
+    let fields = [("name", name)];
+    let settings = browser.submit(&projects, "Create Project", &fields).await;
+    assert_eq!(settings.status, 200);
+    settings
+}
+
+/// The DSN that the settings show, if there is one.
+pub fn dsn(settings: &Page) -> Option<String> {
+    let mut code = settings.code().into_iter();
+    code.find(|code| code.starts_with("http"))
+}
+
+/// Opens `address` again and again until it shows `text`: an Event is grouped after its answer.
+pub async fn open_until_it_shows(browser: &mut Browser, address: &str, text: &str) -> Page {
+    let started = Instant::now();
+    loop {
+        let page = browser.open(address).await;
+        if page.html.contains(text) {
+            return page;
+        }
+        assert!(started.elapsed() < PATIENCE, "no {text:?} in {}", page.html);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// An SDK in an application.
+#[derive(Clone)]
+pub struct Sdk {
+    client: reqwest::Client,
+    pub dsn: Url,
+}
+
+/// How an SDK says which key it has.
+#[derive(Clone, Copy, Debug)]
+pub enum KeyIn {
+    Header,
+    Query,
+    Envelope,
+    Nothing,
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+impl Sdk {
+    /// With the DSN that the settings of a Project show.
+    #[track_caller]
+    pub fn new(settings: &Page) -> Self {
+        Self::with_dsn(&dsn(settings).expect("there is a DSN"))
+    }
+
+    pub fn with_dsn(dsn: &str) -> Self {
+        let client = reqwest::Client::builder().timeout(PATIENCE);
+        Self {
+            client: client.build().unwrap(),
+            dsn: dsn.parse().unwrap(),
+        }
+    }
+
+    /// Where it sends envelopes.
+    pub fn address(&self) -> Url {
+        let (path, project) = self.dsn.path().rsplit_once('/').unwrap();
+        let mut address = self.dsn.clone();
+        address.set_username("").unwrap();
+        address.set_path(&format!("{path}/api/{project}/envelope/"));
+        address
+    }
+
+    /// The same with the key in the query, as browsers send it.
+    pub fn address_with_key(&self) -> Url {
+        let mut address = self.address();
+        let key = self.dsn.username();
+        let query = format!("sentry_version=7&sentry_key={key}&sentry_client=test%2F1");
+        address.set_query(Some(&query));
+        address
+    }
+
+    /// Sends an Event, which must be accepted.
+    pub async fn capture(&self, id: &str, event: &Value) {
+        let answer = self.send(&envelope(id, event)).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        let body: Value = serde_json::from_str(&answer.body).unwrap();
+        assert_eq!(body, json!({ "id": id }));
+    }
+
+    pub async fn send(&self, envelope: &str) -> Answer {
+        self.send_with(KeyIn::Header, envelope).await
+    }
+
+    pub async fn send_with(&self, key_in: KeyIn, envelope: &str) -> Answer {
+        let mut address = self.address();
+        let key = self.dsn.username();
+        let mut envelope = envelope.to_owned();
+        match key_in {
+            KeyIn::Query => address = self.address_with_key(),
+            KeyIn::Envelope => {
+                let (header, items) = envelope.split_once('\n').unwrap();
+                let mut header: Value = serde_json::from_str(header).unwrap();
+                header["dsn"] = self.dsn.as_str().into();
+                envelope = format!("{header}\n{items}");
+            }
+            KeyIn::Header | KeyIn::Nothing => {}
+        }
+        let mut request = self
+            .client
+            .post(address)
+            .header("content-type", "application/x-sentry-envelope");
+        if let KeyIn::Header = key_in {
+            let auth = format!("Sentry sentry_key={key}, sentry_version=7, sentry_client=test/1");
+            request = request.header("x-sentry-auth", auth);
+        }
+        answer(request.body(envelope)).await
+    }
+}
+
+pub async fn answer(request: reqwest::RequestBuilder) -> Answer {
+    let response = request.send().await.unwrap();
+    let headers = response.headers().iter();
+    Answer {
+        status: response.status().as_u16(),
+        headers: headers
+            .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
+            .collect(),
+        body: response.text().await.unwrap(),
+    }
+}
+
+/// An id for an Event, as an SDK would make one.
+pub fn event_id(number: usize) -> String {
+    format!("{number:032x}")
+}
+
+/// The envelope that holds one Event.
+pub fn envelope(id: &str, event: &Value) -> String {
+    let event = event.to_string();
+    let length = event.len();
+    format!(
+        "{{\"event_id\":\"{id}\",\"sent_at\":\"2030-01-01T00:00:00Z\"}}\n\
+        {{\"type\":\"event\",\"length\":{length},\"content_type\":\"application/json\"}}\n{event}\n"
+    )
+}

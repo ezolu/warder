@@ -10,12 +10,11 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
-use jiff::Timestamp;
 use serde::Deserialize;
 
 use self::snippets::Snippet;
 use super::{
-    App,
+    App, date,
     failure::Failure,
     field::{Field, focus_on_problem},
     frames::{self, Section},
@@ -56,6 +55,17 @@ impl FromRequestParts<App> for KeyId {
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
         id_in_address(parts, app, "key").await.map(Self)
+    }
+}
+
+/// The id of an Issue in an address, as `{issue}`. It can be any number.
+pub struct IssueId(pub i64);
+
+impl FromRequestParts<App> for IssueId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "issue").await.map(Self)
     }
 }
 
@@ -269,8 +279,4 @@ async fn draw_settings(
     let title = format!("{} settings", project.name);
     let section = Some(Section::ProjectSettings(open));
     frames::signed_in(visit, member, section, &title, &settings)
-}
-
-fn date(time: &Timestamp) -> String {
-    time.strftime("%-d %b %Y, %H:%M UTC").to_string()
 }

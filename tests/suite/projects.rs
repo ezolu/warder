@@ -3,25 +3,11 @@
 use std::time::Duration;
 
 use crate::support::{
-    browser::{Browser, Page},
+    browser::Page,
     people::set_up,
+    sdk::{create_project as create, dsn},
     server::TestServer,
 };
-
-/// Creates a Project on the Projects page, and returns the settings it leads to.
-async fn create(browser: &mut Browser, name: &str) -> Page {
-    let projects = browser.open("/projects").await;
-    let fields = [("name", name)];
-    let settings = browser.submit(&projects, "Create Project", &fields).await;
-    assert_eq!(settings.status, 200);
-    settings
-}
-
-/// The DSN that the settings show, if there is one.
-fn dsn(settings: &Page) -> Option<String> {
-    let mut code = settings.code().into_iter();
-    code.find(|code| code.starts_with("http"))
-}
 
 /// The key in the DSN that the settings show.
 #[track_caller]
@@ -79,10 +65,14 @@ async fn projects_are_listed_on_their_page_and_in_the_switcher_by_their_current_
     let mut browser = browser.on(&server);
     let projects = browser.open("/projects").await;
     let settings = browser.open("/projects/1/settings").await;
-    for page in [projects, settings] {
+    // The list leads to the Issues of each, and the switcher to the page that is open.
+    for (page, leads_to) in [(projects, "issues"), (settings, "settings")] {
         assert!(!page.html.contains("Storefront"));
-        let position = |link: &str| page.html.find(&format!("href=\"{link}\"")).unwrap();
-        assert!(position("/projects/2/settings") < position("/projects/1/settings"));
+        let position = |project: u8| {
+            let link = format!("href=\"/projects/{project}/{leads_to}\"");
+            page.html.find(&link).unwrap()
+        };
+        assert!(position(2) < position(1));
         page.shows("Accounts");
         page.shows("worker");
     }

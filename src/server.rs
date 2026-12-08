@@ -15,8 +15,10 @@ use tokio::{
 
 use crate::{
     BaseUrl, Clock,
+    events::{Issues, Processing},
+    ingest::Ingest,
     links::Links,
-    pages,
+    pages::{self, App},
     people::People,
     projects::Projects,
     storage::{self, Storage},
@@ -54,6 +56,7 @@ pub struct Server {
     storage: Storage,
     stop: oneshot::Sender<()>,
     http: JoinHandle<io::Result<()>>,
+    processing: Processing,
 }
 
 impl Server {
@@ -78,8 +81,15 @@ impl Server {
         let links = Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(address)));
         let people = People::new(storage.clone(), clock.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
-        let router = pages::router(links, people, projects)
-            .layer(middleware::from_fn_with_state(clock.clone(), date));
+        let app = App {
+            links,
+            people,
+            issues: Issues::new(storage.clone()),
+            ingest: Ingest::new(projects.clone(), storage.clone(), clock.clone()),
+            projects,
+        };
+        let processing = Processing::start(storage.clone(), clock.clone());
+        let router = pages::router(app).layer(middleware::from_fn_with_state(clock.clone(), date));
         let (stop, stopping) = oneshot::channel();
         let http = tokio::spawn(
             axum::serve(listener, router)
@@ -94,6 +104,7 @@ impl Server {
             storage,
             stop,
             http,
+            processing,
         })
     }
 
@@ -103,7 +114,7 @@ impl Server {
     }
 
     /// Takes no more requests, lets those under way finish for up to 5 seconds, and closes
-    /// the data directory.
+    /// the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
         let _ = self.stop.send(());
@@ -114,6 +125,7 @@ impl Server {
                 self.http.abort();
             }
         }
+        self.processing.stop().await;
         self.storage.close().await;
     }
 }

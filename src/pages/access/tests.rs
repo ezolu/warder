@@ -9,8 +9,10 @@ use tokio::net::TcpListener;
 use super::{Access, Routes};
 use crate::{
     ManualClock,
+    events::Issues,
+    ingest::Ingest,
     links::{BaseUrl, Links},
-    pages::App,
+    pages::{App, visit::Visit},
     people::{Member, People, Role, Setup, Token},
     projects::Projects,
     storage::{self, Storage},
@@ -42,6 +44,10 @@ async fn serve(app: App) -> SocketAddr {
             }
         };
     }
+    let is_signed_in = async |visit: Visit| visit.session.is_some().to_string();
+    routes = routes
+        .post("/outside", Access::OutsideCall, is_signed_in)
+        .post("/form", Access::Anyone, is_signed_in);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     tokio::spawn(axum::serve(listener, routes.into_router()).into_future());
@@ -79,17 +85,40 @@ async fn open_with(server: SocketAddr, token: &Token) -> Vec<&'static str> {
     open
 }
 
+/// An outside call needs no form token, and gets nothing from the session of the browser that some
+/// site made send it. What is not registered as one still needs the token.
+async fn check_outside_call(server: SocketAddr, session: &Token) {
+    let cookie = format!("warder_session={}", session.secret());
+    let form = format!("form_token={}", session.for_forms());
+    let send = async |address: &str, body: &str| {
+        let request = reqwest::Client::new()
+            .post(format!("http://{server}{address}"))
+            .header("cookie", &cookie)
+            .body(body.to_owned());
+        let response = request.send().await.unwrap();
+        (response.status().as_u16(), response.text().await.unwrap())
+    };
+    let answered = |signed_in: &str| (200, signed_in.to_owned());
+    assert_eq!(send("/outside", "").await, answered("false"));
+    assert_eq!(send("/outside", &form).await, answered("false"));
+    assert_eq!(send("/form", "").await.0, 403);
+    assert_eq!(send("/form", &form).await, answered("true"));
+}
+
 #[tokio::test]
 async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let data_dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock();
     let storage = Storage::open(data_dir.path(), &clock).unwrap();
     let people = People::new(storage.clone(), clock.clone());
-    let projects = Projects::load(storage.clone(), clock).await.unwrap();
+    let projects = Projects::load(storage.clone(), clock.clone());
+    let projects = projects.await.unwrap();
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let server = serve(App {
         links: Links::new(base),
         people: people.clone(),
+        issues: Issues::new(storage.clone()),
+        ingest: Ingest::new(projects.clone(), storage.clone(), clock),
         projects,
     })
     .await;
@@ -106,6 +135,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let Ok(session) = people.set_up(setup, &visitor).await else {
         panic!("setup is open")
     };
+    check_outside_call(server, &session).await;
     for (role, opens) in [
         (Role::Owner, 6),
         (Role::Admin, 5),

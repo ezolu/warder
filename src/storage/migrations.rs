@@ -12,17 +12,25 @@ pub(super) struct Migration {
 }
 
 macro_rules! migrations {
-    ($($name:literal),* $(,)?) => {
+    ($directory:literal: $($name:literal),* $(,)?) => {
         &[$(Migration {
             name: $name,
-            sql: include_str!(concat!("migrations/", $name, ".sql")),
+            sql: include_str!(concat!($directory, $name, ".sql")),
         }),*]
     };
 }
 
 /// The main database's.
-pub(super) const MAIN: &[Migration] =
-    migrations!["0001_organisations", "0002_people", "0003_projects"];
+pub(super) const MAIN: &[Migration] = migrations![
+    "migrations/":
+    "0001_organisations",
+    "0002_people",
+    "0003_projects",
+    "0004_events",
+];
+
+/// The Backlog's.
+pub(super) const BACKLOG: &[Migration] = migrations!["migrations/backlog/": "0001_envelopes"];
 
 /// Runs the migrations the database does not have yet, each in a transaction of its own.
 ///

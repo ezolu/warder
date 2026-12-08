@@ -33,6 +33,9 @@ pub enum Access {
     SignedIn,
     /// A Member with this Role or one above it. The handler can ask for the `Member`.
     Member(Role),
+    /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
+    /// no form token, and nothing is checked, so the handler must make sure itself who it is.
+    OutsideCall,
 }
 
 /// The addresses Warder answers, each with who may open it.
@@ -57,7 +60,8 @@ impl Routes {
         self.add(address, access, routing::get(handler))
     }
 
-    /// Adds what a form is sent to. The form must carry this browser's token and come from Warder.
+    /// Adds what a form is sent to. The form must carry this browser's token and come from Warder,
+    /// unless it is an [`Access::OutsideCall`].
     pub fn post<T: 'static>(
         self,
         address: &str,
@@ -148,6 +152,11 @@ async fn guard(
 /// Lets the request through, with what was found out about it, or says what to answer instead.
 async fn check(app: &App, access: Access, request: Request) -> Result<Request, Response> {
     let (mut parts, mut body) = request.into_parts();
+    if let Access::OutsideCall = access {
+        // Any site can make a browser send one. The session in it must never count for anything.
+        parts.headers.remove(header::COOKIE);
+        return Ok(Request::from_parts(parts, body));
+    }
     if !matches!(access, Access::Anyone) {
         let visit = Visit::load(app, &parts)
             .await

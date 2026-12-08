@@ -16,8 +16,11 @@ pub const AMIRA: [(&str, &str); 4] = [
 
 /// Sets the server up as Amira, and returns her browser and the Dashboard it shows.
 pub async fn set_up(server: &TestServer) -> (Browser, Page) {
-    let mut browser = Browser::new(server);
-    let path = server.base_path();
+    set_up_in(Browser::new(server), server.base_path()).await
+}
+
+/// The same in `browser`, for a server whose base URL has the path `path`.
+pub async fn set_up_in(mut browser: Browser, path: &str) -> (Browser, Page) {
     let setup = browser.open(&format!("{path}/setup")).await;
     let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
     dashboard.shows("<h1>Dashboard</h1>");

@@ -1,0 +1,39 @@
+<p><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}">{{ project.name }} Issues</a></p>
+<header class="page-header">
+<div>
+<h1>{{ issue.title }}</h1>
+<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
+</div>
+</header>
+{%- if let Some(event) = event %}
+<section class="stack" aria-labelledby="latest">
+<h2 id="latest">Latest Event</h2>
+<dl class="facts">
+<dt>Event id</dt><dd>{{ event.id }}</dd>
+<dt>Happened</dt><dd>{{ self::date(event.happened_at) }}</dd>
+{%- if let Some(release) = event.release %}
+<dt>Release</dt><dd>{{ release }}</dd>
+{%- endif %}
+{%- if let Some(environment) = event.environment %}
+<dt>Environment</dt><dd>{{ environment }}</dd>
+{%- endif %}
+{%- if let Some(trace_id) = event.trace_id %}
+<dt>Trace id</dt><dd>{{ trace_id }}</dd>
+{%- endif %}
+</dl>
+{%- if !event.tags.is_empty() %}
+<h3>Tags</h3>
+<dl class="facts">
+{%- for (key, value) in event.tags %}
+<dt>{{ key }}</dt><dd>{{ value }}</dd>
+{%- endfor %}
+</dl>
+{%- endif %}
+<h3>Payload</h3>
+{%- if let Some(payload) = event.readable_payload() %}
+<pre class="snippet"><code>{{ payload }}</code></pre>
+{%- else %}
+<p class="banner" data-variant="warning">Its file cannot be read. The server’s log says why.</p>
+{%- endif %}
+</section>
+{%- endif %}

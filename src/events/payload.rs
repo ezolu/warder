@@ -1,0 +1,95 @@
+//! What Warder reads in the payload of an Event, which can hold anything.
+
+use jiff::{SignedDuration, Timestamp, civil::DateTime, tz::Offset};
+use serde_json::Value;
+
+use super::hex_id;
+
+/// In characters. What is cut off is still in the payload.
+const LONGEST_TITLE: usize = 512;
+
+/// The longest name of a Release or an Environment, and the longest value of a Tag, in bytes.
+pub const LONGEST_VALUE: usize = 2048;
+
+/// The text in `value`, unless it is blank.
+pub fn text(value: &Value) -> Option<&str> {
+    value.as_str().filter(|text| !text.trim().is_empty())
+}
+
+/// The outermost exception. SDKs send the causes before it.
+pub fn exception(event: &Value) -> Option<&Value> {
+    let exceptions = &event["exception"];
+    let all = exceptions["values"].as_array().or(exceptions.as_array());
+    all?.last()
+}
+
+/// The frames of the stack trace, the newest last.
+pub fn frames(event: &Value) -> &[Value] {
+    let of_exception = exception(event).and_then(|it| it["stacktrace"]["frames"].as_array());
+    let frames = of_exception.or_else(|| event["stacktrace"]["frames"].as_array());
+    frames.map(Vec::as_slice).unwrap_or_default()
+}
+
+pub fn message(event: &Value) -> &str {
+    let (entry, message) = (&event["logentry"], &event["message"]);
+    let places = [
+        &entry["formatted"],
+        message,
+        &message["formatted"],
+        &entry["message"],
+        &message["message"],
+    ];
+    places.into_iter().find_map(text).unwrap_or("Event")
+}
+
+/// What an Issue that starts with this Event is called.
+pub fn title(event: &Value) -> String {
+    let part = |name| exception(event).and_then(|it| text(&it[name]));
+    let title = match (part("type"), part("value")) {
+        (Some(kind), Some(value)) => format!("{kind}: {value}"),
+        (Some(kind), None) => kind.to_owned(),
+        (None, _) => message(event).to_owned(),
+    };
+    title.chars().take(LONGEST_TITLE).collect()
+}
+
+/// The name of the Release or Environment, if it has one that can be used.
+pub fn name(value: &Value) -> Option<String> {
+    let name = text(value).filter(|name| name.len() <= LONGEST_VALUE);
+    name.map(str::to_owned)
+}
+
+pub fn trace_id(event: &Value) -> Option<[u8; 16]> {
+    hex_id(event["contexts"]["trace"]["trace_id"].as_str()?)
+}
+
+pub fn span_id(event: &Value) -> Option<[u8; 8]> {
+    hex_id(event["contexts"]["trace"]["span_id"].as_str()?)
+}
+
+/// When the SDK says that it happened. That cannot be later than when it was received, whatever the
+/// clock over there says.
+pub fn happened_at(event: &Value, received_at: Timestamp) -> Timestamp {
+    let said = match &event["timestamp"] {
+        Value::Number(seconds) => seconds.as_f64().and_then(from_seconds),
+        Value::String(text) => from_text(text),
+        _ => None,
+    };
+    said.map_or(received_at, |said| said.min(received_at))
+}
+
+fn from_seconds(seconds: f64) -> Option<Timestamp> {
+    let since_1970 = SignedDuration::try_from_secs_f64(seconds).ok()?;
+    Timestamp::from_duration(since_1970).ok()
+}
+
+fn from_text(text: &str) -> Option<Timestamp> {
+    if let Ok(seconds) = text.parse() {
+        return from_seconds(seconds);
+    }
+    let without_offset = || {
+        let time: DateTime = text.parse().ok()?;
+        Offset::UTC.to_timestamp(time).ok()
+    };
+    text.parse().ok().or_else(without_offset)
+}

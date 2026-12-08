@@ -3,6 +3,8 @@
 
 pub mod cli;
 mod clock;
+mod events;
+mod ingest;
 mod links;
 mod pages;
 mod people;

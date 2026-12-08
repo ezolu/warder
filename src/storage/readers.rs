@@ -8,9 +8,6 @@ use tokio::{sync::Semaphore, task::spawn_blocking};
 
 use super::Error;
 
-/// How many reads of one database run at the same time. Each connection keeps up to 2 MB in memory.
-const CONNECTIONS: usize = 4;
-
 /// Read-only connections to one database, each used by one read at a time.
 pub(super) struct Readers(Arc<Pool>);
 
@@ -21,13 +18,17 @@ struct Pool {
 }
 
 impl Readers {
-    pub fn open(connect: impl Fn() -> Result<Connection, Error>) -> Result<Self, Error> {
-        let connections = (0..CONNECTIONS)
+    /// `count` is how many reads run at the same time. Each connection keeps up to 2 MB in memory.
+    pub fn open(
+        count: usize,
+        connect: impl Fn() -> Result<Connection, Error>,
+    ) -> Result<Self, Error> {
+        let connections = (0..count)
             .map(|_| connect())
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Self(Arc::new(Pool {
             idle: Mutex::new(connections),
-            available: Arc::new(Semaphore::new(CONNECTIONS)),
+            available: Arc::new(Semaphore::new(count)),
         })))
     }
 

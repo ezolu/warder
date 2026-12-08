@@ -5,7 +5,23 @@ use std::{
     time::{Duration, SystemTime},
 };
 
-use crate::support::{get, process::WarderProcess};
+use serde_json::json;
+
+use crate::support::{
+    browser::Browser,
+    get,
+    people::set_up_in,
+    process::WarderProcess,
+    sdk::{Sdk, create_project, event_id, open_until_it_shows},
+};
+
+/// Sets Warder up, and returns the Owner's browser and the SDK of a Project.
+async fn set_up(warder: &WarderProcess) -> (Browser, Sdk) {
+    let browser = Browser::at(warder.url(""), warder.url(""));
+    let (mut browser, _) = set_up_in(browser, "").await;
+    let settings = create_project(&mut browser, "Checkout").await;
+    (browser, Sdk::new(&settings))
+}
 
 #[tokio::test]
 async fn the_server_starts_on_an_empty_directory_answers_up_and_stops_cleanly() {
@@ -48,6 +64,26 @@ async fn the_server_starts_again_after_it_was_killed() {
 }
 
 #[tokio::test]
+async fn events_that_were_answered_are_there_once_after_it_was_killed() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    let (browser, sdk) = set_up(&warder).await;
+    for number in 0..20 {
+        let event = json!({ "message": format!("It broke {number} times") });
+        sdk.capture(&event_id(number), &event).await;
+    }
+    warder.kill();
+
+    let again = WarderProcess::start(data_dir.path());
+    let cookies = browser.cookies;
+    let mut browser = Browser::at(again.url(""), again.url(""));
+    browser.cookies = cookies;
+    let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "20 Events").await;
+    assert!(!issues.html.contains("/projects/1/issues/2"));
+    assert!(again.stop().status.success());
+}
+
+#[tokio::test]
 async fn a_second_server_refuses_a_directory_in_use() {
     let data_dir = tempfile::tempdir().unwrap();
     let first = WarderProcess::start(data_dir.path());
@@ -85,7 +121,12 @@ async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
 async fn an_idle_server_does_not_wake_and_writes_nothing() {
     let data_dir = tempfile::tempdir().unwrap();
     let warder = WarderProcess::start(data_dir.path());
-    assert_eq!(get(warder.url("/up")).await.status(), 200);
+    let (mut browser, sdk) = set_up(&warder).await;
+    let event = json!({ "message": "It broke" });
+    sdk.capture(&event_id(1), &event).await;
+    open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
+    // A connection that is kept open would be closed some time later.
+    drop((browser, sdk));
     // The runtime ends a thread it has not needed for 10 seconds, which is the last thing to do.
     tokio::time::sleep(Duration::from_secs(12)).await;
 

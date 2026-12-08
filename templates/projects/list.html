@@ -15,7 +15,7 @@
 {%- endif %}
 <ul class="rows">
 {%- for project in projects %}
-<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}"><b>{{ project.name }}</b></a></li>
+<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}"><b>{{ project.name }}</b></a></li>
 {%- endfor %}
 </ul>
 {%- endif %}

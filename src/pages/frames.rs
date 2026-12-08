@@ -16,6 +16,7 @@ use crate::people::Member;
 pub enum Section<'a> {
     Dashboard,
     Projects,
+    ProjectIssues(&'a OpenProject),
     ProjectSettings(&'a OpenProject),
 }
 
@@ -24,7 +25,15 @@ impl<'a> Section<'a> {
     fn project(self) -> Option<&'a OpenProject> {
         match self {
             Self::Dashboard | Self::Projects => None,
-            Self::ProjectSettings(open) => Some(open),
+            Self::ProjectIssues(open) | Self::ProjectSettings(open) => Some(open),
+        }
+    }
+
+    /// The page of another Project that the switcher leads to.
+    fn same_page(self) -> &'static str {
+        match self {
+            Self::ProjectSettings(_) => "settings",
+            _ => "issues",
         }
     }
 }
@@ -42,6 +51,10 @@ struct SignedIn<'a> {
 impl<'a> SignedIn<'a> {
     fn open(&self) -> Option<&'a OpenProject> {
         self.section.and_then(Section::project)
+    }
+
+    fn same_page(&self) -> &'static str {
+        self.section.map_or("issues", Section::same_page)
     }
 }
 

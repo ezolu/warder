@@ -1,11 +1,11 @@
 //! What every caller of storage relies on, and no request can show on its own.
 
-use std::sync::mpsc;
+use std::{sync::mpsc, time::Duration};
 
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use super::{Error, Storage, migrations};
+use super::{Envelope, Error, Storage, migrations};
 use crate::{Clock, ManualClock};
 
 fn clock() -> Clock {
@@ -147,14 +147,106 @@ fn a_database_from_a_newer_version_is_refused() {
     );
 }
 
-/// Tables of the main database that hold nothing of any one Organisation's. A User is a person's
+fn envelope(project_id: i64) -> Envelope {
+    Envelope {
+        organisation_id: 1,
+        project_id,
+        received_at: "2030-01-01T00:00:00Z".parse().unwrap(),
+        event_id: None,
+        items: b"{\"type\":\"event\"}\n{}\n".to_vec(),
+    }
+}
+
+#[tokio::test]
+async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
+    let (data_dir, storage) = open();
+    let wal = || {
+        let path = data_dir.path().join("backlog.sqlite3-wal");
+        path.metadata().unwrap().len()
+    };
+    let before = wal();
+    let (release, released) = mpsc::channel::<()>();
+    let (release_next, next_released) = mpsc::channel::<()>();
+    let busy = |released: mpsc::Receiver<()>| {
+        storage.write(move |_| {
+            // Fails the test if what should come first does not.
+            released.recv_timeout(Duration::from_secs(20)).unwrap();
+            Ok::<_, Error>(())
+        })
+    };
+
+    // `join!` polls in this order, so that all of it waits behind the first.
+    let accept_many = async || {
+        let mut accepting = tokio::task::JoinSet::new();
+        for project in 0..50 {
+            let storage = storage.clone();
+            accepting.spawn(async move { storage.accept(envelope(project)).await });
+        }
+        // Each gets as far as it can.
+        for _ in 0..50 {
+            tokio::task::yield_now().await;
+        }
+        release.send(()).unwrap();
+        while let Some(accepted) = accepting.join_next().await {
+            accepted.unwrap().unwrap();
+        }
+        // They are safe although the other work, which came first, has not ended.
+        release_next.send(()).unwrap();
+    };
+    let (first, next, ()) = tokio::join!(busy(released), busy(next_released), accept_many());
+    first.unwrap();
+    next.unwrap();
+
+    // Each transaction writes a page or more for itself.
+    let pages = (wal() - before) / 4096;
+    assert!(pages < 20, "{pages} pages for 50 envelopes");
+    storage.arrived().await;
+    let waiting = storage.waiting().await.unwrap();
+    assert_eq!(waiting[0].envelope.project_id, 0);
+}
+
+#[tokio::test]
+async fn an_envelope_waits_until_what_came_of_it_is_written() {
+    let (data_dir, storage) = open();
+    for project in [7, 8] {
+        storage.accept(envelope(project)).await.unwrap();
+    }
+    let ids = async |storage: &Storage| {
+        let waiting = storage.waiting().await.unwrap();
+        waiting.iter().map(|one| one.id).collect::<Vec<_>>()
+    };
+    let both = ids(&storage).await;
+    assert_eq!(both.len(), 2);
+
+    let failed = storage.write_processed(both.clone(), |transaction| {
+        add("Refused")(transaction)?;
+        Err(Error::Closed)
+    });
+    assert!(failed.await.is_err());
+    storage.close().await;
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    assert_eq!(ids(&storage).await, both);
+
+    let written = storage.write_processed(vec![both[0]], add("Acme"));
+    written.await.unwrap();
+    assert_eq!(ids(&storage).await, both[1..]);
+    assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
+}
+
+/// Tables that hold nothing of any one Organisation's. A User is a person's
 /// sign-in; their place in an Organisation is a Member.
 const OF_THE_INSTALLATION: &[&str] = &["migrations", "organisations", "sessions", "users"];
 
 #[test]
 fn every_table_with_an_organisations_data_has_its_id() {
-    let mut database = Connection::open_in_memory().unwrap();
-    migrations::run(&mut database, migrations::MAIN, &clock()).unwrap();
+    for migrations in [migrations::MAIN, migrations::BACKLOG] {
+        let mut database = Connection::open_in_memory().unwrap();
+        migrations::run(&mut database, migrations, &clock()).unwrap();
+        check_organisation_ids(&database);
+    }
+}
+
+fn check_organisation_ids(database: &Connection) {
     let mut query = database
         .prepare(
             "SELECT name FROM pragma_table_list

@@ -2,10 +2,13 @@
 
 use std::{fs, time::Duration};
 
+use serde_json::json;
+
 use crate::support::{
     browser::{Browser, Page},
     get,
     people::{AMIRA, PASSWORD, set_up},
+    sdk::{Sdk, event_id, open_until_it_shows},
     server::TestServer,
 };
 
@@ -370,6 +373,13 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let unnamed = browser.submit(&project, "Save name", &[("name", "")]).await;
     let projects = browser.open(&format!("{path}/projects")).await;
     let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
+    let no_issues = browser.open(&format!("{path}/projects/1/issues")).await;
+    let event = json!({ "message": "It broke", "tags": { "region": "eu" } });
+    let key = Sdk::new(&project).dsn.username().to_owned();
+    let dsn = format!("http://{key}@{}{path}/1", server.address());
+    Sdk::with_dsn(&dsn).capture(&event_id(1), &event).await;
+    let address = format!("{path}/projects/1/issues");
+    let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let without_key = browser.submit(&project, "Revoke key", &[]).await;
     vec![
         browser.open(&format!("{path}/")).await,
@@ -379,6 +389,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         projects,
         unnamed_too,
         without_key,
+        no_issues,
+        issues,
+        browser.open(&format!("{path}/projects/1/issues/1")).await,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,
         browser.open(&format!("{path}/nothing")).await,

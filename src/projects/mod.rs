@@ -3,13 +3,13 @@
 mod active_keys;
 
 use jiff::Timestamp;
-use rusqlite::{OptionalExtension, Transaction, types::Type};
+use rusqlite::{OptionalExtension, Transaction};
 
 use self::active_keys::{ActiveKey, ActiveKeys};
 use crate::{
     Clock,
     people::{Organisation, hex, name_problem},
-    storage::{self, Storage},
+    storage::{self, Storage, timestamp},
 };
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,10 +65,6 @@ impl Projects {
     ///
     /// It is answered from memory. A key that was rotated or revoked is gone from there before
     /// the change is reported as done.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "for ingest, which is not there yet")
-    )]
     pub fn organisation_of_key(&self, project: i64, public_key: &str) -> Option<i64> {
         self.active_keys.organisation_of(project, public_key)
     }
@@ -253,12 +249,6 @@ fn revoke(
         (now, key, project.id),
     )?;
     Ok(revoked == 1)
-}
-
-fn timestamp(column: usize, stored: i64) -> rusqlite::Result<Timestamp> {
-    Timestamp::from_millisecond(stored).map_err(|error| {
-        rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, error.into())
-    })
 }
 
 #[cfg(test)]

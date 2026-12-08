@@ -7,7 +7,7 @@
 <summary aria-label="Project: {{ open.project.name }}. Switch Project"><span class="truncate">{{ open.project.name }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
 <div class="menu-panel">
 {%- for project in open.all %}
-<a href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}"{% if project.id == open.project.id %} aria-current="true"{% endif %}><span class="truncate">{{ project.name }}</span></a>
+<a href="{{ visit.links.in_organisation(member.organisation, &project.address(self.same_page())) }}"{% if project.id == open.project.id %} aria-current="true"{% endif %}><span class="truncate">{{ project.name }}</span></a>
 {%- endfor %}
 </div>
 </details>
@@ -16,6 +16,7 @@
 <a href="{{ visit.links.in_organisation(member.organisation, "/") }}"{% if let Some(Section::Dashboard) = section %} aria-current="page"{% endif %}>{{ visit.icon("layout-dashboard") }}Dashboard</a>
 {%- if let Some(open) = self.open() %}
 <p class="group-label truncate">{{ open.project.name }}</p>
+<a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("issues")) }}"{% if let Some(Section::ProjectIssues(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("triangle-alert") }}Issues</a>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("settings")) }}"{% if let Some(Section::ProjectSettings(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("settings") }}Settings</a>
 {%- endif %}
 <p class="group-label">Everything</p>

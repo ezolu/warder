@@ -38,14 +38,20 @@ pub struct Tag {
 
 impl Browser {
     pub fn new(server: &TestServer) -> Self {
+        Self::at(server.url(""), server.origin().to_owned())
+    }
+
+    /// A browser for the server at the address `server`, whose pages it believes to come from
+    /// `origin`.
+    pub fn at(server: String, origin: String) -> Self {
         Self {
             client: reqwest::Client::builder()
                 .redirect(redirect::Policy::none())
                 .timeout(PATIENCE)
                 .build()
                 .unwrap(),
-            server: server.url(""),
-            origin: server.origin().to_owned(),
+            server,
+            origin,
             fetch_site: None,
             cookies: BTreeMap::new(),
         }

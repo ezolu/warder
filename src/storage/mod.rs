@@ -4,10 +4,15 @@
 //! of work at a time. Readers have read-only connections of their own, so they neither wait for
 //! the writer nor hold it up. Nothing here runs unless it is asked to.
 //!
+//! There are two databases: the main one, and the Backlog, where accepted data waits until it is
+//! processed. They do not commit together. The payloads of Events are files beside them.
+//!
 //! In every table, a time is a whole number of milliseconds since 1970 in a column whose name ends
 //! in `_at`, and comes from the [`Clock`]: SQL never asks SQLite for the time.
 
+mod backlog;
 mod migrations;
+mod payloads;
 mod readers;
 mod writer;
 
@@ -19,8 +24,14 @@ use std::{
     sync::Arc,
 };
 
-use rusqlite::{Connection, OpenFlags, Transaction};
+use jiff::Timestamp;
+use rusqlite::{Connection, OpenFlags, Transaction, types::Type};
+use tokio::sync::Notify;
 
+pub(crate) use self::{
+    backlog::{Envelope, Waiting},
+    payloads::Payloads,
+};
 use self::{
     readers::Readers,
     writer::{Writable, Writer},
@@ -37,6 +48,8 @@ pub enum Error {
     InUse(PathBuf),
     #[error("the database was last used by a newer version of Warder: it has the migration {0}")]
     UnknownMigration(String),
+    #[error("the Backlog could not be written, and the log says why")]
+    NotSaved,
     #[error("storage is closed, because the server is stopping")]
     Closed,
 }
@@ -48,6 +61,10 @@ pub struct Storage(Arc<Inner>);
 struct Inner {
     writer: Writer,
     main: Readers,
+    backlog: Readers,
+    payloads: Payloads,
+    /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
+    arrived: Arc<Notify>,
 }
 
 impl Storage {
@@ -61,14 +78,29 @@ impl Storage {
             .map_err(file_error(data_dir))?;
         let lock = lock(data_dir)?;
 
-        let path = data_dir.join("warder.sqlite3");
-        let mut main = open_writable(&path)?;
-        migrations::run(&mut main, migrations::MAIN, clock)?;
-        let readers = Readers::open(|| open_read_only(&path))?;
-        let writer = Writer::start(Writable { main, _lock: lock }).map_err(file_error(data_dir))?;
+        let open = |name, migrations, readers| {
+            let path = data_dir.join(name);
+            let mut database = open_writable(&path)?;
+            migrations::run(&mut database, migrations, clock)?;
+            let readers = Readers::open(readers, || open_read_only(&path))?;
+            Ok::<_, Error>((database, readers))
+        };
+        let (main, main_readers) = open("warder.sqlite3", migrations::MAIN, 4)?;
+        // Only processing reads it, one batch at a time.
+        let (backlog, backlog_readers) = open("backlog.sqlite3", migrations::BACKLOG, 1)?;
+        let writable = Writable {
+            main,
+            backlog,
+            _lock: lock,
+        };
+        let arrived = Arc::new(Notify::new());
+        let writer = Writer::start(writable, arrived.clone()).map_err(file_error(data_dir))?;
         Ok(Self(Arc::new(Inner {
             writer,
-            main: readers,
+            main: main_readers,
+            backlog: backlog_readers,
+            payloads: Payloads::new(data_dir),
+            arrived,
         })))
     }
 
@@ -129,11 +161,59 @@ impl Storage {
         self.0.main.run(in_transaction).await?
     }
 
+    /// Saves an envelope in the Backlog. Once this returns `Ok`, it is safely on disk.
+    ///
+    /// Everything that waits to be saved is saved in one transaction, with one sync. Once queued, it
+    /// is saved even if the caller goes away.
+    pub(crate) async fn accept(&self, envelope: Envelope) -> Result<(), Error> {
+        self.0.writer.accept(envelope).await
+    }
+
+    /// Returns once something was saved in the Backlog; at once if that happened since the last
+    /// call. Only processing may wait here, as only one is woken.
+    pub(crate) async fn arrived(&self) {
+        self.0.arrived.notified().await;
+    }
+
+    /// The envelopes in the Backlog to process next, the oldest first. They stay there until
+    /// [`Storage::write_processed`].
+    pub(crate) async fn waiting(&self) -> Result<Vec<Waiting>, Error> {
+        let next = |backlog: &mut Connection| backlog::next(&backlog.transaction()?);
+        self.0.backlog.run(next).await?
+    }
+
+    /// Like [`Storage::write`], for what came of processing the envelopes with the ids `processed`.
+    /// Once the changes are on disk, the envelopes leave the Backlog.
+    ///
+    /// If Warder stops in between, they are handed out again although `work` was done, so it must
+    /// be safe to repeat.
+    pub(crate) async fn write_processed<E>(
+        &self,
+        processed: Vec<i64>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(), E> + Send + 'static,
+    ) -> Result<(), E>
+    where
+        E: From<Error> + Send + 'static,
+    {
+        let in_transactions = move |writable: &mut Writable| {
+            let transaction = writable.main.transaction().map_err(Error::from)?;
+            work(&transaction)?;
+            transaction.commit().map_err(Error::from)?;
+            Ok(backlog::remove(&mut writable.backlog, &processed)?)
+        };
+        self.0.writer.run(in_transactions).await?
+    }
+
+    pub(crate) fn payloads(&self) -> &Payloads {
+        &self.0.payloads
+    }
+
     /// Finishes the writes already asked for, refuses any more, and closes every database. Then
     /// the data directory can be opened again.
     pub async fn close(&self) {
         // The readers first: the last connection to close tidies up, and must be able to write.
         self.0.main.close();
+        self.0.backlog.close();
         self.0.writer.close().await;
     }
 }
@@ -177,6 +257,13 @@ fn open_writable(path: &Path) -> Result<Connection, Error> {
 fn open_read_only(path: &Path) -> Result<Connection, Error> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX;
     Ok(Connection::open_with_flags(path, flags)?)
+}
+
+/// Reads a time that is stored in the column with the number `column`.
+pub(crate) fn timestamp(column: usize, stored: i64) -> rusqlite::Result<Timestamp> {
+    Timestamp::from_millisecond(stored).map_err(|error| {
+        rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, error.into())
+    })
 }
 
 fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {

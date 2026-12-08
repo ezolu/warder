@@ -156,6 +156,10 @@ button, .btn {
 .key-actions { align-items: flex-start; margin-top: .5rem; }
 .key-actions > [open] { flex-basis: 100%; }
 
+/* Names with their values: <dl class="facts">. */
+.facts { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .375rem 1.5rem; overflow-wrap: anywhere; }
+.facts > dt { max-width: 14rem; color: var(--muted-foreground); }
+
 /* Text to copy. One click selects all of it. */
 .snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
 .snippet code { user-select: all; -webkit-user-select: all; }

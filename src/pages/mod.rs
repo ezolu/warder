@@ -10,6 +10,7 @@ mod dashboard;
 mod failure;
 mod field;
 mod frames;
+mod issues;
 mod projects;
 mod setup;
 mod sign_in;
@@ -18,13 +19,18 @@ mod visit;
 
 use axum::{
     Router,
+    extract::FromRef,
     http::{HeaderValue, header},
     middleware,
     response::{IntoResponse, Response},
 };
 
+use jiff::Timestamp;
+
 use self::access::{Access, Routes};
 use crate::{
+    events::Issues,
+    ingest::{self, Ingest},
     links::{Link, Links},
     people::{People, Role},
     projects::Projects,
@@ -32,18 +38,21 @@ use crate::{
 
 /// What every page can use. Cloning it is cheap.
 #[derive(Clone)]
-struct App {
-    links: Links,
-    people: People,
-    projects: Projects,
+pub struct App {
+    pub links: Links,
+    pub people: People,
+    pub projects: Projects,
+    pub issues: Issues,
+    pub ingest: Ingest,
 }
 
-pub fn router(links: Links, people: People, projects: Projects) -> Router {
-    let app = App {
-        links,
-        people,
-        projects,
-    };
+impl FromRef<App> for Ingest {
+    fn from_ref(app: &App) -> Self {
+        app.ingest.clone()
+    }
+}
+
+pub fn router(app: App) -> Router {
     let reads = Access::Member(Role::Viewer);
     let runs_projects = Access::Member(Role::Admin);
     let routes = Routes::new(app)
@@ -52,6 +61,8 @@ pub fn router(links: Links, people: People, projects: Projects) -> Router {
         .get("/", reads, dashboard::page)
         .get("/projects", reads, projects::list)
         .post("/projects", runs_projects, projects::create)
+        .get("/projects/{project}/issues", reads, issues::list)
+        .get("/projects/{project}/issues/{issue}", reads, issues::issue)
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(
             "/projects/{project}/settings",
@@ -72,6 +83,11 @@ pub fn router(links: Links, people: People, projects: Projects) -> Router {
             "/projects/{project}/keys/{key}/revoke",
             runs_projects,
             projects::revoke_key,
+        )
+        .post(
+            "/api/{project}/envelope/",
+            Access::OutsideCall,
+            ingest::take_envelope,
         )
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)
@@ -103,6 +119,11 @@ async fn protect(mut response: Response) -> Response {
         headers.insert(name, HeaderValue::from_static(value));
     }
     response
+}
+
+/// A time, as pages show it.
+fn date(time: &Timestamp) -> String {
+    time.strftime("%-d %b %Y, %H:%M UTC").to_string()
 }
 
 /// Sends the browser on to another page of Warder.
