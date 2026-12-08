@@ -18,6 +18,7 @@ use crate::{
     links::Links,
     pages,
     people::People,
+    projects::Projects,
     storage::{self, Storage},
 };
 
@@ -76,8 +77,9 @@ impl Server {
         let base_url = config.base_url;
         let links = Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(address)));
         let people = People::new(storage.clone(), clock.clone());
-        let router =
-            pages::router(links, people).layer(middleware::from_fn_with_state(clock.clone(), date));
+        let projects = Projects::load(storage.clone(), clock.clone()).await?;
+        let router = pages::router(links, people, projects)
+            .layer(middleware::from_fn_with_state(clock.clone(), date));
         let (stop, stopping) = oneshot::channel();
         let http = tokio::spawn(
             axum::serve(listener, router)

@@ -105,6 +105,14 @@ impl Links {
         Link(format!("{}{address}", self.0.path))
     }
 
+    /// The DSN that sends to the Project with the id `project`. An SDK puts `/api/` in front of the
+    /// id to find where to send, and keeps the path before it.
+    pub fn dsn(&self, project: i64, public_key: &str) -> String {
+        let BaseUrl { origin, path } = &*self.0;
+        let (scheme, host) = origin.split_once("://").expect("an origin has a scheme");
+        format!("{scheme}://{public_key}@{host}{path}/{project}")
+    }
+
     /// Whether `address`, which came from outside, stays within Warder when a link is made of it.
     pub fn stays_here(&self, address: &str) -> bool {
         let written_plainly = address.starts_with('/')

@@ -17,7 +17,7 @@ use crate::{
 /// How long someone stays signed in.
 pub const SESSION: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
-/// The longest name of a person or an Organisation, in characters.
+/// The longest name of a person, an Organisation or a Project, in characters.
 pub const LONGEST_NAME: usize = 100;
 
 /// In characters.
@@ -62,6 +62,7 @@ impl Role {
 
 #[derive(Clone, Debug)]
 pub struct Organisation {
+    pub id: i64,
     pub name: String,
 }
 
@@ -251,7 +252,8 @@ impl People {
         let find = move |transaction: &Transaction<'_>| {
             // With several Organisations, this would be the one they joined first.
             let mut query = transaction.prepare_cached(
-                "SELECT users.name, users.email, members.role, organisations.name
+                "SELECT users.name, users.email, members.role,
+                    organisations.id, organisations.name
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 LEFT JOIN members ON members.user_id = users.id
@@ -267,7 +269,10 @@ impl People {
                             name: row.get(0)?,
                             email: row.get(1)?,
                         },
-                        organisation: Organisation { name: row.get(3)? },
+                        organisation: Organisation {
+                            id: row.get(3)?,
+                            name: row.get(4)?,
+                        },
                         role,
                     }),
                 };
@@ -312,8 +317,13 @@ impl Setup {
 }
 
 fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, storage::Error> {
-    let sql = "SELECT name FROM organisations ORDER BY id LIMIT 1";
-    let found = transaction.query_row(sql, [], |row| Ok(Organisation { name: row.get(0)? }));
+    let sql = "SELECT id, name FROM organisations ORDER BY id LIMIT 1";
+    let found = transaction.query_row(sql, [], |row| {
+        Ok(Organisation {
+            id: row.get(0)?,
+            name: row.get(1)?,
+        })
+    });
     Ok(found.optional()?)
 }
 
@@ -333,7 +343,8 @@ fn normal_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
-fn name_problem(name: &str) -> Option<&'static str> {
+/// What is wrong with the name of a person, an Organisation or a Project, if anything.
+pub fn name_problem(name: &str) -> Option<&'static str> {
     if name.is_empty() {
         Some("Enter a name.")
     } else if name.chars().count() > LONGEST_NAME {

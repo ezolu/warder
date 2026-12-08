@@ -5,27 +5,11 @@ use std::{fs, time::Duration};
 use crate::support::{
     browser::{Browser, Page},
     get,
+    people::{AMIRA, PASSWORD, set_up},
     server::TestServer,
 };
 
-const PASSWORD: &str = "correct horse battery";
-const AMIRA: [(&str, &str); 4] = [
-    ("organisation", "Acme & Sons"),
-    ("name", "Amira Khan"),
-    ("email", "Amira@Example.com"),
-    ("password", PASSWORD),
-];
 const SIGN_IN: [(&str, &str); 2] = [("email", "amira@example.com"), ("password", PASSWORD)];
-
-/// Sets the server up as Amira, and returns her browser and the Dashboard it shows.
-async fn set_up(server: &TestServer) -> (Browser, Page) {
-    let mut browser = Browser::new(server);
-    let path = server.base_path();
-    let setup = browser.open(&format!("{path}/setup")).await;
-    let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
-    dashboard.shows("<h1>Dashboard</h1>");
-    (browser, dashboard)
-}
 
 #[tokio::test]
 async fn the_first_person_creates_the_organisation_and_is_signed_in_as_its_owner() {
@@ -380,7 +364,21 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let setup = visitor.open(&format!("{path}/setup")).await;
     let wrong = visitor.submit(&setup, "Create Organisation", &[]).await;
     let (mut browser, dashboard) = set_up(server).await;
+    let no_projects = browser.open(&format!("{path}/projects")).await;
+    let fields = [("name", "Checkout")];
+    let project = browser.submit(&dashboard, "Create Project", &fields).await;
+    let unnamed = browser.submit(&project, "Save name", &[("name", "")]).await;
+    let projects = browser.open(&format!("{path}/projects")).await;
+    let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
+    let without_key = browser.submit(&project, "Revoke key", &[]).await;
     vec![
+        browser.open(&format!("{path}/")).await,
+        no_projects,
+        project,
+        unnamed,
+        projects,
+        unnamed_too,
+        without_key,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,
         browser.open(&format!("{path}/nothing")).await,

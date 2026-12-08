@@ -21,7 +21,8 @@ macro_rules! migrations {
 }
 
 /// The main database's.
-pub(super) const MAIN: &[Migration] = migrations!["0001_organisations", "0002_people"];
+pub(super) const MAIN: &[Migration] =
+    migrations!["0001_organisations", "0002_people", "0003_projects"];
 
 /// Runs the migrations the database does not have yet, each in a transaction of its own.
 ///

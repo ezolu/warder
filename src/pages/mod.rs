@@ -10,6 +10,7 @@ mod dashboard;
 mod failure;
 mod field;
 mod frames;
+mod projects;
 mod setup;
 mod sign_in;
 mod theme;
@@ -26,6 +27,7 @@ use self::access::{Access, Routes};
 use crate::{
     links::{Link, Links},
     people::{People, Role},
+    projects::Projects,
 };
 
 /// What every page can use. Cloning it is cheap.
@@ -33,13 +35,44 @@ use crate::{
 struct App {
     links: Links,
     people: People,
+    projects: Projects,
 }
 
-pub fn router(links: Links, people: People) -> Router {
-    let routes = Routes::new(App { links, people })
+pub fn router(links: Links, people: People, projects: Projects) -> Router {
+    let app = App {
+        links,
+        people,
+        projects,
+    };
+    let reads = Access::Member(Role::Viewer);
+    let runs_projects = Access::Member(Role::Admin);
+    let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
         .get("/assets/{name}", Access::Anyone, assets::serve)
-        .get("/", Access::Member(Role::Viewer), dashboard::page)
+        .get("/", reads, dashboard::page)
+        .get("/projects", reads, projects::list)
+        .post("/projects", runs_projects, projects::create)
+        .get("/projects/{project}/settings", reads, projects::settings)
+        .post(
+            "/projects/{project}/settings",
+            runs_projects,
+            projects::rename,
+        )
+        .post(
+            "/projects/{project}/keys",
+            runs_projects,
+            projects::create_key,
+        )
+        .post(
+            "/projects/{project}/keys/{key}/rotate",
+            runs_projects,
+            projects::rotate_key,
+        )
+        .post(
+            "/projects/{project}/keys/{key}/revoke",
+            runs_projects,
+            projects::revoke_key,
+        )
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)
         .get("/sign-in", Access::Anyone, sign_in::page)

@@ -4,7 +4,11 @@
 <p class="muted">{{ organisation }}</p>
 </div>
 </header>
+{%- if let Some(first_project) = first_project %}
+{{ first_project }}
+{%- else %}
 <section class="empty" aria-labelledby="empty">
 <h2 id="empty">Nothing to show yet</h2>
 <p>The new Issues, Regressed Issues and Event volume of every Project will be here.</p>
 </section>
+{%- endif %}

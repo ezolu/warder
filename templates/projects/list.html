@@ -1,0 +1,21 @@
+<header class="page-header">
+<div>
+<h1>Projects</h1>
+<p class="muted">Every Member sees every Project.</p>
+</div>
+</header>
+{%- if projects.is_empty() %}
+{% include "projects/first.html" %}
+{%- else %}
+{%- if member.runs_projects() %}
+<details class="inline"{% if is_creating %} open{% endif %}>
+<summary class="btn">{{ visit.icon("plus") }}New Project</summary>
+{% include "projects/create.html" %}
+</details>
+{%- endif %}
+<ul class="rows">
+{%- for project in projects %}
+<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}"><b>{{ project.name }}</b></a></li>
+{%- endfor %}
+</ul>
+{%- endif %}

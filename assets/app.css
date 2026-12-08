@@ -108,6 +108,10 @@ button, .btn {
 
 /* A form with its fields below each other. */
 .stack { display: grid; gap: 1rem; }
+/* A form on one line: a field and its button. */
+.form-row { display: grid; grid-template-columns: minmax(0, 24rem) auto; align-items: start; justify-content: start; gap: .75rem; text-align: start; }
+/* Level with the field, below the height of its label. */
+.form-row > button { margin-top: 1.6875rem; }
 .field { display: grid; gap: .375rem; }
 .field-error { color: var(--destructive-text); font-size: var(--small); font-weight: 500; }
 
@@ -142,6 +146,27 @@ button, .btn {
 :is(.banner, .badge)[data-variant=warning] { background: var(--warning-soft); color: var(--warning-soft-foreground); }
 :is(.banner, .badge)[data-variant=destructive] { background: var(--destructive-soft); color: var(--destructive-soft-foreground); }
 :is(.banner, .badge)[data-variant] a { color: inherit; }
+
+/* Things listed below each other. */
+.rows { padding: 0; list-style: none; }
+.rows > li { display: grid; gap: .25rem; padding-block: .875rem; overflow-wrap: anywhere; }
+.rows > li + li { border-top: 1px solid var(--border); }
+.key-text, .key-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.key-text code { overflow-wrap: anywhere; }
+.key-actions { align-items: flex-start; margin-top: .5rem; }
+.key-actions > [open] { flex-basis: 100%; }
+
+/* Text to copy. One click selects all of it. */
+.snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
+.snippet code { user-select: all; -webkit-user-select: all; }
+
+/* One of several texts: a <label> with a radio button, then what it shows, and so on. The labels
+   stand together in front, and only what follows the chosen one shows. */
+.choices { display: flex; flex-wrap: wrap; gap: .25rem; }
+.choices > label { display: inline-flex; align-items: center; gap: .375rem; min-height: var(--target); padding: 0 .625rem; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; }
+.choices > label:has(:checked) { border-color: var(--input); background: var(--background); }
+.choices > :not(label) { display: none; order: 1; flex-basis: 100%; margin-top: .5rem; }
+.choices > label:has(:checked) + * { display: block; }
 
 .panel { padding: 1rem 1.25rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
 
@@ -199,6 +224,12 @@ button, .btn {
 .rail-nav a { display: flex; align-items: center; gap: .625rem; min-height: var(--target); padding: 0 .625rem; border-radius: var(--radius-md); color: var(--foreground); font-weight: 500; text-decoration: none; }
 .rail-nav a:hover { background: var(--muted); }
 .rail-nav a[aria-current=page] { background: var(--muted); box-shadow: inset 3px 0 0 var(--ring); font-weight: 600; }
+.switcher > summary { border: 1px solid var(--input); background: var(--background); }
+.switcher > summary > .icon { margin-left: auto; }
+.switcher > .menu-panel { right: 0; left: 0; max-height: 60vh; overflow-y: auto; }
+.menu-panel a { align-items: center; min-height: var(--target); border-radius: var(--radius-md); text-decoration: none; }
+.menu-panel a[aria-current] { background: var(--muted); font-weight: 600; }
+.group-label { padding: .75rem .625rem .25rem; color: var(--muted-foreground); font-size: .75rem; font-weight: 500; }
 .rail-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: auto; }
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .site-footer { padding-block: 1rem 1.5rem; }

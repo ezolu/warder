@@ -6,6 +6,7 @@ mod clock;
 mod links;
 mod pages;
 mod people;
+mod projects;
 mod server;
 pub mod storage;
 

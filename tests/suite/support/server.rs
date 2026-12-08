@@ -3,7 +3,10 @@
 use std::{net::SocketAddr, path::Path};
 
 use tempfile::TempDir;
-use warder::{Config, ManualClock, Server};
+use warder::{
+    Config, ManualClock, Server,
+    storage::{Error, Storage},
+};
 
 use super::soon;
 
@@ -101,6 +104,18 @@ pub struct Stopped {
 }
 
 impl Stopped {
+    /// Gives every Member `role`. No page can do that yet.
+    pub async fn with_role(self, role: &'static str) -> Self {
+        let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();
+        let change = storage.write(move |transaction| {
+            let sql = "UPDATE members SET role = ?1";
+            Ok::<_, Error>(transaction.execute(sql, [role]).map(drop)?)
+        });
+        change.await.unwrap();
+        storage.close().await;
+        self
+    }
+
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
         TestServer::start_on(self.data_dir, self.clock, self.base_url).await

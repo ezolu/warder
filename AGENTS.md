@@ -29,9 +29,10 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 
 - `src/lib.rs` is the core, a library. `src/main.rs` only calls it, so that another binary can be built on it (ADR 0002).
 - `src/server.rs` starts and stops the whole server. The binary and the tests start it the same way.
-- `src/storage/` holds the databases. `Storage::write` runs on the one writer, in one transaction; `Storage::read` uses a read-only connection. Nothing else opens a database.
+- `src/storage/` holds the databases. `Storage::write` runs on the one writer, in one transaction; `Storage::read` uses a read-only connection. What is also held in memory follows the database through `Storage::write_then`, which runs on the writer right after the commit, even if the caller has gone. Nothing else opens a database.
 - `src/storage/migrations/` holds the schema. To change it, add a file and name it in `migrations.rs`. Never change one that was released. Every table with an Organisation's data has `organisation_id INTEGER NOT NULL`, and a test checks it.
 - `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions.
+- `src/projects/` holds the Projects and the public keys in their DSNs. The active keys are also in memory, where ingest looks them up (ADR 0014).
 - `src/pages/` holds the pages, with their templates in `templates/` and their files in `assets/`. All of it is compiled in, and there is no front-end build.
 - `src/clock.rs` is the only place that reads the time or sleeps. Pass the `Clock` in, and wait with `Clock::sleep_until`. Clippy refuses the usual ways around it; in SQL, never use `CURRENT_TIMESTAMP` or `'now'`.
 - Nothing polls (ADR 0016). Work waits for a message or for a time when something is due.
@@ -39,7 +40,7 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 ## Adding a page
 
 1. Write a handler that returns `Result<Response, Failure>`, and a template of the page's middle only. `frames::signed_in` or `frames::split` puts the frame around it.
-2. Add its address in `src/pages/mod.rs` with `Routes::get` or `Routes::post`, which need an `Access`: who may open it. There is no other way to add one; clippy refuses axum's own. The check runs at each request, before the handler. Ask for a `Member` to know who it is.
+2. Add its address in `src/pages/mod.rs` with `Routes::get` or `Routes::post`, which need an `Access`: who may open it. There is no other way to add one; clippy refuses axum's own. The check runs at each request, before the handler. Ask for a `Member` to know who it is. On a page of one Project, name it `{project}` in the address and ask for an `OpenProject`, which is only ever one of the Member's Organisation.
 3. Build every link with `links.in_organisation(...)` if it shows or changes an Organisation's data, and with `links.of_installation(...)` if not, in templates too. `redirect` takes nothing else.
 4. Put `{{ visit.form_token() }}` in every form, and send it with `post`. A form without it is refused. Draw its fields with `Field`.
 5. Make it work without JavaScript. The content security policy allows no script and no inline style.
@@ -51,7 +52,7 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 Test what an SDK, a browser or a person would see, not tables or private functions.
 
 - `tests/suite/server.rs`: nearly every test. `TestServer::start()` runs the real server in the test's process, over real HTTP, on a temporary data directory. Time stands still until the test calls `server.clock.advance(...)`. Work that this wakes has not finished when `advance` returns, so wait for what it changes. `server.clock.next_deadline()` waits until the server sleeps, and says until when.
-- `Browser` in `tests/suite/support/browser.rs` is a browser without JavaScript: it opens pages, keeps cookies and sends forms by the name of their button. `tests/suite/signing_in.rs` shows how.
+- `Browser` in `tests/suite/support/browser.rs` is a browser without JavaScript: it opens pages, keeps cookies and sends forms by the name of their button. `tests/suite/signing_in.rs` shows how, and `set_up` in `tests/suite/support/people.rs` starts with an Owner signed in.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
 - Wrap a wait that could last forever in `soon(...)`, so that the test fails and does not hang.
 

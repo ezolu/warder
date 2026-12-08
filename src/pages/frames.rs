@@ -6,13 +6,27 @@ use std::fmt;
 use askama::{Template, filters::HtmlSafe};
 use axum::response::{Html, IntoResponse, Response};
 
-use super::{access::FORM_TOKEN, assets, failure::Failure, theme::Theme, visit::Visit};
+use super::{
+    access::FORM_TOKEN, assets, failure::Failure, projects::OpenProject, theme::Theme, visit::Visit,
+};
 use crate::people::Member;
 
 /// The link in the side rail that the page belongs to.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Section {
+#[derive(Clone, Copy)]
+pub enum Section<'a> {
     Dashboard,
+    Projects,
+    ProjectSettings(&'a OpenProject),
+}
+
+impl<'a> Section<'a> {
+    /// The Project that the page belongs to. The rail shows its links and the switcher.
+    fn project(self) -> Option<&'a OpenProject> {
+        match self {
+            Self::Dashboard | Self::Projects => None,
+            Self::ProjectSettings(open) => Some(open),
+        }
+    }
 }
 
 #[derive(Template)]
@@ -20,9 +34,15 @@ pub enum Section {
 struct SignedIn<'a> {
     visit: &'a Visit,
     member: &'a Member,
-    section: Option<Section>,
+    section: Option<Section<'a>>,
     title: &'a str,
     middle: &'a str,
+}
+
+impl<'a> SignedIn<'a> {
+    fn open(&self) -> Option<&'a OpenProject> {
+        self.section.and_then(Section::project)
+    }
 }
 
 #[derive(Template)]
@@ -46,7 +66,7 @@ struct FailureText<'a> {
 pub fn signed_in(
     visit: &Visit,
     member: &Member,
-    section: Option<Section>,
+    section: Option<Section<'_>>,
     title: &str,
     middle: &impl Template,
 ) -> Result<Response, Failure> {

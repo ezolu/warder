@@ -147,6 +147,19 @@ impl Page {
         tags(&self.html)
     }
 
+    /// Whether the page has a form with `button`.
+    pub fn offers(&self, button: &str) -> bool {
+        let mut buttons = self.html.split("<button").skip(1);
+        buttons.any(|rest| rest.split("</button>").next().unwrap().contains(button))
+    }
+
+    /// The text of every `<code>`, as a person copies it.
+    pub fn code(&self) -> Vec<String> {
+        let code = self.html.split("<code>").skip(1);
+        code.map(|rest| unescape(rest.split("</code>").next().unwrap()))
+            .collect()
+    }
+
     /// The address and the fields of the form with `button`, as they are before anyone types.
     #[track_caller]
     pub fn form(&self, button: &str) -> (String, BTreeMap<String, String>) {

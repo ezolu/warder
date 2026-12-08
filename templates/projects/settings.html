@@ -1,0 +1,94 @@
+{#- `runs_projects` only hides what the Role cannot do. The routes refuse it. -#}
+<header class="page-header"><h1>{{ project.name }} settings</h1></header>
+<div>
+<section class="section-row" aria-labelledby="general">
+<div>
+<h2 id="general">General</h2>
+<p class="help">The name shows on the Projects page and in the Project switcher.</p>
+</div>
+{%- if member.runs_projects() %}
+<form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}">
+{{ visit.form_token() }}
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save name</button>
+</form>
+{%- else %}
+<p><b>{{ project.name }}</b></p>
+{%- endif %}
+</section>
+<section class="section-row" aria-labelledby="dsn">
+<div>
+<h2 id="dsn">DSN</h2>
+<p class="help">Connects an application’s Sentry SDK to this Project.</p>
+</div>
+{%- if let Some(dsn) = dsn %}
+<div class="stack">
+<pre class="snippet"><code>{{ dsn }}</code></pre>
+<p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.</p>
+</div>
+{%- else %}
+<p class="banner" data-variant="warning"><b>No active key.</b> Without one there is no DSN, and everything sent to this Project is refused.{% if !member.runs_projects() %} An Owner or Admin can create one.{% endif %}</p>
+{%- endif %}
+</section>
+{%- if !snippets.is_empty() %}
+<section class="section-row" aria-labelledby="sdk">
+<div>
+<h2 id="sdk">Set up the SDK</h2>
+<p class="help">Run this when the application starts. If it uses a Sentry SDK already, change only the DSN.</p>
+</div>
+<div class="choices" role="group" aria-label="Language">
+{%- for snippet in snippets %}
+<label><input type="radio" name="language"{% if loop.first %} checked{% endif %}>{{ snippet.language }}</label>
+<pre class="snippet"><code>{{ snippet.code }}</code></pre>
+{%- endfor %}
+</div>
+</section>
+{%- endif %}
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="keys">
+<div>
+<h2 id="keys">Keys</h2>
+<p class="help">The DSN holds the active key. Revoked ones stay listed, so you can tell which one an old deploy used.</p>
+</div>
+<div class="stack">
+{%- if dsn.is_none() %}
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("keys")) }}">
+{{ visit.form_token() }}
+<button>{{ visit.icon("plus") }}Create key</button>
+</form>
+{%- endif %}
+<ul class="rows">
+{%- for key in keys %}
+<li class="key">
+<p class="key-text"><code>{{ key.public_key }}</code>
+{%- if key.revoked_at.is_some() %}<span class="badge">Revoked</span>{% else %}<span class="badge" data-variant="success">Active</span>{% endif %}</p>
+<p class="help">Created {{ self::date(key.created_at) }}.{% if let Some(revoked_at) = key.revoked_at %} Revoked {{ self::date(revoked_at) }}.{% endif %}</p>
+{%- if key.revoked_at.is_none() %}
+<div class="key-actions">
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("refresh-cw") }}Rotate</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address(&format!("keys/{}/rotate", key.id))) }}">
+{{ visit.form_token() }}
+<p>A new key takes its place, and <b>this one stops working at once</b>. Applications send nothing until they have the new DSN.</p>
+<div><button data-variant="destructive">Rotate key</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Revoke</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address(&format!("keys/{}/revoke", key.id))) }}">
+{{ visit.form_token() }}
+<p><b>It stops working at once</b>, and everything sent to this Project is refused until you create another key.</p>
+<div><button data-variant="destructive">Revoke key</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+</div>
+</section>
+{%- endif %}
+</div>

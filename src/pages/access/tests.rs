@@ -12,6 +12,7 @@ use crate::{
     links::{BaseUrl, Links},
     pages::App,
     people::{Member, People, Role, Setup, Token},
+    projects::Projects,
     storage::{self, Storage},
 };
 
@@ -83,11 +84,13 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let data_dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock();
     let storage = Storage::open(data_dir.path(), &clock).unwrap();
-    let people = People::new(storage.clone(), clock);
+    let people = People::new(storage.clone(), clock.clone());
+    let projects = Projects::load(storage.clone(), clock).await.unwrap();
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let server = serve(App {
         links: Links::new(base),
         people: people.clone(),
+        projects,
     })
     .await;
 
