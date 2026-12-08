@@ -7,7 +7,8 @@
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
 //!   the room for it, `issues` those about Events and what becomes of them, `logs` those about Logs, and
 //!   `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
-//!   which run the built binary against such a server.
+//!   which run the built binary against such a server. `resetting` holds those about email and the link to
+//!   set a new password that Warder sends by it, with a mail server of their own.
 //! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
 //! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
@@ -26,6 +27,7 @@ mod process;
 mod projects;
 mod recovery;
 mod refusals;
+mod resetting;
 mod room;
 mod server;
 mod signing_in;

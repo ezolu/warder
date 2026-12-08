@@ -9,6 +9,7 @@ mod ingest;
 mod links;
 mod logs;
 mod losses;
+mod mailer;
 mod pages;
 mod people;
 mod processing;
@@ -19,4 +20,5 @@ pub mod storage;
 
 pub use clock::{Clock, ManualClock};
 pub use links::{BaseUrl, InvalidBaseUrl};
+pub use mailer::{InvalidSmtp, Smtp};
 pub use server::{Config, Server, StartError};

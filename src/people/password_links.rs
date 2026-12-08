@@ -12,21 +12,29 @@ use crate::storage;
 
 const LASTS: Duration = Duration::from_secs(60 * 60);
 
+/// How many links that work a User can have from [`Purpose::Reset`]. Anyone can ask for one, so without a
+/// limit anyone could fill a User's mailbox.
+const MOST_RESETS: i64 = 5;
+
 /// What a link was made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     /// Someone who runs the server asked for it there (ADR 0011). It also makes the User an Owner if
     /// their Organisation has none.
     Recovery,
+    /// Someone asked for it on the page to sign in, and it was emailed to the User. It changes the password
+    /// and nothing else, so the User then signs in like anyone.
+    Reset,
 }
 
 impl Purpose {
-    const ALL: [Self; 1] = [Self::Recovery];
+    const ALL: [Self; 2] = [Self::Recovery, Self::Reset];
 
     /// As the database and the log have it.
     fn stored(self) -> &'static str {
         match self {
             Self::Recovery => "recovery",
+            Self::Reset => "reset",
         }
     }
 }
@@ -52,15 +60,15 @@ impl From<rusqlite::Error> for SetPasswordError {
 }
 
 /// A link that still works, and whose it is.
-struct Found {
+pub struct PasswordLink {
     user: i64,
-    email: String,
-    purpose: Purpose,
+    pub email: String,
+    pub purpose: Purpose,
 }
 
 impl People {
     /// Makes a link for the User with the address `email`, and returns its token; `None` if there is no
-    /// such User.
+    /// such User, or if it is for a reset and they have enough of those.
     pub async fn create_password_link(
         &self,
         email: &str,
@@ -72,7 +80,7 @@ impl People {
             let email = email.clone();
             move |transaction: &Transaction<'_>| {
                 let sql = "SELECT id FROM users WHERE email = ?1";
-                let user = transaction.query_row(sql, [email], |row| row.get::<_, i64>(0));
+                let user = transaction.query_row(sql, [&email], |row| row.get::<_, i64>(0));
                 let Some(user) = user.optional()? else {
                     return Ok(None);
                 };
@@ -80,6 +88,20 @@ impl People {
                     "DELETE FROM password_links WHERE expires_at <= ?1",
                     [now.as_millisecond()],
                 )?;
+                if purpose == Purpose::Reset {
+                    let links: i64 = transaction.query_row(
+                        "SELECT count(*) FROM password_links WHERE user_id = ?1 AND purpose = ?2",
+                        (user, purpose.stored()),
+                        |row| row.get(0),
+                    )?;
+                    if links >= MOST_RESETS {
+                        tracing::warn!(
+                            email,
+                            "made no link, because the User has enough that work"
+                        );
+                        return Ok(None);
+                    }
+                }
                 let token = Token::random();
                 transaction.execute(
                     "INSERT INTO password_links (token_hash, user_id, purpose, expires_at)
@@ -102,23 +124,26 @@ impl People {
         Ok(token)
     }
 
-    /// The email address of the User whose link has `token`, if it still works.
-    pub async fn password_link(&self, token: &Token) -> Result<Option<String>, storage::Error> {
+    /// The link with `token`, if it still works.
+    pub async fn password_link(
+        &self,
+        token: &Token,
+    ) -> Result<Option<PasswordLink>, storage::Error> {
         let find = self.find_link(token);
         let find = move |transaction: &Transaction<'_>| Ok::<_, storage::Error>(find(transaction)?);
-        Ok(self.storage.read(find).await?.map(|found| found.email))
+        self.storage.read(find).await
     }
 
     /// Uses up the link with the token `link`: sets the User's password, ends all their sessions and
-    /// other links, and signs them in.
+    /// other links, and signs them in if the link was for [`Purpose::Recovery`].
     ///
-    /// `previous` is the browser's token until now, and the returned one takes its place.
+    /// `previous` is the browser's token until now. If one is returned, it takes its place.
     pub async fn set_password(
         &self,
         link: &Token,
         password: String,
         previous: &Token,
-    ) -> Result<Token, SetPasswordError> {
+    ) -> Result<Option<Token>, SetPasswordError> {
         // Asked again below, where nobody can come in between. This saves hashing for nothing.
         if self.password_link(link).await?.is_none() {
             return Err(SetPasswordError::LinkEnded);
@@ -138,10 +163,13 @@ impl People {
                 "UPDATE users SET password_hash = ?2 WHERE id = ?1",
                 (user, password_hash),
             )?;
-            let became_owner = match found.purpose {
-                Purpose::Recovery => become_missing_owner(transaction, user)?,
+            let (became_owner, token) = match found.purpose {
+                Purpose::Recovery => {
+                    let became_owner = become_missing_owner(transaction, user)?;
+                    (became_owner, Some(sign_in(transaction, user)?))
+                }
+                Purpose::Reset => (false, None),
             };
-            let token = sign_in(transaction, user)?;
             Ok::<_, SetPasswordError>((token, found, became_owner))
         };
         let (token, found, became_owner) = self.storage.write(change).await?;
@@ -159,7 +187,8 @@ impl People {
     fn find_link(
         &self,
         token: &Token,
-    ) -> impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Option<Found>> + Send + use<> {
+    ) -> impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Option<PasswordLink>> + Send + use<>
+    {
         let token = token.stored_for_link();
         let now = self.clock.now().as_millisecond();
         move |transaction| {
@@ -170,7 +199,7 @@ impl People {
                 WHERE password_links.token_hash = ?1 AND password_links.expires_at > ?2",
                 (token, now),
                 |row| {
-                    Ok(Found {
+                    Ok(PasswordLink {
                         user: row.get(0)?,
                         email: row.get(1)?,
                         purpose: purpose(row, 2)?,

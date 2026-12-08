@@ -2,7 +2,7 @@
 
 use std::{fmt, net::SocketAddr, str::FromStr, sync::Arc};
 
-use url::Url;
+use url::{Host, Url};
 
 use crate::people::{Organisation, Token};
 
@@ -63,6 +63,11 @@ impl BaseUrl {
         &self.path
     }
 
+    pub(crate) fn host(&self) -> Host {
+        let url = Url::parse(&self.origin).expect("an origin is an address");
+        url.host().expect("it has a host").to_owned()
+    }
+
     pub(crate) fn is_https(&self) -> bool {
         self.origin.starts_with("https:")
     }
@@ -108,6 +113,11 @@ impl Links {
     /// The page where a User sets a new password with the token of a link that was made for them.
     pub fn set_password(&self, token: &Token) -> Link {
         self.of_installation(&format!("/password/{}", token.secret()))
+    }
+
+    /// The page to ask for such a link by email.
+    pub fn forgot_password(&self) -> Link {
+        self.of_installation("/password")
     }
 
     /// `link` with the scheme and host in front, for where no browser adds them.

@@ -11,7 +11,7 @@ cargo run -- --data-dir data      # run it, and open http://127.0.0.1:3000; Ctrl
 cargo build --release             # build target/release/warder
 ```
 
-`cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
+`cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable, and those for email are only the latter. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
 
 CI runs these on every pull request. Run them before you commit:
 
@@ -36,7 +36,8 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 - `src/commands/` holds what a person tells Warder to do on the server, such as `warder recover`. The running server does it, asked through the socket in the data directory; if none runs, the command does it itself (ADR 0011).
 - `src/storage/` holds the databases. `Storage::write` runs on the one writer, in one transaction; `Storage::read` uses a read-only connection. What is also held in memory follows the database through `Storage::write_then`, which runs on the writer right after the commit, even if the caller has gone. Nothing else opens a database. The Backlog is a second database (ADR 0015): `Storage::accept` saves an envelope there together with all others that wait, `Storage::waiting` hands them out with the Organisations and then their Projects in turn, and `Storage::write_processed` stores what came of some and then removes them. The two do not commit together, so that work must be safe to repeat. Each Project has one more database for each UTC day of its Logs (ADR 0009): `Storage::write_logs` writes to one, and `Storage::read_logs` reads them without the writer. There can be thousands, so the writer keeps only the last 16 open.
 - `src/storage/migrations/` holds the schema, `backlog/` in it that of the Backlog, and `logs/` that of a day of Logs, which has no Organisation's id because the file belongs to one Project. To change it, add a file and name it in `migrations.rs`. Never change one that was released. Every table with an Organisation's data has `organisation_id INTEGER NOT NULL`, and a test checks it.
-- `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions. `password_links.rs` makes the links through which a User sets a new password: they work once, for an hour, and end all the User's sessions. To make one for something new, add a `Purpose`, and build the link with `Links::set_password` and `Links::with_origin`.
+- `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions. `password_links.rs` makes the links through which a User sets a new password: they work once, for an hour, and end all the User's sessions. To make one for something new, add a `Purpose`, which decides what else the link does: only recovery from the server signs the User in and can make them an Owner. Build the link with `Links::set_password` and `Links::with_origin`.
+- `src/mailer/` sends all email, through the mail server in the Operator's environment settings. Emails that are not Notifications go out one at a time, with 10 seconds for each (ADR 0024). They wait in memory, because they can hold links that let someone in, and one that fails is logged and not sent again. Nothing of a mail server's answer is logged but its codes, because servers repeat what they were sent.
 - `src/projects/` holds the Projects and the public keys in their DSNs. The active keys and the Rate limits are also in memory, where ingest looks them up (ADR 0014).
 - `src/ingest/` takes what SDKs send to any address below `/api/`, and answers `200` once what Warder stores of it is in the Backlog. A body is read piece by piece, and what is not stored is dropped as it is read. It must be all there within 30 seconds. Every answer is made in `answer.rs`, because ADR 0005 has rules for all of them; `answer` in `tests/suite/support/sdk.rs` checks them on each answer a test gets.
 - `src/room.rs` shares a fixed amount of room among the Projects (ADR 0014). There are two: the memory for what is being received, in `Ingest`, and the Backlog, in `Storage`. Whatever is to be stored takes its room as a `Held` before it is read, and a `Held` gives it back when it is dropped, so pass it along with the data. Take all the memory that a request can need at once, for every item that may follow: requests that hold some and wait for more would wait for each other.
@@ -64,6 +65,13 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 2. Do it in `Command::run`, and return what to print. What it needs of the server goes into `Context`, which is made in `src/server.rs` for the running server and in `run_here` for when none runs. A reason not to do it is an `Error`, in words for the person who typed the command.
 3. Log what it did where it is done, without secrets. Only the server keeps a log: a command that does the work itself prints, and logs nothing.
 4. Test it with `command` in `tests/suite/support/process.rs`, which runs the built binary. It also reaches a `TestServer`, whose clock the test can move. `tests/suite/recovery.rs` shows how, with and without a server.
+
+## Sending an email
+
+1. Without a mail server, `App::mailer` is `None`. Then do not offer what needs email, and say what to do instead.
+2. Give `Mailer::send` a future that returns the `Email`. It returns at once, and the future runs when it is the email's turn. Do there whatever must not show in how long the page takes, such as whether a User exists. `write_reset` in `src/pages/password.rs` shows how.
+3. Build the links with `Links`, as on a page, and then `Links::with_origin`. The text is plain, with each link on a line of its own.
+4. Test it with `MailServer` in `tests/suite/support/mail.rs` and `TestServer::start_with_mail`. `next()` waits for an email, `hang` and `reply` make the server fail at a step, and `start_with` gives one with TLS, for which Warder has to be a process. `tests/suite/resetting.rs` shows how. No test sends to any other mail server.
 
 ## Tests
 

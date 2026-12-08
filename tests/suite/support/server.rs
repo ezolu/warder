@@ -4,11 +4,11 @@ use std::{net::SocketAddr, path::Path};
 
 use tempfile::TempDir;
 use warder::{
-    Config, ManualClock, Server,
+    Config, ManualClock, Server, Smtp,
     storage::{Error, Storage},
 };
 
-use super::soon;
+use super::{mail::MailServer, soon};
 
 /// The real server over real HTTP, on a data directory of its own, with a clock the test moves.
 pub struct TestServer {
@@ -18,41 +18,61 @@ pub struct TestServer {
     server: Server,
     origin: String,
     base_url: Option<&'static str>,
+    smtp: Settings,
 }
+
+/// Those for email, by their names in the environment.
+type Settings = Vec<(&'static str, String)>;
 
 impl TestServer {
     /// Starts a server on an empty data directory, at 2030-01-01 00:00 UTC, a Tuesday.
     pub async fn start() -> Self {
-        Self::start_new(None).await
+        Self::start_new(None, Vec::new()).await
+    }
+
+    /// The same, with `mail` to send email through.
+    pub async fn start_with_mail(mail: &MailServer) -> Self {
+        Self::start_new(None, mail.settings()).await
+    }
+
+    /// The same, for people who open it at `base_url`.
+    pub async fn start_with_mail_at(mail: &MailServer, base_url: &'static str) -> Self {
+        Self::start_new(Some(base_url), mail.settings()).await
     }
 
     /// The same, for people who open it at `base_url`, through a proxy that the test stands for.
     pub async fn start_at(base_url: &'static str) -> Self {
-        Self::start_new(Some(base_url)).await
+        Self::start_new(Some(base_url), Vec::new()).await
     }
 
     /// The same, at another time, in seconds since 1970.
     pub async fn start_when(now: f64) -> Self {
         let now = jiff::SignedDuration::from_secs_f64(now);
         let clock = ManualClock::new(jiff::Timestamp::from_duration(now).unwrap());
-        Self::start_on(tempfile::tempdir().unwrap(), clock, None).await
+        Self::start_on(tempfile::tempdir().unwrap(), clock, None, Vec::new()).await
     }
 
-    async fn start_new(base_url: Option<&'static str>) -> Self {
+    async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, base_url).await
+        Self::start_on(data_dir, clock, base_url, smtp).await
     }
 
     async fn start_on(
         data_dir: TempDir,
         clock: ManualClock,
         base_url: Option<&'static str>,
+        smtp: Settings,
     ) -> Self {
+        let setting = |name: &str| {
+            let mut settings = smtp.iter();
+            settings.find_map(|(it, value)| (*it == name).then(|| value.clone()))
+        };
         let config = Config {
             data_dir: data_dir.path().to_owned(),
             listen: "127.0.0.1:0".parse().unwrap(),
             base_url: base_url.map(|url| url.parse().unwrap()),
+            smtp: Smtp::from_settings(setting).unwrap(),
         };
         let server = Server::start(config, clock.clock()).await.unwrap();
         let origin = match base_url {
@@ -65,6 +85,7 @@ impl TestServer {
             server,
             origin,
             base_url,
+            smtp,
         }
     }
 
@@ -99,6 +120,7 @@ impl TestServer {
             clock: self.clock,
             data_dir: self.data_dir,
             base_url: self.base_url,
+            smtp: self.smtp,
         }
     }
 }
@@ -108,6 +130,7 @@ pub struct Stopped {
     pub clock: ManualClock,
     data_dir: TempDir,
     base_url: Option<&'static str>,
+    smtp: Settings,
 }
 
 impl Stopped {
@@ -151,6 +174,6 @@ impl Stopped {
 
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
-        TestServer::start_on(self.data_dir, self.clock, self.base_url).await
+        TestServer::start_on(self.data_dir, self.clock, self.base_url, self.smtp).await
     }
 }

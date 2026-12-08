@@ -1,0 +1,130 @@
+//! Email, through the installation's SMTP server.
+//!
+//! Emails that are not Notifications have one sending place (ADR 0024), so they go out one after the
+//! other. They wait in memory, because they can hold links that let someone in, and those are never
+//! stored. An email that fails is logged and not sent again: whoever waits for it can ask for another.
+
+mod smtp;
+
+use std::{pin::Pin, time::Duration};
+
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::JoinHandle,
+};
+
+use self::smtp::Sender;
+pub use self::smtp::{InvalidSmtp, Smtp};
+use crate::{BaseUrl, Clock};
+
+/// How long sending one email may take.
+const TIME_TO_SEND: Duration = Duration::from_secs(10);
+
+/// How many emails can wait. More only come when the mail server hangs, or when someone floods Warder.
+const MOST_WAITING: usize = 100;
+
+pub struct Email {
+    pub to: String,
+    pub subject: String,
+    /// Plain text.
+    pub text: String,
+}
+
+/// Writes an email when it is its turn, or finds that there is none to send.
+type Writing = Pin<Box<dyn Future<Output = Option<Email>> + Send>>;
+
+/// Takes emails to send. Cloning it is cheap.
+#[derive(Clone)]
+pub struct Mailer(mpsc::Sender<Writing>);
+
+/// The task that sends them.
+pub struct Sending {
+    stop: Option<oneshot::Sender<()>>,
+    task: JoinHandle<()>,
+}
+
+impl Mailer {
+    /// Starts to send through `smtp`, as the server that people open at `base_url`.
+    pub async fn start(
+        smtp: Smtp,
+        base_url: &BaseUrl,
+        clock: Clock,
+    ) -> Result<(Self, Sending), InvalidSmtp> {
+        let sender = Sender::new(smtp, base_url).await?;
+        let (mailer, waiting) = mpsc::channel(MOST_WAITING);
+        let (stop, stopping) = oneshot::channel();
+        let task = tokio::spawn(send_until_stopped(sender, clock, waiting, stopping));
+        let stop = Some(stop);
+        Ok((Self(mailer), Sending { stop, task }))
+    }
+
+    /// Sends the email that `writing` returns, if it returns one. This does not wait for any of it, so it
+    /// takes as long whether there is an email or not.
+    ///
+    /// `writing` runs in the sending place, so it may look things up and store them, but must not wait for
+    /// anything outside Warder.
+    pub fn send(&self, writing: impl Future<Output = Option<Email>> + Send + 'static) {
+        if self.0.try_send(Box::pin(writing)).is_err() {
+            tracing::warn!("an email was dropped, because too many wait or the server is stopping");
+        }
+    }
+}
+
+impl Sending {
+    /// Takes no more emails, and returns once those that wait were sent.
+    pub async fn finish(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        let _ = (&mut self.task).await;
+    }
+
+    /// Drops the emails that wait, and the one under way.
+    pub fn abort(&self) {
+        self.task.abort();
+    }
+}
+
+async fn send_until_stopped(
+    sender: Sender,
+    clock: Clock,
+    mut waiting: mpsc::Receiver<Writing>,
+    mut stopping: oneshot::Receiver<()>,
+) {
+    loop {
+        let next = tokio::select! {
+            biased;
+            _ = &mut stopping, if !waiting.is_closed() => {
+                waiting.close();
+                continue;
+            }
+            next = waiting.recv() => next,
+        };
+        let Some(writing) = next else { return };
+        if let Some(email) = writing.await {
+            send(&sender, &clock, &email).await;
+        }
+    }
+}
+
+async fn send(sender: &Sender, clock: &Clock, email: &Email) {
+    let now = clock.now();
+    let time_is_up = clock.sleep_until(now + TIME_TO_SEND);
+    tokio::pin!(time_is_up);
+    let sent = tokio::select! {
+        sent = sender.send(email, now) => sent,
+        () = &mut time_is_up => Err(smtp::Error::TimeIsUp),
+    };
+    let (to, subject) = (&email.to, &email.subject);
+    match sent {
+        Ok(mut connection) => {
+            tracing::info!(to, subject, "sent an email");
+            // Only to be polite, so it does not matter whether the server answers.
+            tokio::select! {
+                _ = connection.quit() => {}
+                () = time_is_up => {}
+            }
+        }
+        Err(error) => tracing::error!(to, subject, %error, "an email was not sent"),
+    }
+}

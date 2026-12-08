@@ -1,18 +1,29 @@
 //! The command line, shared by every binary built on the core.
 
-use std::{io, net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{env, io, net::SocketAddr, path::PathBuf, process::ExitCode};
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    BaseUrl, Clock, Config, Server,
+    BaseUrl, Clock, Config, Server, Smtp,
     commands::{self, Command},
 };
 
+/// These are never arguments, because others on the server can see those, and one is a password.
+const EMAIL_SETTINGS: &str = "\
+Settings for email, only from the environment. Without them, Warder sends none:
+  SMTP_ADDRESS         The mail server's host, such as smtp.example.com
+  SMTP_PORT            Its port [default: 587]
+  SMTP_SECURITY        starttls, tls, or none for a mail server nearby without encryption
+                       [default: tls on port 465, otherwise starttls]
+  SMTP_USERNAME        Who to sign in as, if the mail server asks for it
+  SMTP_PASSWORD        The password for that
+  MAILER_FROM_ADDRESS  The address to send from, such as warder@example.com";
+
 /// Error tracking for applications that use Sentry's SDKs. Without a command, it runs the server.
 #[derive(Parser)]
-#[command(name = "warder", version)]
+#[command(name = "warder", version, after_help = EMAIL_SETTINGS)]
 struct Arguments {
     #[command(subcommand)]
     command: Option<Command>,
@@ -51,6 +62,8 @@ pub fn run() -> ExitCode {
         data_dir,
         listen: arguments.listen,
         base_url: arguments.base_url,
+        // Only the server sends email, and reads the settings for it.
+        smtp: None,
     };
     match arguments.command {
         Some(command) => run_command(command, config),
@@ -94,7 +107,10 @@ fn run_server(config: Config) -> ExitCode {
     }
 }
 
-async fn serve(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
+    let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
+    config.smtp = Smtp::from_settings(setting)?;
+
     // Listen for signals first, so that one sent during the start still stops it cleanly.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;

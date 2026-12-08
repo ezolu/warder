@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::support::{
     browser::{Browser, Page},
     get,
+    mail::MailServer,
     people::{AMIRA, PASSWORD, set_up},
     process::recovery_link,
     sdk::{Sdk, event_id, log, open_until_it_shows},
@@ -243,7 +244,8 @@ async fn signing_in_never_leads_to_another_site() {
 
 #[tokio::test]
 async fn every_form_is_refused_without_this_browsers_token_or_from_another_site() {
-    let server = TestServer::start().await;
+    let mail = MailServer::start();
+    let server = TestServer::start_with_mail(&mail).await;
     let mut visitor = Browser::new(&server);
     let setup = visitor.open("/setup").await;
     refuses_forgeries(&server, &visitor, &setup, "Create Organisation").await;
@@ -258,7 +260,11 @@ async fn every_form_is_refused_without_this_browsers_token_or_from_another_site(
     let password = password.await;
     refuses_forgeries(&server, &visitor, &password, "Set password").await;
 
+    let forgot = visitor.open("/password").await;
+    refuses_forgeries(&server, &visitor, &forgot, "Email me a link").await;
+
     // None of it had any effect.
+    assert!(mail.is_empty());
     assert_eq!(browser.clone().open("/").await.address, "/");
 }
 
@@ -374,7 +380,8 @@ async fn cookies_are_for_warder_only() {
     }
 }
 
-/// Every page, and the one for a failure in both frames. A new page goes here too.
+/// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
+/// has a mail server.
 async fn all_pages(server: &TestServer) -> Vec<Page> {
     let path = server.base_path();
     let mut visitor = Browser::new(server);
@@ -425,7 +432,17 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let password = password.await;
     password.shows("Set a new password");
     let wrong_password = visitor.submit(&password, "Set password", &[]).await;
-    vec![
+    let forgot = visitor.open(&format!("{path}/password")).await;
+    let mut pages = Vec::new();
+    if forgot.offers("Email me a link") {
+        let fields = [("email", "amira@example.com")];
+        for fields in [&fields[..], &[]] {
+            pages.push(visitor.submit(&forgot, "Email me a link", fields).await);
+        }
+    }
+    pages.extend([
+        forgot,
+        visitor.open(&format!("{path}/sign-in?after=reset")).await,
         password,
         wrong_password,
         visitor.open(&format!("{path}/password/ended")).await,
@@ -454,12 +471,14 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         setup,
         wrong,
         dashboard,
-    ]
+    ]);
+    pages
 }
 
 #[tokio::test]
 async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
-    let server = TestServer::start_at("https://example.com/tools/warder").await;
+    let mail = MailServer::start();
+    let server = TestServer::start_with_mail_at(&mail, "https://example.com/tools/warder").await;
     let mut linked = std::collections::BTreeSet::new();
     for page in all_pages(&server).await {
         for tag in page.tags() {
@@ -500,8 +519,13 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 
 #[tokio::test]
 async fn pages_need_no_script_and_only_files_of_their_own() {
-    let server = TestServer::start().await;
-    for page in all_pages(&server).await {
+    has_what_every_page_needs(&TestServer::start().await).await;
+    let mail = MailServer::start();
+    has_what_every_page_needs(&TestServer::start_with_mail(&mail).await).await;
+}
+
+async fn has_what_every_page_needs(server: &TestServer) {
+    for page in all_pages(server).await {
         assert_eq!(
             page.headers["content-security-policy"],
             "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \

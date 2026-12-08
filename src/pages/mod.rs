@@ -36,6 +36,7 @@ use crate::{
     links::{Link, Links},
     logs::Logs,
     losses::Losses,
+    mailer::Mailer,
     people::{People, Role},
     projects::Projects,
 };
@@ -50,6 +51,8 @@ pub struct App {
     pub logs: Logs,
     pub losses: Losses,
     pub ingest: Ingest,
+    /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
+    pub mailer: Option<Mailer>,
 }
 
 impl FromRef<App> for Ingest {
@@ -103,6 +106,8 @@ pub fn router(app: App) -> Router {
         .post("/setup", Access::Anyone, setup::submit)
         .get("/sign-in", Access::Anyone, sign_in::page)
         .post("/sign-in", Access::Anyone, sign_in::submit)
+        .get("/password", Access::Anyone, password::forgot)
+        .post("/password", Access::Anyone, password::send_link)
         .get("/password/{link}", Access::Anyone, password::page)
         .post("/password/{link}", Access::Anyone, password::submit)
         .post("/sign-out", Access::SignedIn, sign_in::sign_out)

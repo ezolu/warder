@@ -122,6 +122,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let losses = Losses::new(storage.clone(), clock.clone());
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let server = serve(App {
+        mailer: None,
         links: Links::new(base),
         people: people.clone(),
         issues: Issues::new(storage.clone()),

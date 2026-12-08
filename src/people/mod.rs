@@ -343,7 +343,8 @@ fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Option<Role>> {
     role.ok_or_else(unknown).map(Some)
 }
 
-fn normal_email(email: &str) -> String {
+/// An email address as it is stored, however it was typed.
+pub fn normal_email(email: &str) -> String {
     email.trim().to_lowercase()
 }
 
@@ -360,7 +361,8 @@ pub fn name_problem(name: &str) -> Option<&'static str> {
     }
 }
 
-fn email_problem(email: &str) -> Option<&'static str> {
+/// What is wrong with an email address, if anything.
+pub fn email_problem(email: &str) -> Option<&'static str> {
     let unusual = |character: char| character.is_whitespace() || character.is_control();
     let valid = email.len() <= 254
         && !email.contains(unusual)

@@ -17,11 +17,23 @@ use super::{
 };
 use crate::links::{Link, Links};
 
-/// Where to go after signing in.
-#[derive(Deserialize)]
-pub struct Next {
-    #[serde(default)]
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    /// Where to go after signing in.
     next: String,
+    /// What has just happened, if it is [`RESET`].
+    after: String,
+}
+
+const RESET: &str = "reset";
+
+/// Why the page to sign in is shown.
+#[derive(Clone, Copy, PartialEq)]
+enum Why {
+    Opened,
+    PasswordReset,
+    WrongPassword,
 }
 
 #[derive(Default, Deserialize)]
@@ -37,6 +49,8 @@ pub struct Fields {
 struct SignInForm<'a> {
     visit: &'a Visit,
     next: &'a str,
+    after_reset: bool,
+    can_reset: bool,
     fields: [Field<'a>; 2],
 }
 
@@ -49,19 +63,29 @@ pub fn then(links: &Links, address: &str) -> Link {
     links.of_installation(&format!("/sign-in?next={next}"))
 }
 
+/// The page to sign in, for someone who has just set a new password.
+pub fn after_reset(links: &Links) -> Link {
+    links.of_installation(&format!("/sign-in?after={RESET}"))
+}
+
 pub async fn page(
     State(app): State<App>,
     visit: Visit,
-    Query(next): Query<Next>,
+    Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
     if visit.session.is_some() {
-        return Ok(redirect(&visit.link_back(&next.next)));
+        return Ok(redirect(&visit.link_back(&asked.next)));
     }
+    let why = if asked.after == RESET {
+        Why::PasswordReset
+    } else {
+        Why::Opened
+    };
     let fields = Fields {
-        next: next.next,
+        next: asked.next,
         ..Fields::default()
     };
-    draw(&app, &visit, &fields, false).await
+    draw(&app, &visit, &fields, why).await
 }
 
 pub async fn submit(
@@ -72,26 +96,24 @@ pub async fn submit(
     let password = std::mem::take(&mut fields.password);
     let signed_in = app.people.sign_in(&fields.email, password, &visit.token);
     let Some(token) = signed_in.await? else {
-        return draw(&app, &visit, &fields, true).await;
+        return draw(&app, &visit, &fields, Why::WrongPassword).await;
     };
     let mut response = redirect(&visit.link_back(&fields.next));
     start_session(&app.links, &mut response, &token);
     Ok(response)
 }
 
-async fn draw(
-    app: &App,
-    visit: &Visit,
-    typed: &Fields,
-    was_wrong: bool,
-) -> Result<Response, Failure> {
+async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Response, Failure> {
     let Some(organisation) = app.people.organisation().await? else {
         return Ok(redirect(&app.links.of_installation("/setup")));
     };
+    let was_wrong = why == Why::WrongPassword;
     let problem = was_wrong.then_some("Email or password is wrong.");
     let form = SignInForm {
         visit,
         next: &typed.next,
+        after_reset: why == Why::PasswordReset,
+        can_reset: app.mailer.is_some(),
         fields: focus_on_problem([
             Field::new("Email", "email", "email", "username").value(&typed.email),
             Field::new("Password", "password", "password", "current-password").problem(problem),

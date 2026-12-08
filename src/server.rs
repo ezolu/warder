@@ -21,6 +21,7 @@ use crate::{
     links::Links,
     logs::Logs,
     losses::{Losses, Saving},
+    mailer::{InvalidSmtp, Mailer, Sending, Smtp},
     pages::{self, App},
     people::People,
     processing::Processing,
@@ -40,6 +41,8 @@ pub struct Config {
     pub listen: SocketAddr,
     /// The address people open Warder at. If there is none, it is the one Warder listens on.
     pub base_url: Option<BaseUrl>,
+    /// The mail server to send email through. Without one, Warder sends none.
+    pub smtp: Option<Smtp>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,6 +58,8 @@ pub enum StartError {
         source: io::Error,
     },
     #[error(transparent)]
+    Smtp(#[from] InvalidSmtp),
+    #[error(transparent)]
     Storage(#[from] storage::Error),
 }
 
@@ -68,6 +73,7 @@ pub struct Server {
     commands: Socket,
     processing: Processing,
     saving_losses: Saving,
+    sending: Option<Sending>,
 }
 
 impl Server {
@@ -109,6 +115,13 @@ impl Server {
             data_dir: config.data_dir,
             source,
         })?;
+        let (mailer, sending) = match config.smtp {
+            Some(smtp) => {
+                let started = Mailer::start(smtp, links.base(), clock.clone()).await?;
+                (Some(started.0), Some(started.1))
+            }
+            None => (None, None),
+        };
         let saving_losses = Saving::start(losses.clone());
         let app = App {
             links,
@@ -118,6 +131,7 @@ impl Server {
             ingest,
             losses,
             projects,
+            mailer,
         };
         let processing = Processing::start(storage.clone(), clock.clone());
         let router = pages::router(app).layer(middleware::from_fn_with_state(clock.clone(), date));
@@ -138,6 +152,7 @@ impl Server {
             commands,
             processing,
             saving_losses,
+            sending,
         })
     }
 
@@ -146,18 +161,27 @@ impl Server {
         self.address
     }
 
-    /// Takes no more requests and commands, lets those under way finish for up to 5 seconds, and closes
-    /// the data directory. What is not processed by then waits in the Backlog.
+    /// Takes no more requests and commands, lets those under way and the emails that wait finish for up to
+    /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
         let _ = self.stop.send(());
-        let finish = async { tokio::join!(&mut self.http, self.commands.finish()) };
+        let finish = async {
+            let _ = tokio::join!(&mut self.http, self.commands.finish());
+            // Last, because a request can still have asked for an email.
+            if let Some(sending) = &mut self.sending {
+                sending.finish().await;
+            }
+        };
         tokio::select! {
-            _ = finish => {}
+            () = finish => {}
             () = self.clock.sleep_until(give_up_at) => {
-                tracing::warn!("stopping with requests unfinished");
+                tracing::warn!("stopping with requests or emails unfinished");
                 self.http.abort();
                 self.commands.abort();
+                if let Some(sending) = &self.sending {
+                    sending.abort();
+                }
             }
         }
         self.processing.stop().await;
