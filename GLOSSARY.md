@@ -93,6 +93,22 @@ _Avoid_: Monitor, heartbeat, cron job (for the Cron Monitor itself)
 One report from a run of a scheduled job to its Cron Monitor: started, succeeded or failed.
 _Avoid_: ping, heartbeat
 
+**Run**:
+One time a scheduled job was due or ran, as its Cron Monitor records it.
+_Avoid_: execution, job (for one run)
+
+**Missed run**:
+A Run that did not start within the time it may be late. It counts as a failure, unless it becomes a Late run.
+_Avoid_: skipped run
+
+**Late run**:
+A Run that was missed and then started after all. How it ended decides whether it counts as a success.
+_Avoid_: delayed run
+
+**Extra run**:
+A Run outside the schedule, such as one started by hand. Its result counts, but the next scheduled Run is still expected.
+_Avoid_: manual run, unscheduled run
+
 ## Triage
 
 **Label**:
