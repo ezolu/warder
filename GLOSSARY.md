@@ -128,6 +128,14 @@ _Avoid_: integration, notifier, destination
 One message sent to a Channel.
 _Avoid_: alert (as the message itself)
 
+**Recipient**:
+Who an email Channel sends to: a Member, or another email address.
+_Avoid_: subscriber, contact
+
+**Confirmed address**:
+An email address, not a Member's, whose reader has agreed to receive one Organisation's Notifications. Only an installation with many Organisations asks for this.
+_Avoid_: verified address, opted-in address
+
 ## Overview
 
 **Dashboard**:

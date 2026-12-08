@@ -12,7 +12,7 @@ A **User** is a person's sign-in; a **Member** is that User's place in the Organ
 |---|---|---|---|---|
 | Read Issues, Logs, Cron Monitors and the Dashboard, and search them | ✓ | ✓ | ✓ | ✓ |
 | See the list of Members, with their names, email addresses and Roles | ✓ | ✓ | ✓ | ✓ |
-| Set their own notification preferences | ✓ | ✓ | ✓ | ✓ |
+| Set their own notification preferences (ADR 0023) | ✓ | ✓ | ✓ | ✓ |
 | Resolve, Mute and Label Issues; save searches | ✓ | ✓ | ✓ | – |
 | Create Projects, change their settings, rotate and revoke DSNs, archive a Project | ✓ | ✓ | – | – |
 | Manage Channels, Alert rules and Cron Monitors | ✓ | ✓ | – | – |

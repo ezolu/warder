@@ -11,7 +11,7 @@ A Project's Rate limit is a setting of the Project, not of the installation: Own
 **Closed Organisation.** An Extension can close an Organisation and open it again, through a function of the core. Nothing in Warder's own binary does. While it is closed:
 
 - all its ingest is refused as for an Archived Project (ADR 0012), Check-ins included, with scope `organization` and reason `organization_closed`;
-- no Notifications or Invitations are sent, and queued Notifications are dropped;
+- no Notifications, Invitations or confirmation requests (ADR 0023) are sent, and queued Notifications are dropped;
 - its pages are shut to every Member, who see only that it is closed, with the Extension's own text if it gives one (ADR 0019);
 - its Cron Monitors stop expecting runs;
 - its data is kept, and expires by age.

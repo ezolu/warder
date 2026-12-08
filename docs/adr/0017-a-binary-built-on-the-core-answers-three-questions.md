@@ -7,7 +7,7 @@ The core is a library crate that other binaries can build on without forking it 
 | Question | When the core asks | Default |
 | --- | --- | --- |
 | May this data be taken? | For each envelope with Events or Logs | Yes |
-| What are this Organisation's limits: the Retention periods of Events and of Logs, and Invitations a day? | Each time expiry runs, and at each Invitation | The installation's Retention periods (ADR 0008), and no limit on Invitations |
+| What are this Organisation's limits: the Retention periods of Events and of Logs, Invitations a day, and email recipients (ADR 0023)? | Each time expiry runs, at each Invitation or confirmation request, and when an email recipient is added | The installation's Retention periods (ADR 0008), and no limit on Invitations or recipients |
 | Is this User an Operator? | On the Operator's pages (ADR 0018) | Yes, if they are an Owner |
 
 **Taking data.** The core counts, and the Extension only compares. With the question, the core gives what the envelope carries, the Organisation's running totals, and the Project's totals for the current hour. The answer is to take it, or to refuse some of its categories, for the Project or for the whole Organisation, for a number of whole seconds and with a reason. The core writes the response by the rules of ADR 0005 and shows the reason where it shows its own refusals (ADR 0014).
@@ -24,7 +24,8 @@ The core is a library crate that other binaries can build on without forking it 
 - the Organisation a page belongs to comes from its address, and first-run setup is off (ADR 0019);
 - removing a Member leaves their User, even if it was their last Organisation;
 - an Owner or Admin may turn off a Member's 2FA only if that User belongs to no other Organisation;
-- `warder recover` restores a sign-in and never grants a Role.
+- `warder recover` restores a sign-in and never grants a Role;
+- an address that is not a Member's confirms before the installation's SMTP sends it Notifications (ADR 0023).
 
 **What an Extension can add** when it starts: database tables, pages (ADR 0019), commands and background jobs.
 
@@ -33,7 +34,7 @@ The core is a library crate that other binaries can build on without forking it 
 - Its commands go through the local socket, as `warder recover` does (ADR 0011).
 - Its jobs wake only when something is due, and stop with the server.
 
-**When an Extension cannot answer**, no data is lost because of it. Ingest opens only once the Extension says it is ready. If an Organisation's limits cannot be read, its expiry is skipped until the next run, never run with the defaults, and an Invitation is refused with "try again".
+**When an Extension cannot answer**, no data is lost because of it. Ingest opens only once the Extension says it is ready. If an Organisation's limits cannot be read, its expiry is skipped until the next run, never run with the defaults, and an Invitation, a confirmation request or a new email recipient is refused with "try again".
 
 **No promise of stability.** The trait and the public functions may change in any release. The release notes list each change.
 
