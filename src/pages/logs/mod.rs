@@ -2,6 +2,7 @@
 
 mod asked;
 mod counts;
+mod patterns;
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,7 @@ use serde_json::Value;
 use self::{
     asked::{Asked, NoPeriod, RANGES},
     counts::Beside,
+    patterns::{Counted, Counts},
 };
 use super::{
     App, date,
@@ -54,8 +56,10 @@ struct List<'a> {
     page: &'a str,
     search: [Field<'a>; 1],
     dates: [Field<'a>; 2],
-    /// `None` if what was typed has a mistake.
+    is_patterns: bool,
+    /// Both are `None` if what was typed has a mistake. Otherwise there is the one for the view.
     result: Option<&'a Shown>,
+    patterns: Option<&'a Counted>,
 }
 
 /// What a search came to.
@@ -289,7 +293,40 @@ async fn draw_list(
         Err(NoPeriod::Address) => return Err(Failure::NotFound),
     };
     let before = asked.before()?;
-    let result = match (search, period) {
+    let is_patterns = asked.is_patterns()?;
+    let newest_first = asked.is_newest_first()?;
+    let to = |asked: &Asked| {
+        let address = asked.address(&page);
+        visit.links.in_organisation(&member.organisation, &address)
+    };
+    let (mut result, mut patterns) = (None, None);
+    match (search, period) {
+        (Some(search), Some(period)) if is_patterns => {
+            let counts = match app.logs.turn_to_count().await? {
+                None => None,
+                Some(turn) => {
+                    // Time went by while others counted.
+                    let now = app.logs.now();
+                    let period = asked.period(now).unwrap_or(period);
+                    let logs = &app.logs;
+                    let counting = logs.count_patterns(turn, &projects, search, period, now);
+                    let list = |term: Option<String>| {
+                        let q = logs::add(&asked.q, &term?)?;
+                        Some(to(&Asked { q, ..asked.list() }))
+                    };
+                    Some(Counts::new(counting.await?, newest_first, list))
+                }
+            };
+            let order = |shown, is_newest| {
+                let link = to(&asked.patterns(is_newest));
+                (shown, link, is_newest == newest_first)
+            };
+            patterns = Some(Counted {
+                orders: [order("Most Logs", false), order("Newest", true)],
+                period: asked.in_words(&period),
+                counts,
+            });
+        }
         (Some(search), Some(period)) => {
             let found = app
                 .logs
@@ -298,9 +335,7 @@ async fn draw_list(
             let add = |term: Option<String>| {
                 let q = logs::add(&asked.q, &term?)?;
                 let is_added = q == asked.q.trim();
-                let address = Asked { q, ..asked.first() }.address(&page);
-                let link = visit.links.in_organisation(&member.organisation, &address);
-                Some((link, is_added))
+                Some((to(&Asked { q, ..asked.first() }), is_added))
             };
             let Found {
                 logs,
@@ -313,7 +348,7 @@ async fn draw_list(
                 Rest::More(last) => (Some(last), None),
                 Rest::NotSearched(last) => (Some(last), Some(last.happened_at()?)),
             };
-            Some(Shown {
+            result = Some(Shown {
                 logs,
                 period: asked.in_words(&period),
                 has_days: period.until.duration_since(period.since)
@@ -322,10 +357,10 @@ async fn draw_list(
                 older: older.map(|position| asked.older(position, now)),
                 searched_to,
                 counts: Beside::new(&counts, &attributes, add),
-            })
+            });
         }
-        _ => None,
-    };
+        _ => {}
+    }
     let [from, until] = [&asked.from, &asked.until].map(|typed| asked::shown(typed));
     let middle = List {
         visit,
@@ -349,12 +384,15 @@ async fn draw_list(
                 .help("Up to 31 days after the start. Leave it empty for now.")
                 .problem(of_until),
         ]),
+        is_patterns,
         result: result.as_ref(),
+        patterns: patterns.as_ref(),
     };
     let drawn = frames::signed_in(visit, member, Some(section), &title, &middle)?;
-    Ok(match result {
-        Some(_) => drawn,
-        None => (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response(),
+    Ok(if result.is_some() || patterns.is_some() {
+        drawn
+    } else {
+        (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response()
     })
 }
 

@@ -3,55 +3,28 @@
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::support::{
     PATIENCE,
-    browser::Browser,
+    log_files::{change, make_endless},
     people::set_up,
-    sdk::{Sdk, create_project, event_id, log, logs_envelope, open_until_it_shows},
+    sdk::{
+        Sdk, create_project, log, log_with, logs_envelope, made_from, open_until_it_shows,
+        until_processed,
+    },
     server::TestServer,
     soon,
 };
 
-/// A Log with a severity and Attributes, each with its type in JSON.
-fn log_with(seconds: f64, level: &str, attributes: &Value) -> Value {
-    let mut log = log(seconds, "Paid");
-    log["level"] = level.into();
-    let attributes = attributes.as_object().unwrap().iter();
-    let attributes: Map<_, _> = attributes
-        .map(|(key, value)| (key.clone(), json!({ "value": value })))
-        .collect();
-    log["attributes"] = attributes.into();
-    log
-}
-
-fn made_from(seconds: f64, template: &str) -> Value {
-    log_with(
-        seconds,
-        "info",
-        &json!({ "sentry.message.template": template }),
-    )
-}
-
-/// Returns once all that was sent before is processed, as that of one Project keeps its order.
-async fn until_processed(browser: &mut Browser, sdk: &Sdk, number: usize) {
-    let message = format!("Marker {number}.");
-    let event = json!({ "message": message, "fingerprint": [message] });
-    sdk.capture(&event_id(number), &event).await;
-    let project = sdk.dsn.path().rsplit('/').next().unwrap();
-    open_until_it_shows(browser, &format!("/projects/{project}/issues"), &message).await;
-}
-
 /// Where Logs are read although the hourly counts have them, every query fails.
 fn refuse_to_read(server: &TestServer, file: &str, condition: &str) {
-    let file = Connection::open(server.data_dir().join("logs").join(file)).unwrap();
     let trap = format!(
         "ALTER TABLE logs RENAME TO kept;
         CREATE VIEW logs AS SELECT id, template, environment, release, trace_id, span_id, message,
             attributes, iif({condition}, abs(-9223372036854775808), severity) AS severity FROM kept"
     );
-    file.execute_batch(&trap).unwrap();
+    change(server, file, &trap);
 }
 
 const DAY: &str = "/projects/1/logs?range=24h";
@@ -236,6 +209,8 @@ async fn whole_hours_are_counted_without_reading_their_logs() {
     let page = browser.open(DAY).await;
     assert_eq!(page.counts("Severity"), ["warn 8", "info 11,000"]);
     assert_eq!(page.counts("Release"), ["1 8"]);
+    let patterns = browser.open(&format!("{DAY}&view=patterns")).await;
+    patterns.shows("11,008 Logs without a Log pattern.");
     // The trap works.
     assert_eq!(
         browser.open(&format!("{DAY}&q=severity:warn")).await.status,
@@ -428,19 +403,7 @@ async fn counting_ends_after_a_second_and_says_how_far_back_it_got() {
     ])
     .await;
     until_processed(&mut browser, &sdk, 1).await;
-    let file = server.data_dir().join("logs/p1-d2029-12-31.sqlite3");
-    let endless = "ALTER TABLE logs RENAME TO kept;
-        CREATE VIEW logs AS
-            WITH RECURSIVE endless (id) AS (
-                SELECT 1 UNION ALL SELECT id + 1 FROM endless WHERE id < 300000000
-            )
-            SELECT endless.id, severity, template, environment, release, trace_id, span_id, message,
-                attributes
-            FROM endless JOIN kept ON kept.id = -endless.id";
-    Connection::open(file)
-        .unwrap()
-        .execute_batch(endless)
-        .unwrap();
+    make_endless(&server, "p1-d2029-12-31.sqlite3");
     for (query, count, back_to) in [
         // The hours are known. Only the part of one before them has to be read.
         ("", "info 3", "31 Dec 2029, 06:00:00 UTC"),

@@ -173,6 +173,16 @@ button, .btn {
   .logs .help { flex: none; max-width: 12rem; }
 }
 
+/* The same for Log patterns: the template, since when, and how many Logs. */
+.patterns div { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; min-height: var(--target); padding: .5rem .75rem; color: var(--muted-foreground); }
+.patterns .log-message { order: 0; }
+.patterns .help { margin-left: 0; }
+.log-count { margin-left: auto; font-variant-numeric: tabular-nums; font-weight: 600; white-space: nowrap; }
+@media (min-width: 768px) {
+  .patterns div { flex-wrap: nowrap; }
+  .log-count { min-width: 7rem; margin-left: 0; text-align: end; }
+}
+
 /* Names with their values: <dl class="facts">. */
 .facts { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .375rem 1.5rem; overflow-wrap: anywhere; }
 .facts > dt { max-width: 14rem; color: var(--muted-foreground); }

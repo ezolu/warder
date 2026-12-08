@@ -13,6 +13,7 @@ use super::{
     dictionary::Reader,
     search::{Comparison, Condition},
     storing::{indexed_value, is_indexed},
+    tally::InFile,
 };
 use crate::{
     events::hex_id,
@@ -78,11 +79,53 @@ impl Searched {
     /// the one before.
     pub fn scan(
         &mut self,
-        (lowest, mut highest): (i64, i64),
+        ids: (i64, i64),
         most: usize,
         time: &TimeLimit,
     ) -> Result<Scanned, Error> {
+        let LogFile { project_id, day } = self.file;
         let mut found = Vec::new();
+        let back_to = self.each(ids, time, |id, _| {
+            found.push(Position {
+                day,
+                id,
+                project_id,
+            });
+            Ok(found.len() < most)
+        })?;
+        Ok(Scanned {
+            found,
+            back_to,
+            is_time_up: time.is_up() && back_to > ids.0,
+        })
+    }
+
+    /// Counts all Logs from `highest` down to `lowest`. Returns whether there was time for that.
+    pub fn count(
+        &mut self,
+        ids: (i64, i64),
+        time: &TimeLimit,
+        in_file: &mut InFile,
+    ) -> Result<bool, Error> {
+        let back_to = self.each(ids, time, |id, log| {
+            in_file.add(id, log)?;
+            Ok(true)
+        })?;
+        Ok(back_to <= ids.0)
+    }
+
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// Calls `found` for each Log that the search finds, the newest first, until that returns false or the time
+    /// is up. Returns the id down to which every Log was searched.
+    fn each(
+        &mut self,
+        (lowest, mut highest): (i64, i64),
+        time: &TimeLimit,
+        mut found: impl FnMut(i64, &Row<'_>) -> Result<bool, Error>,
+    ) -> Result<i64, Error> {
         loop {
             let next = self.candidates.next(&self.connection, lowest, highest);
             let next = match time.unless_up(next)? {
@@ -93,39 +136,34 @@ impl Searched {
                 highest = lowest - 1;
                 break;
             };
-            let checked = self.check(id, lowest);
-            let Some(is_found) = time.unless_up(checked)? else {
+            let checked = self.check(id, lowest, &mut found);
+            let Some(goes_on) = time.unless_up(checked)? else {
                 highest = id;
                 break;
             };
             highest = id - 1;
-            if is_found {
-                found.push(Position {
-                    day: self.file.day,
-                    id,
-                    project_id: self.file.project_id,
-                });
-            }
-            if found.len() >= most {
+            if !goes_on {
                 break;
             }
         }
-        Ok(Scanned {
-            found,
-            back_to: highest + 1,
-            is_time_up: time.is_up() && highest >= lowest,
-        })
+        Ok(highest + 1)
     }
 
-    /// Whether the search finds the Log with the id `id`.
-    fn check(&mut self, id: i64, lowest: i64) -> Result<bool, Error> {
+    /// Calls `found` if the search finds the Log with the id `id`. Returns whether to go on.
+    fn check(
+        &mut self,
+        id: i64,
+        lowest: i64,
+        found: &mut impl FnMut(i64, &Row<'_>) -> Result<bool, Error>,
+    ) -> Result<bool, Error> {
         let mut query = self.connection.prepare_cached(
+            // It starts with what `InFile` reads.
             "SELECT severity, environment, release, template, trace_id, span_id, attributes
             FROM logs WHERE id = ?1",
         )?;
         let mut rows = query.query([id])?;
         let Some(row) = rows.next()? else {
-            return Ok(false);
+            return Ok(true);
         };
         let mut candidate = Candidate {
             file: &self.connection,
@@ -135,7 +173,11 @@ impl Searched {
             reader: &mut self.reader,
             attributes: None,
         };
-        self.test.holds(&mut candidate)
+        if self.test.holds(&mut candidate)? {
+            found(id, row)
+        } else {
+            Ok(true)
+        }
     }
 }
 

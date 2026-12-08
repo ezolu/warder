@@ -10,7 +10,7 @@ use crate::support::{
     mail::MailServer,
     people::{AMIRA, PASSWORD, set_up},
     process::recovery_link,
-    sdk::{Sdk, event_id, log, open_until_it_shows},
+    sdk::{Sdk, event_id, log, made_from, open_until_it_shows},
     server::TestServer,
     soon,
 };
@@ -414,6 +414,11 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let found_logs = browser.submit(&logs, "Search", &[("q", "paid")]).await;
     let found_log = browser.open(&found_logs.logs()[0].link).await;
     let unfound_logs = browser.submit(&all_logs, "Search", &[("q", "lost")]).await;
+    let no_patterns = browser.open(&logs.link("Patterns").unwrap()).await;
+    let template = made_from(0.0, "Paid {order}");
+    Sdk::with_dsn(&dsn).log(&[template]).await;
+    let patterns = format!("{path}/logs?view=patterns&order=newest");
+    let patterns = open_until_it_shows(&mut browser, &patterns, "Paid {order}").await;
     let wrong_search = browser.submit(&logs, "Search", &[("q", "(")]).await;
     let fields = [("from", "2029-12-31T00:00"), ("until", "never")];
     let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
@@ -472,6 +477,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         found_logs,
         found_log,
         unfound_logs,
+        no_patterns,
+        patterns,
         wrong_search,
         wrong_dates,
         browser.open(&format!("{path}/projects/1/issues/1")).await,

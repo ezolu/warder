@@ -11,21 +11,17 @@ use jiff::Timestamp;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 
 use super::{
-    Log, first_id,
-    reading::{Period, growth},
+    Log,
+    reading::Period,
     search::Severities,
-    tally::{Counts, InFile, Reach, Tally},
+    slices::{self, Wanted},
+    tally::{A_DAY, HOUR, OfName, Reach, Tally, add_name},
 };
-use crate::storage::{Day, Error, LogFile, LogFiles, TimeLimit};
+use crate::storage::{Error, LogFile, LogFiles, TimeLimit};
 
 /// How many Log patterns of a Project are kept for each day: the first that came, which are those with the
 /// lowest ids in the day's file. The rest are counted together.
 pub const MOST_PATTERNS: i64 = 1000;
-
-/// In microseconds, as all times here that are not in a table.
-const SECOND: i64 = 1_000_000;
-const HOUR: i64 = 3600 * SECOND;
-const A_DAY: i64 = 24 * HOUR;
 
 /// What the Logs that are counted together share, as the column `kind` has it.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -167,7 +163,7 @@ pub fn count(
     severities: Severities,
     period: Period,
     now: Timestamp,
-) -> Result<Counts, Error> {
+) -> Result<(Tally, Reach), Error> {
     let start = period.since.as_microsecond();
     let mut end = period.until.as_microsecond();
     if period.until > now {
@@ -184,162 +180,101 @@ pub fn count(
         let end = period.until.as_microsecond();
         [(false, start..end), (true, 0..0), (false, 0..0)]
     };
-    let counting = Counting {
-        files,
-        time,
-        projects,
-        severities,
-    };
     let mut tally = Tally::default();
     for (are_whole, part) in parts {
         let uncounted = if are_whole {
-            counting.hours(part, &mut tally)?
+            count_hours(files, time, projects, severities, part, &mut tally)?
         } else {
-            counting.logs(part, &mut tally)?
+            let wanted = Wanted::Severities(severities);
+            slices::count(files, time, projects, wanted, part, &mut tally)?
         };
         if let Some(back_to) = uncounted {
-            let back_to = Timestamp::from_microsecond(back_to);
-            // It is in the period, or at its end.
-            let back_to = back_to.unwrap_or(period.until).min(period.until);
-            return Ok(tally.finish(Reach::BackTo(back_to)));
+            return Ok((tally, Reach::back_to(back_to, period)));
         }
     }
-    Ok(tally.finish(Reach::Everything))
+    Ok((tally, Reach::Everything))
 }
 
 fn up_to_hour(time: i64) -> i64 {
     (time + HOUR - 1).div_euclid(HOUR) * HOUR
 }
 
-struct Counting<'a> {
-    files: &'a LogFiles,
-    time: &'a TimeLimit,
-    projects: &'a [i64],
+/// Counts whole hours, one day after the other. Returns how far back it got if the time is up before it is
+/// through.
+fn count_hours(
+    files: &LogFiles,
+    time: &TimeLimit,
+    projects: &[i64],
     severities: Severities,
+    hours: Range<i64>,
+    tally: &mut Tally,
+) -> Result<Option<i64>, Error> {
+    if hours.is_empty() {
+        return Ok(None);
+    }
+    let Some(main) = time.unless_up(files.open_main(time))? else {
+        return Ok(Some(hours.end));
+    };
+    let mut end = hours.end;
+    while end > hours.start {
+        let start = ((end - 1).div_euclid(A_DAY) * A_DAY).max(hours.start);
+        let mut slice = Tally::default();
+        for project in projects {
+            if time.is_up() {
+                return Ok(Some(end));
+            }
+            let counted = add_kept(&main, *project, severities, start..end, &mut slice);
+            if time.unless_up(counted)?.is_none() {
+                return Ok(Some(end));
+            }
+        }
+        tally.add(slice);
+        end = start;
+    }
+    Ok(None)
 }
 
-/// Both return how far back they got if the time is up before they are through.
-impl Counting<'_> {
-    /// Counts whole hours, one day after the other.
-    fn hours(&self, hours: Range<i64>, tally: &mut Tally) -> Result<Option<i64>, Error> {
-        if hours.is_empty() {
-            return Ok(None);
+fn add_kept(
+    main: &Connection,
+    project: i64,
+    severities: Severities,
+    hours: Range<i64>,
+    tally: &mut Tally,
+) -> Result<(), Error> {
+    let mut query = main.prepare_cached(
+        "SELECT kind, name, severity, logs, hour_at FROM log_counts
+        WHERE project_id = ?1 AND hour_at >= ?2 AND hour_at < ?3 ORDER BY hour_at",
+    )?;
+    let hours = (milliseconds(hours.start), milliseconds(hours.end));
+    let mut rows = query.query((project, hours.0, hours.1))?;
+    let mut named = HashMap::<i64, (i64, OfName)>::new();
+    while let Some(row) = rows.next()? {
+        let (kind, name, severity, logs): (i64, i64, u8, i64) =
+            (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
+        if !severities.contain(severity) {
+            continue;
         }
-        let Some(main) = self.time.unless_up(self.files.open_main(self.time))? else {
-            return Ok(Some(hours.end));
+        if kind == Kind::All as i64 {
+            *tally.severities.entry(severity).or_default() += logs;
+        } else if name == 0 {
+            tally.other_patterns += logs;
+        } else {
+            // The first is of the earliest hour.
+            let since = row.get::<_, i64>(4)? * 1000;
+            let first = (kind, OfName { logs: 0, since });
+            named.entry(name).or_insert(first).1.logs += logs;
+        }
+    }
+    let mut find = main.prepare_cached("SELECT name FROM log_names WHERE id = ?1")?;
+    for (id, (kind, of_name)) in named {
+        let names = if kind == Kind::Environment as i64 {
+            &mut tally.environments
+        } else if kind == Kind::Release as i64 {
+            &mut tally.releases
+        } else {
+            &mut tally.patterns
         };
-        let mut end = hours.end;
-        while end > hours.start {
-            let start = ((end - 1).div_euclid(A_DAY) * A_DAY).max(hours.start);
-            let mut slice = Tally::default();
-            for project in self.projects {
-                if self.time.is_up() {
-                    return Ok(Some(end));
-                }
-                let counted = self.kept(&main, *project, start..end, &mut slice);
-                if self.time.unless_up(counted)?.is_none() {
-                    return Ok(Some(end));
-                }
-            }
-            tally.add(slice);
-            end = start;
-        }
-        Ok(None)
+        add_name(names, find.query_row([id], |row| row.get(0))?, of_name);
     }
-
-    fn kept(
-        &self,
-        main: &Connection,
-        project: i64,
-        hours: Range<i64>,
-        tally: &mut Tally,
-    ) -> Result<(), Error> {
-        let mut query = main.prepare_cached(
-            "SELECT kind, name, severity, logs FROM log_counts
-            WHERE project_id = ?1 AND hour_at >= ?2 AND hour_at < ?3",
-        )?;
-        let hours = (milliseconds(hours.start), milliseconds(hours.end));
-        let mut rows = query.query((project, hours.0, hours.1))?;
-        let mut named = HashMap::<i64, (i64, i64)>::new();
-        while let Some(row) = rows.next()? {
-            let (kind, name, severity, logs): (i64, i64, u8, i64) =
-                (row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?);
-            if !self.severities.contain(severity) {
-                continue;
-            }
-            if kind == Kind::All as i64 {
-                *tally.severities.entry(severity).or_default() += logs;
-            } else if name == 0 {
-                tally.other_patterns += logs;
-            } else {
-                named.entry(name).or_insert((kind, 0)).1 += logs;
-            }
-        }
-        let mut find = main.prepare_cached("SELECT name FROM log_names WHERE id = ?1")?;
-        for (id, (kind, logs)) in named {
-            let names = if kind == Kind::Environment as i64 {
-                &mut tally.environments
-            } else if kind == Kind::Release as i64 {
-                &mut tally.releases
-            } else {
-                &mut tally.patterns
-            };
-            let name = find.query_row([id], |row| row.get(0))?;
-            *names.entry(name).or_default() += logs;
-        }
-        Ok(())
-    }
-
-    /// Counts a part of an hour, or of two, by reading each Log.
-    fn logs(&self, part: Range<i64>, tally: &mut Tally) -> Result<Option<i64>, Error> {
-        let mut end = part.end;
-        let mut length = 60 * SECOND;
-        while end > part.start {
-            let left = self.time.left();
-            let midnight = (end - 1).div_euclid(A_DAY) * A_DAY;
-            let start = (end - length).max(midnight).max(part.start);
-            let mut slice = Tally::default();
-            for project in self.projects {
-                if self.time.is_up() {
-                    return Ok(Some(end));
-                }
-                let counted = self.read(*project, start..end, &mut slice);
-                if self.time.unless_up(counted)?.is_none() {
-                    return Ok(Some(end));
-                }
-            }
-            tally.add(slice);
-            let next = (end - start) as f64 * growth(left, self.time.left());
-            length = (next as i64).clamp(SECOND / 1000, HOUR);
-            end = start;
-        }
-        Ok(None)
-    }
-
-    /// Reads the Logs of a part of one day.
-    fn read(&self, project_id: i64, part: Range<i64>, tally: &mut Tally) -> Result<(), Error> {
-        let day = Day::of(at(part.start)?);
-        let file = LogFile { project_id, day };
-        let Some((file, _)) = self.files.open(file, self.time)? else {
-            return Ok(());
-        };
-        let columns = InFile::COLUMNS;
-        let mut query = file.prepare(&format!(
-            "SELECT {columns} FROM logs WHERE id >= ?1 AND id < ?2"
-        ))?;
-        let ids = (first_id(day, at(part.start)?), first_id(day, at(part.end)?));
-        let mut rows = query.query(ids)?;
-        let mut in_file = InFile::default();
-        while let Some(log) = rows.next()? {
-            if self.severities.contain(log.get(0)?) {
-                in_file.add(log)?;
-            }
-        }
-        Ok(in_file.finish(&file, MOST_PATTERNS, tally)?)
-    }
-}
-
-fn at(microseconds: i64) -> Result<Timestamp, Error> {
-    let time = Timestamp::from_microsecond(microseconds);
-    time.map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, microseconds).into())
+    Ok(())
 }

@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::{io::AsyncWriteExt, net::TcpStream};
 use url::Url;
 
@@ -263,4 +263,34 @@ pub fn logs_envelope(logs: &[Value]) -> String {
         {{\"type\":\"log\",\"item_count\":{count},\"length\":{length},\
         \"content_type\":\"application/vnd.sentry.items.log+json\"}}\n{batch}\n"
     )
+}
+
+/// A Log that says "Paid", with a severity and Attributes, each with its type in JSON.
+pub fn log_with(seconds: f64, level: &str, attributes: &Value) -> Value {
+    let mut log = log(seconds, "Paid");
+    log["level"] = level.into();
+    let attributes = attributes.as_object().unwrap().iter();
+    let attributes: Map<_, _> = attributes
+        .map(|(key, value)| (key.clone(), json!({ "value": value })))
+        .collect();
+    log["attributes"] = attributes.into();
+    log
+}
+
+/// One of the Log pattern `template`.
+pub fn made_from(seconds: f64, template: &str) -> Value {
+    log_with(
+        seconds,
+        "info",
+        &json!({ "sentry.message.template": template }),
+    )
+}
+
+/// Returns once all that was sent before is processed, as that of one Project keeps its order.
+pub async fn until_processed(browser: &mut Browser, sdk: &Sdk, number: usize) {
+    let message = format!("Marker {number}.");
+    let event = json!({ "message": message, "fingerprint": [message] });
+    sdk.capture(&event_id(number), &event).await;
+    let project = sdk.dsn.path().rsplit('/').next().unwrap();
+    open_until_it_shows(browser, &format!("/projects/{project}/issues"), &message).await;
 }

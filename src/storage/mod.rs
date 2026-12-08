@@ -132,6 +132,8 @@ struct Inner {
     log_files: LogFiles,
     /// One permit for each read of Logs that may start.
     log_reads: Arc<Semaphore>,
+    /// One permit, for the count of Log patterns that may run (ADR 0021).
+    pattern_counts: Arc<Semaphore>,
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
     backlog_room: Room,
@@ -184,6 +186,7 @@ impl Storage {
             payloads: Payloads::new(data_dir),
             log_files,
             log_reads: Arc::new(Semaphore::new(LOG_READS)),
+            pattern_counts: Arc::new(Semaphore::new(1)),
             arrived,
             backlog_room,
             turns: Arc::default(),
@@ -355,19 +358,21 @@ impl Storage {
         &self,
         work: impl FnOnce(&LogFiles) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let permit = self.log_read().await?;
+        let turn = self.log_turn().await?;
         let files = self.0.log_files.clone();
         let reading = spawn_blocking(move || {
-            let _permit = permit;
+            let _turn = turn;
             work(&files)
         });
         finished(reading.await)
     }
 
     /// Like [`Storage::read_logs`], for `work` that could go on for long. It must return what it has once its
-    /// time is up, which is `length` after its turn came, or when the caller goes away.
+    /// time is up, which is `length` after this is called, or when the caller goes away. Only then can someone
+    /// else have the turn.
     pub(crate) async fn read_logs_for<T: Send + 'static>(
         &self,
+        turn: LogTurn,
         length: SignedDuration,
         clock: &Clock,
         work: impl FnOnce(&LogFiles, &TimeLimit) -> Result<T, Error> + Send + 'static,
@@ -379,13 +384,12 @@ impl Storage {
             }
         }
 
-        let permit = self.log_read().await?;
         let files = self.0.log_files.clone();
         let time = TimeLimit::start(clock, length);
         let _ended = EndWhenDropped(time.clone());
         let of_work = time.clone();
         let mut reading = spawn_blocking(move || {
-            let _permit = permit;
+            let _turn = turn;
             work(&files, &of_work)
         });
         tokio::select! {
@@ -397,10 +401,22 @@ impl Storage {
         }
     }
 
-    /// Waits for a turn to read Logs.
-    async fn log_read(&self) -> Result<OwnedSemaphorePermit, Error> {
-        let permit = Arc::clone(&self.0.log_reads).acquire_owned().await;
-        permit.map_err(|_| Error::Closed)
+    /// Waits for a turn to read Logs. Whoever stops waiting leaves the queue.
+    pub(crate) async fn log_turn(&self) -> Result<LogTurn, Error> {
+        Ok(LogTurn {
+            _read: permit(&self.0.log_reads).await?,
+            _count: None,
+        })
+    }
+
+    /// The same for a count of Log patterns, of which one runs at a time. While it waits for that, it is in
+    /// nobody else's way.
+    pub(crate) async fn pattern_count_turn(&self) -> Result<LogTurn, Error> {
+        let count = permit(&self.0.pattern_counts).await?;
+        Ok(LogTurn {
+            _count: Some(count),
+            ..self.log_turn().await?
+        })
     }
 
     /// For processing, which reads the dictionaries.
@@ -418,9 +434,21 @@ impl Storage {
         // The readers first: the last connection to close tidies up, and must be able to write.
         self.0.main.close();
         self.0.backlog.close();
+        self.0.pattern_counts.close();
         self.0.log_reads.close();
         self.0.writer.close().await;
     }
+}
+
+/// Lets its holder read Logs. Dropping it lets the next one in.
+pub(crate) struct LogTurn {
+    _read: OwnedSemaphorePermit,
+    _count: Option<OwnedSemaphorePermit>,
+}
+
+async fn permit(semaphore: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Error> {
+    let permit = Arc::clone(semaphore).acquire_owned().await;
+    permit.map_err(|_| Error::Closed)
 }
 
 /// What came of work on another thread. A panic there goes on here.

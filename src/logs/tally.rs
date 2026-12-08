@@ -9,11 +9,23 @@ use jiff::Timestamp;
 use rusqlite::{Connection, Row};
 use serde_json::Value;
 
-use super::{Position, Severity, attributes, dictionary::Reader, storing::is_indexed};
-use crate::storage::{Error, LogFile, LogFiles};
+use super::{
+    IDS_A_MICROSECOND, Position, Severity, attributes, dictionary::Reader, reading::Period,
+    storing::is_indexed,
+};
+use crate::storage::{Day, Error, LogFile, LogFiles};
+
+/// In microseconds, as all times that are counted with.
+pub const SECOND: i64 = 1_000_000;
+pub const HOUR: i64 = 3600 * SECOND;
+pub const A_DAY: i64 = 24 * HOUR;
 
 /// How many of the newest matches are counted if every one has to be read (ADR 0021).
 pub const COUNTED: usize = 10_000;
+
+/// How many different Log patterns have a count of their own, which limits the memory for one count. Those
+/// that are found after them are counted together.
+pub const MOST_NAMES: usize = 10_000;
 
 /// How many values of each kind are shown.
 const SHOWN: usize = 10;
@@ -36,6 +48,15 @@ pub enum Reach {
     Newest,
     /// The time was up. Everything from here on was counted.
     BackTo(Timestamp),
+}
+
+impl Reach {
+    /// For a count of `period` that got back to `time`, in microseconds since 1970. That can be after its end,
+    /// as whole hours are counted.
+    pub fn back_to(time: i64, period: Period) -> Self {
+        let time = Timestamp::from_microsecond(time).unwrap_or(period.until);
+        Self::BackTo(time.min(period.until))
+    }
 }
 
 /// How many Logs have each value.
@@ -83,17 +104,38 @@ fn add<K: Eq + Hash>(counts: &mut HashMap<K, i64>, key: K, logs: i64) {
     *counts.entry(key).or_default() += logs;
 }
 
+/// What is counted for each Environment, Release and Log pattern.
+#[derive(Clone, Copy)]
+pub struct OfName {
+    pub logs: i64,
+    /// The start of the first hour that has any of them.
+    pub since: i64,
+}
+
+impl OfName {
+    fn add(&mut self, other: Self) {
+        self.logs += other.logs;
+        self.since = self.since.min(other.since);
+    }
+}
+
+pub fn add_name<K: Eq + Hash>(names: &mut HashMap<K, OfName>, name: K, more: OfName) {
+    let of_name = names.entry(name).and_modify(|of_name| of_name.add(more));
+    of_name.or_insert(more);
+}
+
 #[derive(Default)]
 pub struct Tally {
     /// By their numbers.
     pub severities: HashMap<u8, i64>,
-    pub environments: HashMap<String, i64>,
-    pub releases: HashMap<String, i64>,
-    pub patterns: HashMap<String, i64>,
+    pub environments: HashMap<String, OfName>,
+    pub releases: HashMap<String, OfName>,
+    pub patterns: HashMap<String, OfName>,
     pub other_patterns: i64,
 }
 
 impl Tally {
+    /// Adds what was counted in the time before.
     pub fn add(&mut self, other: Self) {
         for (severity, logs) in other.severities {
             add(&mut self.severities, severity, logs);
@@ -101,10 +143,17 @@ impl Tally {
         for (all, more) in [
             (&mut self.environments, other.environments),
             (&mut self.releases, other.releases),
-            (&mut self.patterns, other.patterns),
         ] {
-            for (name, logs) in more {
-                add(all, name, logs);
+            for (name, of_name) in more {
+                add_name(all, name, of_name);
+            }
+        }
+        for (pattern, of_pattern) in other.patterns {
+            // Once it is full, one that is not there never comes in, so those that are have all their Logs.
+            if self.patterns.len() < MOST_NAMES || self.patterns.contains_key(&pattern) {
+                add_name(&mut self.patterns, pattern, of_pattern);
+            } else {
+                self.other_patterns += of_pattern.logs;
             }
         }
         self.other_patterns += other.other_patterns;
@@ -116,59 +165,68 @@ impl Tally {
         for (number, logs) in self.severities {
             *severities.entry(Severity(number).family()).or_default() += logs;
         }
+        let most = |names: HashMap<String, OfName>| {
+            let names = names
+                .into_iter()
+                .map(|(name, of_name)| (name, of_name.logs));
+            Most::of(names, SHOWN)
+        };
         Counts {
             reach,
             severities: severities.into_iter().rev().collect(),
-            environments: Most::of(self.environments, SHOWN),
-            releases: Most::of(self.releases, SHOWN),
-            patterns: Most::of(self.patterns, SHOWN),
+            environments: most(self.environments),
+            releases: most(self.releases),
+            patterns: most(self.patterns),
             other_patterns: self.other_patterns,
         }
     }
 }
 
-/// The severity, and the numbers of the Environment, the Release and the Log pattern.
-type Combination = (u8, Option<i64>, Option<i64>, Option<i64>);
+/// The hour of the day, the severity, and the numbers of the Environment, the Release and the Log pattern.
+type Combination = (i64, u8, Option<i64>, Option<i64>, Option<i64>);
 
 /// Counts the Logs of one file by the numbers that stand for names there, and looks those up in the end.
 #[derive(Default)]
 pub struct InFile(HashMap<Combination, i64>);
 
 impl InFile {
-    /// What [`InFile::add`] reads, in this order.
+    /// What [`InFile::add`] reads of a Log, before any other columns.
     pub const COLUMNS: &str = "severity, environment, release, template";
 
-    pub fn add(&mut self, log: &Row<'_>) -> rusqlite::Result<()> {
-        let values = (log.get(0)?, log.get(1)?, log.get(2)?, log.get(3)?);
+    pub fn add(&mut self, id: i64, log: &Row<'_>) -> rusqlite::Result<()> {
+        let hour = id / (HOUR * IDS_A_MICROSECOND);
+        let values = (hour, log.get(0)?, log.get(1)?, log.get(2)?, log.get(3)?);
         add(&mut self.0, values, 1);
         Ok(())
     }
 
-    /// Log patterns with a number above `most_patterns` are counted together.
+    /// `file` has the Logs of `day`. Log patterns with a number above `most_patterns` are counted together.
     pub fn finish(
         self,
         file: &Connection,
+        day: Day,
         most_patterns: i64,
         tally: &mut Tally,
     ) -> rusqlite::Result<()> {
         let (mut environments, mut releases) = (HashMap::new(), HashMap::new());
         let mut patterns = HashMap::new();
-        for ((severity, environment, release, pattern), logs) in self.0 {
+        for ((hour, severity, environment, release, pattern), logs) in self.0 {
             add(&mut tally.severities, severity, logs);
-            for (counts, id) in [
+            let since = day.start() + hour * HOUR;
+            for (names, id) in [
                 (&mut environments, environment),
                 (&mut releases, release),
                 (&mut patterns, pattern),
             ] {
                 if let Some(id) = id {
-                    add(counts, id, logs);
+                    add_name(names, id, OfName { logs, since });
                 }
             }
         }
-        patterns.retain(|id, logs| {
+        patterns.retain(|id, of_pattern| {
             let is_kept = *id <= most_patterns;
             if !is_kept {
-                tally.other_patterns += *logs;
+                tally.other_patterns += of_pattern.logs;
             }
             is_kept
         });
@@ -180,9 +238,8 @@ impl InFile {
             (template, patterns, &mut tally.patterns),
         ] {
             let mut find = file.prepare_cached(sql)?;
-            for (id, logs) in ids {
-                let name: String = find.query_row([id], |row| row.get(0))?;
-                add(names, name, logs);
+            for (id, of_name) in ids {
+                add_name(names, find.query_row([id], |row| row.get(0))?, of_name);
             }
         }
         Ok(())
@@ -215,11 +272,11 @@ impl Matches {
                 for id in ids {
                     let mut rows = query.query([id])?;
                     if let Some(log) = rows.next()? {
-                        in_file.add(log)?;
+                        in_file.add(id, log)?;
                         self.add_attributes(attributes(&mut reader, log.get_ref(4)?)?);
                     }
                 }
-                Ok(in_file.finish(logs, i64::MAX, &mut self.tally)?)
+                Ok(in_file.finish(logs, file.day, i64::MAX, &mut self.tally)?)
             })?;
         }
         Ok(())

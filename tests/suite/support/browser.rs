@@ -47,6 +47,17 @@ pub struct ListedLog {
     pub project: String,
 }
 
+/// One Log pattern in the Patterns view.
+#[derive(Clone, Debug)]
+pub struct ListedPattern {
+    /// `None` if its Logs cannot be searched for.
+    pub link: Option<String>,
+    pub template: String,
+    /// The hour from which on it has Logs. Empty if that is not shown.
+    pub since: String,
+    pub logs: String,
+}
+
 impl Browser {
     pub fn new(server: &TestServer) -> Self {
         Self::at(server.url(""), server.origin().to_owned())
@@ -213,6 +224,26 @@ impl Page {
                 message: next(),
                 // The end of the row follows if there is none.
                 project: next().trim().to_owned(),
+            }
+        })
+        .collect()
+    }
+
+    /// The Log patterns in the Patterns view, from the top.
+    pub fn patterns(&self) -> Vec<ListedPattern> {
+        let list = self.html.split_once("<ul class=\"logs patterns\">");
+        let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
+        let rows = list.split("<li>").skip(1);
+        rows.map(|row| {
+            let mut texts = row
+                .split("</span>")
+                .map(|it| it.rsplit_once('>').unwrap().1);
+            let mut next = || unescape(texts.next().unwrap());
+            ListedPattern {
+                link: tags(row)[0].attributes.get("href").cloned(),
+                template: next(),
+                since: next(),
+                logs: next(),
             }
         })
         .collect()

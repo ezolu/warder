@@ -23,6 +23,12 @@ pub const RANGES: [(&str, &str, SignedDuration); 5] = [
 /// The range of a page that was asked for nothing else.
 const USUAL: &str = "1h";
 
+/// The view that counts Log patterns.
+const PATTERNS: &str = "patterns";
+
+/// The order in which the Log patterns that are seen since the latest hour come first.
+const NEWEST: &str = "newest";
+
 /// The longest that one search can cover (ADR 0021).
 const LONGEST: SignedDuration = SignedDuration::from_hours(31 * 24);
 
@@ -40,6 +46,10 @@ pub struct Asked {
     /// The dates that it covers, instead of a range. Without `until`, it goes on until now.
     pub from: String,
     pub until: String,
+    /// How the Logs are shown: empty for a list, or [`PATTERNS`].
+    pub view: String,
+    /// Which Log patterns come first: empty for those with the most Logs, or [`NEWEST`].
+    pub order: String,
     /// When the first page was opened, if this is one that follows. The range stays what it was then, or
     /// the oldest Logs would leave it from one page to the next.
     pub at: String,
@@ -71,6 +81,41 @@ impl Asked {
         let before = Some(&self.before).filter(|it| !it.is_empty());
         let before = before.map(|position| position.parse()).transpose();
         before.map_err(|_| Failure::NotFound)
+    }
+
+    /// Whether it is for the Patterns view, and not for the list.
+    pub fn is_patterns(&self) -> Result<bool, Failure> {
+        match self.view.as_str() {
+            "" => Ok(false),
+            PATTERNS => Ok(true),
+            _ => Err(Failure::NotFound),
+        }
+    }
+
+    pub fn is_newest_first(&self) -> Result<bool, Failure> {
+        match self.order.as_str() {
+            "" => Ok(false),
+            NEWEST => Ok(true),
+            _ => Err(Failure::NotFound),
+        }
+    }
+
+    /// The same search as a list, from its first page.
+    pub fn list(&self) -> Self {
+        Self {
+            view: String::new(),
+            order: String::new(),
+            ..self.first()
+        }
+    }
+
+    /// The same search in the Patterns view.
+    pub fn patterns(&self, newest_first: bool) -> Self {
+        Self {
+            view: PATTERNS.to_owned(),
+            order: if newest_first { NEWEST } else { "" }.to_owned(),
+            ..self.first()
+        }
     }
 
     pub fn has_dates(&self) -> bool {
@@ -152,6 +197,8 @@ impl Asked {
         Self {
             q: self.q.clone(),
             range: range.to_owned(),
+            view: self.view.clone(),
+            order: self.order.clone(),
             ..Self::default()
         }
     }
@@ -183,6 +230,8 @@ impl Asked {
             ("range", range.unwrap_or_default()),
             ("from", self.from.trim()),
             ("until", self.until.trim()),
+            ("view", &self.view),
+            ("order", &self.order),
             ("at", &self.at),
             ("before", &self.before),
             ("all", if self.all { "1" } else { "" }),

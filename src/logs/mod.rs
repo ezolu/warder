@@ -4,15 +4,17 @@
 mod candidates;
 mod dictionary;
 mod hourly;
+mod patterns;
 mod reading;
 mod search;
 mod sent;
+mod slices;
 mod storing;
 mod tally;
 
 use std::{cmp::Reverse, collections::BTreeMap, fmt, str::FromStr};
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Row, Transaction, types::ValueRef};
 use serde_json::Value;
 
@@ -22,6 +24,7 @@ use self::{
     tally::{COUNTED, Matches, by_file},
 };
 pub use self::{
+    patterns::{Pattern, Patterns},
     reading::{Period, Rest},
     search::{
         Search, Terms, add, attribute_term, environment_term, pattern_term, release_term,
@@ -34,7 +37,7 @@ pub use self::{
 use crate::{
     Clock,
     projects::Project,
-    storage::{self, Day, LogFile, LogFiles, Storage, TimeLimit},
+    storage::{self, Day, LogFile, LogFiles, LogTurn, Storage, TimeLimit},
 };
 
 /// How many Logs one page of a list shows.
@@ -42,6 +45,9 @@ pub const LISTED: usize = 100;
 
 /// How much of a message a list shows, in characters.
 const LONGEST_LISTED: usize = 500;
+
+/// How long someone waits for their turn to count Log patterns. Each count before theirs takes up to a second.
+const LONGEST_WAIT: SignedDuration = SignedDuration::from_secs(10);
 
 /// How many Logs can have the same microsecond before they get the next one.
 const IDS_A_MICROSECOND: i64 = 1 << 16;
@@ -216,18 +222,61 @@ impl Logs {
             };
             find(files, time, scope, before)
         };
-        let finding = self.storage.read_logs_for(reading::TIME, &self.clock, find);
+        let finding = self.read(find);
         let Some(severities) = severities else {
             return finding.await;
         };
         let count = move |files: &LogFiles, time: &TimeLimit| {
-            hourly::count(files, time, &of_hours, severities, period, now)
+            let (tally, reach) = hourly::count(files, time, &of_hours, severities, period, now)?;
+            Ok(tally.finish(reach))
+        };
+        let (found, counts) = tokio::try_join!(finding, self.read(count))?;
+        Ok(Found { counts, ..found })
+    }
+
+    /// Runs `work` for one second at most, once it is its turn.
+    async fn read<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&LogFiles, &TimeLimit) -> Result<T, storage::Error> + Send + 'static,
+    ) -> Result<T, storage::Error> {
+        let turn = self.storage.log_turn().await?;
+        let reading = self
+            .storage
+            .read_logs_for(turn, reading::TIME, &self.clock, work);
+        reading.await
+    }
+
+    /// Waits for the turn to count Log patterns, as one count runs at a time. Returns `None` if others took
+    /// too long. A caller who goes away no longer waits.
+    pub async fn turn_to_count(&self) -> Result<Option<TurnToCount>, storage::Error> {
+        let give_up_at = self.clock.now() + LONGEST_WAIT;
+        tokio::select! {
+            biased;
+            turn = self.storage.pattern_count_turn() => Ok(Some(TurnToCount(turn?))),
+            () = self.clock.sleep_until(give_up_at) => Ok(None),
+        }
+    }
+
+    /// Counts the Log patterns of all Logs of `projects` in `period` that `search` finds. It reads for one
+    /// second at most, and stops when the caller goes away.
+    ///
+    /// `now` is the same as for [`Logs::search`], so make both once it is the caller's turn.
+    pub async fn count_patterns(
+        &self,
+        turn: TurnToCount,
+        projects: &[Project],
+        search: Search,
+        period: Period,
+        now: Timestamp,
+    ) -> Result<Patterns, storage::Error> {
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
+        let count = move |files: &LogFiles, time: &TimeLimit| {
+            patterns::count(files, time, &projects, &search, period, now)
         };
         let counting = self
             .storage
-            .read_logs_for(reading::TIME, &self.clock, count);
-        let (found, counts) = tokio::try_join!(finding, counting)?;
-        Ok(Found { counts, ..found })
+            .read_logs_for(turn.0, reading::TIME, &self.clock, count);
+        counting.await
     }
 
     /// The Log of `project` on `day` whose row has the id `id`.
@@ -251,6 +300,9 @@ impl Logs {
         self.storage.read_logs(find).await
     }
 }
+
+/// Lets its holder count Log patterns. Dropping it lets the next one in.
+pub struct TurnToCount(LogTurn);
 
 /// Finds one page of Logs, and counts the newest [`COUNTED`] that there are.
 fn find(
