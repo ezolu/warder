@@ -31,6 +31,13 @@ impl TestServer {
         Self::start_new(Some(base_url)).await
     }
 
+    /// The same, at another time, in seconds since 1970.
+    pub async fn start_when(now: f64) -> Self {
+        let now = jiff::SignedDuration::from_secs_f64(now);
+        let clock = ManualClock::new(jiff::Timestamp::from_duration(now).unwrap());
+        Self::start_on(tempfile::tempdir().unwrap(), clock, None).await
+    }
+
     async fn start_new(base_url: Option<&'static str>) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
@@ -104,6 +111,10 @@ pub struct Stopped {
 }
 
 impl Stopped {
+    pub fn data_dir(&self) -> &Path {
+        self.data_dir.path()
+    }
+
     /// Gives every Member `role`. No page can do that yet.
     pub async fn with_role(self, role: &'static str) -> Self {
         let storage = Storage::open(self.data_dir.path(), &self.clock.clock()).unwrap();

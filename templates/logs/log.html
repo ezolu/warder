@@ -1,0 +1,47 @@
+<p><a href="{{ visit.links.in_organisation(member.organisation, &project.address("logs")) }}">{{ project.name }} Logs</a></p>
+<header class="page-header">
+<div>
+<h1>Log</h1>
+<p class="muted"><span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
+</div>
+</header>
+<section class="stack" aria-labelledby="message">
+<h2 id="message">Message</h2>
+<pre class="snippet wrap"><code>{{ log.message }}</code></pre>
+<dl class="facts">
+<dt>Severity</dt><dd>{{ log.severity.name() }}</dd>
+{%- if let Some(environment) = log.environment %}
+<dt>Environment</dt><dd>{{ environment }}</dd>
+{%- endif %}
+{%- if let Some(release) = log.release %}
+<dt>Release</dt><dd>{{ release }}</dd>
+{%- endif %}
+{%- if let Some(template) = log.template %}
+<dt>Template</dt><dd>{{ template }}</dd>
+{%- endif %}
+{%- if let Some(trace_id) = copied.trace_id %}
+<dt>Trace id</dt><dd>{{ trace_id }}</dd>
+{%- endif %}
+{%- if let Some(span_id) = copied.span_id %}
+<dt>Span id</dt><dd>{{ span_id }}</dd>
+{%- endif %}
+</dl>
+</section>
+{%- if !log.attributes.is_empty() %}
+<section class="stack" aria-labelledby="attributes">
+<h2 id="attributes">Attributes</h2>
+<dl class="facts">
+{%- for (key, value) in log.attributes %}
+<dt>{{ key }}</dt><dd>{{ self::shown(value) }}</dd>
+{%- endfor %}
+</dl>
+</section>
+{%- endif %}
+<section class="stack" aria-labelledby="copy">
+<h2 id="copy">Copy</h2>
+<p class="help">One click selects all of it.</p>
+<h3>Link to this Log</h3>
+<pre class="snippet wrap"><code>{{ address }}</code></pre>
+<h3>Log as JSON</h3>
+<pre class="snippet"><code>{{ json }}</code></pre>
+</section>

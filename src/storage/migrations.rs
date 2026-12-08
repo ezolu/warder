@@ -38,6 +38,12 @@ pub(super) const BACKLOG: &[Migration] = migrations![
     "0002_turns",
 ];
 
+/// Those of each day of Logs, which [`super::log_files`] runs.
+pub(super) const LOGS: &[Migration] = migrations![
+    "migrations/logs/":
+    "0001_logs",
+];
+
 /// Runs the migrations the database does not have yet, each in a transaction of its own.
 ///
 /// A database with one that this binary does not know was last used by a newer version, and is

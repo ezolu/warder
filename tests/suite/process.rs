@@ -16,10 +16,11 @@ use tokio::{
 
 use crate::support::{
     browser::Browser,
+    generated::{Random, shop_log},
     get,
     people::set_up_in,
     process::WarderProcess,
-    sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
+    sdk::{Sdk, create_project, envelope, event_id, log, open_until_it_shows},
     soon,
 };
 
@@ -89,6 +90,83 @@ async fn events_that_were_answered_are_there_once_after_it_was_killed() {
     let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "20 Events").await;
     assert!(!issues.html.contains("/projects/1/issues/2"));
     assert!(again.stop().status.success());
+}
+
+#[tokio::test]
+async fn logs_that_were_answered_are_there_once_after_it_was_killed() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    let (mut browser, sdk) = set_up(&warder).await;
+    let batch = |number: usize| [log(0.0, &format!("Paid {number}"))];
+    // Some were processed by then, some not, and one of them perhaps half.
+    for number in 0..60 {
+        sdk.log(&batch(number)).await;
+    }
+    open_until_it_shows(&mut browser, "/logs", "Paid").await;
+    warder.kill();
+
+    let again = WarderProcess::start(data_dir.path());
+    let cookies = browser.cookies;
+    let mut browser = Browser::at(again.url(""), again.url(""));
+    browser.cookies = cookies;
+    let sdk = Sdk::new(&browser.open("/projects/1/settings").await);
+    sdk.log(&batch(60)).await;
+    let logs = open_until_it_shows(&mut browser, "/logs", "Paid 60<").await;
+    let logs: Vec<_> = logs.logs().into_iter().map(|log| log.message).collect();
+    let expected: Vec<_> = (0..=60).rev().map(|it| format!("Paid {it}")).collect();
+    assert_eq!(logs, expected);
+    assert!(again.stop().status.success());
+}
+
+/// Each Project and day has a file of its own. Only Linux says what is open, and how much memory was used.
+#[tokio::test]
+async fn logs_of_many_projects_and_days_take_little_memory_and_few_open_files() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    let (mut browser, first) = set_up(&warder).await;
+    let mut sdks = vec![first];
+    for number in 2..=40 {
+        let settings = create_project(&mut browser, &format!("Project {number}")).await;
+        sdks.push(Sdk::new(&settings));
+    }
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+    let now = now.unwrap().as_secs_f64();
+    let mut random = Random::new(1);
+    for _ in 0..3 {
+        for sdk in &sdks {
+            let mut logs = Vec::new();
+            for days in 0..5 {
+                for _ in 0..10 {
+                    let at = now - f64::from(days) * 86400.0;
+                    logs.push(shop_log(&mut random, at, 0.0));
+                }
+            }
+            sdk.log(&logs).await;
+        }
+    }
+    for number in 1..=40 {
+        let logs = format!("/projects/{number}/logs");
+        let shown = async {
+            while browser.open(&logs).await.logs().len() < 30 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        soon(shown).await;
+    }
+    assert_eq!(browser.open("/logs").await.logs().len(), 100);
+    let files = files(&data_dir.path().join("logs"));
+    let days = files
+        .keys()
+        .filter(|path| path.extension().unwrap() == "sqlite3");
+    assert_eq!(days.count(), 200);
+    if let Some(open) = warder.open_files("/logs/") {
+        // Each of 16 has two more beside it, and SQLite keeps what was read until the writer closes it.
+        assert!((1..=16 * 4).contains(&open), "{open}");
+    }
+    if let Some(used) = warder.most_memory() {
+        println!("{used} KB");
+        assert!(used < 100 * 1024, "{used} KB");
+    }
 }
 
 #[tokio::test]
@@ -250,6 +328,8 @@ async fn an_idle_server_does_not_wake_and_writes_nothing() {
     let event = json!({ "message": "It broke" });
     sdk.capture(&event_id(1), &event).await;
     open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
+    sdk.log(&[log(0.0, "Paid")]).await;
+    open_until_it_shows(&mut browser, "/projects/1/logs", "Paid").await;
     // A connection that is kept open would be closed some time later.
     drop((browser, sdk));
     // The runtime ends a thread it has not needed for 10 seconds, which is the last thing to do.

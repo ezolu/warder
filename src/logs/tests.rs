@@ -1,0 +1,195 @@
+//! What a search for Logs will rely on, and no page shows yet.
+
+use rusqlite::{Connection, Params, Transaction};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+use super::{Dictionaries, IDS_A_MICROSECOND, NewLogs, storing::LONGEST_INDEXED};
+use crate::{
+    ManualClock,
+    storage::{Error, LogFile, Storage},
+};
+
+const NOW: &str = "2030-01-01T12:00:00Z";
+
+struct Shop {
+    _data_dir: TempDir,
+    storage: Storage,
+    dictionaries: Dictionaries,
+    file: LogFile,
+}
+
+impl Shop {
+    fn open() -> Self {
+        let data_dir = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(NOW.parse().unwrap()).clock();
+        let storage = Storage::open(data_dir.path(), &clock).unwrap();
+        Self {
+            _data_dir: data_dir,
+            dictionaries: Dictionaries::new(&storage),
+            storage,
+            file: LogFile {
+                project_id: 1,
+                day: "2030-01-01".parse().unwrap(),
+            },
+        }
+    }
+
+    async fn store(&mut self, logs: &[Value]) {
+        let batch = json!({ "items": logs }).to_string();
+        let mut new = NewLogs::default();
+        let project = self.file.project_id;
+        let now = NOW.parse().unwrap();
+        let added = new.add(&mut self.dictionaries, project, now, batch.as_bytes());
+        added.unwrap().unwrap();
+        new.store(&self.storage).await.unwrap();
+    }
+
+    fn read<T>(&self, work: impl FnOnce(&Transaction<'_>) -> Result<T, Error>) -> T {
+        let files = self.storage.log_files();
+        files
+            .read(self.file, |file, _| work(file))
+            .unwrap()
+            .unwrap()
+    }
+
+    /// The seconds of the Logs that `condition` finds, which must come from an index and in the order of
+    /// time, the latest first.
+    fn find(&self, table: &str, id: &str, condition: &str, values: impl Params + Copy) -> Vec<i64> {
+        let sql = format!("SELECT {id} FROM {table} WHERE {condition} ORDER BY {id} DESC");
+        self.read(|file| {
+            let plan = plan(file, &sql, values);
+            assert!(!plan.contains("TEMP B-TREE"), "{sql}: {plan}");
+            let is_index = plan.contains("INDEX") || plan.contains("PRIMARY KEY");
+            assert!(is_index, "{sql}: {plan}");
+            let mut query = file.prepare(&sql)?;
+            let ids = query.query_map(values, |row| row.get::<_, i64>(0))?;
+            let seconds = ids.map(|id| Ok(id? / IDS_A_MICROSECOND / 1_000_000));
+            seconds.collect()
+        })
+    }
+}
+
+fn plan(file: &Connection, sql: &str, values: impl Params) -> String {
+    let mut query = file.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+    let steps = query.query_map(values, |row| row.get::<_, String>(3));
+    let steps: Result<Vec<_>, _> = steps.unwrap().collect();
+    steps.unwrap().join("; ")
+}
+
+fn log(second: u32, message: &str, attributes: &Value) -> Value {
+    json!({
+        "timestamp": format!("2030-01-01T00:00:{second:02}Z"),
+        "body": message,
+        "trace_id": format!("{:032x}", second % 2),
+        "attributes": attributes,
+    })
+}
+
+#[tokio::test]
+async fn words_attributes_traces_and_templates_have_an_index_in_the_order_of_time() {
+    let mut shop = Shop::open();
+    let long = "é".repeat(LONGEST_INDEXED);
+    let start = "é".repeat(LONGEST_INDEXED / 2);
+    let template = json!({ "value": "Paid {order}" });
+    shop.store(&[
+        log(
+            3,
+            "The payment timed out",
+            &json!({
+                "order": { "value": 17, "type": "integer" },
+                "paid": { "value": false, "type": "boolean" },
+                "note": { "value": long, "type": "string" },
+                "server.address": { "value": "web-1", "type": "string" },
+            }),
+        ),
+        log(
+            1,
+            "Paid 17",
+            &json!({
+                "order": { "value": 17, "type": "integer" },
+                "paid": { "value": true, "type": "boolean" },
+                "seconds": { "value": 1, "type": "double" },
+                "sentry.message.template": template,
+                "sentry.environment": { "value": "production" },
+            }),
+        ),
+    ])
+    .await;
+    shop.store(&[log(
+        2,
+        "Café paid, timed at noon, out",
+        &json!({
+            "order": { "value": "17", "type": "string" },
+            "places": { "value": ["Leeds", "Lyon", "Leeds"], "type": "array" },
+            "seconds": { "value": 2.5, "type": "double" },
+            "sentry.message.template": template,
+            "sentry.environment": { "value": "production" },
+            "sentry.release": { "value": "shop@1" },
+        }),
+    )])
+    .await;
+
+    let words = |text: &str| shop.find("words", "rowid", "words MATCH ?1", [text]);
+    assert_eq!(words("paid"), [2, 1]);
+    assert_eq!(words("timed"), [3, 2]);
+    assert_eq!(words("\"timed out\""), [3]);
+    assert_eq!(words("cafe"), [2]);
+
+    let of_key = "key = (SELECT id FROM attribute_keys WHERE key = ?1)";
+    let values = "attribute_values";
+    let equal = format!("{of_key} AND value = ?2");
+    let has = |key: &str, value: rusqlite::types::Value| {
+        shop.find(values, "log", &equal, rusqlite::params![key, value])
+    };
+    assert_eq!(has("order", 17.into()), [3, 1]);
+    assert_eq!(has("order", "17".to_owned().into()), [2]);
+    assert_eq!(has("paid", vec![1].into()), [1]);
+    assert!(has("paid", 1.into()).is_empty());
+    assert_eq!(has("places", "Leeds".to_owned().into()), [2]);
+    assert_eq!(has("note", start.into()), [3]);
+    assert!(has("server.address", "web-1".to_owned().into()).is_empty());
+    let range: Vec<f64> = shop.read(|file| {
+        let sql = format!("SELECT value FROM {values} WHERE {of_key} AND value > 1.5");
+        assert!(plan(file, &sql, ["seconds"]).contains("value>?"));
+        let mut query = file.prepare(&sql)?;
+        let found = query.query_map(["seconds"], |row| row.get(0))?;
+        Ok(found.collect::<Result<_, _>>()?)
+    });
+    assert_eq!(range, [2.5]);
+
+    let trace = u128::from(true).to_be_bytes();
+    assert_eq!(shop.find("logs", "id", "trace_id = ?1", [trace]), [3, 1]);
+    let of_template = "template = (SELECT id FROM templates WHERE template = ?1)";
+    let template = ["Paid {order}"];
+    assert_eq!(shop.find("logs", "id", of_template, template), [2, 1]);
+
+    let once: (i64, i64) = shop.read(|file| {
+        let sql = "SELECT (SELECT count(*) FROM names), (SELECT count(*) FROM templates)";
+        Ok(file.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?)
+    });
+    assert_eq!(once, (2, 1));
+}
+
+#[tokio::test]
+async fn logs_that_find_no_id_in_their_microsecond_get_one_in_the_next() {
+    let mut shop = Shop::open();
+    shop.store(&[log(1, "First", &json!({}))]).await;
+    let first = 1_000_000 * IDS_A_MICROSECOND;
+    let fill = move |file: &Transaction<'_>| {
+        let sql = "UPDATE logs SET id = ?2 WHERE id = ?1";
+        Ok(file
+            .execute(sql, [first, first + IDS_A_MICROSECOND - 1])
+            .map(drop)?)
+    };
+    let filled = shop.storage.write_logs(shop.file, [].into(), fill);
+    filled.await.unwrap();
+    let more = ["Second", "Third"].map(|message| log(1, message, &json!({})));
+    shop.store(&more).await;
+    let ids: Vec<i64> = shop.read(|file| {
+        let mut query = file.prepare("SELECT id - ?1 FROM logs ORDER BY id")?;
+        let ids = query.query_map([first + IDS_A_MICROSECOND], |row| row.get(0))?;
+        Ok(ids.collect::<Result<_, _>>()?)
+    });
+    assert_eq!(ids, [-1, 0, 1]);
+}

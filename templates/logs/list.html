@@ -1,0 +1,39 @@
+<header class="page-header">
+<div>
+<h1>{{ title }}</h1>
+<p class="muted">The last hour, the newest first. Times are in UTC.</p>
+</div>
+</header>
+{%- if logs.is_empty() %}
+<section class="empty" aria-labelledby="empty">
+{%- if is_first_page %}
+<h2 id="empty">No Logs in the last hour</h2>
+<p>Logs show here once an application’s Sentry SDK sends them. Some SDKs do that only when their settings turn Logs on.</p>
+{%- else %}
+<h2 id="empty">No older Logs in the last hour</h2>
+{%- endif %}
+</section>
+{%- else %}
+<ul class="logs">
+{%- for log in logs %}
+<li><a href="{{ self.link(log) }}">
+<time datetime="{{ log.happened_at }}" title="{{ self::date(log.happened_at) }}">{{ log.time() }}</time>
+<span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span>
+<span class="log-message">{{ log.message }}</span>
+{%- if project.is_none() %}
+<span class="help truncate">{{ self.project_name(log) }}</span>
+{%- endif %}
+</a></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !is_first_page || older.is_some() %}
+<nav class="key-actions" aria-label="Pages">
+{%- if !is_first_page %}
+<a class="btn" data-variant="secondary" href="{{ newest }}">Newest Logs</a>
+{%- endif %}
+{%- if let Some(older) = older %}
+<a class="btn" data-variant="secondary" href="{{ older }}">Older Logs</a>
+{%- endif %}
+</nav>
+{%- endif %}

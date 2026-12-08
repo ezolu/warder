@@ -13,7 +13,10 @@ use tokio::{
 
 use crate::support::{
     people::set_up,
-    sdk::{Answer, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
+    sdk::{
+        Answer, Sdk, answer, create_project, envelope, event_id, log, logs_envelope,
+        open_until_it_shows,
+    },
     server::TestServer,
     soon,
 };
@@ -43,14 +46,23 @@ async fn brotli(text: &[u8]) -> Vec<u8> {
     body
 }
 
-/// Checks that only Events were refused, for lack of room.
+const EVENTS: &[&str] = &["error"];
+const LOGS: &[&str] = &["log_item;log_byte"];
+/// What a request may have had if nobody could read it.
+const ANYTHING: &[&str] = &["error", "log_item;log_byte"];
+
+/// Checks that only `refused` was refused, for lack of room.
 #[track_caller]
-fn had_no_room(answer: &Answer) {
+fn had_no_room(answer: &Answer, refused: &[&str]) {
     assert_eq!(answer.status, 429, "{answer:?}");
     let limits = answer.header("x-sentry-rate-limits").unwrap();
-    let (first, stop_list) = limits.split_once(',').unwrap();
-    let (seconds, what) = first.split_once(':').unwrap();
-    assert_eq!(what, "error:project:no_room");
+    let (seconds, _) = limits.split_once(':').unwrap();
+    let expected = refused.iter();
+    let expected: String = expected
+        .map(|it| format!("{seconds}:{it}:project:no_room,"))
+        .collect();
+    let stop_list = limits.strip_prefix(&expected[..]);
+    let stop_list = stop_list.unwrap_or_else(|| panic!("not {expected}: {answer:?}"));
     assert!(stop_list.starts_with("86400:transaction;"), "{answer:?}");
     assert!((5..=15).contains(&seconds.parse().unwrap()), "{answer:?}");
     assert_eq!(answer.header("retry-after"), Some(seconds));
@@ -86,30 +98,33 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
         tokio::spawn(answer(request.body(body.clone())))
     };
     let mut stalled = Vec::new();
-    // Each takes 1 MB more for an Event. While 15 MB are held, 17 MB are free. The last two wait.
+    // Each takes 3 MB more for an Event and Logs. While 14 MB are held, 18 MB are free. The last three
+    // wait.
     for _ in 0..6 {
         stalled.push(noisy.stall("br", &body[..10]).await);
     }
-    until(|| waiting(&server) == 2).await;
-    let mut refused = vec![send(&noisy, small(1)), compressed(&noisy)];
+    until(|| waiting(&server) == 3).await;
+    let mut refused = vec![(EVENTS, send(&noisy, small(1)))];
+    refused.push((ANYTHING, compressed(&noisy)));
     let store = format!(
         "{}?sentry_key={}",
         noisy.store_address(),
         noisy.dsn.username()
     );
     let alone = reqwest::Client::new().post(store).body("{}");
-    refused.push(tokio::spawn(answer(alone)));
-    until(|| waiting(&server) == 5).await;
+    refused.push((EVENTS, tokio::spawn(answer(alone))));
+    refused.push((LOGS, send(&noisy, logs_envelope(&[log(0.0, "Paid")]))));
+    until(|| waiting(&server) == 7).await;
     for number in 0..10 {
         assert_eq!(quiet.send(large(number)).await.status, 200);
         assert_eq!(soon(compressed(&quiet)).await.unwrap().status, 200);
     }
     server.clock.advance(Duration::from_millis(999));
     tokio::time::sleep(Duration::from_millis(100)).await;
-    assert!(refused.iter().all(|it| !it.is_finished()));
+    assert!(refused.iter().all(|(_, it)| !it.is_finished()));
     server.clock.advance(Duration::from_millis(1));
-    for refused in refused {
-        had_no_room(&soon(refused).await.unwrap());
+    for (what, refused) in refused {
+        had_no_room(&soon(refused).await.unwrap(), what);
     }
     // What takes no room is taken.
     let others = "{}\n{\"type\":\"client_report\"}\n{}\n{\"type\":\"session\"}\n{}\n";
@@ -125,8 +140,8 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
         assert_eq!(soon(compressed(&noisy)).await.unwrap().status, 200);
     }
     server.clock.advance(Duration::from_secs(10));
-    // Two of those that stalled were refused as well.
-    let line = "5 Events that Warder had no room for.";
+    // Three of those that stalled were refused as well.
+    let line = "6 Events that Warder had no room for, 1 Log that Warder had no room for.";
     open_until_it_shows(&mut browser, "/projects/1/issues", line).await;
     let other = browser.open("/projects/2/issues").await;
     assert!(!other.html.contains("Refused in the last"));
@@ -153,6 +168,37 @@ async fn requests_that_come_at_once_wait_for_room_and_are_all_taken() {
         }
     }
     open_until_it_shows(&mut browser, "/projects/1/issues", "40 Events").await;
+}
+
+/// No SDK sends them together, but if one did, it would need room for the Logs while it has some for the
+/// Event.
+#[tokio::test]
+async fn requests_with_an_event_and_logs_do_not_wait_for_each_other_either() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    for (round, encoding) in ["", "br"].into_iter().enumerate() {
+        let mut requests = Vec::new();
+        for number in 0..30 {
+            let number = round * 30 + number;
+            let mut more = log(0.0, &format!("Paid {number}"));
+            more["attributes"]["more"] = json!({ "value": "a".repeat(2 * MB - 1000) });
+            let logs = logs_envelope(&[more]);
+            let (_, logs) = logs.split_once('\n').unwrap();
+            let mut body = format!("{}{logs}", large(number)).into_bytes();
+            if encoding == "br" {
+                body = brotli(&body).await;
+            }
+            let request = sdk.post().header("content-encoding", encoding);
+            requests.push(tokio::spawn(answer(request.body(body))));
+        }
+        for request in requests {
+            assert_eq!(soon(request).await.unwrap().status, 200, "{encoding:?}");
+        }
+    }
+    open_until_it_shows(&mut browser, "/projects/1/issues", "60 Events").await;
+    let logs = browser.open("/projects/1/logs").await.logs();
+    assert_eq!(logs.len(), 60);
 }
 
 #[tokio::test]
@@ -234,7 +280,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
         assert_eq!(quiet.send(large(number)).await.status, 200);
     }
     server.clock.advance(Duration::from_secs(1));
-    had_no_room(&soon(refused).await.unwrap());
+    had_no_room(&soon(refused).await.unwrap(), EVENTS);
 
     // What is in the Backlog still counts after a restart.
     let server = server.stop().await.start().await;
@@ -246,7 +292,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     until(|| waiting(&server) == 1).await;
     assert_eq!(quiet.send(large(5)).await.status, 200);
     server.clock.advance(Duration::from_secs(1));
-    had_no_room(&soon(refused).await.unwrap());
+    had_no_room(&soon(refused).await.unwrap(), EVENTS);
 
     // The one that waits gets the room that processing gives back.
     hold_processing(&server, 1_000_000);

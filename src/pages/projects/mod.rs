@@ -3,6 +3,8 @@
 
 mod snippets;
 
+use std::str::FromStr;
+
 use askama::Template;
 use axum::{
     Form,
@@ -25,6 +27,7 @@ use crate::{
     losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
     people::{LONGEST_NAME, Member, Role},
     projects::{Key, NameError, Project},
+    storage::Day,
 };
 
 /// The Project in a page's address, as `{project}`. A handler that asks for it answers "not found"
@@ -41,7 +44,7 @@ impl FromRequestParts<App> for OpenProject {
     type Rejection = Failure;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
-        let id = id_in_address(parts, app, "project").await?;
+        let id: i64 = id_in_address(parts, app, "project").await?;
         let member = Member::from_request_parts(parts, app).await?;
         let all = app.projects.all(&member.organisation).await?;
         let project = all.iter().find(|project| project.id == id).cloned();
@@ -77,7 +80,24 @@ impl FromRequestParts<App> for IssueId {
     }
 }
 
-async fn id_in_address(parts: &mut Parts, app: &App, name: &str) -> Result<i64, Failure> {
+/// Which Log an address means, as `{day}` and `{log}`. There may be none.
+pub struct LogId {
+    pub day: Day,
+    pub id: i64,
+}
+
+impl FromRequestParts<App> for LogId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        Ok(Self {
+            day: id_in_address(parts, app, "day").await?,
+            id: id_in_address(parts, app, "log").await?,
+        })
+    }
+}
+
+async fn id_in_address<T: FromStr>(parts: &mut Parts, app: &App, name: &str) -> Result<T, Failure> {
     let parameters = RawPathParams::from_request_parts(parts, app).await;
     let parameters = parameters.map_err(|_| Failure::NotFound)?;
     let mut parameters = parameters.iter();

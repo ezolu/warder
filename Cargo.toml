@@ -22,6 +22,8 @@ blake2 = { opt-level = 3 }
 brotli = { opt-level = 3 }
 brotli-decompressor = { opt-level = 3 }
 miniz_oxide = { opt-level = 3 }
+# And Logs, which are compressed one by one.
+zstd-sys = { opt-level = 3 }
 
 [dependencies]
 argon2 = "0.6.0"
@@ -42,6 +44,7 @@ tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
 url = "2.5.9"
+zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
 
 [dev-dependencies]
 reqwest = { version = "0.13.5", default-features = false }

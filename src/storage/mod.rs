@@ -4,13 +4,15 @@
 //! of work at a time. Readers have read-only connections of their own, so they neither wait for
 //! the writer nor hold it up. Nothing here runs unless it is asked to.
 //!
-//! There are two databases: the main one, and the Backlog, where accepted data waits until it is
-//! processed. They do not commit together. The payloads of Events are files beside them.
+//! There is the main database, and the Backlog, where accepted data waits until it is processed. Logs
+//! are in databases of their own, one for each Project and day. None of them commit together. The
+//! payloads of Events are files beside them.
 //!
 //! In every table, a time is a whole number of milliseconds since 1970 in a column whose name ends
 //! in `_at`, and comes from the [`Clock`]: SQL never asks SQLite for the time.
 
 mod backlog;
+mod log_files;
 mod migrations;
 mod payloads;
 mod readers;
@@ -20,21 +22,27 @@ use std::{
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    panic::resume_unwind,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
 };
 
 use jiff::Timestamp;
 use rusqlite::{Connection, OpenFlags, Transaction, types::Type};
-use tokio::sync::Notify;
+use tokio::{
+    sync::{Notify, Semaphore},
+    task::spawn_blocking,
+};
 
 use self::{
     backlog::Turns,
+    log_files::OpenLogFiles,
     readers::Readers,
     writer::{Writable, Writer},
 };
 pub(crate) use self::{
     backlog::{Envelope, Waiting},
+    log_files::{Day, LogFile, LogFiles},
     payloads::Payloads,
     writer::EnvelopeRoom,
 };
@@ -42,6 +50,9 @@ use crate::{
     Clock,
     room::{Room, Sharing},
 };
+
+/// How many people's reads of Logs run at the same time. Each has one file open at a time.
+const LOG_READS: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -53,6 +64,8 @@ pub enum Error {
     InUse(PathBuf),
     #[error("the database was last used by a newer version of Warder: it has the migration {0}")]
     UnknownMigration(String),
+    #[error("Logs cannot be compressed or decompressed: {0}")]
+    Compression(io::Error),
     #[error("the Backlog could not be written, and the log says why")]
     NotSaved,
     #[error("storage is closed, because the server is stopping")]
@@ -68,6 +81,9 @@ struct Inner {
     main: Readers,
     backlog: Readers,
     payloads: Payloads,
+    log_files: LogFiles,
+    /// One permit for each read of Logs that may start.
+    log_reads: Arc<Semaphore>,
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
     backlog_room: Room,
@@ -84,6 +100,7 @@ impl Storage {
             .create(data_dir)
             .map_err(file_error(data_dir))?;
         let lock = lock(data_dir)?;
+        let log_files = LogFiles::new(data_dir);
 
         let open = |name, migrations, readers| {
             let path = data_dir.join(name);
@@ -100,6 +117,7 @@ impl Storage {
         let writable = Writable {
             main,
             backlog,
+            logs: OpenLogFiles::new(log_files.clone()),
             _lock: lock,
         };
         let arrived = Arc::new(Notify::new());
@@ -109,6 +127,8 @@ impl Storage {
             main: main_readers,
             backlog: backlog_readers,
             payloads: Payloads::new(data_dir),
+            log_files,
+            log_reads: Arc::new(Semaphore::new(LOG_READS)),
             arrived,
             backlog_room,
             turns: Arc::default(),
@@ -226,6 +246,52 @@ impl Storage {
         self.0.writer.run(in_transactions).await?
     }
 
+    /// Runs `work` on the writer, in one transaction on `file`. If there is no such file, it is created
+    /// and keeps `dictionary`.
+    ///
+    /// This comes before [`Storage::write_processed`], and does not commit together with it, so it must
+    /// be safe to repeat.
+    pub(crate) async fn write_logs(
+        &self,
+        file: LogFile,
+        dictionary: Arc<[u8]>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(), Error> + Send + 'static,
+    ) -> Result<(), Error> {
+        let in_transaction = move |writable: &mut Writable| {
+            let file = writable.logs.connect(file, &dictionary)?;
+            let transaction = file.transaction()?;
+            work(&transaction)?;
+            Ok(transaction.commit()?)
+        };
+        self.0.writer.run(in_transaction).await?
+    }
+
+    /// Runs `work`, which reads Logs for a person, on a thread where it may block. It never waits for the
+    /// writer.
+    pub(crate) async fn read_logs<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&LogFiles) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        let permit = Arc::clone(&self.0.log_reads).acquire_owned().await;
+        let permit = permit.map_err(|_| Error::Closed)?;
+        let files = self.0.log_files.clone();
+        let reading = spawn_blocking(move || {
+            let _permit = permit;
+            work(&files)
+        });
+        match reading.await {
+            Ok(result) => result,
+            Err(error) if error.is_panic() => resume_unwind(error.into_panic()),
+            // The runtime is shutting down.
+            Err(_) => Err(Error::Closed),
+        }
+    }
+
+    /// For processing, which reads the dictionaries.
+    pub(crate) fn log_files(&self) -> &LogFiles {
+        &self.0.log_files
+    }
+
     pub(crate) fn payloads(&self) -> &Payloads {
         &self.0.payloads
     }
@@ -236,6 +302,7 @@ impl Storage {
         // The readers first: the last connection to close tidies up, and must be able to write.
         self.0.main.close();
         self.0.backlog.close();
+        self.0.log_reads.close();
         self.0.writer.close().await;
     }
 }

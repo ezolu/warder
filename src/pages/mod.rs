@@ -11,6 +11,7 @@ mod failure;
 mod field;
 mod frames;
 mod issues;
+mod logs;
 mod projects;
 mod setup;
 mod sign_in;
@@ -32,6 +33,7 @@ use crate::{
     events::Issues,
     ingest::{self, Ingest},
     links::{Link, Links},
+    logs::Logs,
     losses::Losses,
     people::{People, Role},
     projects::Projects,
@@ -44,6 +46,7 @@ pub struct App {
     pub people: People,
     pub projects: Projects,
     pub issues: Issues,
+    pub logs: Logs,
     pub losses: Losses,
     pub ingest: Ingest,
 }
@@ -65,6 +68,9 @@ pub fn router(app: App) -> Router {
         .post("/projects", runs_projects, projects::create)
         .get("/projects/{project}/issues", reads, issues::list)
         .get("/projects/{project}/issues/{issue}", reads, issues::issue)
+        .get("/logs", reads, logs::all)
+        .get("/projects/{project}/logs", reads, logs::list)
+        .get("/projects/{project}/logs/{day}/{log}", reads, logs::log)
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(
             "/projects/{project}/settings",

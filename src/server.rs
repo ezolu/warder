@@ -15,12 +15,14 @@ use tokio::{
 
 use crate::{
     BaseUrl, Clock,
-    events::{Issues, Processing},
+    events::Issues,
     ingest::Ingest,
     links::Links,
+    logs::Logs,
     losses::{Losses, Saving},
     pages::{self, App},
     people::People,
+    processing::Processing,
     projects::Projects,
     storage::{self, Storage},
 };
@@ -95,6 +97,7 @@ impl Server {
             links,
             people,
             issues: Issues::new(storage.clone()),
+            logs: Logs::new(storage.clone(), clock.clone()),
             ingest,
             losses,
             projects,

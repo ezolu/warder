@@ -1,5 +1,6 @@
 pub mod browser;
 pub mod captures;
+pub mod generated;
 pub mod live;
 pub mod people;
 pub mod process;

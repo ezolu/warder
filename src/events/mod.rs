@@ -2,14 +2,17 @@
 
 mod grouping;
 mod payload;
-mod processing;
+mod storing;
 mod tags;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::task::spawn_blocking;
 
-pub use self::{payload::parse as parse_payload, processing::Processing};
+pub use self::{
+    payload::{name, parse as parse_payload, time, without_half_characters},
+    storing::{NewEvent, forget_known, store},
+};
 use crate::{
     people::hex,
     projects::Project,

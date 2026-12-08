@@ -36,6 +36,17 @@ pub struct Tag {
     pub attributes: BTreeMap<String, String>,
 }
 
+/// One Log in a list.
+#[derive(Clone, Debug)]
+pub struct ListedLog {
+    pub link: String,
+    pub time: String,
+    pub severity: String,
+    pub message: String,
+    /// Empty in the list of one Project.
+    pub project: String,
+}
+
 impl Browser {
     pub fn new(server: &TestServer) -> Self {
         Self::at(server.url(""), server.origin().to_owned())
@@ -173,6 +184,38 @@ impl Page {
         let (_, after) = after.unwrap_or_else(|| panic!("no {html:?} in {}", self.html));
         let (_, code) = after.split_once("<code>").unwrap();
         unescape(code.split("</code>").next().unwrap())
+    }
+
+    /// Where the link with exactly `text` leads, if there is one.
+    pub fn link(&self, text: &str) -> Option<String> {
+        let (before, _) = self.html.split_once(&format!(">{text}</a>"))?;
+        let (_, link) = before.rsplit_once("<a ").unwrap();
+        tags(&format!("<a {link}>"))[0]
+            .attributes
+            .get("href")
+            .cloned()
+    }
+
+    /// The Logs in a list, from the top.
+    pub fn logs(&self) -> Vec<ListedLog> {
+        let Some((_, list)) = self.html.split_once("<ul class=\"logs\">") else {
+            return Vec::new();
+        };
+        let rows = list.split_once("</ul>").unwrap().0.split("<li>").skip(1);
+        rows.map(|row| {
+            let link = tags(row)[0].attributes["href"].clone();
+            let mut texts = row.split("</").map(|it| it.rsplit_once('>').unwrap().1);
+            let mut next = || unescape(texts.next().unwrap());
+            ListedLog {
+                link,
+                time: next(),
+                severity: next(),
+                message: next(),
+                // The end of the row follows if there is none.
+                project: next().trim().to_owned(),
+            }
+        })
+        .collect()
     }
 
     /// The address and the fields of the form with `button`, as they are before anyone types.

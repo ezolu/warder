@@ -8,7 +8,7 @@ use crate::support::{
     browser::{Browser, Page},
     get,
     people::{AMIRA, PASSWORD, set_up},
-    sdk::{Sdk, event_id, open_until_it_shows},
+    sdk::{Sdk, event_id, log, open_until_it_shows},
     server::TestServer,
     soon,
 };
@@ -381,6 +381,16 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let key = Sdk::new(&project).dsn.username().to_owned();
     let dsn = format!("http://{key}@{}{path}/1", server.address());
     Sdk::with_dsn(&dsn).capture(&event_id(1), &event).await;
+    let no_logs = browser.open(&format!("{path}/projects/1/logs")).await;
+    let mut more = log(0.0, "Paid");
+    more["trace_id"] = event_id(1).into();
+    // More than one page.
+    Sdk::with_dsn(&dsn).log(&vec![more; 101]).await;
+    let logs = format!("{path}/projects/1/logs");
+    let logs = open_until_it_shows(&mut browser, &logs, "Paid").await;
+    let all_logs = browser.open(&format!("{path}/logs")).await;
+    let older_logs = browser.open(&all_logs.link("Older Logs").unwrap()).await;
+    let one_log = browser.open(&logs.logs()[0].link).await;
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     // Refused, and so there is a line about it on each page of the Project.
@@ -410,6 +420,11 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         issues,
         refused,
         dropped,
+        no_logs,
+        logs,
+        all_logs,
+        older_logs,
+        one_log,
         browser.open(&format!("{path}/projects/1/issues/1")).await,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,

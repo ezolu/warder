@@ -22,7 +22,8 @@ pub fn parse(payload: &[u8]) -> Option<Value> {
         .ok()
 }
 
-fn without_half_characters(json: &[u8]) -> Vec<u8> {
+/// `json` with U+FFFD for every half of a character.
+pub fn without_half_characters(json: &[u8]) -> Vec<u8> {
     let mut json = String::from_utf8_lossy(json).into_owned().into_bytes();
     let mut at = 0;
     while at < json.len() {
@@ -112,12 +113,17 @@ pub fn span_id(event: &Value) -> Option<[u8; 8]> {
 /// When the SDK says that it happened. That cannot be later than when it was received, whatever the
 /// clock over there says.
 pub fn happened_at(event: &Value, received_at: Timestamp) -> Timestamp {
-    let said = match &event["timestamp"] {
+    let said = time(&event["timestamp"]);
+    said.map_or(received_at, |said| said.min(received_at))
+}
+
+/// A time as SDKs write it: in seconds since 1970, or as a date.
+pub fn time(value: &Value) -> Option<Timestamp> {
+    match value {
         Value::Number(seconds) => seconds.as_f64().and_then(from_seconds),
         Value::String(text) => from_text(text),
         _ => None,
-    };
-    said.map_or(received_at, |said| said.min(received_at))
+    }
 }
 
 fn from_seconds(seconds: f64) -> Option<Timestamp> {

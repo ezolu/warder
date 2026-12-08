@@ -114,6 +114,12 @@ impl Sdk {
         assert_eq!(body, json!({ "id": id }));
     }
 
+    /// Sends a batch of Logs, which must be accepted.
+    pub async fn log(&self, logs: &[Value]) {
+        let answer = self.send(logs_envelope(logs)).await;
+        assert_eq!((answer.status, &answer.body[..]), (200, "{}"), "{answer:?}");
+    }
+
     pub async fn send(&self, envelope: impl AsRef<[u8]>) -> Answer {
         answer(self.post().body(envelope.as_ref().to_owned())).await
     }
@@ -232,5 +238,29 @@ pub fn envelope(id: &str, event: &Value) -> String {
     format!(
         "{{\"event_id\":\"{id}\",\"sent_at\":\"2030-01-01T00:00:00Z\"}}\n\
         {{\"type\":\"event\",\"length\":{length},\"content_type\":\"application/json\"}}\n{event}\n"
+    )
+}
+
+/// 2030-01-01 00:00 UTC, when a test's server starts, in seconds since 1970.
+pub const START: f64 = 1_893_456_000.0;
+
+/// A Log that was written so many seconds after [`START`], as SDKs send it.
+pub fn log(seconds: f64, message: &str) -> Value {
+    json!({
+        "timestamp": START + seconds,
+        "level": "info",
+        "body": message,
+        "attributes": { "sentry.sdk.name": { "value": "test", "type": "string" } },
+    })
+}
+
+/// The envelope that holds a batch of Logs.
+pub fn logs_envelope(logs: &[Value]) -> String {
+    let batch = json!({ "items": logs }).to_string();
+    let (count, length) = (logs.len(), batch.len());
+    format!(
+        "{{\"sent_at\":\"2030-01-01T00:00:00Z\"}}\n\
+        {{\"type\":\"log\",\"item_count\":{count},\"length\":{length},\
+        \"content_type\":\"application/vnd.sentry.items.log+json\"}}\n{batch}\n"
     )
 }

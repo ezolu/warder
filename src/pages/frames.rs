@@ -16,7 +16,10 @@ use crate::people::Member;
 pub enum Section<'a> {
     Dashboard,
     Projects,
+    /// Those of all Projects.
+    Logs,
     ProjectIssues(&'a OpenProject),
+    ProjectLogs(&'a OpenProject),
     ProjectSettings(&'a OpenProject),
 }
 
@@ -24,14 +27,17 @@ impl<'a> Section<'a> {
     /// The Project that the page belongs to. The rail shows its links and the switcher.
     fn project(self) -> Option<&'a OpenProject> {
         match self {
-            Self::Dashboard | Self::Projects => None,
-            Self::ProjectIssues(open) | Self::ProjectSettings(open) => Some(open),
+            Self::Dashboard | Self::Projects | Self::Logs => None,
+            Self::ProjectIssues(open) | Self::ProjectLogs(open) | Self::ProjectSettings(open) => {
+                Some(open)
+            }
         }
     }
 
     /// The page of another Project that the switcher leads to.
     fn same_page(self) -> &'static str {
         match self {
+            Self::ProjectLogs(_) => "logs",
             Self::ProjectSettings(_) => "settings",
             _ => "issues",
         }

@@ -63,6 +63,8 @@ pub enum Refusal {
     EventTooLarge,
     /// The rest of the envelope was taken.
     LogsTooLarge,
+    /// The rest of the envelope was taken.
+    LogsMalformed,
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
@@ -101,6 +103,7 @@ impl Refusal {
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "the batch of Logs is larger than 2 MB",
             ),
+            Self::LogsMalformed => (StatusCode::BAD_REQUEST, "the batch of Logs is malformed"),
             Self::Malformed => (StatusCode::BAD_REQUEST, "what was sent is malformed"),
             Self::NotSaved => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -162,6 +165,29 @@ impl Outcome {
     }
 }
 
+impl Limit {
+    /// What SDKs call what they are not to send, in their header.
+    fn categories(&self) -> &'static str {
+        match self.kind {
+            // Some SDKs look for the one, and some for the other.
+            Kind::Logs => "log_item;log_byte",
+            kind => kind.name(),
+        }
+    }
+
+    /// The same limit for `other` as well. Nothing was taken.
+    pub fn with(self, other: Kind) -> Outcome {
+        let other = Self {
+            kind: other,
+            ..self
+        };
+        Outcome {
+            limits: vec![self, other],
+            ..Outcome::default()
+        }
+    }
+}
+
 impl From<Limit> for Outcome {
     /// Nothing was taken.
     fn from(limit: Limit) -> Self {
@@ -197,14 +223,9 @@ impl IntoResponse for Outcome {
             error = Some([(ERROR, why)]);
         }
         let mut limits = Vec::new();
-        for Limit {
-            kind,
-            reason,
-            seconds,
-        } in &self.limits
-        {
-            let (category, reason) = (kind.name(), reason.name());
-            limits.push(format!("{seconds}:{category}:project:{reason}"));
+        for limit in &self.limits {
+            let (seconds, reason) = (limit.seconds, limit.reason.name());
+            limits.push(format!("{seconds}:{}:project:{reason}", limit.categories()));
         }
         // Never on every answer: the .NET SDK sends less and less while it keeps seeing the header.
         if self.has_stopped || status != StatusCode::OK {

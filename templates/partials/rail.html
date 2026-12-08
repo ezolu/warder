@@ -17,10 +17,12 @@
 {%- if let Some(open) = self.open() %}
 <p class="group-label truncate">{{ open.project.name }}</p>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("issues")) }}"{% if let Some(Section::ProjectIssues(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("triangle-alert") }}Issues</a>
+<a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("logs")) }}"{% if let Some(Section::ProjectLogs(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("scroll-text") }}Logs</a>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("settings")) }}"{% if let Some(Section::ProjectSettings(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("settings") }}Settings</a>
 {%- endif %}
 <p class="group-label">Everything</p>
 <a href="{{ visit.links.in_organisation(member.organisation, "/projects") }}"{% if let Some(Section::Projects) = section %} aria-current="page"{% endif %}>{{ visit.icon("folder") }}All Projects</a>
+<a href="{{ visit.links.in_organisation(member.organisation, "/logs") }}"{% if let Some(Section::Logs) = section %} aria-current="page"{% endif %}>{{ visit.icon("scroll-text") }}All Logs</a>
 </nav>
 <div class="rail-bottom">
 {% include "partials/theme.html" %}

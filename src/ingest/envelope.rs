@@ -132,9 +132,9 @@ impl<'a> Iterator for Items<'a> {
     }
 }
 
-/// Adds an Event to `items`, for [`Items`] to read.
-pub fn add_event(items: &mut Vec<u8>, payload: &[u8]) {
-    let header = json!({ "type": EVENT, "length": payload.len() }).to_string();
+/// Adds an item of the type `kind` to `items`, for [`Items`] to read.
+pub fn add(items: &mut Vec<u8>, kind: &str, payload: &[u8]) {
+    let header = json!({ "type": kind, "length": payload.len() }).to_string();
     // No more than that, as the room for it is counted.
     items.reserve_exact(header.len() + payload.len() + 2);
     items.extend_from_slice(header.as_bytes());

@@ -156,12 +156,30 @@ button, .btn {
 .key-actions { align-items: flex-start; margin-top: .5rem; }
 .key-actions > [open] { flex-basis: 100%; }
 
+/* Logs, one on each line: when, how bad, what it says, and whose it is if there are several Projects. */
+.logs { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); list-style: none; }
+.logs > li + li { border-top: 1px solid var(--border); }
+.logs a { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .75rem; min-height: var(--target); padding: .5rem .75rem; color: var(--foreground); text-decoration: none; }
+.logs a:hover { background: var(--muted); }
+.logs a:focus-visible { outline-offset: -3px; }
+.logs time { color: var(--muted-foreground); font: var(--small) var(--mono); }
+.logs .badge { justify-content: center; min-width: 4.25rem; }
+/* On a small screen the message has lines of its own. */
+.log-message { display: -webkit-box; flex: 1 0 100%; order: 1; min-width: 0; overflow: hidden; font: var(--small)/1.5 var(--mono); overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.logs .help { margin-left: auto; }
+@media (min-width: 768px) {
+  .logs a { flex-wrap: nowrap; }
+  .log-message { display: block; flex: 1 1 0; order: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .logs .help { flex: none; max-width: 12rem; }
+}
+
 /* Names with their values: <dl class="facts">. */
 .facts { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .375rem 1.5rem; overflow-wrap: anywhere; }
 .facts > dt { max-width: 14rem; color: var(--muted-foreground); }
 
 /* Text to copy. One click selects all of it. */
 .snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
+.snippet.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .snippet code { user-select: all; -webkit-user-select: all; }
 
 /* One of several texts: a <label> with a radio button, then what it shows, and so on. The labels

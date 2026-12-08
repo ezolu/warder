@@ -103,6 +103,14 @@ impl WarderProcess {
         line?.trim().strip_suffix(" kB")?.parse().ok()
     }
 
+    /// How many files with `part` in their path the process has open. Only Linux says.
+    pub fn open_files(&self, part: &str) -> Option<usize> {
+        let files = fs::read_dir(format!("/proc/{}/fd", self.child.id())).ok()?;
+        let paths = files.filter_map(|file| fs::read_link(file.ok()?.path()).ok());
+        let found = paths.filter(|path| path.to_string_lossy().contains(part));
+        Some(found.count())
+    }
+
     /// Asks the server to stop, as systemd and Docker do, and waits until it has.
     pub fn stop(self) -> Exited {
         self.signal(Signal::TERM);

@@ -239,8 +239,11 @@ async fn an_sdk_is_told_to_stop_only_when_it_sent_something_to_stop() {
     ] {
         for kind in kinds {
             number += 1;
-            // Not JSON, and with a line break in it, as a recording has.
-            let item = format!("{{\"type\":\"{kind}\",\"length\":4}}\n\n{{\0\n\n");
+            let item = match *kind {
+                "log" => "{\"type\":\"log\"}\n{\"items\":[]}\n".to_owned(),
+                // Not JSON, and with a line break in it, as a recording has.
+                kind => format!("{{\"type\":\"{kind}\",\"length\":4}}\n\n{{\0\n\n"),
+            };
             let event = envelope(&event_id(number), &json!({ "message": "It broke" }));
             let (header, event) = event.split_once('\n').unwrap();
             for envelope in [
