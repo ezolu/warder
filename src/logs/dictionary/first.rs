@@ -19,11 +19,11 @@ const SDKS: &[(&str, &str, Values)] = &[
     ("sentry.python.django", "3.0.2", PYTHON),
     ("sentry.python.flask", "2.76.0", PYTHON),
     ("sentry.python.fastapi", "3.0.2", PYTHON),
-    ("sentry.php", "4.15.0", &[]),
-    ("sentry.php.laravel", "4.15.0", &[]),
-    ("sentry.ruby", "5.26.0", &[]),
-    ("sentry.ruby.rails", "5.26.0", &[]),
-    ("sentry.rust", "0.42.0", &[]),
+    ("sentry.php", "4.39.0", PHP),
+    ("sentry.php.laravel", "4.31.0", PHP),
+    ("sentry.ruby", "7.3.0", RUBY),
+    ("sentry.ruby.rails", "7.3.0", RUBY),
+    ("sentry.rust", "0.49.6", RUST),
     ("sentry.java", "8.20.0", &[]),
     ("sentry.java.spring-boot.jakarta", "8.20.0", &[]),
     ("sentry.dotnet", "5.14.0", &[]),
@@ -35,6 +35,14 @@ const PYTHON: Values = &[
     ("process.runtime.name", "CPython"),
     ("process.runtime.version", "3.13.7"),
 ];
+
+/// What it sends without tracing.
+const PHP: Values = &[("sentry.trace.parent_span_id", "null")];
+
+/// It sends this as a list in text, which is empty if the parameters have names.
+const RUBY: Values = &[("parameters", "[]")];
+
+const RUST: Values = &[("os.name", "Linux"), ("os.version", "6.12.0")];
 
 const MESSAGES: &[&str] = &[
     "Request started",
@@ -117,7 +125,14 @@ fn sample(random: &mut Random) -> (String, String) {
         if message.contains(&place) {
             let value = random.below(100_000);
             message = message.replace(&place, &value.to_string());
-            set(&format!("sentry.message.parameter.{number}"), json!(value));
+            if sdk.starts_with("sentry.ruby") {
+                // Its parameters have names, and each is also an Attribute of its own.
+                let name = ["id", "duration"][number];
+                set(name, json!(value));
+                set(&format!("sentry.message.parameter.{name}"), json!(value));
+            } else {
+                set(&format!("sentry.message.parameter.{number}"), json!(value));
+            }
         }
     }
     let is_browser = sdk.starts_with("sentry.javascript") && sdk != "sentry.javascript.node";
