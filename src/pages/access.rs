@@ -3,9 +3,11 @@
 //! `clippy.toml` refuses axum's own ways to add a route, so [`Routes`] is the only one, and it has
 //! none without an [`Access`].
 
+use std::mem;
+
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     extract::{Request, State},
     handler::Handler,
     http::{HeaderMap, Method, Uri, header, request::Parts},
@@ -186,6 +188,15 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         parts.headers.remove(header::COOKIE);
         return Ok(Request::from_parts(parts, body));
     }
+    let is_form = !matches!(parts.method, Method::GET | Method::HEAD);
+    // Before anything is checked: whoever sends a form slowly must not act with a session that has ended meanwhile, or a
+    // Role that they no longer have.
+    let sent = if is_form {
+        let sent = to_bytes(mem::take(&mut body), LARGEST_FORM).await;
+        Some(sent.map_err(|_| Failure::FormTooLarge))
+    } else {
+        None
+    };
     if !matches!(access, Access::Anyone) {
         let visit = Visit::load(app, &parts)
             .await
@@ -201,10 +212,9 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         }
         parts.extensions.insert(visit);
     }
-    if !matches!(parts.method, Method::GET | Method::HEAD) {
-        body = check_form(app, &parts, body)
-            .await
-            .map_err(IntoResponse::into_response)?;
+    if let Some(sent) = sent {
+        let form = check_form(app, &parts, sent).map_err(IntoResponse::into_response)?;
+        body = Body::from(form);
     }
     Ok(Request::from_parts(parts, body))
 }
@@ -280,16 +290,15 @@ impl Staying {
 }
 
 /// Makes sure that a form was sent from a page of Warder, opened in the same browser.
-async fn check_form(app: &App, parts: &Parts, body: Body) -> Result<Body, Failure> {
+fn check_form(app: &App, parts: &Parts, sent: Result<Bytes, Failure>) -> Result<Bytes, Failure> {
     if !sent_from_here(app.links.base().origin(), &parts.headers) {
         return Err(Failure::WrongOrigin);
     }
-    let body = to_bytes(body, LARGEST_FORM).await;
-    let body = body.map_err(|_| Failure::FormTooLarge)?;
+    let form = sent?;
     let visit = Visit::signed_out(app, parts);
-    let mut fields = form_urlencoded::parse(&body);
+    let mut fields = form_urlencoded::parse(&form);
     match fields.find(|(name, _)| name == FORM_TOKEN) {
-        Some((_, token)) if visit.token.is_for_forms(&token) => Ok(Body::from(body)),
+        Some((_, token)) if visit.token.is_for_forms(&token) => Ok(form),
         _ => Err(Failure::StaleForm),
     }
 }

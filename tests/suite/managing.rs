@@ -1,5 +1,11 @@
 //! Changing the Roles of Members, removing them, and leaving.
 
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+use url::form_urlencoded;
+
 use crate::support::{
     browser::{Browser, Page},
     people::{PASSWORD, invite, join, manage, row_of, set_up, sign_in},
@@ -209,6 +215,65 @@ async fn who_may_remove_whom() {
         .shows("The Member was removed.");
     amira.submit(&of_otto, "Remove Member", &[]).await;
     assert_eq!(otto.open("/").await.address, "/sign-in");
+}
+
+/// Begins to send the form with `button` on `page`, and returns once the server waits for the fields, with the
+/// connection and the fields.
+async fn begin(
+    server: &TestServer,
+    browser: &Browser,
+    page: &Page,
+    button: &str,
+    typed: &[(&str, &str)],
+) -> (TcpStream, String) {
+    let (action, mut fields) = page.form(button);
+    let typed = typed.iter();
+    fields.extend(typed.map(|(name, value)| ((*name).to_owned(), (*value).to_owned())));
+    let mut body = form_urlencoded::Serializer::new(String::new());
+    let body = body.extend_pairs(fields).finish();
+    let head = format!(
+        "POST {action} HTTP/1.1\r\nHost: {}\r\nCookie: {}\r\nConnection: close\r\n\
+        Content-Type: application/x-www-form-urlencoded\r\nContent-Length: {}\r\n\
+        Expect: 100-continue\r\n\r\n",
+        server.address(),
+        browser.cookie_header(),
+        body.len(),
+    );
+    let mut connection = TcpStream::connect(server.address()).await.unwrap();
+    connection.write_all(head.as_bytes()).await.unwrap();
+    let mut answer = [0; 25];
+    soon(connection.read_exact(&mut answer)).await.unwrap();
+    assert_eq!(&answer, b"HTTP/1.1 100 Continue\r\n\r\n");
+    (connection, body)
+}
+
+async fn finish((mut connection, body): (TcpStream, String)) -> String {
+    connection.write_all(body.as_bytes()).await.unwrap();
+    let mut answer = String::new();
+    soon(connection.read_to_string(&mut answer)).await.unwrap();
+    answer
+}
+
+#[tokio::test]
+async fn a_form_that_was_begun_before_counts_for_nothing_after() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut ada = join(&server, &mut amira, ("Ada", ADA), "admin").await;
+    let members = ada.open("/members").await;
+    let button = "Create Invitation";
+    let typed = [("email", "friend@example.com"), ("role", "admin")];
+    let first = begin(&server, &ada, &members, button, &typed).await;
+    let second = begin(&server, &ada, &members, button, &typed).await;
+
+    manage(&mut amira, ADA, "Save Role", &[("role", "viewer")]).await;
+    let answer = finish(first).await;
+    assert!(answer.starts_with("HTTP/1.1 403 "), "{answer}");
+    manage(&mut amira, ADA, "Remove Member", &[]).await;
+    let answer = finish(second).await;
+    assert!(answer.starts_with("HTTP/1.1 303 "), "{answer}");
+    assert!(answer.contains("location: /sign-in\r\n"), "{answer}");
+    let members = amira.open("/members").await;
+    assert!(!members.html.contains("friend@example.com"));
 }
 
 #[tokio::test]
