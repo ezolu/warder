@@ -1,0 +1,39 @@
+# Which licences a dependency may have: docs/adr/0004-dependencies-come-from-a-permissive-allow-list.md.
+# Anything not allowed here is refused, as is a crate whose licence cannot be told. Run it with
+# `scripts/check-licences`, which also checks this file against example licences.
+
+# Every target and feature, and what only builds or tests use.
+[graph]
+all-features = true
+
+[licenses]
+include-build = true
+include-dev = true
+confidence-threshold = 0.95
+unused-allowed-license = "allow"
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+# SQLite is in the public domain. The crate that compiles it in declares MIT, so it needs no entry.
+
+# Warder's own crate. Other vendors use the same licence, so it is never allowed for all.
+[[licenses.exceptions]]
+crate = "warder"
+allow = ["FSL-1.1-MIT"]
+
+# Crates that are not published, such as our own, are checked too.
+[licenses.private]
+ignore = false
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
