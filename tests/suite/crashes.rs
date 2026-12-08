@@ -265,7 +265,7 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
                 .open(&page.link(&format!("<b>{title}</b>")).unwrap())
                 .await;
             assert!(!issue.html.contains("cannot be read"), "{title}");
-            issue.shows("<h3>Payload</h3>");
+            issue.shows(">Payload as JSON</a>");
         }
 
         let mut found = Vec::new();

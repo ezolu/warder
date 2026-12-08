@@ -70,7 +70,7 @@ html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body { background: var(--page); color: var(--foreground); font: .875rem/1.5 var(--font); }
 h1 { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -.015em; overflow-wrap: anywhere; }
 h2 { font-size: 1.125rem; line-height: 1.75rem; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
-h3 { font-size: .875rem; line-height: 1.25rem; font-weight: 600; }
+h3, h4, h5 { margin: 0; font-size: .875rem; line-height: 1.25rem; font-weight: 600; overflow-wrap: anywhere; }
 /* Underlined, so that a link never depends on its colour alone. Navigation opts out. */
 a { color: var(--link); text-decoration: underline 1px; text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 2px; }
@@ -196,6 +196,53 @@ button, .btn {
 
 /* With something to do for each value. */
 .facts[data-columns="3"] { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr) max-content; }
+
+/* An Event. Beside what led to the error stands what it happened to; on a small screen that comes after it. */
+.event-header, .stack-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+.app-main > main > .event-header { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+.steps { display: flex; flex-wrap: wrap; gap: .5rem; }
+.btn[aria-disabled=true] { border-color: var(--border) !important; background: transparent !important; color: var(--muted-foreground) !important; cursor: default; }
+.event { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
+.event-main, .event-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
+.event .stack { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.event-header > div { min-width: 0; }
+/* A link to one stops below the bar at the top of a small screen. */
+.event h3 { scroll-margin-top: 4.5rem; font-size: 1rem; line-height: 1.5rem; }
+@media (min-width: 1152px) { .event { grid-template-columns: minmax(0, 1fr) 20rem; } }
+
+/* What an SDK sent, with its spaces and lines. A long one scrolls by itself. */
+.value, .values > dd { max-height: 24rem; overflow-y: auto; font: var(--small)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* An exception with its frames, each a line that opens if there is more to it. */
+.exception { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.exception + .exception { padding-top: .75rem; border-top: 1px dashed var(--border); }
+.frames, .crumbs { padding: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); list-style: none; }
+:is(.frames, .crumbs) > li + li { border-top: 1px solid var(--border); }
+.frame { display: flex; flex-wrap: wrap; align-items: center; gap: 0 .5rem; min-height: var(--target); padding: .375rem .75rem .375rem 2.25rem; font: var(--small)/1.5 var(--mono); overflow-wrap: anywhere; }
+.frame > * { min-width: 0; }
+.frame > .icon { margin-left: -1.5rem; }
+.frame > .badge { margin-left: auto; font-family: var(--font); }
+.frame-function { font-weight: 600; }
+.frame-place { color: var(--muted-foreground); }
+summary.frame:hover { background: var(--muted); }
+.frames summary:focus-visible { outline-offset: -3px; }
+.event summary { list-style: none; }
+.event summary::-webkit-details-marker { display: none; }
+.event [open] > summary > .icon { rotate: 90deg; }
+.frames details > :not(summary, .source) { margin: .5rem .75rem; }
+.source { margin: 0; padding-block: .5rem; overflow-x: auto; border-block: 1px solid var(--border); background: var(--muted); }
+.source > code { display: grid; width: max-content; min-width: 100%; }
+.source :is(span, mark) { padding-right: .75rem; }
+.source mark { background: var(--warning-soft); color: var(--warning-soft-foreground); font-weight: 600; }
+.source i { display: inline-block; min-width: 3.5rem; padding-inline: .75rem; color: var(--muted-foreground); font-style: normal; font-weight: 400; text-align: end; user-select: none; -webkit-user-select: none; }
+.source mark > i { color: inherit; }
+
+.crumbs > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem; padding: .5rem .75rem; }
+.crumb-head { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem .75rem; color: var(--muted-foreground); font-size: var(--small); overflow-wrap: anywhere; }
+.crumb-head > time { font-family: var(--mono); }
+.crumb-head > .badge:not([data-variant]) { color: var(--foreground); }
+.crumb-head > .badge { height: auto; min-height: 1.375rem; white-space: normal; }
+details > .crumbs { margin-top: .5rem; }
 
 /* The search for Logs, and which time it covers. */
 .log-search { grid-template-columns: minmax(0, 1fr) auto; justify-content: stretch; }

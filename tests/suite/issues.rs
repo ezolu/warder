@@ -12,7 +12,7 @@ use flate2::read::GzDecoder;
 use serde_json::{Value, json};
 
 use crate::support::{
-    browser::Page,
+    browser::{Browser, Page},
     people::set_up,
     sdk::{KeyIn, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
@@ -48,11 +48,10 @@ fn assert_listed(issues: &Page, expected: &[(&str, &str)]) {
     assert_eq!(listed, expected);
 }
 
-/// The JSON of the latest Event, as the page of its Issue shows it.
-fn payload(issue: &Page) -> Value {
-    let code = issue.code();
-    let payload = code.iter().find(|code| code.starts_with('{')).unwrap();
-    serde_json::from_str(payload).unwrap()
+/// The JSON of the Event on the page `issue`, which leads there.
+async fn payload(browser: &mut Browser, issue: &Page) -> Value {
+    let payload = browser.open(&issue.link("Payload as JSON").unwrap()).await;
+    serde_json::from_str(&payload.html).unwrap()
 }
 
 #[tokio::test]
@@ -94,7 +93,7 @@ async fn an_event_sent_by_an_sdk_becomes_an_issue() {
     ] {
         issue.shows(text);
     }
-    assert_eq!(payload(&issue), event);
+    assert_eq!(payload(&mut browser, &issue).await, event);
 }
 
 #[tokio::test]
@@ -324,7 +323,8 @@ async fn an_event_that_is_sent_again_is_counted_once_in_its_project() {
         &issues,
         &[("The last one", "1 Event"), ("It broke", "1 Event")],
     );
-    assert_eq!(payload(&browser.open("/projects/1/issues/1").await), first);
+    let issue = browser.open("/projects/1/issues/1").await;
+    assert_eq!(payload(&mut browser, &issue).await, first);
     let issues = open_until_it_shows(&mut browser, "/projects/2/issues", "It broke").await;
     assert_listed(&issues, &[("It broke", "1 Event")]);
 }
@@ -395,7 +395,7 @@ async fn an_event_has_the_tags_the_application_set_and_those_made_from_the_rest(
     open_until_it_shows(&mut browser, "/projects/1/issues", "Map").await;
 
     let tags = |issue: &Page| {
-        let (_, tags) = issue.html.split_once("<h3>Tags</h3>").unwrap();
+        let (_, tags) = issue.html.split_once(">Tags</h3>").unwrap();
         let tags = tags.split("</dl>").next().unwrap();
         let tags = tags.split("<dt>").skip(1);
         tags.map(|tag| {
@@ -453,7 +453,7 @@ async fn a_payload_is_a_gzip_file_in_the_directory_of_its_project() {
     fs::remove_file(path).unwrap();
     let issue = browser.open("/projects/2/issues/1").await;
     issue.shows("<h1>It broke</h1>");
-    issue.shows("Its file cannot be read.");
+    issue.shows("cannot be read.");
 }
 
 #[tokio::test]

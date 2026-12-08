@@ -45,9 +45,8 @@ async fn an_event_is_stored_although_some_text_in_it_was_cut_within_a_character(
         assert_eq!(answer.status, 200, "{shown:?}: {answer:?}");
         let address = format!("/projects/1/issues/{}", number + 1);
         let issue = open_until_it_shows(&mut browser, &address, "Event id").await;
-        let payload = issue.code().pop().unwrap();
-        let payload: serde_json::Value = serde_json::from_str(&payload).unwrap();
-        assert_eq!(payload, json!({ "message": shown }));
+        let shown: Vec<_> = shown.split_whitespace().collect();
+        assert_eq!(issue.section("Message"), Some(shown.join(" ")));
     }
 }
 

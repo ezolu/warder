@@ -24,6 +24,7 @@ use super::{
     visit::Visit,
 };
 use crate::{
+    events::{EventId, hex_id},
     losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
     people::{LONGEST_NAME, Member, Role},
     projects::{Key, NameError, Project},
@@ -77,6 +78,18 @@ impl FromRequestParts<App> for IssueId {
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
         id_in_address(parts, app, "issue").await.map(Self)
+    }
+}
+
+/// The id of an Event in an address, as `{event}`. There may be none with it.
+pub struct OpenEventId(pub EventId);
+
+impl FromRequestParts<App> for OpenEventId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        let id: String = id_in_address(parts, app, "event").await?;
+        hex_id(&id).map(Self).ok_or(Failure::NotFound)
     }
 }
 

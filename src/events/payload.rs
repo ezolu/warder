@@ -73,7 +73,13 @@ pub fn frames(event: &Value) -> &[Value] {
     frames.map(Vec::as_slice).unwrap_or_default()
 }
 
+/// What the Event says, or a word for one that says nothing.
 pub fn message(event: &Value) -> &str {
+    sent_message(event).unwrap_or("Event")
+}
+
+/// What the Event says besides its exceptions.
+pub fn sent_message(event: &Value) -> Option<&str> {
     let (entry, message) = (&event["logentry"], &event["message"]);
     let places = [
         &entry["formatted"],
@@ -82,7 +88,7 @@ pub fn message(event: &Value) -> &str {
         &entry["message"],
         &message["message"],
     ];
-    places.into_iter().find_map(text).unwrap_or("Event")
+    places.into_iter().find_map(text)
 }
 
 /// What an Issue that starts with this Event is called.

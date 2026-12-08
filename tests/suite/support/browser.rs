@@ -278,6 +278,17 @@ impl Page {
         unescape(code.split("</code>").next().unwrap())
     }
 
+    /// What a person reads in the section below the heading `title`, with one space between its parts. `None` if
+    /// the page has no such section.
+    pub fn section(&self, title: &str) -> Option<String> {
+        let (_, section) = self.html.split_once(&format!(">{title}</h3>"))?;
+        let section = section.split("</section>").next().unwrap();
+        let texts = format!(">{section}");
+        let texts = texts.split('<').map(|it| it.split_once('>').unwrap().1);
+        let text = unescape(&texts.collect::<Vec<_>>().join(" "));
+        Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+    }
+
     /// Where the link with exactly `text` leads, if there is one.
     pub fn link(&self, text: &str) -> Option<String> {
         let (before, _) = self.html.split_once(&format!(">{text}</a>"))?;

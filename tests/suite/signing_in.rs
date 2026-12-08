@@ -397,7 +397,18 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let projects = browser.open(&format!("{path}/projects")).await;
     let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
     let no_issues = browser.open(&format!("{path}/projects/1/issues")).await;
-    let event = json!({ "message": "It broke", "tags": { "region": "eu" } });
+    let frames =
+        json!([{ "function": "serve" }, { "function": "pay", "in_app": true, "vars": { "a": 1 } }]);
+    let event = json!({
+        "message": "Not paid",
+        "tags": { "region": "eu" },
+        "exception": [{ "type": "Cause" }, { "type": "It broke", "stacktrace": { "frames": frames } }],
+        "breadcrumbs": vec![json!({ "message": "Opened the cart", "level": "error" }); 21],
+        "request": { "url": "https://example.com/pay" },
+        "user": { "id": 42 },
+        "contexts": { "os": { "name": "Linux" } },
+        "extra": { "attempt": 3 },
+    });
     let key = Sdk::new(&project).dsn.username().to_owned();
     let dsn = format!("http://{key}@{}{path}/1", server.address());
     Sdk::with_dsn(&dsn).capture(&event_id(1), &event).await;
@@ -431,6 +442,11 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
+    let issue = browser.open(&format!("{address}/1")).await;
+    let own_code = issue.link("Only own code").unwrap();
+    let event = browser
+        .open(&issue.link("Link to this Event").unwrap())
+        .await;
     // Refused, and so there is a line about it on each page of the Project.
     let dropped = json!({ "quantity": 2, "category": "error", "reason": "sample_rate" });
     let envelope = format!(
@@ -493,7 +509,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         stream_is_over,
         wrong_search,
         wrong_dates,
-        browser.open(&format!("{path}/projects/1/issues/1")).await,
+        browser.open(&own_code).await,
+        issue,
+        event,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,
         browser.open(&format!("{path}/nothing")).await,
