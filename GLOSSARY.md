@@ -124,6 +124,14 @@ _Avoid_: notification rule, trigger
 One configured destination for notifications, such as an email address, a Slack webhook or a Telegram chat.
 _Avoid_: integration, notifier, destination
 
+**Paused Channel**:
+A Channel that waits after a temporary failure, or because its provider or mail server asked for it. It goes on by itself.
+_Avoid_: disabled, throttled or failing Channel
+
+**Stopped Channel**:
+A Channel that sends nothing because of an error, until an Owner or Admin resumes it.
+_Avoid_: disabled, broken or dead Channel
+
 **Notification**:
 One message sent to a Channel.
 _Avoid_: alert (as the message itself)
