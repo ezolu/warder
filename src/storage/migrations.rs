@@ -34,6 +34,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0009_log_counts",
     "0010_saved_searches",
     "0011_finding_issues",
+    "0012_tag_breakdowns",
 ];
 
 /// The Backlog's.

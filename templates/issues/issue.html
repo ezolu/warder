@@ -1,3 +1,4 @@
+{%- import "issues/frame.html" as frames -%}
 {%- macro facts(facts) %}
 {%- if !facts.shown.is_empty() %}
 <dl class="facts values">
@@ -30,11 +31,6 @@
 {%- endif %}
 {%- endmacro %}
 
-{%- macro frame_head(frame) %}
-<span class="frame-function">{{ frame.function }}</span> <span class="frame-place">{{ frame.place }}</span>
-{%- if frame.is_own %} <span class="badge" data-variant="info">Own code</span>{% endif %}
-{%- endmacro %}
-
 {%- macro crumbs(crumbs) %}
 <ol class="crumbs">
 {%- for crumb in crumbs.iter() %}
@@ -56,7 +52,7 @@
 <header class="page-header">
 <div>
 <h1>{{ issue.title }}</h1>
-<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
+<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %}</p>
 </div>
 </header>
 {%- if let Some(open) = open %}
@@ -118,15 +114,9 @@
 <li>
 {%- if frame.has_more() %}
 <details{% if frame.is_open %} open{% endif %}>
-<summary class="frame">{{ visit.icon("chevron-right") }}{% call frame_head(frame) %}{% endcall %}</summary>
+<summary class="frame">{{ visit.icon("chevron-right") }}{% call frames::head(frame) %}{% endcall %}</summary>
 {%- if !frame.lines.is_empty() %}
-<pre class="source"><code>
-{%- for line in frame.lines -%}
-{%- if line.is_current %}<mark>{% else %}<span>{% endif -%}
-<i>{% if let Some(number) = line.number %}{{ number }}{% endif %}</i>{{ line.text }}
-{%- if line.is_current %}</mark>{% else %}</span>{% endif -%}
-{%- endfor -%}
-</code></pre>
+{%- call frames::source(frame) %}{% endcall %}
 {%- call left_out(frame.lines_left_out, "line is", "lines are") %}{% endcall %}
 {%- endif %}
 {%- if !frame.facts.is_empty() %}
@@ -142,7 +132,7 @@
 {%- endif %}
 </details>
 {%- else %}
-<div class="frame">{% call frame_head(frame) %}{% endcall %}</div>
+<div class="frame">{% call frames::head(frame) %}{% endcall %}</div>
 {%- endif %}
 </li>
 {%- endfor %}
@@ -218,4 +208,7 @@
 {%- endif %}
 </div>
 </div>
+{%- endif %}
+{%- if let Some(breakdown) = breakdown %}
+{{ breakdown }}
 {%- endif %}

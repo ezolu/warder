@@ -441,6 +441,16 @@ fn filled_with(text: &str) -> Value {
     })
 }
 
+/// The preview of an Issue, without the list beside it.
+async fn open_preview(browser: &mut Browser, issue: usize) -> Page {
+    let address = format!("/projects/1/issues?preview={issue}");
+    let mut page = browser.open(&address).await;
+    let (_, preview) = page.html.split_once("<aside").unwrap();
+    let (preview, _) = preview.split_once("</aside>").unwrap();
+    page.html = format!("<aside{preview}</aside>");
+    page
+}
+
 #[tokio::test]
 async fn nothing_that_an_sdk_sends_becomes_a_part_of_the_page() {
     let server = TestServer::start().await;
@@ -489,6 +499,24 @@ async fn nothing_that_an_sdk_sends_becomes_a_part_of_the_page() {
             assert!(shown.contains(text), "no {text} in {title}: {shown}");
         }
         assert_eq!(page.html.matches("<script").count(), 0);
+    }
+
+    // Nor does it become a part of the preview beside the list, which has the latest Event of an Issue.
+    for (number, text) in ["harmless"].iter().chain(&hostile).enumerate() {
+        let mut event = filled_with(text);
+        event["fingerprint"] = json!([number]);
+        sdk.capture(&event_id(200 + number), &event).await;
+    }
+    until_processed(&mut browser, &sdk, 9998).await;
+    // Issue 1 has the Events above, and Issue 2 is the marker after them.
+    let harmless_preview = open_preview(&mut browser, 3).await;
+    for (number, text) in hostile.iter().enumerate() {
+        let page = open_preview(&mut browser, 4 + number).await;
+        assert_eq!(shape(&page), shape(&harmless_preview), "{text}");
+        for title in ["Latest Event", "Message", "Stack trace"] {
+            let shown = section(&page, title);
+            assert!(shown.contains(text), "no {text} in {title}: {shown}");
+        }
     }
 
     // Opened by itself, the payload is nothing but JSON either.

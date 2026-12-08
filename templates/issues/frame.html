@@ -1,0 +1,15 @@
+{#- What the page of an Issue and the preview both show of a frame. -#}
+{%- macro head(frame) %}
+<span class="frame-function">{{ frame.function }}</span> <span class="frame-place">{{ frame.place }}</span>
+{%- if frame.is_own %} <span class="badge" data-variant="info">Own code</span>{% endif %}
+{%- endmacro %}
+
+{%- macro source(frame) %}
+<pre class="source"><code>
+{%- for line in frame.lines -%}
+{%- if line.is_current %}<mark>{% else %}<span>{% endif -%}
+<i>{% if let Some(number) = line.number %}{{ number }}{% endif %}</i>{{ line.text }}
+{%- if line.is_current %}</mark>{% else %}</span>{% endif -%}
+{%- endfor -%}
+</code></pre>
+{%- endmacro -%}

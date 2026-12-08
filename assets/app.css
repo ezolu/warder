@@ -159,6 +159,23 @@ button, .btn {
 .sparkline { width: 100%; height: 2rem; border-bottom: 1px solid var(--border); fill: var(--muted-foreground); }
 @media (min-width: 768px) { .issues > li { grid-template-columns: minmax(0, 1fr) 10rem; } }
 
+/* Beside them, a preview of the one that was chosen. On a small screen, it is there instead of the list. */
+.issue-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.issue-list > * + * { margin-top: 1rem; }
+.issues a { scroll-margin-top: 5rem; }
+.issues > li:has([aria-current]) { box-shadow: -.75rem 0 0 var(--muted), .75rem 0 0 var(--muted); background: var(--muted); }
+.preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; min-width: 0; }
+.preview .stack { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
+.preview .value { max-height: 8rem; }
+@media (max-width: 1151.98px) {
+  main:has(> .issue-results > .preview) > :not(.issue-results, .banner), .issue-results:has(> .preview) > .issue-list { display: none; }
+}
+@media (min-width: 1152px) {
+  .issue-results:has(> .preview) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
+  .issue-results:has(> .preview) .issues > li { grid-template-columns: minmax(0, 1fr) 5rem; }
+  .preview { position: sticky; top: 1rem; max-height: calc(100vh - 2rem); overflow-y: auto; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); }
+}
+
 /* The search for them. On a small screen, the fields are below each other. */
 .issue-search { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .75rem; }
 @media (min-width: 768px) {
@@ -239,9 +256,9 @@ button, .btn {
 .frame-place { color: var(--muted-foreground); }
 summary.frame:hover { background: var(--muted); }
 .frames summary:focus-visible { outline-offset: -3px; }
-.event summary { list-style: none; }
-.event summary::-webkit-details-marker { display: none; }
-.event [open] > summary > .icon { rotate: 90deg; }
+.event summary, .breakdown summary { list-style: none; }
+.event summary::-webkit-details-marker, .breakdown summary::-webkit-details-marker { display: none; }
+.event [open] > summary > .icon, .breakdown [open] > summary > .icon { rotate: 90deg; }
 .frames details > :not(summary, .source) { margin: .5rem .75rem; }
 .source { margin: 0; padding-block: .5rem; overflow-x: auto; border-block: 1px solid var(--border); background: var(--muted); }
 .source > code { display: grid; width: max-content; min-width: 100%; }
@@ -288,6 +305,15 @@ details > .crumbs { margin-top: .5rem; }
   .log-results:has(> .counts) { grid-template-columns: minmax(0, 1fr) 14rem; }
   .to-counts { display: none; }
 }
+
+/* The Tags of an Issue, in the same way, each value with its share of the Events as a line below it. */
+.app-main > main > #breakdown { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+#breakdown { scroll-margin-top: 4.5rem; }
+.breakdown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem 2.5rem; margin-top: 1rem; }
+.breakdown > div { min-width: 0; }
+.breakdown li > * { position: relative; padding-block: .25rem; }
+.breakdown li > * > span:first-child { min-width: 0; }
+.share { position: absolute; inset: auto .5rem 0; width: calc(100% - 1rem); height: 2px; background: var(--border); fill: var(--muted-foreground); }
 
 /* Text to copy. One click selects all of it. */
 .snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }

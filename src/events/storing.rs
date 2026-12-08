@@ -7,7 +7,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
 use super::{
-    grouping,
+    breakdown, grouping,
     hours::{self, Hours},
     index::{self, NewRows, Owner},
     payload,
@@ -40,7 +40,7 @@ pub fn known(
 
 /// Everything about an Event that goes into the database.
 pub struct NewEvent {
-    organisation_id: i64,
+    pub(super) organisation_id: i64,
     project_id: i64,
     event_id: [u8; 16],
     key: grouping::Key,
@@ -51,7 +51,7 @@ pub struct NewEvent {
     environment: Option<String>,
     trace_id: Option<[u8; 16]>,
     span_id: Option<[u8; 8]>,
-    tags: Vec<(String, String)>,
+    pub(super) tags: Vec<(String, String)>,
     /// What it can be found by, besides its Tags.
     words: String,
     /// The path of its file.
@@ -153,6 +153,7 @@ fn store_one(
     for (key, value) in &event.tags {
         add_tag.execute((row, key, value, event.organisation_id))?;
     }
+    breakdown::count(main, event, issue.id)?;
     for (kind, name) in [
         (NameKind::Environment, &event.environment),
         (NameKind::Release, &event.release),

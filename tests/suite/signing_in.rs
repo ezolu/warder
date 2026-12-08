@@ -454,6 +454,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     }
     let all_issues = format!("{path}/issues");
     let all_issues = open_until_it_shows(&mut browser, &all_issues, "More 49<").await;
+    let preview = browser.open(&all_issues.issues()[0].link).await;
+    let preview_of_stack = browser.open(&format!("{address}?preview=1")).await;
     let older_issues = browser
         .open(&all_issues.link("Older Issues").unwrap())
         .await;
@@ -509,6 +511,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         no_issues,
         issues,
         all_issues,
+        preview,
+        preview_of_stack,
         older_issues,
         unfound_issues,
         wrong_issues,
@@ -590,7 +594,7 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 }
 
 #[tokio::test]
-async fn pages_only_use_files_of_their_own_and_a_script_only_for_the_stream_of_logs() {
+async fn pages_only_use_files_of_their_own_and_a_script_only_where_it_is_needed() {
     has_what_every_page_needs(&TestServer::start().await).await;
     let mail = MailServer::start();
     has_what_every_page_needs(&TestServer::start_with_mail(&mail).await).await;
@@ -600,8 +604,15 @@ async fn has_what_every_page_needs(server: &TestServer) {
     for page in all_pages(server).await {
         let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
             frame-ancestors 'none'; base-uri 'none'";
-        let has_script = page.live().is_some();
-        let policy = match has_script {
+        // The stream of Logs, and the lists of Issues for their preview.
+        let script = match page.live() {
+            Some(_) => Some("/assets/live."),
+            None => page
+                .html
+                .contains("class=\"issue-results\"")
+                .then_some("/assets/preview."),
+        };
+        let policy = match script.is_some() {
             true => format!("{policy}; script-src 'self'; connect-src 'self'"),
             false => policy.to_owned(),
         };
@@ -615,8 +626,8 @@ async fn has_what_every_page_needs(server: &TestServer) {
         for tag in &tags {
             assert!(tag.name != "style", "{tag:?}");
             if tag.name == "script" {
-                assert!(has_script, "{tag:?}");
-                assert!(tag.attributes["src"].starts_with("/assets/live."));
+                let script = script.unwrap_or_else(|| panic!("{tag:?} on {}", page.address));
+                assert!(tag.attributes["src"].starts_with(script), "{tag:?}");
             }
             let blocked = |name: &String| name == "style" || name.starts_with("on");
             assert!(!tag.attributes.keys().any(blocked), "{tag:?}");

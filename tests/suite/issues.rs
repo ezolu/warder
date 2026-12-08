@@ -81,9 +81,9 @@ async fn an_event_sent_by_an_sdk_becomes_an_issue() {
     assert_listed(&issues, &[(title, "1 Event")]);
     issues.shows("First seen 31 Dec 2029, 23:58 UTC");
     issues.shows("Last seen 31 Dec 2029, 23:58 UTC");
-    issues.shows("href=\"/projects/1/issues/1\"");
+    let preview = browser.open(&issues.issues()[0].link).await;
 
-    let issue = browser.open("/projects/1/issues/1").await;
+    let issue = browser.open(&preview.link("Open Issue").unwrap()).await;
     issue.shows(&format!("<h1>{title}</h1>"));
     for text in [
         "<b>1 Event</b>",

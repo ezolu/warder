@@ -76,10 +76,13 @@ async fn both_lists_show_what_each_issue_is_whose_it_is_and_how_often_and_when_i
     );
     assert_eq!(titles(&of_shop), ["Marker 100.", "Not paid"]);
     assert_eq!(titles(&of_till), ["Marker 100.", "Drawer stuck"]);
-    for page in [&of_all, &of_shop] {
+    for (page, link) in [
+        (&of_all, "/issues?preview=1#issue-1"),
+        (&of_shop, "/projects/1/issues?preview=1#issue-1"),
+    ] {
         let issues = page.issues();
         let issue = issues.iter().find(|it| it.title == "Not paid").unwrap();
-        assert_eq!(issue.link, "/projects/1/issues/1");
+        assert_eq!(issue.link, link);
         assert_eq!(issue.project, "Shop <1>");
         assert_eq!(issue.events, "5 Events");
         assert_eq!(issue.first_seen, "30 Dec 2029, 23:00 UTC");

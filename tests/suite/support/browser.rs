@@ -396,7 +396,8 @@ impl Page {
         .collect()
     }
 
-    /// The values in one group of the counts beside a list of Logs, as "production 3".
+    /// The values in one group of the counts beside a list of Logs, as "production 3", or of the Tags of an Issue,
+    /// as "eu 3 · 60%".
     pub fn counts(&self, group: &str) -> Vec<String> {
         let rows = self.group(group).split("<li>").skip(1);
         rows.map(|row| {
@@ -421,7 +422,8 @@ impl Page {
         let counts = self.html.split_once("<aside").map_or("", |it| it.1);
         let heading = format!(">{group}</h3>");
         let list = counts.split_once(&heading).map_or("", |it| it.1);
-        list.split("</ul>").next().unwrap()
+        let list = list.split("</aside>").next().unwrap();
+        list.split("<h3").next().unwrap()
     }
 
     /// The address and the fields of the form with `button`, as they are before anyone types.

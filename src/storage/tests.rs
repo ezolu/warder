@@ -584,6 +584,47 @@ fn events_from_before_they_could_be_searched_are_kept() {
 }
 
 #[test]
+fn the_tags_of_events_from_before_they_were_counted_are_counted() {
+    let mut main = Connection::open_in_memory().unwrap();
+    let before = migrations::MAIN
+        .iter()
+        .position(|it| it.name == "0012_tag_breakdowns");
+    migrations::run(&mut main, &migrations::MAIN[..before.unwrap()], &clock()).unwrap();
+    // The first 10 of 50 have the same customer, and the others one each. The notes differ after 200 characters.
+    let fill = "INSERT INTO organisations (id, name, created_at) VALUES (1, 'Acme', 0);
+        INSERT INTO projects (id, organisation_id, name, created_at) VALUES (1, 1, 'Shop', 0);
+        INSERT INTO issues (id, organisation_id, project_id, title, event_count, first_seen_at, last_seen_at)
+        VALUES (4, 1, 1, 'Not paid', 50, 0, 0), (5, 1, 1, 'Closed', 1, 0, 0);
+        WITH RECURSIVE numbers (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 51)
+        INSERT INTO events (id, organisation_id, project_id, issue_id, number, event_id, happened_at,
+            received_at, payload)
+        SELECT n, 1, 1, if(n = 51, 5, 4), n, CAST(n AS BLOB), 0, 0, '' FROM numbers;
+        INSERT INTO event_tags SELECT id, 'region', 'eu', 1 FROM events;
+        INSERT INTO event_tags SELECT id, 'customer', max(id, 10), 1 FROM events WHERE id <= 50;
+        INSERT INTO event_tags
+        SELECT id, 'note', replace(hex(zeroblob(100)), '0', 'é') || id, 1 FROM events WHERE id <= 2;";
+    main.execute_batch(fill).unwrap();
+    migrations::run(&mut main, migrations::MAIN, &clock()).unwrap();
+
+    let read = |sql: &str| {
+        let mut query = main.prepare(sql).unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap().join(" ")
+    };
+    let keys = "SELECT concat_ws('-', issue_id, key, count(*), sum(events), sum(missed))
+        FROM issue_tags GROUP BY issue_id, key";
+    // 30 values have a row. The other 11 are in none of them, but add up with them to all 50.
+    assert_eq!(
+        read(keys),
+        "4-customer-30-50-11 4-note-1-2-0 4-region-1-50-0 5-region-1-1-0"
+    );
+    let most = "SELECT concat(events - missed) FROM issue_tags WHERE value = '10'";
+    assert_eq!(read(most), "10");
+    let note = "SELECT value FROM issue_tags WHERE key = 'note'";
+    assert_eq!(read(note), format!("{}…", "é".repeat(200)));
+}
+
+#[test]
 fn every_table_with_an_organisations_data_has_its_id() {
     for migrations in [migrations::MAIN, migrations::BACKLOG] {
         let mut database = Connection::open_in_memory().unwrap();

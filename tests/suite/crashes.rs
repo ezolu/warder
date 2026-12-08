@@ -97,7 +97,7 @@ struct Sent {
     logs: Vec<String>,
     /// How many Events, which all belong to one Issue.
     events: usize,
-    /// The number that the last of them has as a Tag.
+    /// The number that the last of them has as a Tag. Each has another.
     last_event: usize,
     /// What got no answer. An SDK can send that again.
     unanswered: Option<String>,
@@ -112,7 +112,7 @@ async fn send_until_killed(sdk: Sdk, round: usize, sender: usize) -> Sent {
             let event = json!({
                 "message": issue(round, sender),
                 "fingerprint": [issue(round, sender)],
-                "tags": { "number": number },
+                "tags": { "number": number, "sender": sender },
                 "extra": "a".repeat(if number % 5 == 0 { 50_000 } else { 100 }),
             });
             let id = event_id((round * 100 + sender) * 1_000_000 + number);
@@ -280,9 +280,19 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             let searched = browser.open(&search).await.issues();
             let searched: Vec<_> = searched.iter().map(|issue| &issue.title).collect();
             assert_eq!(searched, [title], "{search}");
-            let issue = browser.open(&issue.link).await;
+            let preview = browser.open(&issue.link).await;
+            let issue = browser.open(&preview.link("Open Issue").unwrap()).await;
             assert!(!issue.html.contains("cannot be read"), "{title}");
             issue.shows(">Payload as JSON</a>");
+            // Each was counted once for its Tags as well.
+            let sender = title.rsplit(' ').next().unwrap();
+            let counted = format!("{sender} {events} · 100%");
+            assert_eq!(issue.counts("sender"), [counted], "{title}");
+            let numbers = issue.counts("number").into_iter().map(|row| {
+                let (row, _) = row.rsplit_once(" · ").unwrap();
+                row.rsplit_once(' ').unwrap().1.parse::<usize>().unwrap()
+            });
+            assert_eq!(numbers.sum::<usize>(), events, "{title}");
         }
 
         let mut found = Vec::new();

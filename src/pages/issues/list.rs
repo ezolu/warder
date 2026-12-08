@@ -10,11 +10,12 @@ use axum::{
 use serde::Deserialize;
 use url::form_urlencoded;
 
+use super::preview::Preview;
 use crate::{
     events::{Hours, Issue, Listed, Position, Search, State, Wanted},
     links::Link,
     pages::{
-        App, date,
+        App, allow_script, assets, date,
         failure::Failure,
         field::{Field, focus_on_problem},
         frames::{self, Section},
@@ -43,6 +44,8 @@ pub struct Asked {
     release: String,
     /// The page has the Issues after this [`Position`].
     after: String,
+    /// The id of the Issue that was chosen, which shows beside the list. Another list starts without one.
+    preview: String,
 }
 
 impl Asked {
@@ -58,6 +61,27 @@ impl Asked {
         let after = Some(&self.after).filter(|it| !it.is_empty());
         let after = after.map(|position| position.parse()).transpose();
         after.map_err(|()| Failure::NotFound)
+    }
+
+    fn preview(&self) -> Result<Option<i64>, Failure> {
+        let preview = Some(&self.preview).filter(|it| !it.is_empty());
+        let preview = preview.map(|id| id.parse()).transpose();
+        preview.map_err(|_| Failure::NotFound)
+    }
+
+    /// The same page of the same list with a preview of the Issue with the id `id`.
+    fn with_preview(&self, id: i64) -> Self {
+        Self {
+            preview: id.to_string(),
+            ..self.clone()
+        }
+    }
+
+    fn without_preview(&self) -> Self {
+        Self {
+            preview: String::new(),
+            ..self.clone()
+        }
     }
 
     /// The first page of the same list, with Issues in this state.
@@ -76,14 +100,14 @@ impl Asked {
     fn first(&self) -> Self {
         Self {
             after: String::new(),
-            ..self.clone()
+            ..self.without_preview()
         }
     }
 
     fn next(&self, position: &Position) -> Self {
         Self {
             after: position.to_string(),
-            ..self.clone()
+            ..self.without_preview()
         }
     }
 
@@ -102,6 +126,7 @@ impl Asked {
             ("environment", self.environment.trim()),
             ("release", self.release.trim()),
             ("after", &self.after),
+            ("preview", &self.preview),
         ];
         let mut query = form_urlencoded::Serializer::new(String::new());
         query.extend_pairs(fields.into_iter().filter(|(_, value)| !value.is_empty()));
@@ -129,6 +154,8 @@ struct List<'a> {
     fields: [Field<'a>; 3],
     /// `None` if the search has a mistake.
     listed: Option<&'a Listed>,
+    preview: Option<&'a Preview>,
+    script: Link,
 }
 
 /// What the template uses.
@@ -147,23 +174,34 @@ impl List<'_> {
         })
     }
 
-    fn issue(&self, issue: &Issue) -> Link {
-        self.to(&format!(
-            "/projects/{}/issues/{}",
-            issue.project_id, issue.id
-        ))
+    /// The preview of `issue` beside this list. If the page has to be loaded for it, it opens at the same row.
+    fn choose(&self, issue: &Issue) -> Link {
+        let chosen = self.asked.with_preview(issue.id).address(self.page);
+        self.to(&format!("{chosen}#{}", row_of(issue)))
+    }
+
+    fn is_chosen(&self, issue: &Issue) -> bool {
+        self.preview.is_some_and(|it| it.issue.id == issue.id)
     }
 
     fn project_name(&self, issue: &Issue) -> &str {
-        let mut projects = self.projects.iter();
-        let project = projects.find(|project| project.id == issue.project_id);
-        project.map_or("", |project| &project.name)
+        project_of(self.projects, issue).map_or("", |project| &project.name)
     }
+}
+
+/// The id of the row of `issue` in the page.
+fn row_of(issue: &Issue) -> String {
+    format!("issue-{}", issue.id)
+}
+
+fn project_of<'a>(projects: &'a [Project], issue: &Issue) -> Option<&'a Project> {
+    let mut projects = projects.iter();
+    projects.find(|project| project.id == issue.project_id)
 }
 
 /// What templates use.
 impl State {
-    fn shown(self) -> &'static str {
+    pub(super) fn shown(self) -> &'static str {
         match self {
             Self::Open => "Open",
             Self::Resolved => "Resolved",
@@ -251,6 +289,16 @@ fn page_of(open: Option<&OpenProject>) -> String {
     of_project.unwrap_or_else(|| "/issues".to_owned())
 }
 
+/// The address of the Issues of `project` that `q` finds, in whatever state.
+pub fn of_search(project: &Project, q: &str) -> String {
+    let asked = Asked {
+        q: q.to_owned(),
+        state: ANY_STATE.to_owned(),
+        ..Asked::default()
+    };
+    asked.address(&project.address("issues"))
+}
+
 async fn draw(
     app: &App,
     visit: &Visit,
@@ -294,6 +342,11 @@ async fn draw(
             listed = Some(app.issues.list(&projects, wanted).await?);
         }
     }
+    let page = page_of(open);
+    let preview = match asked.preview()?.filter(|_| listed.is_some()) {
+        Some(id) => Some(preview(app, member, &projects, id, (asked, &page)).await?),
+        None => None,
+    };
     let middle = List {
         visit,
         member,
@@ -301,7 +354,7 @@ async fn draw(
         project,
         projects: &projects,
         asked,
-        page: &page_of(open),
+        page: &page,
         state,
         fields: focus_on_problem([
             Field::new("Search", "q", "search", "off")
@@ -318,10 +371,36 @@ async fn draw(
                 .offers(&names.releases),
         ]),
         listed: listed.as_ref(),
+        preview: preview.as_ref(),
+        script: visit.links.of_installation(&assets::address("preview.js")),
     };
-    let drawn = frames::signed_in(visit, member, Some(section), &title, &middle)?;
+    let name = preview.as_ref().map_or(&title, |it| &it.issue.title);
+    let mut drawn = frames::signed_in(visit, member, Some(section), name, &middle)?;
+    if listed.is_some() {
+        allow_script(&mut drawn);
+    }
     Ok(match listed {
         Some(_) => drawn,
         None => (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response(),
     })
+}
+
+/// The preview of the Issue with the id `id`, beside the page of a list at the address in `list`.
+async fn preview(
+    app: &App,
+    member: &Member,
+    projects: &[Project],
+    id: i64,
+    list: (&Asked, &str),
+) -> Result<Preview, Failure> {
+    let found = app.issues.find(projects, id, None).await?;
+    let found = found.ok_or(Failure::NotFound)?;
+    let (issue, _) = &found;
+    let project = project_of(projects, issue).ok_or(Failure::NotFound)?;
+    let (asked, page) = list;
+    let list = asked.without_preview().address(page);
+    let to = |address: &str| app.links.in_organisation(&member.organisation, address);
+    let close = to(&format!("{list}#{}", row_of(issue)));
+    let page = to(&project.address(&format!("issues/{id}")));
+    Ok(Preview::new(found, project.name.clone(), page, close))
 }

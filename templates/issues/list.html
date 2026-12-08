@@ -28,12 +28,15 @@
 {%- endfor %}
 </nav>
 {%- if let Some(listed) = listed %}
+{#- On a small screen, a preview is there instead of the list. -#}
+<div class="issue-results">
+<div class="issue-list">
 {%- if !listed.issues.is_empty() %}
 <ul class="rows issues">
 {%- for issue in listed.issues %}
 <li>
 <div>
-<a href="{{ self.issue(issue) }}"><b>{{ issue.title }}</b></a>
+<a id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
 <p class="help"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.state.shown() }}{% endif %}</p>
 <p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
@@ -74,4 +77,10 @@
 {%- endif %}
 </nav>
 {%- endif %}
+</div>
+{%- if let Some(preview) = preview %}
+{{ preview }}
+{%- endif %}
+</div>
+<script type="module" src="{{ script }}"></script>
 {%- endif %}

@@ -1,5 +1,6 @@
 //! Events, and the Issues they are grouped into.
 
+mod breakdown;
 mod grouping;
 mod hours;
 mod index;
@@ -15,6 +16,7 @@ use tokio::task::spawn_blocking;
 
 use self::storing::NameKind;
 pub use self::{
+    breakdown::{Breakdown, MOST_KEYS, TagCounts},
     hours::Hours,
     list::{Listed, Position, State, Wanted},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
@@ -114,18 +116,24 @@ impl Issues {
         self.0.read(find).await
     }
 
-    /// The Issue of `project` with the id `id`, and its Event with the id `event`, or else its latest. There
-    /// is no such Issue if it does not have that Event.
+    /// How the Events of the Issue with the id `issue` divide over the values of each Tag.
+    pub async fn breakdown(&self, issue: i64) -> Result<Option<Breakdown>, storage::Error> {
+        let read = move |main: &Transaction<'_>| breakdown::read(main, issue);
+        self.0.read(read).await
+    }
+
+    /// The Issue with the id `id`, if it belongs to one of `projects`, and its Event with the id
+    /// `event`, or else its latest. There is no such Issue if it does not have that Event.
     pub async fn find(
         &self,
-        project: &Project,
+        projects: &[Project],
         id: i64,
         event: Option<EventId>,
     ) -> Result<Option<(Issue, Option<OpenEvent>)>, storage::Error> {
-        let project = project.id;
+        let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
         let find = move |transaction: &Transaction<'_>| {
             let issue = read_issue(transaction, id).optional()?;
-            let Some(issue) = issue.filter(|issue| issue.project_id == project) else {
+            let Some(issue) = issue.filter(|issue| projects.contains(&issue.project_id)) else {
                 return Ok(None);
             };
             let found = find_event(transaction, id, event)?;

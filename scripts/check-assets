@@ -12,7 +12,7 @@ from pathlib import Path
 ASSETS = Path(__file__).resolve().parent.parent / "assets"
 
 # The most that a file may weigh, in KB of 1,024 bytes. A file without a limit is refused.
-LIMITS = {"app.css": 48, "live.js": 6, "icons.svg": 20, "logo.svg": 1, "icons-licence.txt": 4}
+LIMITS = {"app.css": 48, "live.js": 6, "preview.js": 4, "icons.svg": 20, "logo.svg": 1, "icons-licence.txt": 4}
 
 SURFACES = ["page", "background", "card", "popover", "muted"]
 TEXT = 4.5

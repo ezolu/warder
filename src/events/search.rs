@@ -75,6 +75,13 @@ impl Search {
         Ok(search)
     }
 
+    /// What to type to find the Issues with an Event that has this Tag, or `None` if that cannot be asked for.
+    pub fn for_tag(key: &str, value: &str) -> Option<String> {
+        let typed = format!("{}:{}", written(key), written(value));
+        let wanted = Self::default().with_tag(key, value);
+        (Self::parse(&typed).ok()? == wanted).then_some(typed)
+    }
+
     /// The same, and the Event has this Tag too.
     pub fn with_tag(mut self, key: &str, value: &str) -> Self {
         self.tags.push((key.to_owned(), value.to_owned()));
@@ -85,6 +92,15 @@ impl Search {
     pub fn is_empty(&self) -> bool {
         self.tags.is_empty() && self.texts.is_empty()
     }
+}
+
+/// A key or a value as it has to be typed, in quotes only if it needs them.
+fn written(text: &str) -> String {
+    let is_plain = |it: char| !it.is_whitespace() && !matches!(it, ':' | '"' | '\\');
+    if text.chars().all(is_plain) {
+        return text.to_owned();
+    }
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// Takes what is at the start of `rest`, up to a character that `ends` it outside of quotes.

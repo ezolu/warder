@@ -1,7 +1,11 @@
 //! The lists of Issues, and one Issue with one of its Events.
 
+mod breakdown;
 mod carried;
 pub mod list;
+mod preview;
+
+use std::slice;
 
 use askama::Template;
 use axum::{
@@ -11,7 +15,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use self::carried::Carried;
+use self::{breakdown::Beside, carried::Carried};
 
 use super::{
     App, date,
@@ -39,6 +43,8 @@ struct OneIssue<'a> {
     /// `None` if the payload of the Event cannot be read.
     carried: Option<&'a Carried>,
     asked: &'a Asked,
+    /// `None` if no Event had a Tag.
+    breakdown: Option<&'a Beside<'a>>,
     /// Whether the address is that of the Issue, which shows whatever Event is the latest.
     is_latest: bool,
 }
@@ -158,10 +164,20 @@ async fn show(
     asked: &Asked,
 ) -> Result<Response, Failure> {
     let only_own = asked.only_own()?;
-    let found = app.issues.find(&open.project, id, event).await?;
+    let found = app
+        .issues
+        .find(slice::from_ref(&open.project), id, event)
+        .await?;
     let (issue, found) = found.ok_or(Failure::NotFound)?;
     let carried = found.as_ref().and_then(|OpenEvent { event, .. }| {
         Carried::read(event.payload.as_ref()?, event.happened_at, only_own)
+    });
+    let breakdown = app.issues.breakdown(id).await?;
+    let breakdown = breakdown.and_then(|breakdown| {
+        Beside::new(visit, &breakdown, |search| {
+            let address = list::of_search(&open.project, search);
+            visit.links.in_organisation(&member.organisation, &address)
+        })
     });
     let middle = OneIssue {
         visit,
@@ -171,6 +187,7 @@ async fn show(
         open: found.as_ref(),
         carried: carried.as_ref(),
         asked,
+        breakdown: breakdown.as_ref(),
         is_latest: event.is_none(),
     };
     let section = Some(Section::ProjectIssues(open));
@@ -184,7 +201,10 @@ pub async fn payload(
     IssueId(id): IssueId,
     OpenEventId(event): OpenEventId,
 ) -> Result<Response, Failure> {
-    let found = app.issues.find(&open.project, id, Some(event)).await?;
+    let found = app
+        .issues
+        .find(slice::from_ref(&open.project), id, Some(event))
+        .await?;
     let found = found.and_then(|(_, found)| found?.event.payload);
     let payload = found.ok_or(Failure::NotFound)?;
     Ok(([(header::CONTENT_TYPE, "application/json")], payload).into_response())
