@@ -166,6 +166,15 @@ impl Page {
             .collect()
     }
 
+    /// The text of the first `<code>` after `html`.
+    #[track_caller]
+    pub fn code_after(&self, html: &str) -> String {
+        let after = self.html.split_once(html);
+        let (_, after) = after.unwrap_or_else(|| panic!("no {html:?} in {}", self.html));
+        let (_, code) = after.split_once("<code>").unwrap();
+        unescape(code.split("</code>").next().unwrap())
+    }
+
     /// The address and the fields of the form with `button`, as they are before anyone types.
     #[track_caller]
     pub fn form(&self, button: &str) -> (String, BTreeMap<String, String>) {

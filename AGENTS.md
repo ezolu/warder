@@ -23,6 +23,8 @@ scripts/check-assets              # needs Python 3; contrast of the colours and 
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
+After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
+
 `cargo test server::` runs only the tests over HTTP, and `cargo test process::` only those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes.
 
 ## How the code is laid out
@@ -58,9 +60,20 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 - `tests/suite/server.rs`: nearly every test. `TestServer::start()` runs the real server in the test's process, over real HTTP, on a temporary data directory. Time stands still until the test calls `server.clock.advance(...)`. Work that this wakes has not finished when `advance` returns, so wait for what it changes. `server.clock.next_deadline()` waits until the server sleeps, and says until when.
 - `Browser` in `tests/suite/support/browser.rs` is a browser without JavaScript: it opens pages, keeps cookies and sends forms by the name of their button. `tests/suite/signing_in.rs` shows how, and `set_up` in `tests/suite/support/people.rs` starts with an Owner signed in.
 - `Sdk` in `tests/suite/support/sdk.rs` sends Events with the DSN from a Project's settings. They are grouped after the answer, so open the page with `open_until_it_shows`. Those of one Project are processed in order: once a later one shows, the earlier ones were processed too.
+- `tests/sdks/` holds one folder for each Sentry SDK, with a small application and the `captures` of what its SDK sent with its own transport. `tests/suite/captures.rs` sends them to Warder again, without Docker or the network. `tests/suite/live.rs` runs the applications in Docker: `live::check` sees whether the SDKs do what Warder answers, and whether the snippets in a Project's settings work.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
 - A request without room waits for a second of the test's clock, so it waits until the test moves that. `tests/suite/room.rs` shows how, and `Sdk::stall` holds room.
 - Wrap a wait that could last forever in `soon(...)`, so that the test fails and does not hang.
+
+## Adding an SDK to the tests
+
+1. Add a folder to `tests/sdks/`. No test needs a change: they go through the folders. `python-3` is the shortest to start from.
+2. `sdk.json` says what the SDK calls itself, its version, the title of the Issue that its Event becomes, whether it can send Logs and Check-ins, and the language of its snippet (leave `snippet` out if the application cannot run that).
+3. `Dockerfile` builds the application, with exact versions of everything. It is built from `tests/sdks/`, so folders can share files.
+4. The application starts the SDK with the DSN in `DSN`, the Release `shop@1.4.2` and the Environment `staging`. If `MODE` is `everything`, it also turns on all that the SDK can send. If it is `snippet`, it runs the code in `SNIPPET` instead. Then it prints `ready`.
+5. For each line on standard input it calls the SDK's own functions, waits until everything was sent, and prints `done`. The lines are `event`, `logs`, `check_ins` and `stopped`; `Step` in `tests/suite/support/captures.rs` says what each sends. Never build an envelope by hand if the SDK can. It ends with its input.
+6. Record it with `SDK=<folder> cargo test --locked live::record -- --ignored`, and check it with `live::check` in the same way. Without `SDK`, they go through every SDK.
+7. Captures are public. Recording fails if it finds this computer's names, or an email or IP address that is not an example, but read what was recorded too: SDKs describe the processor, the memory and the kernel. Give the SDK made-up ones, as `node/machine.mjs` does; never edit a capture.
 
 ## Rules for every change
 

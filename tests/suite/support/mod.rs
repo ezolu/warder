@@ -1,4 +1,6 @@
 pub mod browser;
+pub mod captures;
+pub mod live;
 pub mod people;
 pub mod process;
 pub mod sdk;

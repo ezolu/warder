@@ -1,0 +1,2 @@
+# The exact bytes that SDKs sent.
+tests/sdks/*/captures/*.body binary

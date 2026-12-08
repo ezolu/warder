@@ -5,15 +5,19 @@
 //!   `signing_in` holds those about setup, sessions and what every page has in common, `projects`
 //!   those about Projects and their DSNs, `ingest` those about what SDKs may send and are answered,
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
-//!   the room for it, and `issues` those about Events and what becomes of them.
+//!   the room for it, `issues` those about Events and what becomes of them, and `captures` those that
+//!   send again what real SDKs sent.
+//! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, crashes, commands and what an idle server does.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
 
+mod captures;
 mod ingest;
 mod issues;
+mod live;
 mod process;
 mod projects;
 mod refusals;

@@ -1,0 +1,3 @@
+{"sent_at":"2026-12-08T08:23:24.896Z","sdk":{"name":"sentry.javascript.node","version":"11.23.0"}}
+{"type":"session"}
+{"sid":"b7569ea215ea463582a9344cfd016146","init":true,"started":"2026-12-08T08:23:24.892Z","timestamp":"2026-12-08T08:23:24.896Z","status":"exited","errors":0,"duration":0.0035796165466308594,"attrs":{"release":"shop@1.4.2","environment":"staging","user_agent":"Node.js/24"}}

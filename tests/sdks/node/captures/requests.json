@@ -1,0 +1,135 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58619",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58619",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58619",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58619",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58619",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.node%2F11.23.0",
+    "headers": {
+      "connection": "keep-alive",
+      "content-encoding": "gzip",
+      "host": "warder.example.com:58627",
+      "transfer-encoding": "chunked",
+      "user-agent": "sentry.javascript.node/11.23.0"
+    }
+  }
+]

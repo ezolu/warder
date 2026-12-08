@@ -1,0 +1,3 @@
+{"sent_at":"2026-12-08T08:23:24.431Z","sdk":{"name":"sentry.javascript.node","version":"11.23.0"},"trace":{"environment":"staging","release":"shop@1.4.2","public_key":"11111111111111111111111111111111","trace_id":"1aaee039a54945b1a08b947dec8e4a15"}}
+{"type":"check_in"}
+{"check_in_id":"e70ceb54d2d1487186303cf254339d69","monitor_slug":"send-invoices","status":"ok","release":"shop@1.4.2","environment":"staging","duration":1.5,"monitor_config":{"schedule":{"type":"crontab","value":"*/5 * * * *"},"checkin_margin":2,"max_runtime":10,"timezone":"Europe/London"},"contexts":{"trace":{"trace_id":"1aaee039a54945b1a08b947dec8e4a15","span_id":"8a7f75594e160fb8"}}}
