@@ -213,7 +213,7 @@ impl Terms<'_> {
     }
 
     pub fn trace(&self) -> Option<String> {
-        Some(format!("trace_id:{}", hex(&self.0.trace_id?)))
+        Some(trace_term(&self.0.trace_id?))
     }
 
     pub fn span(&self) -> Option<String> {
@@ -235,6 +235,11 @@ impl Terms<'_> {
     pub fn attribute(&self, key: &str) -> Option<String> {
         attribute_term(key, self.0.attributes.get(key)?)
     }
+}
+
+/// What to search for to find the Logs of a trace.
+pub fn trace_term(id: &[u8; 16]) -> String {
+    format!("trace_id:{}", hex(id))
 }
 
 /// What to search for to find the Logs with this value. Those that can be too long are `None` then.

@@ -7,7 +7,7 @@ use url::form_urlencoded;
 
 use crate::{
     events,
-    logs::{Kept, Period, Position, Search},
+    logs::{Kept, Period, Position, Search, period_around, trace_term},
     pages::{date, failure::Failure},
 };
 
@@ -87,6 +87,19 @@ pub enum NoPeriod {
 }
 
 impl Asked {
+    /// All Logs of the trace with the id `trace`, which had something at `moment`.
+    pub fn of_trace(trace: &[u8; 16], moment: Timestamp) -> Self {
+        let Period { since, until } = period_around(moment);
+        // The address has whole seconds.
+        let until = until.checked_add(SignedDuration::from_secs(1));
+        Self {
+            q: trace_term(trace),
+            from: in_field(&since),
+            until: in_field(&until.unwrap_or(Timestamp::MAX)),
+            ..Self::default()
+        }
+    }
+
     /// The last Log of the page before this one, if it is not the first.
     pub fn before(&self) -> Result<Option<Position>, Failure> {
         let before = Some(&self.before).filter(|it| !it.is_empty());

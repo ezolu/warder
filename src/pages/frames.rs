@@ -1,10 +1,15 @@
 //! The two frames around a page's own middle: the signed-in one with the side rail, and the split
 //! one of the page to sign in. Both work without JavaScript.
 
-use std::fmt;
+use std::{convert::Infallible, fmt};
 
 use askama::{Template, filters::HtmlSafe};
-use axum::response::{Html, IntoResponse, Response};
+use axum::{
+    body::Body,
+    http::{HeaderName, HeaderValue, header},
+    response::{Html, IntoResponse, Response},
+};
+use futures_util::{StreamExt, stream};
 
 use super::{
     access::FORM_TOKEN, assets, failure::Failure, projects::OpenProject, theme::Theme, visit::Visit,
@@ -100,6 +105,45 @@ pub fn signed_in(
         middle,
     };
     finish(visit, &page)
+}
+
+/// Tells nginx, and proxies that follow it, to pass on each part of an answer at once.
+pub const UNBUFFERED: (HeaderName, HeaderValue) = (
+    HeaderName::from_static("x-accel-buffering"),
+    HeaderValue::from_static("no"),
+);
+
+/// The same, for a page whose last part can take long. The browser gets and shows everything up to there at once,
+/// also without a script, and `last` once it is there. `middle` may leave elements open that `last` closes.
+///
+/// The check of the request was before, so `last` must ask again whether the Member may see what it has.
+pub fn signed_in_with_last(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section<'_>>,
+    title: &str,
+    middle: &impl Template,
+    last: impl Future<Output = String> + Send + 'static,
+) -> Result<Response, Failure> {
+    let middle = &middle.render()?;
+    let page = SignedIn {
+        visit,
+        member,
+        section,
+        title,
+        middle,
+    };
+    let mut start = page.render()?;
+    // Nothing after it comes from a person or an SDK, and it is escaped in what does.
+    let end = start.rfind("</main>").expect("the frame has it");
+    let end = start.split_off(end);
+    let last = async move { last.await + &end };
+    let parts = stream::iter([start]).chain(stream::once(last));
+    let parts = Body::from_stream(parts.map(Ok::<_, Infallible>));
+    let html = HeaderValue::from_static("text/html; charset=utf-8");
+    let mut response = ([(header::CONTENT_TYPE, html), UNBUFFERED], parts).into_response();
+    visit.keep_token(&mut response);
+    Ok(response)
 }
 
 /// A page outside the Organisation, such as the one to sign in. The frame shows `title` as the

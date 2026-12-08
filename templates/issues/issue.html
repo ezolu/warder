@@ -52,7 +52,7 @@
 <header class="page-header">
 <div>
 <h1>{{ issue.title }}</h1>
-<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %}</p>
+<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %}{% if self.has_trace() %} · <a href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
 </div>
 </header>
 {%- if let Some(open) = open %}
@@ -72,7 +72,9 @@
 {%- endfor %}
 </nav>
 </header>
-{#- Beside what led to the error stands what it happened to. -#}
+{#- Beside what led to the error stands what it happened to, and the Logs. Those come last, as they can take a
+    second: the browser shows everything else before it has them. -#}
+<div class="event-page">
 <div class="event">
 <div class="event-main">
 {%- if let Some(carried) = carried %}
@@ -178,7 +180,7 @@
 <dt>Environment</dt><dd>{{ environment }}</dd>
 {%- endif %}
 {%- if let Some(trace_id) = event.trace_id %}
-<dt>Trace id</dt><dd>{{ trace_id }}</dd>
+<dt>Trace id</dt><dd>{{ self::hex(trace_id.as_slice()) }}</dd>
 {%- endif %}
 {%- if let Some(carried) = carried %}
 {%- for fact in carried.details %}
@@ -211,4 +213,16 @@
 {%- endif %}
 {%- if let Some(breakdown) = breakdown %}
 {{ breakdown }}
+{%- endif %}
+{%- if open.is_some() %}
+<section class="stack" id="trace-logs" aria-labelledby="trace-logs-title">
+<h2 id="trace-logs-title">Logs of the same trace</h2>
+{%- if self.has_trace() %}
+<p class="help reading">Reading…</p>
+{#- The Logs follow, and then `END_OF_LOGS`. -#}
+{%- else %}
+<p class="help">This Event has no trace, so it is not known which Logs belong to it.</p>
+</section>
+</div>
+{%- endif %}
 {%- endif %}

@@ -1,6 +1,7 @@
 //! Logs. Each Project has a file for each UTC day, where they are compressed and in the order of time
 //! (ADR 0020).
 
+mod around;
 mod candidates;
 mod dictionary;
 mod hourly;
@@ -17,26 +18,27 @@ mod tally;
 use std::{cmp::Reverse, collections::BTreeMap, fmt, str::FromStr};
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Row, Transaction, types::ValueRef};
+use rusqlite::{Connection, Row, Transaction, types::ValueRef};
 use serde_json::Value;
 
-use self::{
-    dictionary::Reader,
-    reading::Scope,
-    tally::{COUNTED, Matches, by_file},
-};
 pub use self::{
+    around::{Around, period_around},
     live::{Live, New, Watch},
     patterns::{Pattern, Patterns},
     reading::{Period, Rest},
     saved::{Kept, SavedSearch},
     search::{
         Search, Terms, add, attribute_term, environment_term, pattern_term, release_term,
-        severity_term,
+        severity_term, trace_term,
     },
     sent::check,
     storing::{Dictionaries, NewLogs},
     tally::{AttributeCounts, Counts, Most, Reach},
+};
+use self::{
+    dictionary::Reader,
+    reading::Scope,
+    tally::{COUNTED, Matches, by_file},
 };
 use crate::{
     Clock,
@@ -286,6 +288,20 @@ impl Logs {
         self.read(find).await
     }
 
+    /// The Logs of the trace with the id `trace` that are closest to `moment`, in any of `projects`. The first of
+    /// them is the first to be read. It reads for one second at most, and stops when the caller goes away.
+    pub async fn around(
+        &self,
+        projects: Vec<i64>,
+        trace: [u8; 16],
+        moment: Timestamp,
+    ) -> Result<Around, storage::Error> {
+        let find = move |files: &LogFiles, time: &TimeLimit| {
+            Ok(around::find(files, time, &projects, trace, moment))
+        };
+        self.read(find).await
+    }
+
     /// Starts to watch what is stored for one Project, or for all of the Organisation. Returns `None` if too
     /// many do that already.
     pub fn watch(&self, organisation: &Organisation, project: Option<&Project>) -> Option<Watch> {
@@ -450,30 +466,42 @@ fn listed(files: &LogFiles, positions: &[Position]) -> Result<Vec<Listed>, stora
     for (file, ids) in by_file(positions) {
         files.read(file, |logs, dictionary| {
             let mut reader = Reader::new(dictionary)?;
-            let mut query = logs.prepare("SELECT severity, message FROM logs WHERE id = ?1")?;
-            for id in ids {
-                let mut rows = query.query([id])?;
-                let Some(row) = rows.next()? else {
-                    continue;
-                };
-                let LogFile { project_id, day } = file;
-                let position = Position {
-                    day,
-                    id,
-                    project_id,
-                };
-                let message = reader.text(row.get_ref(1)?)?;
-                listed.push(Listed {
-                    position,
-                    happened_at: position.happened_at()?,
-                    severity: Severity(row.get(0)?),
-                    message: message.chars().take(LONGEST_LISTED).collect(),
-                });
-            }
+            listed.extend(read_listed(logs, &mut reader, file, &ids)?);
             Ok(())
         })?;
     }
     listed.sort_by_key(|log| Reverse(log.position));
+    Ok(listed)
+}
+
+/// The same for those with the ids `ids` in `file`, which `logs` is a connection to. They keep their order.
+fn read_listed(
+    logs: &Connection,
+    reader: &mut Reader,
+    file: LogFile,
+    ids: &[i64],
+) -> Result<Vec<Listed>, storage::Error> {
+    let LogFile { project_id, day } = file;
+    let mut listed = Vec::with_capacity(ids.len());
+    let mut query = logs.prepare("SELECT severity, message FROM logs WHERE id = ?1")?;
+    for &id in ids {
+        let mut rows = query.query([id])?;
+        let Some(row) = rows.next()? else {
+            continue;
+        };
+        let position = Position {
+            day,
+            id,
+            project_id,
+        };
+        let message = reader.text(row.get_ref(1)?)?;
+        listed.push(Listed {
+            position,
+            happened_at: position.happened_at()?,
+            severity: Severity(row.get(0)?),
+            message: message.chars().take(LONGEST_LISTED).collect(),
+        });
+    }
     Ok(listed)
 }
 

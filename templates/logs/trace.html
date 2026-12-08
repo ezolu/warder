@@ -1,0 +1,22 @@
+{%- if let Some(around) = around %}
+{%- if !around.before.is_empty() || !around.after.is_empty() %}
+<ul class="logs">
+{{- self.rows(around.after) }}
+<li class="log-moment"><time datetime="{{ moment }}">{{ self.time() }}</time> This Event</li>
+{{- self.rows(around.before) }}
+</ul>
+{%- else if !around.is_time_up && !around.has_failed %}
+<p class="help">No Logs of this trace are kept. None were sent, or they have expired.</p>
+{%- endif %}
+{%- if around.is_time_up %}
+<p class="help">There was no time to look for Logs in every Project.</p>
+{%- endif %}
+{%- if around.has_failed %}
+<p class="help">Some Logs cannot be read. The server’s log says why.</p>
+{%- endif %}
+{%- if !around.before.is_empty() || !around.after.is_empty() || around.is_time_up %}
+<p><a href="{{ self.all() }}">All Logs of this trace</a></p>
+{%- endif %}
+{%- else %}
+<p class="help">The Logs cannot be read. The server’s log says why.</p>
+{%- endif %}

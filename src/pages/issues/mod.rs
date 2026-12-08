@@ -21,6 +21,7 @@ use super::{
     App, date,
     failure::Failure,
     frames::{self, Section},
+    logs::trace::Beside as LogsBeside,
     number,
     projects::{IssueId, OpenEventId, OpenProject},
     visit::Visit,
@@ -28,7 +29,7 @@ use super::{
 use crate::{
     events::{EventId, Issue, OpenEvent, Steps},
     links::Link,
-    people::Member,
+    people::{Member, hex},
     projects::Project,
 };
 
@@ -56,6 +57,9 @@ pub struct Asked {
     frames: String,
 }
 
+/// Closes what the template leaves open for the Logs of an Event with a trace.
+const END_OF_LOGS: &str = "\n</section>\n</div>\n";
+
 /// Only those of the application's own code.
 const OWN: &str = "own";
 
@@ -71,6 +75,11 @@ impl Asked {
 
 /// What the template uses.
 impl OneIssue<'_> {
+    /// Whether the Event that is shown has one.
+    fn has_trace(&self) -> bool {
+        self.open.is_some_and(|open| open.event.trace_id.is_some())
+    }
+
     fn count(&self, count: &usize) -> String {
         number(i64::try_from(*count).unwrap_or(i64::MAX))
     }
@@ -191,7 +200,17 @@ async fn show(
         is_latest: event.is_none(),
     };
     let section = Some(Section::ProjectIssues(open));
-    frames::signed_in(visit, member, section, &issue.title, &middle)
+    let title = &issue.title;
+    let event = found.as_ref().map(|found| &found.event);
+    let traced = event.and_then(|event| Some((event.trace_id?, event.happened_at)));
+    match traced {
+        None => frames::signed_in(visit, member, section, title, &middle),
+        Some((trace, moment)) => {
+            let logs = LogsBeside::new(app, visit, member, open, trace, moment)?;
+            let last = async { logs.draw().await + END_OF_LOGS };
+            frames::signed_in_with_last(visit, member, section, title, &middle, last)
+        }
+    }
 }
 
 /// What the SDK sent, byte for byte. It can hold anything, and is only ever JSON to a browser.

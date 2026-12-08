@@ -114,7 +114,7 @@ pub fn name(value: &Value) -> Option<String> {
 }
 
 pub fn trace_id(event: &Value) -> Option<[u8; 16]> {
-    hex_id(event["contexts"]["trace"]["trace_id"].as_str()?)
+    super::trace_id(event["contexts"]["trace"]["trace_id"].as_str()?)
 }
 
 pub fn span_id(event: &Value) -> Option<[u8; 8]> {

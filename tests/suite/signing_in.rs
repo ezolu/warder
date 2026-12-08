@@ -406,7 +406,7 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         "breadcrumbs": vec![json!({ "message": "Opened the cart", "level": "error" }); 21],
         "request": { "url": "https://example.com/pay" },
         "user": { "id": 42 },
-        "contexts": { "os": { "name": "Linux" } },
+        "contexts": { "os": { "name": "Linux" }, "trace": { "trace_id": event_id(1) } },
         "extra": { "attempt": 3 },
     });
     let key = Sdk::new(&project).dsn.username().to_owned();
@@ -443,6 +443,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let issue = browser.open(&format!("{address}/1")).await;
+    issue.shows("This Event</li>");
+    let traced_log = browser.open(&issue.logs()[0].link).await;
+    traced_log.shows("<b>It broke</b>");
     // More than one page.
     for number in 0..50 {
         let title = format!("More {number}");
@@ -512,6 +515,7 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         issues,
         all_issues,
         preview,
+        traced_log,
         preview_of_stack,
         older_issues,
         unfound_issues,

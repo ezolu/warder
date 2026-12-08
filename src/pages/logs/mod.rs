@@ -6,6 +6,7 @@ pub mod live;
 mod patterns;
 mod rows;
 pub mod saved;
+pub mod trace;
 
 use std::collections::BTreeMap;
 
@@ -27,6 +28,7 @@ use self::{
     patterns::{Counted, Counts},
     rows::{Rows, has_days},
     saved::Refused,
+    trace::OfTrace,
 };
 use super::{
     App, allow_script, assets, date,
@@ -102,6 +104,8 @@ struct OneLog<'a> {
     message: Option<Link>,
     facts: Vec<Fact<'a>>,
     attributes: Vec<Fact<'a>>,
+    /// `None` if it has none.
+    trace: Option<OfTrace>,
     /// Of this page, for someone else to open.
     address: String,
     json: String,
@@ -516,6 +520,20 @@ pub async fn log(
         value: shown(value),
         add: add(terms.attribute(key)),
     });
+    let trace = match log.trace_id {
+        Some(trace) => {
+            let found = app.issues.in_trace(&open.all, trace).await?;
+            let moment = log.happened_at;
+            Some(OfTrace::new(
+                &visit.links,
+                &member,
+                &open.all,
+                (trace, moment),
+                found,
+            ))
+        }
+        None => None,
+    };
     let address = open.project.address(&format!("logs/{day}/{id}"));
     let json = serde_json::to_string_pretty(&copied);
     let middle = OneLog {
@@ -524,6 +542,7 @@ pub async fn log(
         message: add(terms.message()),
         facts: facts.collect(),
         attributes: attributes.collect(),
+        trace,
         address: visit.links.with_origin(&link(&address)),
         json: json.expect("it is made of text and JSON"),
     };

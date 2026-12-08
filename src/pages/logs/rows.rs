@@ -1,7 +1,7 @@
 //! The Logs in a list, one on each line.
 
 use askama::{Template, filters::HtmlSafe};
-use jiff::SignedDuration;
+use jiff::{SignedDuration, Timestamp};
 
 use super::asked::Asked;
 use crate::{
@@ -35,6 +35,16 @@ pub fn has_days(period: &Period) -> bool {
     period.until.duration_since(period.since) > SignedDuration::from_hours(25)
 }
 
+/// A time as a list of Logs shows it.
+pub fn time_in_list(time: Timestamp, has_days: bool) -> String {
+    let format = if has_days {
+        "%-d %b %H:%M:%S%.3f"
+    } else {
+        "%H:%M:%S%.3f"
+    };
+    time.strftime(format).to_string()
+}
+
 /// What the template uses.
 impl Rows<'_> {
     fn link(&self, log: &Listed) -> Link {
@@ -58,12 +68,7 @@ impl Rows<'_> {
     }
 
     fn time(&self, log: &Listed) -> String {
-        let format = if self.has_days {
-            "%-d %b %H:%M:%S%.3f"
-        } else {
-            "%H:%M:%S%.3f"
-        };
-        log.happened_at.strftime(format).to_string()
+        time_in_list(log.happened_at, self.has_days)
     }
 
     /// The position as a text that is greater for a later Log.

@@ -238,7 +238,25 @@ button, .btn {
 .event-header > div { min-width: 0; }
 /* A link to one stops below the bar at the top of a small screen. */
 .event h3 { scroll-margin-top: 4.5rem; font-size: 1rem; line-height: 1.5rem; }
-@media (min-width: 1152px) { .event { grid-template-columns: minmax(0, 1fr) 20rem; } }
+
+/* The Logs of its trace stand below that too, but come last in the page, as they are read last.
+   The last row of the two columns takes what is left of the height. */
+.event-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
+#trace-logs { grid-template-columns: minmax(0, 1fr); gap: .75rem; scroll-margin-top: 4.5rem; }
+#trace-logs > h2 { font-size: 1rem; line-height: 1.5rem; }
+/* Nobody sees it once something follows. */
+.reading:has(+ *) { display: none; }
+.log-moment { padding: .375rem .75rem; background: var(--muted); font-size: var(--small); font-weight: 600; }
+.log-moment > time { margin-right: .5rem; }
+@media (min-width: 1152px) {
+  .event-page { grid-template-columns: minmax(0, 1fr) 20rem; grid-template-rows: auto 1fr; }
+  .event { display: contents; }
+  .event-main { grid-row: 1 / span 2; }
+  #trace-logs { grid-area: 2 / 2; }
+  .event-page > #breakdown { grid-column: 1 / -1; }
+  #trace-logs .logs a { flex-wrap: wrap; }
+  #trace-logs .log-message { display: -webkit-box; flex: 1 0 100%; order: 1; white-space: normal; }
+}
 
 /* What an SDK sent, with its spaces and lines. A long one scrolls by itself. */
 .value, .values > dd { max-height: 24rem; overflow-y: auto; font: var(--small)/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -307,7 +325,8 @@ details > .crumbs { margin-top: .5rem; }
 }
 
 /* The Tags of an Issue, in the same way, each value with its share of the Events as a line below it. */
-.app-main > main > #breakdown { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--border); }
+#breakdown { padding-top: 1rem; border-top: 1px solid var(--border); }
+.app-main > main > #breakdown { margin-top: 2rem; }
 #breakdown { scroll-margin-top: 4.5rem; }
 .breakdown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem 2.5rem; margin-top: 1rem; }
 .breakdown > div { min-width: 0; }

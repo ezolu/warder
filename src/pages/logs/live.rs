@@ -25,7 +25,10 @@ use crate::{
     Clock,
     links::Link,
     logs::{LeftOut, Listed, New, Rest, Search, Watch},
-    pages::{App, access::Staying, failure::Failure, projects::OpenProject, visit::Visit},
+    pages::{
+        App, access::Staying, failure::Failure, frames::UNBUFFERED, projects::OpenProject,
+        visit::Visit,
+    },
     people::Member,
     projects::Project,
 };
@@ -133,11 +136,7 @@ fn start(
             header::CONTENT_TYPE,
             HeaderValue::from_static("text/event-stream"),
         ),
-        // Tells nginx, and proxies that follow it, to pass each message on at once.
-        (
-            header::HeaderName::from_static("x-accel-buffering"),
-            HeaderValue::from_static("no"),
-        ),
+        UNBUFFERED,
     ];
     Ok((headers, Body::from_stream(pieces)).into_response())
 }

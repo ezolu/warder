@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use super::{Log, Severity};
 use crate::{
-    events::{hex_id, name, time, without_half_characters},
+    events::{hex_id, name, time, trace_id, without_half_characters},
     ingest::envelope::Malformed,
 };
 
@@ -223,7 +223,7 @@ impl Sent {
             environment,
             release,
             template,
-            trace_id: self.trace_id.as_str().and_then(hex_id),
+            trace_id: self.trace_id.as_str().and_then(trace_id),
             span_id: self.span_id.as_str().and_then(hex_id),
             attributes,
         }

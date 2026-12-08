@@ -201,7 +201,7 @@ fn project_of<'a>(projects: &'a [Project], issue: &Issue) -> Option<&'a Project>
 
 /// What templates use.
 impl State {
-    pub(super) fn shown(self) -> &'static str {
+    pub fn shown(self) -> &'static str {
         match self {
             Self::Open => "Open",
             Self::Resolved => "Resolved",

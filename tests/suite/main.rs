@@ -8,7 +8,7 @@
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
 //!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `logs` those about Logs,
 //!   `searching` those about the search for them, `counting` those about the counts beside them,
-//!   `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
+//!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
 //!   which run the built binary against such a server. `resetting` holds those about email and the link to
 //!   set a new password that Warder sends by it, with a mail server of their own.
 //! - `certificates`: TLS that Warder serves itself. Most need a certificate authority in Docker, and run only
@@ -47,4 +47,5 @@ mod setting_aside;
 mod signing_in;
 mod streaming;
 mod support;
+mod traces;
 mod triaging;

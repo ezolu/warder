@@ -3,6 +3,7 @@
 mod breakdown;
 mod grouping;
 mod hours;
+mod in_trace;
 mod index;
 mod list;
 mod payload;
@@ -18,6 +19,7 @@ use self::storing::NameKind;
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
     hours::Hours,
+    in_trace::InTrace,
     list::{Listed, Position, State, Wanted},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
     search::Search,
@@ -56,8 +58,7 @@ pub struct Event {
     pub happened_at: Timestamp,
     pub release: Option<String>,
     pub environment: Option<String>,
-    /// In hex.
-    pub trace_id: Option<String>,
+    pub trace_id: Option<[u8; 16]>,
     /// By key.
     pub tags: Vec<(String, String)>,
     /// The JSON that the SDK sent, or `None` if its file cannot be read.
@@ -120,6 +121,17 @@ impl Issues {
     pub async fn breakdown(&self, issue: i64) -> Result<Option<Breakdown>, storage::Error> {
         let read = move |main: &Transaction<'_>| breakdown::read(main, issue);
         self.0.read(read).await
+    }
+
+    /// The Issues of `projects` with an Event in the trace with the id `trace`. Give it all those of one Organisation.
+    pub async fn in_trace(
+        &self,
+        projects: &[Project],
+        trace: [u8; 16],
+    ) -> Result<InTrace, storage::Error> {
+        let projects = projects.to_vec();
+        let find = move |main: &Transaction<'_>| in_trace::find(main, &projects, trace);
+        self.0.read(find).await
     }
 
     /// The Issue with the id `id`, if it belongs to one of `projects`, and its Event with the id
@@ -192,7 +204,7 @@ fn find_event(
             happened_at: timestamp(2, row.get(2)?)?,
             release: row.get(3)?,
             environment: row.get(4)?,
-            trace_id: row.get::<_, Option<[u8; 16]>>(5)?.map(|id| hex(&id)),
+            trace_id: row.get(5)?,
             tags: Vec::new(),
             payload: None,
         };
@@ -266,6 +278,12 @@ pub fn hex_id<const N: usize>(text: &str) -> Option<[u8; N]> {
         *byte = u8::try_from(high * 16 + low).ok()?;
     }
     digits.next().is_none().then_some(id)
+}
+
+/// Reads the id of a trace. Where there is no trace, some SDKs write one that is all zeros, which would link
+/// everything that has nothing to do with each other.
+pub fn trace_id(text: &str) -> Option<[u8; 16]> {
+    hex_id(text).filter(|id| *id != [0; 16])
 }
 
 #[cfg(test)]
