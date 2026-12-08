@@ -13,13 +13,14 @@ use serde_json::Value;
 
 use super::{
     Asked,
+    labels::Labels,
     list::{self, Said},
     query, short, show, span,
 };
 use crate::{
     events::{
-        self, Action, Issue, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED, Release, Status,
-        Volume, hex_id,
+        self, Action, EventId, Issue, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED, Release,
+        Status, Volume, hex_id,
     },
     links::Link,
     pages::{
@@ -31,7 +32,7 @@ use crate::{
         redirect,
         visit::Visit,
     },
-    people::{Member, Role},
+    people::{Member, Role, hex},
     projects::Project,
 };
 
@@ -75,13 +76,20 @@ pub enum Refused {
     Until(String),
     /// This is no number of Events to mute it until.
     Volume { events: String, seconds: i64 },
+    /// This is no name for a Label, or the Issue cannot have it.
+    Label {
+        typed: String,
+        problem: &'static str,
+    },
 }
 
 impl Refused {
     fn status(&self) -> StatusCode {
         match self {
             Self::Stale => StatusCode::CONFLICT,
-            Self::Until(_) | Self::Volume { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+            Self::Until(_) | Self::Volume { .. } | Self::Label { .. } => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
         }
     }
 }
@@ -126,7 +134,7 @@ impl MuteForms {
                 let most = number(MOST_MUTED_EVENTS);
                 forms.events_problem = Some(format!("Enter a whole number from 1 to {most}."));
             }
-            Some(Refused::Stale) | None => {}
+            Some(Refused::Stale | Refused::Label { .. }) | None => {}
         }
         forms
     }
@@ -159,7 +167,7 @@ impl MuteForms {
 }
 
 impl Member {
-    pub(super) fn works_issues(&self) -> bool {
+    pub(in crate::pages) fn works_issues(&self) -> bool {
         self.role >= Role::Contributor
     }
 }
@@ -177,6 +185,7 @@ pub struct Actions {
     /// `None` if the Member may only read.
     releases: Option<Vec<Release>>,
     mute: MuteForms,
+    labels: Labels,
     is_stale: bool,
 }
 
@@ -203,6 +212,7 @@ impl Actions {
             to: visit.links.in_organisation(&member.organisation, &to),
             status: issue.status.clone(),
             revision: issue.revision,
+            labels: Labels::new(app, visit, member, project, issue, &fields, refused).await?,
             fields,
             releases,
             mute: MuteForms::new(&issue.status, refused, app.clock.now()),
@@ -255,6 +265,8 @@ pub struct Fields {
     revision: String,
     /// The id of the Release with the fix, for [`RESOLVE_IN`].
     fixed_in: String,
+    /// What was typed as the name of a Label.
+    pub(super) name: String,
     /// For [`MUTE_UNTIL`].
     until: String,
     /// For [`MUTE_UNTIL_VOLUME`], with the time in seconds.
@@ -308,6 +320,88 @@ impl Fields {
     }
 }
 
+/// Where a form about one Issue was: on its page, or in the preview beside a list.
+pub(super) struct Back<'a> {
+    open: &'a OpenProject,
+    issue: i64,
+    /// The list, as [`list::draw`] takes it, or `None` on the page of the Issue.
+    of: Option<Option<&'a OpenProject>>,
+    /// What was asked of that list, with the preview.
+    pub(super) list: list::Asked,
+    /// [`BELOW`].
+    below: Option<i64>,
+    /// The Event that the page of the Issue showed, unless it was the latest, and what was asked of it.
+    event: Option<EventId>,
+    asked: Asked,
+}
+
+impl<'a> Back<'a> {
+    pub(super) fn new(fields: &Fields, open: &'a OpenProject, issue: i64) -> Result<Self, Failure> {
+        let asked = Asked {
+            frames: fields.frames.clone(),
+            ..Asked::default()
+        };
+        asked.only_own()?;
+        Ok(Self {
+            open,
+            issue,
+            of: match fields.list.as_str() {
+                "" => None,
+                OF_PROJECT => Some(Some(open)),
+                OF_ALL => Some(None),
+                _ => return Err(Failure::NotFound),
+            },
+            list: fields.asked.with_preview(issue),
+            below: fields.below.parse().ok(),
+            event: match fields.event.as_str() {
+                "" => None,
+                event => Some(hex_id(event).ok_or(Failure::NotFound)?),
+            },
+            asked,
+        })
+    }
+
+    /// Leads there. `is_kept` says whether the list still has the Issue.
+    pub(super) fn lead(&self, app: &App, member: &Member, is_kept: bool) -> Response {
+        let address = match self.of {
+            Some(of) => {
+                let row = self.below.filter(|_| !is_kept).unwrap_or(self.issue);
+                let address = self.list.address(&list::page_of(of));
+                format!("{address}#{}", list::row_with(row))
+            }
+            None => {
+                let event = self.event.map(|event| format!("/events/{}", hex(&event)));
+                let event = event.unwrap_or_default();
+                let page = format!("issues/{}{event}{}", self.issue, query(&self.asked.frames));
+                self.open.project.address(&page)
+            }
+        };
+        redirect(&app.links.in_organisation(&member.organisation, &address))
+    }
+
+    /// Shows the Issue there as it is now, and why nothing was done.
+    pub(super) async fn refuse(
+        &self,
+        app: &App,
+        visit: &Visit,
+        member: &Member,
+        refused: &Refused,
+    ) -> Result<Response, Failure> {
+        let page = match self.of {
+            Some(of) => {
+                let said = Said::Refused(refused);
+                list::draw(app, visit, member, of, &self.list, said).await?
+            }
+            None => {
+                let shown = (self.issue, self.event);
+                let refused = Some(refused);
+                show(app, visit, member, self.open, shown, &self.asked, refused).await?
+            }
+        };
+        Ok((refused.status(), page).into_response())
+    }
+}
+
 /// Does what the form says and leads back to where it was. If that cannot be done, or something else has changed the
 /// Issue since, it changes nothing, and shows the Issue as it is now.
 pub async fn act(
@@ -320,78 +414,18 @@ pub async fn act(
 ) -> Result<Response, Failure> {
     let action = fields.action(app.clock.now()).ok_or(Failure::NotFound)?;
     let revision = fields.revision.parse().map_err(|_| Failure::NotFound)?;
-    let of = match fields.list.as_str() {
-        "" => None,
-        OF_PROJECT => Some(Some(&open)),
-        OF_ALL => Some(None),
-        _ => return Err(Failure::NotFound),
+    let back = Back::new(&fields, &open, id)?;
+    let action = match action {
+        Ok(action) => action,
+        Err(refused) => return back.refuse(&app, &visit, &member, &refused).await,
     };
-    let event = match fields.event.as_str() {
-        "" => None,
-        event => Some(hex_id(event).ok_or(Failure::NotFound)?),
-    };
-    let asked = Asked {
-        frames: fields.frames,
-        ..Asked::default()
-    };
-    asked.only_own()?;
-    let list = fields.asked.with_preview(id);
-    let row = match &action {
-        Ok(action) if !list.keeps(*action)? => fields.below.parse().unwrap_or(id),
-        _ => id,
-    };
-    let outcome = match action {
-        Ok(action) => {
-            let seen = (id, revision);
-            let acting = app.issues.act(&open.project, seen, action, &member);
-            match acting.await? {
-                Outcome::Gone => return Err(Failure::NotFound),
-                Outcome::Changed | Outcome::Unchanged => Ok(()),
-                Outcome::Stale => Err(Refused::Stale),
-            }
-        }
-        Err(refused) => Err(refused),
-    };
-    match outcome {
-        Ok(()) => {
-            let address = match (of, &fields.event[..]) {
-                (Some(of), _) => {
-                    let address = list.address(&list::page_of(of));
-                    format!("{address}#{}", list::row_with(row))
-                }
-                (None, event) => {
-                    let event = match event {
-                        "" => String::new(),
-                        event => format!("/events/{event}"),
-                    };
-                    let page = format!("issues/{id}{event}{}", query(&asked.frames));
-                    open.project.address(&page)
-                }
-            };
-            Ok(redirect(
-                &app.links.in_organisation(&member.organisation, &address),
-            ))
-        }
-        Err(refused) => {
-            let page = match of {
-                Some(of) => {
-                    let said = Said::Refused(&refused);
-                    list::draw(&app, &visit, &member, of, &list, said).await?
-                }
-                None => {
-                    show(
-                        &app,
-                        &visit,
-                        &member,
-                        &open,
-                        (id, event),
-                        &asked,
-                        Some(&refused),
-                    )
-                    .await?
-                }
-            };
-            Ok((refused.status(), page).into_response())
-        }
+    let is_kept = back.list.keeps(action)?;
+    let acting = app
+        .issues
+        .act(&open.project, (id, revision), action, &member);
+    match acting.await? {
+        Outcome::Gone => Err(Failure::NotFound),
+        Outcome::Changed | Outcome::Unchanged => Ok(back.lead(&app, &member, is_kept)),
+        Outcome::Stale => back.refuse(&app, &visit, &member, &Refused::Stale).await,
     }
 }

@@ -3,6 +3,7 @@
 pub mod acting;
 mod breakdown;
 mod carried;
+pub mod labels;
 pub mod list;
 mod preview;
 pub mod selecting;
@@ -185,8 +186,18 @@ impl Entry {
                 };
             }
             Happening::MuteEnded(_) => "Mute ended",
+            Happening::LabelAdded => return self.about_label("added"),
+            Happening::LabelRemoved => return self.about_label("removed"),
+            Happening::LabelDeleted => return self.about_label("deleted"),
         };
         what.to_owned()
+    }
+
+    fn about_label(&self, what: &str) -> String {
+        format!(
+            "Label “{}” {what}",
+            self.label.as_deref().unwrap_or_default()
+        )
     }
 
     /// Why a Mute ended, unless someone just wanted it to.

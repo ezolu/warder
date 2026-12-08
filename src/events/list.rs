@@ -16,7 +16,7 @@ use std::{
     str::FromStr,
 };
 
-use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
+use rusqlite::{OptionalExtension, Row, ToSql, Transaction, types::Type};
 
 use super::{
     Issue,
@@ -82,6 +82,8 @@ impl State {
 pub struct Wanted {
     /// Those of any state if it is `None`.
     pub state: Option<State>,
+    /// Only those that have the Label with this id.
+    pub label: Option<i64>,
     pub search: Search,
     /// The last Issue of the page before.
     pub after: Option<Position>,
@@ -158,6 +160,7 @@ pub fn list(
         main,
         projects,
         states,
+        label: wanted.label,
         opened,
         after: wanted.after.map(|position| position.place),
     };
@@ -202,6 +205,7 @@ struct List<'a> {
     main: &'a Transaction<'a>,
     projects: &'a [Project],
     states: &'a [State],
+    label: Option<i64>,
     /// As in [`Position`].
     opened: i64,
     after: Option<Place>,
@@ -267,6 +271,7 @@ impl List<'_> {
             };
             if self.projects.iter().any(|it| it.id == project)
                 && self.states.contains(&state)
+                && self.has_label(*id)?
                 && let Some(place) = self.place((last_seen_at, *id), last_event)?
                 && self.is_next(place)
             {
@@ -276,6 +281,15 @@ impl List<'_> {
         places.sort_unstable_by(|one, other| other.cmp(one));
         places.truncate(LISTED + 1);
         Ok(places)
+    }
+
+    /// Whether `issue` has the Label that the list is for.
+    fn has_label(&self, issue: i64) -> rusqlite::Result<bool> {
+        let Some(label) = self.label else {
+            return Ok(true);
+        };
+        let sql = "SELECT 1 FROM issue_labels WHERE issue_id = ?1 AND label_id = ?2";
+        self.main.prepare_cached(sql)?.exists([issue, label])
     }
 
     /// Whether the pages before this one do not have `place`.
@@ -319,7 +333,7 @@ struct Down<'a> {
     next: BinaryHeap<Candidate>,
 }
 
-/// The Issues of one Project in one state, which the database has in order.
+/// The Issues of one Project in one state, with the Label if the list is for one, which the database has in order.
 struct Part {
     project: i64,
     state: State,
@@ -373,8 +387,15 @@ impl<'a> Down<'a> {
         state: State,
         after: Place,
     ) -> Result<(), storage::Error> {
-        let mut query = self.list.main.prepare_cached(MOVED)?;
-        let mut rows = query.query((project, state.name(), after.0, after.1, self.list.opened))?;
+        let (main, opened) = (self.list.main, self.list.opened);
+        let (state, label) = (state.name(), self.list.label);
+        let key: [&dyn ToSql; 6] = [&project, &state, &after.0, &after.1, &opened, &label];
+        let (sql, key) = match label {
+            None => (MOVED, &key[..5]),
+            Some(_) => (MOVED_WITH_LABEL, &key[..]),
+        };
+        let mut query = main.prepare_cached(sql)?;
+        let mut rows = query.query(key)?;
         while let Some(row) = rows.next()? {
             let place = self
                 .list
@@ -392,9 +413,14 @@ impl<'a> Down<'a> {
     fn add_next(&mut self, number: usize) -> Result<(), storage::Error> {
         let part = &mut self.parts[number];
         if let (true, Some(below)) = (part.read.is_empty(), part.below) {
-            let mut query = self.list.main.prepare_cached(BELOW)?;
             let most = READ_TOGETHER as i64;
-            let key = (part.project, part.state.name(), below.0, below.1, most);
+            let (project, state, label) = (part.project, part.state.name(), self.list.label);
+            let key: [&dyn ToSql; 6] = [&project, &state, &below.0, &below.1, &most, &label];
+            let (sql, key) = match label {
+                None => (BELOW, &key[..5]),
+                Some(_) => (BELOW_WITH_LABEL, &key[..]),
+            };
+            let mut query = self.list.main.prepare_cached(sql)?;
             let rows = query.query_map(key, |row| Ok(((row.get(0)?, row.get(1)?), row.get(2)?)))?;
             part.read = rows.collect::<Result<_, _>>()?;
             let is_end = part.read.len() < READ_TOGETHER;
@@ -438,6 +464,16 @@ pub(super) const BELOW: &str = "SELECT last_seen_at, id, last_event FROM issues
 /// the index.
 pub(super) const MOVED: &str = "SELECT last_seen_at, id, last_event FROM issues
     WHERE project_id = ?1 AND state = ?2 AND (last_seen_at, id) >= (?3, ?4) AND last_event > ?5";
+
+/// The same two for the Issues with a Label, which has an index of its own in the same order.
+pub(super) const BELOW_WITH_LABEL: &str = "SELECT last_seen_at, issue_id, last_event
+    FROM issue_labels
+    WHERE label_id = ?6 AND project_id = ?1 AND state = ?2 AND (last_seen_at, issue_id) < (?3, ?4)
+    ORDER BY last_seen_at DESC, issue_id DESC LIMIT ?5";
+pub(super) const MOVED_WITH_LABEL: &str = "SELECT last_seen_at, issue_id, last_event
+    FROM issue_labels
+    WHERE label_id = ?6 AND project_id = ?1 AND state = ?2 AND (last_seen_at, issue_id) >= (?3, ?4)
+        AND last_event > ?5";
 
 /// Has the index name the Issues that a search is true of, in the order of their ids.
 struct Matches<'a> {

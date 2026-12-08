@@ -1,0 +1,36 @@
+{#- On the page of an Issue and in its preview. The Role only hides what it cannot do. The routes refuse it. -#}
+{%- macro back() %}
+{{ visit.form_token() }}
+{%- for (name, value) in fields %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{%- endfor %}
+{%- endmacro -%}
+{%- if adding.is_some() || !labels.is_empty() %}
+<div class="issue-labels" role="group" aria-label="Labels">
+{%- if !labels.is_empty() %}
+<ul class="labels">
+{%- for (label, remove) in labels %}
+<li><span class="label">{{ label.name }}</span>
+{%- if adding.is_some() %}
+<form method="post" action="{{ remove }}">
+{%- call back() %}{% endcall %}
+<button data-variant="ghost" data-size="icon" aria-label="Remove Label {{ label.name }}" title="Remove">{{ visit.icon("x") }}</button>
+</form>
+{%- endif %}</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if let Some(adding) = adding %}
+<details class="inline"{% if adding.problem.is_some() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add a Label</summary>
+<form class="form-row" method="post" action="{{ adding.to }}">
+{%- call back() %}{% endcall %}
+{%- for field in adding.name() %}
+{{ field }}
+{%- endfor %}
+<button>Add Label</button>
+</form>
+</details>
+{%- endif %}
+</div>
+{%- endif %}

@@ -118,6 +118,11 @@ pub enum Happening {
     Muted,
     /// The Issue is not muted any more. If it did not end by being resolved, it is open.
     MuteEnded(End),
+    /// Those of a Label leave what has become of the Issue as it is.
+    LabelAdded,
+    LabelRemoved,
+    /// It was taken off every Issue, because nobody is to use it any more.
+    LabelDeleted,
 }
 
 /// Why a Mute ended.
@@ -134,7 +139,7 @@ pub enum End {
 }
 
 impl Happening {
-    const ALL: [Self; 10] = [
+    const ALL: [Self; 13] = [
         Self::New,
         Self::Regression,
         Self::Resolved,
@@ -145,6 +150,9 @@ impl Happening {
         Self::MuteEnded(End::Resolved),
         Self::MuteEnded(End::Time),
         Self::MuteEnded(End::Volume),
+        Self::LabelAdded,
+        Self::LabelRemoved,
+        Self::LabelDeleted,
     ];
 
     /// As the column `kind` has it.
@@ -160,6 +168,9 @@ impl Happening {
             Self::MuteEnded(End::Resolved) => "mute_ended_by_resolving",
             Self::MuteEnded(End::Time) => "mute_ended_by_time",
             Self::MuteEnded(End::Volume) => "mute_ended_by_volume",
+            Self::LabelAdded => "label_added",
+            Self::LabelRemoved => "label_removed",
+            Self::LabelDeleted => "label_deleted",
         }
     }
 
@@ -179,6 +190,8 @@ struct NewEntry<'a> {
     cause: Cause<'a>,
     /// The id of the Release that [`Entry::release`] has the name of.
     release: Option<i64>,
+    /// As in [`Entry::label`].
+    label: Option<&'a str>,
     now: Timestamp,
 }
 
@@ -206,6 +219,8 @@ pub struct Entry {
     pub member: Option<Actor>,
     /// The Mute that began or ended.
     pub mute: Option<Mute>,
+    /// What the Label was called that was added, removed or deleted.
+    pub label: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -261,6 +276,7 @@ pub fn act(
         happening,
         cause: Cause::Member(member),
         release: to.fixed_in(),
+        label: None,
         now: moment.now,
     };
     change(main, issue, &to, entry)?;
@@ -296,6 +312,7 @@ pub fn follow(
         happening,
         cause,
         release,
+        label: None,
         now,
     };
     let this = Cause::Event(event.row);
@@ -336,9 +353,29 @@ pub(super) fn end_mute(main: &Transaction<'_>, issue: i64, at: Timestamp) -> rus
         happening: Happening::MuteEnded(End::Time),
         cause: Cause::Time,
         release: None,
+        label: None,
         now: at,
     };
     change(main, issue, &Status::Open, entry)
+}
+
+/// Adds to the history of `issue` what `member` did with the Label called `label`.
+pub(super) fn record_label(
+    main: &Transaction<'_>,
+    issue: i64,
+    happening: Happening,
+    label: &str,
+    member: &Member,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    let entry = NewEntry {
+        happening,
+        cause: Cause::Member(member),
+        release: None,
+        label: Some(label),
+        now,
+    };
+    record(main, issue, entry, None)
 }
 
 /// The one place that changes what has become of an Issue, and says so in its history. If it was muted, that ends, and
@@ -392,8 +429,8 @@ fn record(
     let (until, events, seconds) = mute.map(Mute::columns).unwrap_or_default();
     main.prepare_cached(
         "INSERT INTO issue_history (organisation_id, issue_id, kind, happened_at, event, release,
-            member_id, member_name, until_at, events, window_seconds)
-        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 FROM issues WHERE id = ?1",
+            member_id, member_name, until_at, events, window_seconds, label)
+        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 FROM issues WHERE id = ?1",
     )?
     .execute((
         issue,
@@ -406,6 +443,7 @@ fn record(
         until,
         events,
         seconds,
+        entry.label,
     ))?;
     Ok(())
 }
@@ -420,7 +458,7 @@ pub fn history(
     let mut query = main.prepare_cached(
         "SELECT entry.id, kind, entry.happened_at, events.event_id, releases.name,
             coalesce(users.name, member_name), users.id IS NULL,
-            until_at, entry.events, window_seconds
+            until_at, entry.events, window_seconds, entry.label
         FROM issue_history AS entry
         LEFT JOIN events ON events.id = entry.event
         LEFT JOIN releases ON releases.id = entry.release
@@ -450,6 +488,7 @@ pub fn history(
             release: row.get(4)?,
             member,
             mute,
+            label: row.get(10)?,
         };
         Ok((row.get(0)?, entry))
     })?;

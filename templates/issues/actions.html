@@ -16,6 +16,7 @@
 {%- if let Some(outlook) = self.outlook() %}
 <p>{{ outlook }}</p>
 {%- endif %}
+{{ labels }}
 {%- if let Some(releases) = releases %}
 <div class="key-actions">
 {%- if self.offers(Action::Resolve) %}

@@ -11,6 +11,7 @@ mod failure;
 mod field;
 mod frames;
 mod issues;
+mod labels;
 mod logs;
 mod password;
 mod projects;
@@ -94,6 +95,16 @@ pub fn router(app: App) -> Router {
             works_issues,
             issues::acting::act,
         )
+        .post(
+            "/projects/{project}/issues/{issue}/labels",
+            works_issues,
+            issues::labels::add,
+        )
+        .post(
+            "/projects/{project}/issues/{issue}/labels/{label}/remove",
+            works_issues,
+            issues::labels::remove,
+        )
         .get(
             "/projects/{project}/issues/{issue}/events/{event}",
             reads,
@@ -104,6 +115,9 @@ pub fn router(app: App) -> Router {
             reads,
             issues::payload,
         )
+        .get(labels::PAGE, reads, labels::page)
+        .post("/labels/{label}", works_issues, labels::rename)
+        .post("/labels/{label}/delete", works_issues, labels::delete)
         .get("/logs", reads, logs::all)
         .post("/logs", reads, logs::search_all)
         .get("/projects/{project}/logs", reads, logs::list)

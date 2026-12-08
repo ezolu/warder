@@ -3,6 +3,7 @@
 <h1>{{ title }}</h1>
 <p class="muted">The one that was seen last comes first. Times are in UTC.</p>
 </div>
+<a class="btn" data-variant="secondary" href="{{ self.to(PAGE) }}">Labels</a>
 </header>
 <form class="issue-search" method="post" action="{{ self.to(page) }}" role="search">
 {{ visit.form_token() }}
@@ -10,6 +11,18 @@
 {%- for field in fields %}
 {{ field }}
 {%- endfor %}
+<div class="field">
+<label for="label">Label</label>
+<select id="label" name="label" autocomplete="off">
+<option value="">Any</option>
+{%- if self.is_label_gone() %}
+<option value="{{ asked.label }}" selected>Deleted Label</option>
+{%- endif %}
+{%- for it in labels.iter() %}
+<option value="{{ it.id }}"{% if self.is_label(it) %} selected{% endif %}>{{ it.name }}</option>
+{%- endfor %}
+</select>
+</div>
 <button>Search</button>
 </form>
 <details>
@@ -63,6 +76,11 @@
 <a id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
 <p class="help"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.status.state().shown() }}{% endif %}{% if issue.awaits_release() %} · Awaits the next Release{% endif %}</p>
 <p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
+{%- if !issue.labels.is_empty() %}
+<p class="labels">
+{%- for label in issue.labels %}<span class="label">{{ label.name }}</span> {% endfor -%}
+</p>
+{%- endif %}
 </div>
 <svg class="sparkline" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="Events in each of 24 hours, up to {{ self::date(issue.last_seen_at) }}: {{ issue.hours.described() }}">
 {%- for (x, y, height) in issue.hours.bars() %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
@@ -83,11 +101,14 @@
 <p>Put the DSN of a Project into the application’s Sentry SDK. Its first error will show here.</p>
 <a class="btn" data-variant="secondary" href="{{ self.to("/projects") }}">Open the Projects</a>
 {%- endif %}
+{%- else if self.is_label_gone() %}
+<h2 id="empty">This Label does not exist any more</h2>
+<p>Choose another one, or any.</p>
 {%- else if asked.is_search() %}
 <h2 id="empty">No Issues match</h2>
-<p>Search with fewer conditions, or in another state. All of them have to be true of the same Event, and Events are not kept forever.</p>
+<p>Search with fewer conditions, or in another state. The words, Tags, Environment and Release have to be true of the same Event, and Events are not kept forever.</p>
 {%- else %}
-<h2 id="empty">No Issues in this state</h2>
+<h2 id="empty">No Issues {% if label.is_some() %}with this Label {% endif %}in this state</h2>
 {%- endif %}
 </section>
 {%- endif %}

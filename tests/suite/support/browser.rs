@@ -62,6 +62,7 @@ pub struct ListedIssue {
     pub hours: Vec<u32>,
     /// What the sparkline says to whoever cannot see it.
     pub described: String,
+    pub labels: Vec<String>,
     /// The box that selects it, if there is one.
     pub select: Option<SelectBox>,
 }
@@ -399,6 +400,7 @@ impl Page {
                 last_seen: after("Last seen "),
                 hours,
                 described: first("svg").attributes["aria-label"].clone(),
+                labels: labels(row),
                 select: tags
                     .iter()
                     .find(|tag| tag.name == "input")
@@ -409,6 +411,12 @@ impl Page {
             }
         })
         .collect()
+    }
+
+    /// The Labels of the Issue that the page or its preview shows.
+    pub fn labels(&self) -> Vec<String> {
+        let issue = self.html.split_once("class=\"issue-actions\"");
+        labels(issue.map_or("", |(_, issue)| issue))
     }
 
     /// The Logs in a list, from the top.
@@ -518,6 +526,14 @@ impl Page {
         tags.find(|tag| tag.attributes.get("name").is_some_and(|it| it == name))
             .unwrap_or_else(|| panic!("no field {name} on {}", self.address))
     }
+}
+
+/// The Labels in a part of a page.
+fn labels(html: &str) -> Vec<String> {
+    let labels = html.split("class=\"label\">").skip(1);
+    labels
+        .map(|rest| unescape(rest.split('<').next().unwrap()))
+        .collect()
 }
 
 /// The Logs in the rows of a list.

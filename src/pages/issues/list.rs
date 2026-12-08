@@ -16,13 +16,14 @@ use super::{
     selecting::{self, ASK, Again, Done, Results, Selecting},
 };
 use crate::{
-    events::{Action, Hours, Issue, Listed, Position, Search, State, Wanted},
+    events::{Action, Hours, Issue, Label, Listed, Position, Search, State, Wanted},
     links::Link,
     pages::{
         App, allow_script, assets, date,
         failure::Failure,
         field::{Field, focus_on_problem},
         frames::{self, Section},
+        labels::PAGE,
         number,
         projects::OpenProject,
         redirect,
@@ -46,6 +47,8 @@ pub struct Asked {
     state: String,
     environment: String,
     release: String,
+    /// The id of a Label.
+    label: String,
     /// The page has the Issues after this [`Position`].
     after: String,
     /// The id of the Issue that was chosen, which shows beside the list. Another list starts without one.
@@ -72,6 +75,12 @@ impl Asked {
         after.map_err(|()| Failure::NotFound)
     }
 
+    fn label(&self) -> Result<Option<i64>, Failure> {
+        let label = Some(&self.label).filter(|it| !it.is_empty());
+        let label = label.map(|id| id.parse()).transpose();
+        label.map_err(|_| Failure::NotFound)
+    }
+
     fn preview(&self) -> Result<Option<i64>, Failure> {
         let preview = Some(&self.preview).filter(|it| !it.is_empty());
         let preview = preview.map(|id| id.parse()).transpose();
@@ -90,6 +99,11 @@ impl Asked {
     pub fn keeps(&self, action: Action) -> Result<bool, Failure> {
         let state = self.state()?;
         Ok(state.is_none_or(|state| state == action.leads_to()))
+    }
+
+    /// Whether the list still has an Issue that the Label with the id `label` was taken off.
+    pub fn keeps_without(&self, label: i64) -> Result<bool, Failure> {
+        Ok(self.label()? != Some(label))
     }
 
     /// The same page of the same list with a preview of the Issue with the id `id`.
@@ -167,6 +181,7 @@ impl Asked {
             ("state", &self.state),
             ("environment", self.environment.trim()),
             ("release", self.release.trim()),
+            ("label", &self.label),
             ("after", &self.after),
             ("preview", &self.preview),
             ("select", &self.select),
@@ -190,6 +205,9 @@ struct List<'a> {
     page: &'a str,
     state: Option<State>,
     fields: [Field<'a>; 3],
+    /// Those to filter by, and the id of the one that is chosen, which may be deleted.
+    labels: &'a [Label],
+    label: Option<i64>,
     /// `None` if the search has a mistake.
     listed: Option<&'a Listed>,
     preview: Option<&'a Preview>,
@@ -214,6 +232,16 @@ impl List<'_> {
             let link = self.to(&self.asked.in_state(state).address(self.page));
             (state.map_or("All", State::shown), link, state == self.state)
         })
+    }
+
+    /// Whether the list is filtered by `label`.
+    fn is_label(&self, label: &Label) -> bool {
+        self.label == Some(label.id)
+    }
+
+    /// Whether the Label that the list is filtered by does not exist.
+    fn is_label_gone(&self) -> bool {
+        self.label.is_some() && !self.labels.iter().any(|label| self.is_label(label))
     }
 
     /// The preview of `issue` beside this list. If the page has to be loaded for it, it opens at the same row.
@@ -371,6 +399,16 @@ pub fn of_search(project: &Project, q: &str) -> String {
     asked.address(&project.address("issues"))
 }
 
+/// The address of the Issues of all Projects that have `label`, in whatever state.
+pub fn of_label(label: &Label) -> String {
+    let asked = Asked {
+        label: label.id.to_string(),
+        state: ANY_STATE.to_owned(),
+        ..Asked::default()
+    };
+    asked.address(&page_of(None))
+}
+
 /// What a list says about what someone has just done there.
 pub enum Said<'a> {
     Nothing,
@@ -401,7 +439,8 @@ pub async fn draw(
         ),
         None => ("All Issues".to_owned(), Section::Issues),
     };
-    let (state, after) = (asked.state()?, asked.after()?);
+    let (state, label, after) = (asked.state()?, asked.label()?, asked.after()?);
+    let labels = app.issues.labels(&member.organisation).await?;
     let names = app.issues.names(&projects).await?;
     let mut problem = None;
     let mut listed = None;
@@ -419,6 +458,7 @@ pub async fn draw(
             }
             let wanted = Wanted {
                 state,
+                label,
                 search,
                 after,
             };
@@ -484,6 +524,8 @@ pub async fn draw(
                 .optional("Any")
                 .offers(&names.releases),
         ]),
+        labels: &labels,
+        label,
         listed: listed.as_ref(),
         preview: preview.as_ref(),
         selecting: selecting.as_ref(),

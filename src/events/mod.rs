@@ -5,6 +5,7 @@ mod grouping;
 mod hours;
 mod in_trace;
 mod index;
+mod labels;
 mod lifecycle;
 mod list;
 mod mutes;
@@ -24,6 +25,7 @@ pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
     hours::Hours,
     in_trace::InTrace,
+    labels::Label,
     lifecycle::{Action, End, Entry, Happening, History, Outcome, Status},
     list::{LISTED as MOST_TOGETHER, Listed, Position, State, Wanted},
     mutes::{EndingMutes, MOST_EVENTS as MOST_MUTED_EVENTS, Mute, Volume},
@@ -52,6 +54,8 @@ pub struct Issue {
     pub last_seen_at: Timestamp,
     /// The last of them is the one in which it was last seen.
     pub hours: Hours,
+    /// By name.
+    pub labels: Vec<Label>,
 }
 
 /// Enough of an Issue to name it and to lead to it.
@@ -318,6 +322,7 @@ fn read_issue(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Issue> {
             hours: Hours::from(row.get::<_, hours::Stored>(5)?),
             revision: row.get(6)?,
             status: lifecycle::status(row, 7)?,
+            labels: labels::of_issue(main, id)?,
         })
     })
 }

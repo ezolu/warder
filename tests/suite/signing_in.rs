@@ -517,6 +517,23 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let done = browser.act_on(&all_issues, &selected, button, &[]).await;
     done.shows("2 Issues were resolved");
     many.extend([all_selected, done]);
+    let no_labels = browser.open(&issues.link("Labels").unwrap()).await;
+    no_labels.shows("No Labels yet");
+    let mut labelled = vec![no_labels];
+    for (page, name) in [(&muted_issue, "Checkout"), (&preview_of_stack, "Till")] {
+        for name in ["", name] {
+            let added = browser.submit(page, "Add Label", &[("name", name)]).await;
+            assert_eq!(added.status, if name.is_empty() { 422 } else { 200 });
+            labelled.push(added);
+        }
+    }
+    let labels = browser.open(&issues.link("Labels").unwrap()).await;
+    labelled.push(browser.submit(&labels, "Save name", &[("name", "")]).await);
+    labelled.push(labels);
+    for label in [1, 99] {
+        let filtered = format!("{path}/issues?state=all&label={label}");
+        labelled.push(browser.open(&filtered).await);
+    }
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())
@@ -550,6 +567,7 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     }
     pages.extend(wrong_mute);
     pages.extend(many);
+    pages.extend(labelled);
     pages.extend([
         muted_issue,
         forgot,

@@ -47,6 +47,12 @@ impl From<storage::Error> for NameError {
     }
 }
 
+impl From<rusqlite::Error> for NameError {
+    fn from(error: rusqlite::Error) -> Self {
+        Self::Storage(error.into())
+    }
+}
+
 /// Cloning it is cheap, and gives the same one.
 #[derive(Clone)]
 pub struct Projects {

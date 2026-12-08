@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use super::{
     Issues, Listed, NewEvent, Search, State, Wanted,
     lifecycle::AWAITING_RELEASE,
-    list::{BELOW, LAST_BEFORE, MOVED, NAMES},
+    list::{BELOW, BELOW_WITH_LABEL, LAST_BEFORE, MOVED, MOVED_WITH_LABEL, NAMES},
     mutes::{FIRST_END, OVER},
     releases::HIGHEST,
     store,
@@ -49,9 +49,20 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
     let (_data_dir, storage, _) = open().await;
     let check = |main: &Transaction<'_>| {
         let place = params![1, "open", 5, 5, 50];
-        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 8] = [
+        let with_label = params![1, "open", 5, 5, 50, 1];
+        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 10] = [
             (BELOW, place, "COVERING INDEX issues_by_last_seen"),
             (MOVED, place, "COVERING INDEX issues_by_last_seen"),
+            (
+                BELOW_WITH_LABEL,
+                with_label,
+                "COVERING INDEX issues_by_label",
+            ),
+            (
+                MOVED_WITH_LABEL,
+                with_label,
+                "COVERING INDEX issues_by_label",
+            ),
             (LAST_BEFORE, params![1, 5], "COVERING INDEX events_of_issue"),
             (
                 NAMES,
@@ -181,17 +192,40 @@ async fn lists_stay_quick_with_many_issues_and_events() {
 
     let lists = Issues::new(storage.clone(), ManualClock::new(end).clock());
     let mut longest = Duration::ZERO;
-    for (name, text) in [
-        ("no search", ""),
-        ("nearly every Issue", "environment:production"),
-        ("two common Tags", "environment:production region:eu-west"),
-        ("a common phrase", "\"did not answer within\""),
-        ("1 in 14, and a Tag", "Error3 plan:pro"),
-        ("1 in 200", "some:yes"),
-        ("1 in 10,000", "rare:yes"),
-        ("one Event", "request_id:00000000000000000000000000001234"),
-        ("nothing", "region:mars"),
-        ("common, never together", "half:even odd:yes"),
+    let add_labels = |main: &Transaction<'_>| {
+        let sql = "INSERT INTO labels (id, organisation_id, name, folded)
+            VALUES (1, 1, 'Often', 'often'), (2, 1, 'Seldom', 'seldom');
+            INSERT INTO issue_labels
+            SELECT issues.id, labels.id, 1, project_id, state, last_seen_at, last_event
+            FROM issues JOIN labels ON issues.id % iif(labels.id = 1, 3, 1000) = 0";
+        Ok::<_, Error>(main.execute_batch(sql)?)
+    };
+    storage.write(add_labels).await.unwrap();
+    for (name, text, label) in [
+        ("no search", "", None),
+        ("nearly every Issue", "environment:production", None),
+        (
+            "two common Tags",
+            "environment:production region:eu-west",
+            None,
+        ),
+        ("a common phrase", "\"did not answer within\"", None),
+        ("1 in 14, and a Tag", "Error3 plan:pro", None),
+        ("1 in 200", "some:yes", None),
+        ("1 in 10,000", "rare:yes", None),
+        (
+            "one Event",
+            "request_id:00000000000000000000000000001234",
+            None,
+        ),
+        ("nothing", "region:mars", None),
+        ("common, never together", "half:even odd:yes", None),
+        ("a Label on 1 in 3", "", Some(1)),
+        ("and nearly every Issue", "environment:production", Some(1)),
+        ("and 1 in 200", "some:yes", Some(1)),
+        ("a Label on 1 in 1,000", "", Some(2)),
+        ("and nearly every Issue", "environment:production", Some(2)),
+        ("and nothing", "region:mars", Some(2)),
     ] {
         for projects in [&projects[..], &projects[..1]] {
             let mut after = None;
@@ -201,6 +235,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
             loop {
                 let wanted = Wanted {
                     state: Some(State::Open),
+                    label,
                     search: Search::parse(text).unwrap(),
                     after,
                 };
@@ -231,6 +266,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
     // Someone opens a page, and goes on to the next after many more Events.
     let unsearched = |after| Wanted {
         state: Some(State::Open),
+        label: None,
         search: Search::default(),
         after,
     };

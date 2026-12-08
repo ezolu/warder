@@ -1,0 +1,44 @@
+{#- `works_issues` only hides what the Role cannot do. The routes refuse it. -#}
+<header class="page-header">
+<div>
+<h1>Labels</h1>
+<p class="muted">Names that people give to Issues to organise them. Every Project can use them.</p>
+</div>
+</header>
+{%- if rows.is_empty() %}
+<section class="empty" aria-labelledby="empty">
+<h2 id="empty">No Labels yet</h2>
+<p>{% if member.works_issues() %}Open an Issue and add one there.{% else %}Owners, Admins and Contributors can add one to an Issue.{% endif %}</p>
+<a class="btn" data-variant="secondary" href="{{ self.to("/issues") }}">Open the Issues</a>
+</section>
+{%- else %}
+<ul class="rows">
+{%- for row in rows %}
+<li class="managed-label">
+<p class="labels"><a href="{{ self.issues(row.label) }}"><span class="label">{{ row.label.name }}</span></a> <span class="help">{{ row.issues }}</span></p>
+{%- if member.works_issues() %}
+<div class="key-actions">
+<details class="inline"{% if row.refused.is_some() %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Rename {{ row.label.name }}">Rename</summary>
+<form class="form-row" method="post" action="{{ self.rename(row.label) }}">
+{{ visit.form_token() }}
+{%- for field in row.name() %}
+{{ field }}
+{%- endfor %}
+<button>Save name</button>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Delete {{ row.label.name }}">Delete</summary>
+<form method="post" action="{{ self.delete(row.label) }}">
+{{ visit.form_token() }}
+<p>{% if row.is_used %}<b>It will be taken off {{ row.issues }}.</b>{% else %}<b>No Issue has it.</b>{% endif %} Nobody can undo this.</p>
+<div><button data-variant="destructive">Delete Label</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
