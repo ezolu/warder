@@ -1,0 +1,10 @@
+{
+    "require": {
+        "sentry/sentry": "4.39.0"
+    },
+    "config": {
+        "platform": {
+            "php": "8.5.13"
+        }
+    }
+}

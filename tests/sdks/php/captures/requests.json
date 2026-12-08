@@ -1,0 +1,122 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "1333",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63000",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "788",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63000",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "535",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63000",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "532",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63000",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "many_logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "12200",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63000",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "1191",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63007",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "1937",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63007",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "deflate, gzip, br, zstd",
+      "content-encoding": "gzip",
+      "content-length": "488",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:63007",
+      "user-agent": "sentry.php/4.39.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_client=sentry.php/4.39.0, sentry_key=11111111111111111111111111111111"
+    }
+  }
+]

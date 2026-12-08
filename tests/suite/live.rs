@@ -54,6 +54,9 @@ async fn record() {
         let mut sent = plain.started();
         sent.extend(plain.take(Step::Event).await);
         sent.extend(take_logs_and_check_ins(&app, &mut plain).await);
+        if app.sdk.largest_batch.is_some() {
+            sent.extend(plain.take(Step::ManyLogs).await);
+        }
         drop(plain);
         let mut everything = Running::start(&app, Mode::EverythingWithoutLimits, &sdk).await;
         sent.extend(everything.started());

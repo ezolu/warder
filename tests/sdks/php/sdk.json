@@ -1,0 +1,9 @@
+{
+  "name": "sentry.php",
+  "version": "4.39.0",
+  "title": "RuntimeException: order 17 has no price",
+  "logs": true,
+  "largest_batch": 1000,
+  "check_ins": true,
+  "snippet": "PHP"
+}

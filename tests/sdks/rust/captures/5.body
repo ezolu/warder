@@ -1,0 +1,3 @@
+{"event_id":"7e54b228-a8ce-4b11-bd02-998c9b5eb528"}
+{"type":"transaction","length":562}
+{"event_id":"7e54b228a8ce4b11bd02998c9b5eb528","transaction":"GET /cart","release":"shop@1.4.2","environment":"staging","sdk":{"name":"sentry.rust","version":"0.49.6","integrations":["attach-stacktrace","debug-images","contexts","panic","process-stacktrace"],"packages":[{"name":"cargo:sentry","version":"0.49.6"}]},"timestamp":"2026-12-08T14:39:51.748601766Z","start_timestamp":1796740791.7367487,"spans":[],"contexts":{"trace":{"type":"trace","span_id":"f75c7c442d2b2d00","trace_id":"a34fd4fdb30264f676e964a97149bf2a","op":"http.server"}},"server_name":"shop"}

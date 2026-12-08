@@ -39,6 +39,8 @@ pub struct Manifest {
     pub title: String,
     /// Whether the SDK can send Logs.
     pub logs: bool,
+    /// How many Logs the SDK puts into one batch, if it is more than the 100 that the others do.
+    pub largest_batch: Option<usize>,
     /// Whether the SDK can send Check-ins.
     pub check_ins: bool,
     /// The language of its snippet on a Project's settings, if the application can run that.
@@ -55,6 +57,8 @@ pub enum Step {
     Event,
     /// Logs of each severity.
     Logs,
+    /// As many Logs as `largest_batch` says, in one batch. The others are never asked.
+    ManyLogs,
     /// Two Check-ins, for the start and the end of a run.
     CheckIns,
     /// Whatever the SDK has that Warder does not store, and an Event with an attachment.
@@ -184,6 +188,13 @@ impl App {
         };
         assert_eq!(levels, expected, "{}", self.name);
 
+        let batches = items_of(requests, Step::ManyLogs).await;
+        let sizes = batches
+            .iter()
+            .map(|it| it.json()["items"].as_array().unwrap().len());
+        let expected = Vec::from_iter(self.sdk.largest_batch);
+        assert_eq!(sizes.collect::<Vec<_>>(), expected, "{}", self.name);
+
         let check_ins = items_of(requests, Step::CheckIns).await;
         assert!(check_ins.iter().all(|it| it.kind() == "check_in"));
         let check_ins: Vec<_> = check_ins.iter().map(Item::json).collect();
@@ -288,6 +299,12 @@ impl Captured {
             Some(other) => panic!("{other}"),
         }
         text
+    }
+
+    /// The header of the envelope. A preflight has none.
+    pub async fn header(&self) -> Value {
+        let text = self.text().await;
+        serde_json::from_slice(line(&mut &text[..])).unwrap_or_default()
     }
 
     /// The items of the envelope. A preflight has none.

@@ -1,6 +1,6 @@
 //! Logs, and how people read them.
 
-use std::{fs, time::Duration};
+use std::{collections::BTreeSet, fs, time::Duration};
 
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -19,10 +19,13 @@ use crate::support::{
 
 #[tokio::test]
 async fn the_logs_of_real_sdks_are_listed_and_can_be_opened() {
+    let mut versions = BTreeSet::new();
     for app in apps().into_iter().filter(|app| app.sdk.logs) {
         let captures = app.captures();
         let sent = items_of(&captures, Step::Logs).await;
-        let last = sent[0].json()["items"][5]["timestamp"].as_f64().unwrap();
+        let batch = sent[0].json();
+        versions.insert(batch.get("version").and_then(Value::as_i64));
+        let last = batch["items"][5]["timestamp"].as_f64().unwrap();
         let server = TestServer::start_when(last + 60.0).await;
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
@@ -60,6 +63,46 @@ async fn the_logs_of_real_sdks_are_listed_and_can_be_opened() {
             ));
         }
     }
+    // Not every SDK says which version its batch has.
+    assert_eq!(versions, BTreeSet::from([None, Some(2)]));
+}
+
+/// PHP sends what a whole request logged at once.
+#[tokio::test]
+async fn the_largest_batch_of_a_real_sdk_is_listed_in_full() {
+    let mut sizes = Vec::new();
+    for app in apps() {
+        let Some(size) = app.sdk.largest_batch else {
+            continue;
+        };
+        sizes.push(size);
+        let captures = app.captures();
+        let sent = items_of(&captures, Step::ManyLogs).await;
+        let batch = sent[0].json();
+        let last = &batch["items"][size - 1];
+        let server = TestServer::start_when(last["timestamp"].as_f64().unwrap() + 60.0).await;
+        let (mut browser, _) = set_up(&server).await;
+        let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
+        for request in captures.iter().filter(|it| it.step == Step::ManyLogs) {
+            assert_eq!(request.send(&sdk).await.status, 200, "{}", app.name);
+        }
+
+        let last = last["body"].as_str().unwrap();
+        let mut page = open_until_it_shows(&mut browser, "/projects/1/logs", last).await;
+        let mut listed = Vec::new();
+        loop {
+            listed.extend(page.logs().into_iter().map(|log| log.message));
+            let Some(older) = page.link("Older Logs") else {
+                break;
+            };
+            page = browser.open(&older).await;
+        }
+        let expected = (1..=size)
+            .rev()
+            .map(|order| format!("Packed order {order}"));
+        assert_eq!(listed, expected.collect::<Vec<_>>(), "{}", app.name);
+    }
+    assert_eq!(sizes, [1000]);
 }
 
 /// What the list at `address` shows, as "00:12:03.000 Paid", once it shows `last`.

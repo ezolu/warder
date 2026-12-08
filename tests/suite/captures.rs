@@ -51,8 +51,10 @@ async fn real_sdks_are_told_to_stop_only_what_warder_does_not_store() {
             assert_eq!(answer.status, 200, "{what}");
             let is_told = answer.header("x-sentry-rate-limits").is_some();
             assert_eq!(is_told, !items.iter().all(|it| it.is_wanted()), "{what}");
-            let event = items.iter().find(|item| item.kind() == "event");
-            let id = event.map(|event| event.json()["event_id"].clone());
+            // PHP says the id only there, and Rust with dashes.
+            let header = request.header().await;
+            let id = header["event_id"].as_str().map(|id| id.replace('-', ""));
+            let id = id.filter(|_| kinds.contains(&"event"));
             let body: Value = serde_json::from_str(&answer.body).unwrap();
             assert_eq!(
                 body,

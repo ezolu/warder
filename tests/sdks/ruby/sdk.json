@@ -1,0 +1,8 @@
+{
+  "name": "sentry.ruby",
+  "version": "7.3.0",
+  "title": "RuntimeError: order 17 has no price (RuntimeError)",
+  "logs": true,
+  "check_ins": true,
+  "snippet": "Ruby"
+}

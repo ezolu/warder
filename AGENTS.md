@@ -96,12 +96,12 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 ## Adding an SDK to the tests
 
 1. Add a folder to `tests/sdks/`. No test needs a change: they go through the folders. `python-3` is the shortest to start from.
-2. `sdk.json` says what the SDK calls itself, its version, the title of the Issue that its Event becomes, whether it can send Logs and Check-ins, and the language of its snippet (leave `snippet` out if the application cannot run that).
+2. `sdk.json` says what the SDK calls itself, its version, the title of the Issue that its Event becomes, whether it can send Logs and Check-ins, and the language of its snippet (leave `snippet` out if the application cannot run that). `largest_batch` is only for an SDK that puts more than 100 Logs into one batch.
 3. `Dockerfile` builds the application, with exact versions of everything. It is built from `tests/sdks/`, so folders can share files.
 4. The application starts the SDK with the DSN in `DSN`, the Release `shop@1.4.2` and the Environment `staging`. If `MODE` is `everything`, it also turns on all that the SDK can send. If it is `snippet`, it runs the code in `SNIPPET` instead. Then it prints `ready`.
-5. For each line on standard input it calls the SDK's own functions, waits until everything was sent, and prints `done`. The lines are `event`, `logs`, `check_ins` and `stopped`; `Step` in `tests/suite/support/captures.rs` says what each sends. Never build an envelope by hand if the SDK can. It ends with its input.
+5. For each line on standard input it calls the SDK's own functions, waits until everything was sent, and prints `done`. The lines are `event`, `logs`, `check_ins` and `stopped`, and `many_logs` with a `largest_batch`; `Step` in `tests/suite/support/captures.rs` says what each sends. Never build an envelope by hand if the SDK can. It ends with its input.
 6. Record it with `SDK=<folder> cargo test --locked live::record -- --ignored`, and check it with `live::check` in the same way. Without `SDK`, they go through every SDK.
-7. Captures are public. Recording fails if it finds this computer's names, or an email or IP address that is not an example, but read what was recorded too: SDKs describe the processor, the memory and the kernel. Give the SDK made-up ones, as `node/machine.mjs` does; never edit a capture.
+7. Captures are public. Recording fails if it finds this computer's names, or an email or IP address that is not an example, but read what was recorded too: SDKs describe the processor, the memory and the kernel. Give the SDK made-up ones, as `node/machine.mjs` and the other files called `machine` do; never edit a capture.
 
 ## Rules for every change
 
