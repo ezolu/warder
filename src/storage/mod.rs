@@ -218,13 +218,24 @@ impl Storage {
     }
 }
 
+/// The data directory, taken for this process until this is dropped.
+struct Lock(File);
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Closing the file is not enough: a process that is being started at this moment has a copy
+        // of it, which would hold the lock until that process runs its program.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Takes the data directory for this process. The system lets go of it when the process ends,
 /// however it ends.
-fn lock(data_dir: &Path) -> Result<File, Error> {
+fn lock(data_dir: &Path) -> Result<Lock, Error> {
     let path = data_dir.join("lock");
     let file = create_private(&path)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Lock(file)),
         Err(TryLockError::WouldBlock) => Err(Error::InUse(data_dir.to_owned())),
         Err(TryLockError::Error(source)) => Err(Error::File { path, source }),
     }

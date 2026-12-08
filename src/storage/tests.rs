@@ -5,7 +5,7 @@ use std::{sync::mpsc, time::Duration};
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use super::{Envelope, Error, Storage, migrations};
+use super::{Envelope, Error, Storage, lock, migrations};
 use crate::{Clock, ManualClock};
 
 fn clock() -> Clock {
@@ -269,4 +269,15 @@ fn check_organisation_ids(database: &Connection) {
             "{table} needs `organisation_id INTEGER NOT NULL`, or a place in the list above"
         );
     }
+}
+
+/// A process that is being started has a copy of every open file for a moment.
+#[test]
+fn a_directory_is_free_once_let_go_of_even_if_a_new_process_still_has_a_copy_of_its_lock() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let held = lock(data_dir.path()).unwrap();
+    let _copy = held.0.try_clone().unwrap();
+    assert!(matches!(lock(data_dir.path()), Err(Error::InUse(_))));
+    drop(held);
+    assert!(lock(data_dir.path()).is_ok());
 }

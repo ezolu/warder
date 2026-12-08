@@ -1,6 +1,5 @@
 use std::{
     collections::VecDeque,
-    fs::File,
     io,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     sync::Arc,
@@ -11,7 +10,7 @@ use rusqlite::Connection;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::{
-    Error,
+    Error, Lock,
     backlog::{self, Envelope},
 };
 
@@ -26,7 +25,7 @@ pub(super) struct Writable {
     pub main: Connection,
     pub backlog: Connection,
     /// Let go of last, once the databases are closed.
-    pub _lock: File,
+    pub _lock: Lock,
 }
 
 type Work = Box<dyn FnOnce(&mut Writable) + Send>;
