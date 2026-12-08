@@ -299,9 +299,10 @@ async fn a_project_that_floods_warder_costs_the_others_nothing() {
     for round in 1..=10 {
         let expected = if round <= 5 { 200 } else { 429 };
         if round == 6 {
-            // They keep all the memory that the Project can have.
+            // 17 keep all the memory that the Project can have. With one less, the rest of the flood would go on
+            // through what is left. Some may wait for too long behind the flood and be refused, so there are more.
             let start = large.replacen("ID", &event_id(1), 1);
-            for _ in 0..17 {
+            for _ in 0..34 {
                 let (noisy, start) = (noisy.clone(), start.clone());
                 let stall = async move { noisy.stall("", start.as_bytes()).await };
                 stalled.push(tokio::spawn(stall));
