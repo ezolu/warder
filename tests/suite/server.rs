@@ -1,8 +1,11 @@
 use std::{fs, os::unix::fs::PermissionsExt, time::Duration};
 
-use tokio::{io::AsyncWriteExt, net::TcpStream};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpStream, UnixStream},
+};
 
-use crate::support::{get, server::TestServer, soon};
+use crate::support::{get, process::recover, server::TestServer, soon};
 
 #[tokio::test]
 async fn the_server_tells_the_time_of_the_clock_it_was_given() {
@@ -34,6 +37,27 @@ async fn an_unfinished_request_holds_up_a_stop_for_five_seconds_only() {
 
     clock.advance(Duration::from_millis(1));
     stopping.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_unfinished_command_holds_up_a_stop_for_five_seconds_only() {
+    let server = TestServer::start().await;
+    let clock = server.clock.clone();
+    let socket = server.data_dir().join("socket");
+    let mut unfinished = UnixStream::connect(&socket).await.unwrap();
+    unfinished.write_all(b"{").await.unwrap();
+    // Answered on a later connection, so the server has taken the unfinished one.
+    let nobody = recover(server.data_dir(), "nobody@example.com").await;
+    assert_eq!(nobody.status.code(), Some(1));
+
+    let stopping = tokio::spawn(server.stop());
+    soon(clock.next_deadline()).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!stopping.is_finished());
+    // No more are taken.
+    assert!(UnixStream::connect(&socket).await.is_err());
+    clock.advance(Duration::from_secs(5));
+    soon(stopping).await.unwrap();
 }
 
 #[tokio::test]

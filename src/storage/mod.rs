@@ -90,7 +90,16 @@ struct Inner {
     turns: Arc<Mutex<Turns>>,
 }
 
+/// The main database, in the data directory.
+const MAIN: &str = "warder.sqlite3";
+
 impl Storage {
+    /// Whether `data_dir` is one that Warder has used.
+    pub(crate) fn exists(data_dir: &Path) -> Result<bool, Error> {
+        let path = data_dir.join(MAIN);
+        fs::exists(&path).map_err(file_error(&path))
+    }
+
     /// Opens the data directory, creates what is missing in it and runs the migrations that are
     /// due. One process at a time can have it open. This blocks.
     pub fn open(data_dir: &Path, clock: &Clock) -> Result<Self, Error> {
@@ -109,7 +118,7 @@ impl Storage {
             let readers = Readers::open(readers, || open_read_only(&path))?;
             Ok::<_, Error>((database, readers))
         };
-        let (main, main_readers) = open("warder.sqlite3", migrations::MAIN, 4)?;
+        let (main, main_readers) = open(MAIN, migrations::MAIN, 4)?;
         // Only processing reads it, one batch at a time.
         let (backlog, backlog_readers) = open("backlog.sqlite3", migrations::BACKLOG, 1)?;
         let backlog_room = Room::new(backlog::SIZE, Sharing::Projects);

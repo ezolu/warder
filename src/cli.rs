@@ -2,32 +2,80 @@
 
 use std::{io, net::SocketAddr, path::PathBuf, process::ExitCode};
 
-use clap::Parser;
+use clap::{CommandFactory, Parser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
-use crate::{BaseUrl, Clock, Config, Server};
+use crate::{
+    BaseUrl, Clock, Config, Server,
+    commands::{self, Command},
+};
 
-/// Error tracking for applications that use Sentry's SDKs.
+/// Error tracking for applications that use Sentry's SDKs. Without a command, it runs the server.
 #[derive(Parser)]
 #[command(name = "warder", version)]
 struct Arguments {
-    /// The directory that holds everything Warder stores. Created if it is missing.
-    #[arg(long, env = "DATA_DIR")]
-    data_dir: PathBuf,
+    #[command(subcommand)]
+    command: Option<Command>,
+
+    /// The directory that holds everything Warder stores. The server creates it if it is
+    /// missing.
+    // It is always needed, but clap cannot say so of one that may also come after a command.
+    #[arg(long, env = "DATA_DIR", global = true)]
+    data_dir: Option<PathBuf>,
 
     /// The address and port to take HTTP requests on.
-    #[arg(long, env = "LISTEN_ADDR", default_value = "127.0.0.1:3000")]
+    #[arg(
+        long,
+        env = "LISTEN_ADDR",
+        default_value = "127.0.0.1:3000",
+        global = true
+    )]
     listen: SocketAddr,
 
     /// The address people open Warder at, such as https://example.com/warder. Set it when that is
     /// not the address above, as behind a proxy. It may have a path.
-    #[arg(long, env = "BASE_URL")]
+    #[arg(long, env = "BASE_URL", global = true)]
     base_url: Option<BaseUrl>,
 }
 
-/// Reads the arguments and the environment, and runs the server until it is told to stop.
+/// Reads the arguments and the environment, and does the command that they name. If there is none, it
+/// runs the server until it is told to stop.
 pub fn run() -> ExitCode {
     let arguments = Arguments::parse();
+    let Some(data_dir) = arguments.data_dir else {
+        let missing = "set the data directory with --data-dir or DATA_DIR";
+        let error = Arguments::command().error(ErrorKind::MissingRequiredArgument, missing);
+        error.exit();
+    };
+    let config = Config {
+        data_dir,
+        listen: arguments.listen,
+        base_url: arguments.base_url,
+    };
+    match arguments.command {
+        Some(command) => run_command(command, config),
+        None => run_server(config),
+    }
+}
+
+/// Prints for a person, and logs nothing: what matters later, the server logs.
+fn run_command(command: Command, config: Config) -> ExitCode {
+    let result = tokio::runtime::Runtime::new()
+        .map_err(Into::into)
+        .and_then(|runtime| runtime.block_on(commands::run(command, config)));
+    match result {
+        Ok(text) => {
+            println!("{text}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run_server(config: Config) -> ExitCode {
     tracing_subscriber::fmt()
         .json()
         .with_writer(io::stdout)
@@ -37,11 +85,7 @@ pub fn run() -> ExitCode {
         Ok(runtime) => runtime,
         Err(error) => return failed(&error),
     };
-    let result = runtime.block_on(serve(Config {
-        data_dir: arguments.data_dir,
-        listen: arguments.listen,
-        base_url: arguments.base_url,
-    }));
+    let result = runtime.block_on(serve(config));
     // A request that outlasted the time to stop must not keep the process alive.
     runtime.shutdown_background();
     match result {

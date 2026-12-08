@@ -12,6 +12,7 @@ mod field;
 mod frames;
 mod issues;
 mod logs;
+mod password;
 mod projects;
 mod setup;
 mod sign_in;
@@ -102,6 +103,8 @@ pub fn router(app: App) -> Router {
         .post("/setup", Access::Anyone, setup::submit)
         .get("/sign-in", Access::Anyone, sign_in::page)
         .post("/sign-in", Access::Anyone, sign_in::submit)
+        .get("/password/{link}", Access::Anyone, password::page)
+        .post("/password/{link}", Access::Anyone, password::submit)
         .post("/sign-out", Access::SignedIn, sign_in::sign_out)
         .post("/theme", Access::Anyone, theme::choose);
     routes

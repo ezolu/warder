@@ -3,6 +3,7 @@
 
 pub mod cli;
 mod clock;
+mod commands;
 mod events;
 mod ingest;
 mod links;

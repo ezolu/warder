@@ -4,7 +4,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     path::Path,
-    process::{Child, Command, ExitStatus, Stdio},
+    process::{Child, Command, ExitStatus, Output, Stdio},
     sync::mpsc,
     thread,
     time::Instant,
@@ -13,7 +13,39 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use super::PATIENCE;
+use super::{PATIENCE, soon};
+
+/// Runs `warder` with `arguments` as a command on `data_dir`, and waits for it to exit.
+pub async fn command(data_dir: &Path, arguments: &[&str], settings: &[(&str, &str)]) -> Output {
+    let running = tokio::process::Command::new(env!("CARGO_BIN_EXE_warder"))
+        .args(arguments)
+        .env_clear()
+        .env("DATA_DIR", data_dir)
+        .envs(settings.iter().copied())
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    soon(running).await.unwrap()
+}
+
+pub async fn recover(data_dir: &Path, email: &str) -> Output {
+    command(data_dir, &["recover", email], &[]).await
+}
+
+/// The link that `warder recover` prints.
+pub async fn recovery_link(data_dir: &Path, email: &str) -> String {
+    link_in(&recover(data_dir, email).await)
+}
+
+/// The link in the last line of what a command printed.
+#[track_caller]
+pub fn link_in(output: &Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    let printed = str::from_utf8(&output.stdout).unwrap();
+    let link = printed.lines().last().unwrap();
+    assert!(link.starts_with("http"), "{printed}");
+    link.to_owned()
+}
 
 /// A running `warder`. Dropping it kills it.
 pub struct WarderProcess {

@@ -20,6 +20,8 @@ pub enum Failure {
     FormTooLarge,
     /// The Organisation was made already.
     SetupClosed,
+    /// A link to set a new password was used, is too old, or never was one.
+    LinkEnded,
     /// It was logged where it happened.
     Internal,
 }
@@ -31,6 +33,7 @@ impl Failure {
             Self::Forbidden | Self::StaleForm | Self::WrongOrigin => StatusCode::FORBIDDEN,
             Self::FormTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
             Self::SetupClosed => StatusCode::CONFLICT,
+            Self::LinkEnded => StatusCode::GONE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
     }
@@ -41,6 +44,7 @@ impl Failure {
             Self::Forbidden => "Your Role does not allow this",
             Self::StaleForm | Self::WrongOrigin | Self::FormTooLarge => "The form was not accepted",
             Self::SetupClosed => "Warder is already set up",
+            Self::LinkEnded => "This link does not work any more",
             Self::Internal => "Something went wrong",
         }
     }
@@ -64,6 +68,9 @@ impl Failure {
             Self::FormTooLarge => "It holds too much text. Nothing was changed.",
             Self::SetupClosed => {
                 "Its Organisation exists, and there can be only one. If it is yours, sign in."
+            }
+            Self::LinkEnded => {
+                "It works once, for one hour. If you still cannot sign in, ask for a new one."
             }
             Self::Internal => "Try again in a moment. The server's log says more.",
         };

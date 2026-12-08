@@ -335,7 +335,13 @@ async fn other_work_does_not_wait_until_all_envelopes_are_saved() {
 
 /// Tables that hold nothing of any one Organisation's. A User is a person's
 /// sign-in; their place in an Organisation is a Member.
-const OF_THE_INSTALLATION: &[&str] = &["migrations", "organisations", "sessions", "users"];
+const OF_THE_INSTALLATION: &[&str] = &[
+    "migrations",
+    "organisations",
+    "password_links",
+    "sessions",
+    "users",
+];
 
 #[test]
 fn every_table_with_an_organisations_data_has_its_id() {

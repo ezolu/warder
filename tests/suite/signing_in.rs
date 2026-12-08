@@ -8,6 +8,7 @@ use crate::support::{
     browser::{Browser, Page},
     get,
     people::{AMIRA, PASSWORD, set_up},
+    process::recovery_link,
     sdk::{Sdk, event_id, log, open_until_it_shows},
     server::TestServer,
     soon,
@@ -252,6 +253,10 @@ async fn every_form_is_refused_without_this_browsers_token_or_from_another_site(
     refuses_forgeries(&server, &browser, &dashboard, "Dark theme").await;
     let sign_in = visitor.open("/sign-in").await;
     refuses_forgeries(&server, &visitor, &sign_in, "Sign in").await;
+    let link = recovery_link(server.data_dir(), "amira@example.com").await;
+    let password = visitor.open(link.strip_prefix(server.origin()).unwrap());
+    let password = password.await;
+    refuses_forgeries(&server, &visitor, &password, "Set password").await;
 
     // None of it had any effect.
     assert_eq!(browser.clone().open("/").await.address, "/");
@@ -307,7 +312,7 @@ async fn a_form_that_is_too_large_is_refused() {
 }
 
 #[tokio::test]
-async fn the_data_directory_holds_neither_the_password_nor_a_token() {
+async fn the_data_directory_holds_neither_the_password_nor_a_token_nor_a_link() {
     let server = TestServer::start().await;
     let (browser, dashboard) = set_up(&server).await;
     let session = browser.cookies["warder_session"].clone();
@@ -315,9 +320,17 @@ async fn the_data_directory_holds_neither_the_password_nor_a_token() {
     assert_eq!(session.len(), 64);
     assert_ne!(session, form_token);
 
+    let link = recovery_link(server.data_dir(), "amira@example.com").await;
+    let link = link.rsplit_once('/').unwrap().1.to_owned();
+    assert_eq!(link.len(), 64);
+
     let mut stored = Vec::new();
     for entry in fs::read_dir(server.data_dir()).unwrap() {
-        stored.extend(fs::read(entry.unwrap().path()).unwrap());
+        let path = entry.unwrap().path();
+        // The socket cannot be read.
+        if path.is_file() {
+            stored.extend(fs::read(path).unwrap());
+        }
     }
     let holds = |text: &str| {
         stored
@@ -334,7 +347,7 @@ async fn the_data_directory_holds_neither_the_password_nor_a_token() {
             .map(|pair| u8::from_str_radix(pair, 16).unwrap())
             .collect()
     };
-    for secret in [session, form_token] {
+    for secret in [session, form_token, link] {
         assert!(!holds(&secret));
         let secret = bytes(&secret);
         assert!(!stored.windows(secret.len()).any(|part| part == secret));
@@ -407,7 +420,15 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let settings = format!("{path}/projects/1/settings");
     let dropped = open_until_it_shows(&mut browser, &settings, "2 Events").await;
     let without_key = browser.submit(&project, "Revoke key", &[]).await;
+    let link = recovery_link(server.data_dir(), "amira@example.com").await;
+    let password = visitor.open(link.strip_prefix(server.origin()).unwrap());
+    let password = password.await;
+    password.shows("Set a new password");
+    let wrong_password = visitor.submit(&password, "Set password", &[]).await;
     vec![
+        password,
+        wrong_password,
+        visitor.open(&format!("{path}/password/ended")).await,
         browser.open(&format!("{path}/")).await,
         no_projects,
         project,

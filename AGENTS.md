@@ -11,7 +11,7 @@ cargo run -- --data-dir data      # run it, and open http://127.0.0.1:3000; Ctrl
 cargo build --release             # build target/release/warder
 ```
 
-`cargo run -- --help` lists the settings. Each is a flag or an environment variable. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
+`cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
 
 CI runs these on every pull request. Run them before you commit:
 
@@ -33,9 +33,10 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 
 - `src/lib.rs` is the core, a library. `src/main.rs` only calls it, so that another binary can be built on it (ADR 0002).
 - `src/server.rs` starts and stops the whole server. The binary and the tests start it the same way.
+- `src/commands/` holds what a person tells Warder to do on the server, such as `warder recover`. The running server does it, asked through the socket in the data directory; if none runs, the command does it itself (ADR 0011).
 - `src/storage/` holds the databases. `Storage::write` runs on the one writer, in one transaction; `Storage::read` uses a read-only connection. What is also held in memory follows the database through `Storage::write_then`, which runs on the writer right after the commit, even if the caller has gone. Nothing else opens a database. The Backlog is a second database (ADR 0015): `Storage::accept` saves an envelope there together with all others that wait, `Storage::waiting` hands them out with the Organisations and then their Projects in turn, and `Storage::write_processed` stores what came of some and then removes them. The two do not commit together, so that work must be safe to repeat. Each Project has one more database for each UTC day of its Logs (ADR 0009): `Storage::write_logs` writes to one, and `Storage::read_logs` reads them without the writer. There can be thousands, so the writer keeps only the last 16 open.
 - `src/storage/migrations/` holds the schema, `backlog/` in it that of the Backlog, and `logs/` that of a day of Logs, which has no Organisation's id because the file belongs to one Project. To change it, add a file and name it in `migrations.rs`. Never change one that was released. Every table with an Organisation's data has `organisation_id INTEGER NOT NULL`, and a test checks it.
-- `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions.
+- `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions. `password_links.rs` makes the links through which a User sets a new password: they work once, for an hour, and end all the User's sessions. To make one for something new, add a `Purpose`, and build the link with `Links::set_password` and `Links::with_origin`.
 - `src/projects/` holds the Projects and the public keys in their DSNs. The active keys and the Rate limits are also in memory, where ingest looks them up (ADR 0014).
 - `src/ingest/` takes what SDKs send to any address below `/api/`, and answers `200` once what Warder stores of it is in the Backlog. A body is read piece by piece, and what is not stored is dropped as it is read. It must be all there within 30 seconds. Every answer is made in `answer.rs`, because ADR 0005 has rules for all of them; `answer` in `tests/suite/support/sdk.rs` checks them on each answer a test gets.
 - `src/room.rs` shares a fixed amount of room among the Projects (ADR 0014). There are two: the memory for what is being received, in `Ingest`, and the Backlog, in `Storage`. Whatever is to be stored takes its room as a `Held` before it is read, and a `Held` gives it back when it is dropped, so pass it along with the data. Take all the memory that a request can need at once, for every item that may follow: requests that hold some and wait for more would wait for each other.
@@ -56,6 +57,13 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 5. Make it work without JavaScript. The content security policy allows no script and no inline style.
 6. Use the classes and colours of `assets/app.css`. A new colour goes at its top with a light and a dark value, and into the pairs of `scripts/check-assets`. A new icon is a symbol in `assets/icons.svg`, from the same version of Lucide.
 7. Add it to `all_pages` in `tests/suite/signing_in.rs`, which checks the links, forms, ids and icons of every page.
+
+## Adding a command
+
+1. Add it to `Command` in `src/commands/mod.rs`, with its arguments. The comments there are its `--help`. The same type goes through the socket, so there is nothing to add for that.
+2. Do it in `Command::run`, and return what to print. What it needs of the server goes into `Context`, which is made in `src/server.rs` for the running server and in `run_here` for when none runs. A reason not to do it is an `Error`, in words for the person who typed the command.
+3. Log what it did where it is done, without secrets. Only the server keeps a log: a command that does the work itself prints, and logs nothing.
+4. Test it with `command` in `tests/suite/support/process.rs`, which runs the built binary. It also reaches a `TestServer`, whose clock the test can move. `tests/suite/recovery.rs` shows how, with and without a server.
 
 ## Tests
 

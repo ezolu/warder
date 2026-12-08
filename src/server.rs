@@ -15,6 +15,7 @@ use tokio::{
 
 use crate::{
     BaseUrl, Clock,
+    commands::{self, Socket},
     events::Issues,
     ingest::Ingest,
     links::Links,
@@ -48,6 +49,11 @@ pub enum StartError {
         address: SocketAddr,
         source: io::Error,
     },
+    #[error("cannot take commands through a socket in {}: {source}", data_dir.display())]
+    Socket {
+        data_dir: PathBuf,
+        source: io::Error,
+    },
     #[error(transparent)]
     Storage(#[from] storage::Error),
 }
@@ -59,6 +65,7 @@ pub struct Server {
     storage: Storage,
     stop: oneshot::Sender<()>,
     http: JoinHandle<io::Result<()>>,
+    commands: Socket,
     processing: Processing,
     saving_losses: Saving,
 }
@@ -76,8 +83,8 @@ impl Server {
         let address = listener.local_addr().map_err(listen_error)?;
 
         let opening = {
-            let clock = clock.clone();
-            spawn_blocking(move || Storage::open(&config.data_dir, &clock))
+            let (data_dir, clock) = (config.data_dir.clone(), clock.clone());
+            spawn_blocking(move || Storage::open(&data_dir, &clock))
         };
         let storage = opening.await.expect("opening storage panicked")?;
 
@@ -92,6 +99,16 @@ impl Server {
             storage.clone(),
             clock.clone(),
         );
+        let context = commands::Context {
+            people: people.clone(),
+            links: links.clone(),
+            server_runs: true,
+        };
+        let commands = Socket::open(&config.data_dir, context, clock.clone());
+        let commands = commands.map_err(|source| StartError::Socket {
+            data_dir: config.data_dir,
+            source,
+        })?;
         let saving_losses = Saving::start(losses.clone());
         let app = App {
             links,
@@ -118,6 +135,7 @@ impl Server {
             storage,
             stop,
             http,
+            commands,
             processing,
             saving_losses,
         })
@@ -128,16 +146,18 @@ impl Server {
         self.address
     }
 
-    /// Takes no more requests, lets those under way finish for up to 5 seconds, and closes
+    /// Takes no more requests and commands, lets those under way finish for up to 5 seconds, and closes
     /// the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
         let _ = self.stop.send(());
+        let finish = async { tokio::join!(&mut self.http, self.commands.finish()) };
         tokio::select! {
-            _ = &mut self.http => {}
+            _ = finish => {}
             () = self.clock.sleep_until(give_up_at) => {
                 tracing::warn!("stopping with requests unfinished");
                 self.http.abort();
+                self.commands.abort();
             }
         }
         self.processing.stop().await;

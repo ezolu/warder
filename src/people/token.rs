@@ -3,10 +3,10 @@ use std::fmt::Write;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
-/// The random secret in a browser's cookie, with 256 bits.
+/// The random secret in a browser's cookie or in a link that works once, with 256 bits.
 ///
 /// Every browser gets one with its first page, and a new one when someone signs in. Only the
-/// second kind is a session, and the server keeps only its hash. The token that each form carries
+/// second kind is a session. The server keeps only the hash of a session's or a link's. The token that each form carries
 /// is another hash of it, so it needs no storage, and who reads it in a page cannot sign in with it.
 #[derive(Clone)]
 pub struct Token(String);
@@ -18,13 +18,13 @@ impl Token {
         Self(hex(&bytes))
     }
 
-    /// Reads a cookie's value, which could be anything.
+    /// Reads what came in a cookie or an address, which could be anything.
     pub fn parse(text: &str) -> Option<Self> {
         let is_hex = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
         (text.len() == 64 && text.bytes().all(is_hex)).then(|| Self(text.to_owned()))
     }
 
-    /// The value for the browser's cookie, and for nothing else.
+    /// The value for the browser's cookie or for the link, and for nothing else.
     pub fn secret(&self) -> &str {
         &self.0
     }
@@ -41,6 +41,11 @@ impl Token {
     /// What the server keeps of a session's token.
     pub(super) fn stored(&self) -> [u8; 32] {
         self.hash("session")
+    }
+
+    /// What the server keeps of the token in a link. One is never the other.
+    pub(super) fn stored_for_link(&self) -> [u8; 32] {
+        self.hash("link")
     }
 
     fn hash(&self, purpose: &str) -> [u8; 32] {

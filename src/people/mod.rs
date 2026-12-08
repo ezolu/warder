@@ -1,6 +1,7 @@
 //! Who may use Warder: the Organisation, its Members, and the Users who sign in.
 
 mod password;
+mod password_links;
 mod token;
 
 use std::time::Duration;
@@ -8,7 +9,10 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
 use self::password::Passwords;
-pub use self::token::{Token, hex};
+pub use self::{
+    password_links::{Purpose, SetPasswordError},
+    token::{Token, hex},
+};
 use crate::{
     Clock,
     storage::{self, Storage},

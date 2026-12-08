@@ -4,7 +4,7 @@ use std::{fmt, net::SocketAddr, str::FromStr, sync::Arc};
 
 use url::Url;
 
-use crate::people::Organisation;
+use crate::people::{Organisation, Token};
 
 /// The address people open Warder at: a scheme, a host and perhaps a path.
 #[derive(Clone, Debug)]
@@ -103,6 +103,16 @@ impl Links {
     fn link(&self, address: &str) -> Link {
         debug_assert!(address.starts_with('/'), "{address}");
         Link(format!("{}{address}", self.0.path))
+    }
+
+    /// The page where a User sets a new password with the token of a link that was made for them.
+    pub fn set_password(&self, token: &Token) -> Link {
+        self.of_installation(&format!("/password/{}", token.secret()))
+    }
+
+    /// `link` with the scheme and host in front, for where no browser adds them.
+    pub fn with_origin(&self, link: &Link) -> String {
+        format!("{}{link}", self.0.origin)
     }
 
     /// The DSN that sends to the Project with the id `project`. An SDK puts `/api/` in front of the
