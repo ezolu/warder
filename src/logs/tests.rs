@@ -1,10 +1,10 @@
-//! What a search for Logs will rely on, and no page shows yet.
+//! What no page shows: that a search has the indexes it needs, and how it can be stored.
 
 use rusqlite::{Connection, Params, Transaction};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::{Dictionaries, IDS_A_MICROSECOND, NewLogs, storing::LONGEST_INDEXED};
+use super::{Dictionaries, IDS_A_MICROSECOND, NewLogs, Search, storing::LONGEST_INDEXED};
 use crate::{
     ManualClock,
     storage::{Envelope, Error, LogFile, Storage},
@@ -197,4 +197,43 @@ async fn logs_that_find_no_id_in_their_microsecond_get_one_in_the_next() {
         Ok(ids.collect::<Result<_, _>>()?)
     });
     assert_eq!(ids, [-1, 0, 1]);
+}
+
+/// What was stored has to find the same Logs in later versions. If this has to change, so does the version.
+#[test]
+fn a_search_is_stored_with_a_version_and_the_types_of_its_values() {
+    let text = "(\"timed out\" OR severity>=warn) environment:production -release:42 pattern:\"Paid {0}\" \
+        trace_id:0AF7651916CD43DD8448EB211C80319C span_id:b7ad6b7169203331 attr.release:\"42\" \
+        a:18446744073709551615 b>=3.0 c>-3 d<1 e<=1 f:true g:[1,\"two\"]";
+    let attribute = |key: &str, comparison: &str, value: Value| json!({ "attribute": { "key": key, "comparison": comparison, "value": value } });
+    let stored = json!({
+        "version": "1",
+        "condition": { "all": [
+            { "any": [{ "text": "timed out" }, { "severity": { "lowest": 13, "highest": 24 } }] },
+            { "environment": "production" },
+            { "not": { "release": "42" } },
+            { "pattern": "Paid {0}" },
+            { "trace": "0af7651916cd43dd8448eb211c80319c" },
+            { "span": "b7ad6b7169203331" },
+            attribute("release", "equal", json!("42")),
+            attribute("a", "equal", json!(u64::MAX)),
+            attribute("b", "at_least", json!(3.0)),
+            attribute("c", "greater", json!(-3)),
+            attribute("d", "less", json!(1)),
+            attribute("e", "at_most", json!(1)),
+            attribute("f", "equal", json!(true)),
+            attribute("g", "equal", json!([1, "two"])),
+        ] },
+    });
+    let search = Search::parse(text).unwrap();
+    assert_eq!(serde_json::to_value(&search).unwrap(), stored);
+    let read: Search = serde_json::from_str(&stored.to_string()).unwrap();
+    assert_eq!(read, search);
+    let all = json!({ "version": "1", "condition": null });
+    assert_eq!(
+        serde_json::to_value(Search::parse(" ").unwrap()).unwrap(),
+        all
+    );
+    let later = json!({ "version": "2", "condition": null });
+    assert!(serde_json::from_value::<Search>(later).is_err());
 }

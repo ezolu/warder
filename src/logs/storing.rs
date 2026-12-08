@@ -186,8 +186,15 @@ impl NewLog {
         let mut values = Vec::new();
         if let Value::Object(attributes) = attributes {
             for (key, value) in attributes {
-                if !NOT_INDEXED.iter().any(|start| key.starts_with(start)) {
-                    add_values(&mut values, key, value);
+                if !is_indexed(&key) {
+                    continue;
+                }
+                match value {
+                    Value::Array(list) => {
+                        let list = list.iter().filter_map(indexed_value);
+                        values.extend(list.map(|value| (key.clone(), value)));
+                    }
+                    value => values.extend(indexed_value(&value).map(|value| (key, value))),
                 }
             }
         }
@@ -204,29 +211,27 @@ impl NewLog {
     }
 }
 
-/// Adds what the index holds of an Attribute.
-fn add_values(values: &mut Vec<(String, Column)>, key: String, value: Value) {
-    let column = match value {
-        Value::Null | Value::Object(_) => return,
+/// Whether the values of the Attribute `key` are in the index.
+pub fn is_indexed(key: &str) -> bool {
+    !NOT_INDEXED.iter().any(|start| key.starts_with(start))
+}
+
+/// What the index holds of one value, which can be in a list. It has nothing for other values than texts,
+/// numbers, and true and false.
+pub fn indexed_value(value: &Value) -> Option<Column> {
+    match value {
+        Value::Null | Value::Array(_) | Value::Object(_) => None,
         // SQLite has no type for it, and it is not the same as a number.
-        Value::Bool(value) => Column::Blob(vec![u8::from(value)]),
-        Value::Number(number) => match (number.as_i64(), number.as_f64()) {
-            (Some(integer), _) => Column::Integer(integer),
-            (None, Some(real)) => Column::Real(real),
-            (None, None) => return,
-        },
-        Value::String(mut text) => {
-            text.truncate(text.floor_char_boundary(LONGEST_INDEXED));
-            Column::Text(text)
+        Value::Bool(value) => Some(Column::Blob(vec![u8::from(*value)])),
+        Value::Number(number) => {
+            let integer = number.as_i64().map(Column::Integer);
+            integer.or_else(|| number.as_f64().map(Column::Real))
         }
-        Value::Array(list) => {
-            for value in list.into_iter().filter(|value| !value.is_array()) {
-                add_values(values, key.clone(), value);
-            }
-            return;
+        Value::String(text) => {
+            let start = &text[..text.floor_char_boundary(LONGEST_INDEXED)];
+            Some(Column::Text(start.to_owned()))
         }
-    };
-    values.push((key, column));
+    }
 }
 
 fn store(file: &Transaction<'_>, batches: Vec<Batch>) -> Result<(), Error> {

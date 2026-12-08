@@ -8,13 +8,17 @@ use std::{
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     str::FromStr,
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
-use jiff::{Timestamp, civil::Date, tz::Offset};
-use rusqlite::{Connection, Transaction};
+use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
+use rusqlite::{Connection, ErrorCode, Transaction};
 
 use super::{Error, file_error, migrations, open_read_only, open_writable};
+use crate::Clock;
 
 /// How many files the writer keeps open, each with up to [`WRITER_CACHE`] in memory. Opening one and
 /// closing it again takes a few syncs to disk.
@@ -24,6 +28,10 @@ const OPEN_FILES: usize = 16;
 /// nothing.
 const WRITER_CACHE: i64 = 256;
 const READER_CACHE: i64 = 512;
+
+/// How many steps of a query SQLite takes before it asks again whether the time is up. They take well under
+/// a millisecond.
+const STEPS_BETWEEN_CHECKS: i32 = 1000;
 
 const SECONDS_A_DAY: i64 = 24 * 60 * 60;
 
@@ -104,21 +112,96 @@ impl LogFiles {
         file: LogFile,
         work: impl FnOnce(&Transaction<'_>, &[u8]) -> Result<T, Error>,
     ) -> Result<Option<T>, Error> {
+        let Some(mut connection) = self.connect(file)? else {
+            return Ok(None);
+        };
+        let transaction = connection.transaction()?;
+        let dictionary = dictionary(&transaction)?;
+        work(&transaction, &dictionary).map(Some)
+    }
+
+    /// A read-only connection to `file`, with the dictionary that is kept there, or `None` if there is no
+    /// such file. Once `time` is up, every query on it fails, and [`TimeLimit::unless_up`] tells that from
+    /// other errors.
+    pub fn open(
+        &self,
+        file: LogFile,
+        time: &TimeLimit,
+    ) -> Result<Option<(Connection, Vec<u8>)>, Error> {
+        let Some(mut connection) = self.connect(file)? else {
+            return Ok(None);
+        };
+        let is_up = time.is_up.clone();
+        let is_up = move || is_up.load(Ordering::Relaxed);
+        connection.progress_handler(STEPS_BETWEEN_CHECKS, Some(is_up))?;
+        let dictionary = dictionary(&connection)?;
+        Ok(Some((connection, dictionary)))
+    }
+
+    fn connect(&self, file: LogFile) -> Result<Option<Connection>, Error> {
         let path = self.path(file);
         if !fs::exists(&path).map_err(file_error(&path))? {
             return Ok(None);
         }
-        let mut connection = open_read_only(&path)?;
+        let connection = open_read_only(&path)?;
         connection.pragma_update(None, "cache_size", -READER_CACHE)?;
-        let transaction = connection.transaction()?;
-        if version(&transaction)? == 0 {
-            // The writer is just creating it.
-            return Ok(None);
-        }
-        let sql = "SELECT dictionary FROM dictionary";
-        let dictionary: Vec<u8> = transaction.query_row(sql, [], |row| row.get(0))?;
-        work(&transaction, &dictionary).map(Some)
+        // Without a version, the writer is just creating it.
+        Ok((version(&connection)? > 0).then_some(connection))
     }
+}
+
+/// How long someone may read. Cloning it gives the same one.
+#[derive(Clone)]
+pub(crate) struct TimeLimit {
+    clock: Clock,
+    ends_at: Timestamp,
+    /// Set when the time is up, and also when nobody waits for the result any more.
+    is_up: Arc<AtomicBool>,
+}
+
+impl TimeLimit {
+    /// It starts now, and somebody has to call [`TimeLimit::end`].
+    pub(super) fn start(clock: &Clock, length: SignedDuration) -> Self {
+        Self {
+            clock: clock.clone(),
+            ends_at: clock.now() + length,
+            is_up: Arc::default(),
+        }
+    }
+
+    pub(super) fn end(&self) {
+        self.is_up.store(true, Ordering::Relaxed);
+    }
+
+    pub(super) async fn passed(&self) {
+        self.clock.sleep_until(self.ends_at).await;
+    }
+
+    pub fn is_up(&self) -> bool {
+        self.is_up.load(Ordering::Relaxed)
+    }
+
+    /// How much is left.
+    pub fn left(&self) -> SignedDuration {
+        self.ends_at.duration_since(self.clock.now())
+    }
+
+    /// The result of a query, or `None` if it ended because the time is up.
+    pub fn unless_up<T>(&self, result: Result<T, Error>) -> Result<Option<T>, Error> {
+        match result {
+            Err(Error::Sqlite(error))
+                if self.is_up()
+                    && error.sqlite_error_code() == Some(ErrorCode::OperationInterrupted) =>
+            {
+                Ok(None)
+            }
+            result => result.map(Some),
+        }
+    }
+}
+
+fn dictionary(file: &Connection) -> rusqlite::Result<Vec<u8>> {
+    file.query_row("SELECT dictionary FROM dictionary", [], |row| row.get(0))
 }
 
 /// The writer's connections to the files it wrote to last.

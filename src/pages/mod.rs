@@ -73,7 +73,9 @@ pub fn router(app: App) -> Router {
         .get("/projects/{project}/issues", reads, issues::list)
         .get("/projects/{project}/issues/{issue}", reads, issues::issue)
         .get("/logs", reads, logs::all)
+        .post("/logs", reads, logs::search_all)
         .get("/projects/{project}/logs", reads, logs::list)
+        .post("/projects/{project}/logs", reads, logs::search)
         .get("/projects/{project}/logs/{day}/{log}", reads, logs::log)
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(

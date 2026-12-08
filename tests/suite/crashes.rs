@@ -267,7 +267,9 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         let mut page = browser.open(&format!("{address}/logs")).await;
         loop {
             found.extend(page.logs().into_iter().map(|log| log.message));
-            let Some(older) = page.link("Older Logs") else {
+            // On a slow computer, a second may not be enough for all.
+            let older = page.link("Older Logs");
+            let Some(older) = older.or_else(|| page.link("Search older Logs")) else {
                 break;
             };
             page = browser.open(&older).await;

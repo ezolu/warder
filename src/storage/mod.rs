@@ -29,11 +29,11 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, types::Type};
 use tokio::{
-    sync::{Notify, Semaphore},
-    task::spawn_blocking,
+    sync::{Notify, OwnedSemaphorePermit, Semaphore},
+    task::{JoinError, spawn_blocking},
 };
 
 use self::{
@@ -44,7 +44,7 @@ use self::{
 };
 pub(crate) use self::{
     backlog::{Envelope, Failed, Waiting},
-    log_files::{Day, LogFile, LogFiles},
+    log_files::{Day, LogFile, LogFiles, TimeLimit},
     payloads::Payloads,
     writer::EnvelopeRoom,
 };
@@ -354,19 +354,52 @@ impl Storage {
         &self,
         work: impl FnOnce(&LogFiles) -> Result<T, Error> + Send + 'static,
     ) -> Result<T, Error> {
-        let permit = Arc::clone(&self.0.log_reads).acquire_owned().await;
-        let permit = permit.map_err(|_| Error::Closed)?;
+        let permit = self.log_read().await?;
         let files = self.0.log_files.clone();
         let reading = spawn_blocking(move || {
             let _permit = permit;
             work(&files)
         });
-        match reading.await {
-            Ok(result) => result,
-            Err(error) if error.is_panic() => resume_unwind(error.into_panic()),
-            // The runtime is shutting down.
-            Err(_) => Err(Error::Closed),
+        finished(reading.await)
+    }
+
+    /// Like [`Storage::read_logs`], for `work` that could go on for long. It must return what it has once its
+    /// time is up, which is `length` after its turn came, or when the caller goes away.
+    pub(crate) async fn read_logs_for<T: Send + 'static>(
+        &self,
+        length: SignedDuration,
+        clock: &Clock,
+        work: impl FnOnce(&LogFiles, &TimeLimit) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
+        struct EndWhenDropped(TimeLimit);
+        impl Drop for EndWhenDropped {
+            fn drop(&mut self) {
+                self.0.end();
+            }
         }
+
+        let permit = self.log_read().await?;
+        let files = self.0.log_files.clone();
+        let time = TimeLimit::start(clock, length);
+        let _ended = EndWhenDropped(time.clone());
+        let of_work = time.clone();
+        let mut reading = spawn_blocking(move || {
+            let _permit = permit;
+            work(&files, &of_work)
+        });
+        tokio::select! {
+            result = &mut reading => finished(result),
+            () = time.passed() => {
+                time.end();
+                finished(reading.await)
+            }
+        }
+    }
+
+    /// Waits for a turn to read Logs.
+    async fn log_read(&self) -> Result<OwnedSemaphorePermit, Error> {
+        let permit = Arc::clone(&self.0.log_reads).acquire_owned().await;
+        permit.map_err(|_| Error::Closed)
     }
 
     /// For processing, which reads the dictionaries.
@@ -386,6 +419,16 @@ impl Storage {
         self.0.backlog.close();
         self.0.log_reads.close();
         self.0.writer.close().await;
+    }
+}
+
+/// What came of work on another thread. A panic there goes on here.
+fn finished<T>(work: Result<Result<T, Error>, JoinError>) -> Result<T, Error> {
+    match work {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => resume_unwind(error.into_panic()),
+        // The runtime is shutting down.
+        Err(_) => Err(Error::Closed),
     }
 }
 

@@ -1,0 +1,240 @@
+//! Searches the files of several Projects and days, from the newest Log back, for a limited time.
+
+use std::{cmp::Reverse, mem};
+
+use jiff::{SignedDuration, Timestamp};
+
+use super::{
+    IDS_A_MICROSECOND, LISTED, Listed, Position,
+    candidates::{Scanned, Searched},
+    first_id,
+    search::Condition,
+};
+use crate::storage::{Day, Error, LogFile, LogFiles, TimeLimit};
+
+/// How long one search may read (ADR 0021).
+pub const TIME: SignedDuration = SignedDuration::from_secs(1);
+
+/// How many files a search keeps open at a time. Each takes up to 1 MB of memory.
+const OPEN_FILES: usize = 8;
+
+/// The ids of a second.
+const SECOND: i64 = 1_000_000 * IDS_A_MICROSECOND;
+
+const A_DAY: i64 = 24 * 60 * 60 * SECOND;
+
+/// The time that a search covers.
+#[derive(Clone, Copy, Debug)]
+pub struct Period {
+    pub since: Timestamp,
+    /// Logs of this very time are left out.
+    pub until: Timestamp,
+}
+
+#[derive(Debug)]
+pub struct Found {
+    /// The newest first, at most [`LISTED`].
+    pub logs: Vec<Listed>,
+    pub rest: Rest,
+}
+
+/// What a search has left. It goes on with the Logs before the position.
+#[derive(Clone, Copy, Debug)]
+pub enum Rest {
+    Nothing,
+    /// There are more Logs than a page shows.
+    More(Position),
+    /// The time was up. Everything after the position was searched.
+    NotSearched(Position),
+}
+
+/// Searches a slice of time in every Project, and then the one before it. So whenever the time is up, it is
+/// known how far back all of them were searched.
+///
+/// The slices are also why one step never takes long: SQLite cannot be stopped while it looks for words,
+/// only between two Logs that have them.
+pub fn search(
+    files: &LogFiles,
+    time: &TimeLimit,
+    projects: &[i64],
+    condition: Option<&Condition>,
+    period: Period,
+    before: Option<Position>,
+) -> Result<Found, Error> {
+    let mut logs = Vec::new();
+    let mut slice = SECOND;
+    let first = Day::of(period.since);
+    let mut day = Day::of(period.until);
+    if let Some(before) = before {
+        day = day.min(before.day);
+    }
+    while day >= first {
+        let lowest = first_id(day, period.since);
+        let mut end = first_id(day, period.until).min(A_DAY);
+        let before = before.filter(|before| before.day == day);
+        if let Some(before) = before {
+            // The last Log may have the same id as one of another Project.
+            end = end.min(before.id.saturating_add(1));
+        }
+        let mut of_day = OfDay {
+            files,
+            time,
+            condition,
+            before,
+            lowest,
+            end,
+            projects: projects
+                .iter()
+                .map(|project_id| {
+                    let project_id = *project_id;
+                    (LogFile { project_id, day }, File::NotOpen)
+                })
+                .collect(),
+        };
+        while end > lowest {
+            let left = time.left();
+            let start = end.saturating_sub(slice).max(lowest);
+            let wanted = LISTED + 1 - logs.len();
+            let scanned = of_day.scan(start, end, wanted)?;
+            logs.extend(scanned.found);
+            if logs.len() > LISTED {
+                logs.truncate(LISTED);
+                let last = logs[LISTED - 1].position;
+                let rest = Rest::More(last);
+                return Ok(Found { logs, rest });
+            }
+            if scanned.is_time_up {
+                let back_to = Position {
+                    day,
+                    id: scanned.back_to,
+                    // Before that of any Project.
+                    project_id: 0,
+                };
+                // If it got nowhere, it starts from the same Log again, and not from the one after it.
+                let back_to = before.map_or(back_to, |before| back_to.min(before));
+                let rest = Rest::NotSearched(back_to);
+                return Ok(Found { logs, rest });
+            }
+            if of_day.is_empty() {
+                break;
+            }
+            // It can be shorter than planned, at the start of the day.
+            slice = next_slice(end - start, left, time.left());
+            end = start;
+        }
+        day = day.before(1);
+    }
+    let rest = Rest::Nothing;
+    Ok(Found { logs, rest })
+}
+
+/// A slice that should take half of the time that is left, if the last one tells. What is done of a slice
+/// when the time is up may have to be done again.
+fn next_slice(last: i64, left_before: SignedDuration, left: SignedDuration) -> i64 {
+    let spent = (left_before - left).as_secs_f64().max(1e-6);
+    let times = (left.as_secs_f64() / 2.0 / spent).clamp(0.125, 8.0);
+    ((last as f64 * times) as i64).clamp(SECOND / 1000, A_DAY)
+}
+
+/// The files of one day.
+struct OfDay<'a> {
+    files: &'a LogFiles,
+    time: &'a TimeLimit,
+    condition: Option<&'a Condition>,
+    /// If the search goes on from there.
+    before: Option<Position>,
+    lowest: i64,
+    /// Above all ids that are searched.
+    end: i64,
+    projects: Vec<(LogFile, File)>,
+}
+
+enum File {
+    NotOpen,
+    Missing,
+    Open(Box<Searched>),
+}
+
+impl OfDay<'_> {
+    /// Whether no Project has Logs on this day. This is known once a slice was searched.
+    fn is_empty(&self) -> bool {
+        let mut files = self.projects.iter();
+        files.all(|(_, file)| matches!(file, File::Missing))
+    }
+
+    /// The newest Logs of all Projects, at most `most`, with ids from `start` up to `end`.
+    fn scan(&mut self, start: i64, end: i64, most: usize) -> Result<Scanned, Error> {
+        let mut all = Scanned {
+            found: Vec::new(),
+            back_to: start,
+            is_time_up: false,
+        };
+        for number in 0..self.projects.len() {
+            // Once there are enough, those of the next Projects have to be at least as new.
+            let full = all.found.get(most - 1);
+            let lowest = full.map_or(start, |last: &Listed| last.position.id);
+            let scanned = self.scan_project(number, (lowest, end - 1), most)?;
+            all.back_to = all.back_to.max(scanned.back_to);
+            all.found.extend(scanned.found);
+            all.found.sort_by_key(|log| Reverse(log.position));
+            all.found.truncate(most);
+            if scanned.is_time_up {
+                all.is_time_up = true;
+                if number + 1 < self.projects.len() {
+                    all.back_to = end;
+                }
+                // The others come again when the search goes on.
+                all.found.retain(|log| log.position.id >= all.back_to);
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    fn scan_project(
+        &mut self,
+        number: usize,
+        (lowest, mut highest): (i64, i64),
+        most: usize,
+    ) -> Result<Scanned, Error> {
+        let (file, state) = &mut self.projects[number];
+        let file = *file;
+        let nothing = |is_time_up| Scanned {
+            found: Vec::new(),
+            back_to: if is_time_up { highest + 1 } else { lowest },
+            is_time_up,
+        };
+        if self.time.is_up() {
+            return Ok(nothing(true));
+        }
+        let mut searched = match mem::replace(state, File::NotOpen) {
+            File::Open(searched) => searched,
+            File::Missing => {
+                *state = File::Missing;
+                return Ok(nothing(false));
+            }
+            File::NotOpen => {
+                let ids = (self.lowest, self.end - 1);
+                let opened = Searched::open(self.files, file, self.time, self.condition, ids);
+                match self.time.unless_up(opened)? {
+                    Some(Some(searched)) => Box::new(searched),
+                    Some(None) => {
+                        *state = File::Missing;
+                        return Ok(nothing(false));
+                    }
+                    None => return Ok(nothing(true)),
+                }
+            }
+        };
+        if let Some(before) = self.before {
+            // Of those with the same id, the one of a later Project comes first.
+            let is_passed = file.project_id >= before.project_id;
+            highest = highest.min(before.id.saturating_sub(i64::from(is_passed)));
+        }
+        let scanned = searched.scan((lowest, highest), most, self.time)?;
+        if number < OPEN_FILES {
+            *state = File::Open(searched);
+        }
+        Ok(scanned)
+    }
+}

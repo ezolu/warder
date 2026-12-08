@@ -1,18 +1,23 @@
 //! Logs. Each Project has a file for each UTC day, where they are compressed and in the order of time
 //! (ADR 0020).
 
+mod candidates;
 mod dictionary;
+mod reading;
+mod search;
 mod sent;
 mod storing;
 
-use std::{cmp::Reverse, collections::BTreeMap, fmt, str::FromStr};
+use std::{collections::BTreeMap, fmt, str::FromStr};
 
-use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Row, Transaction};
+use jiff::Timestamp;
+use rusqlite::{Row, Transaction, types::ValueRef};
 use serde_json::Value;
 
 use self::dictionary::Reader;
 pub use self::{
+    reading::{Found, Period, Rest},
+    search::{Search, Terms, add},
     sent::check,
     storing::{Dictionaries, NewLogs},
 };
@@ -91,7 +96,7 @@ pub struct Position {
 }
 
 impl Position {
-    fn happened_at(self) -> Result<Timestamp, storage::Error> {
+    pub fn happened_at(self) -> Result<Timestamp, storage::Error> {
         let time = Timestamp::from_microsecond(self.day.start() + self.id / IDS_A_MICROSECOND);
         // The days that there are files for are all valid.
         time.map_err(|_| rusqlite::Error::IntegralValueOutOfRange(0, self.id).into())
@@ -149,29 +154,27 @@ impl Logs {
         Self { storage, clock }
     }
 
-    /// The latest Logs of `projects` that were written in the last `range` and come before `before`, the
-    /// latest first: [`LISTED`] of them, and one more if there are more.
-    pub async fn latest(
+    /// The time up to which there can be Logs.
+    pub fn now(&self) -> Timestamp {
+        self.clock.now()
+    }
+
+    /// The latest Logs of `projects` in `period` that `search` finds, from those before `before` on. It
+    /// reads for one second at most, and stops when the caller goes away.
+    pub async fn search(
         &self,
         projects: &[Project],
-        range: SignedDuration,
+        search: Search,
+        period: Period,
         before: Option<Position>,
-    ) -> Result<Vec<Listed>, storage::Error> {
-        let until = self.clock.now();
-        let since = until - range;
+    ) -> Result<Found, storage::Error> {
         let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
-        let find = move |files: &storage::LogFiles| {
-            let mut logs = Vec::new();
-            let (first, mut day) = (Day::of(since), Day::of(until));
-            while day >= first && logs.len() <= LISTED {
-                let since = first_id(day, since);
-                logs.extend(latest_of_day(files, &projects, day, since, before)?);
-                day = day.before(1);
-            }
-            logs.truncate(LISTED + 1);
-            Ok(logs)
+        let find = move |files: &storage::LogFiles, time: &storage::TimeLimit| {
+            let condition = search.condition.as_ref();
+            reading::search(files, time, &projects, condition, period, before)
         };
-        self.storage.read_logs(find).await
+        let reading = self.storage.read_logs_for(reading::TIME, &self.clock, find);
+        reading.await
     }
 
     /// The Log of `project` on `day` whose row has the id `id`.
@@ -201,62 +204,6 @@ fn first_id(day: Day, time: Timestamp) -> i64 {
     (time.as_microsecond() - day.start()).max(0) * IDS_A_MICROSECOND
 }
 
-/// The latest Logs of one day, at most one more than [`LISTED`], from the id `since` on.
-fn latest_of_day(
-    files: &storage::LogFiles,
-    projects: &[i64],
-    day: Day,
-    mut since: i64,
-    before: Option<Position>,
-) -> Result<Vec<Listed>, storage::Error> {
-    let mut latest = Vec::new();
-    for &project_id in projects {
-        let first_after = match before {
-            Some(before) if before.day < day => continue,
-            Some(before) if before.day == day => {
-                // Of those with the same id, the one of a later Project comes first.
-                before
-                    .id
-                    .saturating_add(i64::from(project_id < before.project_id))
-            }
-            _ => i64::MAX,
-        };
-        let file = LogFile { project_id, day };
-        let found = files.read(file, |logs, dictionary| {
-            let mut reader = Reader::new(dictionary)?;
-            let mut query = logs.prepare(
-                "SELECT id, severity, message FROM logs WHERE id >= ?1 AND id < ?2
-                ORDER BY id DESC LIMIT ?3",
-            )?;
-            let mut rows = query.query((since, first_after, LISTED as i64 + 1))?;
-            let mut found = Vec::new();
-            while let Some(row) = rows.next()? {
-                let position = Position {
-                    day,
-                    id: row.get(0)?,
-                    project_id,
-                };
-                let message = reader.text(row.get_ref(2)?)?;
-                found.push(Listed {
-                    position,
-                    happened_at: position.happened_at()?,
-                    severity: Severity(row.get(1)?),
-                    message: message.chars().take(LONGEST_LISTED).collect(),
-                });
-            }
-            Ok(found)
-        })?;
-        latest.extend(found.unwrap_or_default());
-        latest.sort_by_key(|log: &Listed| Reverse(log.position));
-        latest.truncate(LISTED + 1);
-        // Those of the next Projects have to be at least as late.
-        if let Some(last) = latest.get(LISTED) {
-            since = last.position.id;
-        }
-    }
-    Ok(latest)
-}
-
 fn one(
     logs: &Transaction<'_>,
     dictionary: &[u8],
@@ -273,7 +220,6 @@ fn one(
     )?;
     let read = |row: &Row<'_>| {
         let mut reader = Reader::new(dictionary)?;
-        let attributes = reader.text(row.get_ref(2)?)?;
         Ok::<_, storage::Error>(Log {
             happened_at: position.happened_at()?,
             severity: Severity(row.get(0)?),
@@ -283,12 +229,20 @@ fn one(
             template: row.get(5)?,
             trace_id: row.get(6)?,
             span_id: row.get(7)?,
-            attributes: serde_json::from_str(&attributes)
-                .map_err(|error| storage::Error::Compression(error.into()))?,
+            attributes: attributes(&mut reader, row.get_ref(2)?)?,
         })
     };
     let mut rows = query.query([position.id])?;
     rows.next()?.map(read).transpose()
+}
+
+/// The Attributes in a column.
+fn attributes(
+    reader: &mut Reader,
+    stored: ValueRef<'_>,
+) -> Result<BTreeMap<String, Value>, storage::Error> {
+    let attributes = serde_json::from_str(&reader.text(stored)?);
+    attributes.map_err(|error| storage::Error::Compression(error.into()))
 }
 
 #[cfg(test)]

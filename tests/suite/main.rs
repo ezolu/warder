@@ -5,8 +5,8 @@
 //!   `signing_in` holds those about setup, sessions and what every page has in common, `projects`
 //!   those about Projects and their DSNs, `ingest` those about what SDKs may send and are answered,
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
-//!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `logs` those about Logs, and
-//!   `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
+//!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `logs` those about Logs,
+//!   `searching` those about the search for them, and `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
 //!   which run the built binary against such a server. `resetting` holds those about email and the link to
 //!   set a new password that Warder sends by it, with a mail server of their own.
 //! - `certificates`: TLS that Warder serves itself. Most need a certificate authority in Docker, and run only
@@ -34,6 +34,7 @@ mod recovery;
 mod refusals;
 mod resetting;
 mod room;
+mod searching;
 mod server;
 mod setting_aside;
 mod signing_in;

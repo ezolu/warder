@@ -411,6 +411,12 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let all_logs = browser.open(&format!("{path}/logs")).await;
     let older_logs = browser.open(&all_logs.link("Older Logs").unwrap()).await;
     let one_log = browser.open(&logs.logs()[0].link).await;
+    let found_logs = browser.submit(&logs, "Search", &[("q", "paid")]).await;
+    let found_log = browser.open(&found_logs.logs()[0].link).await;
+    let unfound_logs = browser.submit(&all_logs, "Search", &[("q", "lost")]).await;
+    let wrong_search = browser.submit(&logs, "Search", &[("q", "(")]).await;
+    let fields = [("from", "2029-12-31T00:00"), ("until", "never")];
+    let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     // Refused, and so there is a line about it on each page of the Project.
@@ -463,6 +469,11 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         all_logs,
         older_logs,
         one_log,
+        found_logs,
+        found_log,
+        unfound_logs,
+        wrong_search,
+        wrong_dates,
         browser.open(&format!("{path}/projects/1/issues/1")).await,
         visitor.open(&format!("{path}/?range=7d")).await,
         visitor.open(&format!("{path}/nothing")).await,

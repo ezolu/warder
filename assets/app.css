@@ -177,6 +177,16 @@ button, .btn {
 .facts { display: grid; grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr); gap: .375rem 1.5rem; overflow-wrap: anywhere; }
 .facts > dt { max-width: 14rem; color: var(--muted-foreground); }
 
+/* With something to do for each value. */
+.facts[data-columns="3"] { grid-template-columns: minmax(6rem, max-content) minmax(0, 1fr) max-content; }
+
+/* The search for Logs, and which time it covers. */
+.log-search { grid-template-columns: minmax(0, 1fr) auto; justify-content: stretch; }
+.log-search input { font-family: var(--mono); }
+.log-ranges { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; }
+.log-ranges > .segmented { flex-wrap: wrap; }
+.log-ranges > [open] { flex-basis: 100%; }
+
 /* Text to copy. One click selects all of it. */
 .snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
 .snippet.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
