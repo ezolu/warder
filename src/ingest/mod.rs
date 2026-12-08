@@ -16,7 +16,7 @@ use url::{Url, form_urlencoded};
 use self::envelope::{Items, Malformed};
 use crate::{
     Clock,
-    events::hex_id,
+    events::{hex_id, parse_payload},
     people::hex,
     projects::Projects,
     storage::{Envelope, Storage},
@@ -183,7 +183,7 @@ fn what_to_keep(
         if item.payload.len() > LARGEST_EVENT {
             return Err(Refusal::TooLarge);
         }
-        let event = serde_json::from_slice(item.payload).map_err(|_| Malformed)?;
+        let event = parse_payload(item.payload).ok_or(Malformed)?;
         // The format allows one Event in an envelope.
         let (Value::Object(event), None) = (event, event_id) else {
             return Err(Refusal::Malformed);

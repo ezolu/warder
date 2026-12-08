@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::task::spawn_blocking;
 
-pub use self::processing::Processing;
+pub use self::{payload::parse as parse_payload, processing::Processing};
 use crate::{
     people::hex,
     projects::Project,

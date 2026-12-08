@@ -2,7 +2,6 @@
 
 use askama::Template;
 use axum::{extract::State, response::Response};
-use serde_json::Value;
 
 use super::{
     App, date,
@@ -12,7 +11,7 @@ use super::{
     visit::Visit,
 };
 use crate::{
-    events::{Event, Issue, LISTED},
+    events::{Event, Issue, LISTED, parse_payload},
     people::Member,
     projects::Project,
 };
@@ -49,7 +48,7 @@ impl Issue {
 impl Event {
     /// The payload with a line for each value.
     fn readable_payload(&self) -> Option<String> {
-        let payload: Value = serde_json::from_slice(self.payload.as_ref()?).ok()?;
+        let payload = parse_payload(self.payload.as_ref()?)?;
         serde_json::to_string_pretty(&payload).ok()
     }
 }

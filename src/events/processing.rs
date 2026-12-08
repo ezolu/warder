@@ -154,7 +154,7 @@ fn prepare(payloads: &Payloads, waiting: Vec<Waiting>) -> Result<Vec<NewEvent>, 
                 continue;
             }
             let event_id = envelope.event_id.ok_or(Error::Damaged(id))?;
-            let event = serde_json::from_slice(item.payload).map_err(|_| Error::Damaged(id))?;
+            let event = payload::parse(item.payload).ok_or(Error::Damaged(id))?;
             let event = read(&envelope, event_id, &event);
             saving.add(&event.payload, item.payload)?;
             events.push(event);

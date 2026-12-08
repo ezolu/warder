@@ -11,6 +11,48 @@ const LONGEST_TITLE: usize = 512;
 /// The longest name of a Release or an Environment, and the longest value of a Tag, in bytes.
 pub const LONGEST_VALUE: usize = 2048;
 
+/// Reads the JSON of a payload, or returns `None` if it is none. Everything that reads a payload
+/// comes through here.
+///
+/// SDKs cut long text, some of them in the middle of a character. Half a character is not valid, but
+/// costs nobody the Event: it is read as U+FFFD. The payload is stored as it was sent.
+pub fn parse(payload: &[u8]) -> Option<Value> {
+    serde_json::from_slice(payload)
+        .or_else(|_| serde_json::from_slice(&without_half_characters(payload)))
+        .ok()
+}
+
+fn without_half_characters(json: &[u8]) -> Vec<u8> {
+    let mut json = String::from_utf8_lossy(json).into_owned().into_bytes();
+    let mut at = 0;
+    while at < json.len() {
+        at += match (json[at], escaped_unit(&json[at..])) {
+            (b'\\', Some(0xd800..=0xdbff))
+                if matches!(escaped_unit(&json[at + 6..]), Some(0xdc00..=0xdfff)) =>
+            {
+                12
+            }
+            (b'\\', Some(0xd800..=0xdfff)) => {
+                json[at + 2..at + 6].copy_from_slice(b"fffd");
+                6
+            }
+            // With what it escapes, which can be another backslash.
+            (b'\\', _) => 2,
+            _ => 1,
+        };
+    }
+    json
+}
+
+/// The UTF-16 code unit that `json` starts with, if that is an escape such as `\ud83d`.
+fn escaped_unit(json: &[u8]) -> Option<u16> {
+    let digits = json.strip_prefix(b"\\u")?.get(..4)?;
+    let mut digits = digits.iter().map(|digit| char::from(*digit).to_digit(16));
+    digits.try_fold(0, |unit, digit| {
+        Some(unit << 4 | u16::try_from(digit?).ok()?)
+    })
+}
+
 /// The text in `value`, unless it is blank.
 pub fn text(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.trim().is_empty())

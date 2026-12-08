@@ -105,33 +105,40 @@ impl Sdk {
         assert_eq!(body, json!({ "id": id }));
     }
 
-    pub async fn send(&self, envelope: &str) -> Answer {
-        self.send_with(KeyIn::Header, envelope).await
+    pub async fn send(&self, envelope: impl AsRef<[u8]>) -> Answer {
+        answer(self.post().body(envelope.as_ref().to_owned())).await
+    }
+
+    /// The start of a request with an envelope, as server SDKs make it.
+    pub fn post(&self) -> reqwest::RequestBuilder {
+        let key = self.dsn.username();
+        let auth = format!("Sentry sentry_key={key}, sentry_version=7, sentry_client=test/1");
+        self.client
+            .post(self.address())
+            .header("content-type", "application/x-sentry-envelope")
+            .header("x-sentry-auth", auth)
     }
 
     pub async fn send_with(&self, key_in: KeyIn, envelope: &str) -> Answer {
-        let mut address = self.address();
-        let key = self.dsn.username();
-        let mut envelope = envelope.to_owned();
+        let without_key = |address| self.client.post(address);
         match key_in {
-            KeyIn::Query => address = self.address_with_key(),
+            KeyIn::Header => self.send(envelope).await,
+            KeyIn::Query => {
+                let request = without_key(self.address_with_key());
+                answer(request.body(envelope.to_owned())).await
+            }
             KeyIn::Envelope => {
                 let (header, items) = envelope.split_once('\n').unwrap();
                 let mut header: Value = serde_json::from_str(header).unwrap();
                 header["dsn"] = self.dsn.as_str().into();
-                envelope = format!("{header}\n{items}");
+                let request = without_key(self.address());
+                answer(request.body(format!("{header}\n{items}"))).await
             }
-            KeyIn::Header | KeyIn::Nothing => {}
+            KeyIn::Nothing => {
+                let request = without_key(self.address());
+                answer(request.body(envelope.to_owned())).await
+            }
         }
-        let mut request = self
-            .client
-            .post(address)
-            .header("content-type", "application/x-sentry-envelope");
-        if let KeyIn::Header = key_in {
-            let auth = format!("Sentry sentry_key={key}, sentry_version=7, sentry_client=test/1");
-            request = request.header("x-sentry-auth", auth);
-        }
-        answer(request.body(envelope)).await
     }
 }
 
