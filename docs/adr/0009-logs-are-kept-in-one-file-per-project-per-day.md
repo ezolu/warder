@@ -10,4 +10,4 @@ Logs are stored in SQLite files apart from the main database, one per Project pe
 ## Consequences
 
 - Search across days opens one file per day in range; the Logs explorer bounds its default range accordingly.
-- How much space each Log takes on disk (full-text and attribute indexes) is decided separately, against what search needs.
+- What is in a day file, and how much space each Log takes, is in ADR 0020. How long a search may read is in ADR 0021.
