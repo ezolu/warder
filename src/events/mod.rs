@@ -11,7 +11,7 @@ use tokio::task::spawn_blocking;
 
 pub use self::{
     payload::{name, parse as parse_payload, time, without_half_characters},
-    storing::{NewEvent, forget_known, store},
+    storing::{NewEvent, known, store},
 };
 use crate::{
     people::hex,

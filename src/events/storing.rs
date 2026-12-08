@@ -1,6 +1,6 @@
 //! Stores Events, each in its Issue.
 
-use std::collections::HashSet;
+use std::{collections::HashSet, sync::Arc};
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
@@ -9,28 +9,27 @@ use serde_json::Value;
 use super::{grouping, payload, tags::tags};
 use crate::{
     people::hex,
-    storage::{self, Envelope, Payloads, Waiting},
+    storage::{self, Envelope, Payloads},
 };
 
-/// Forgets the id of every Event that is stored already, or is in an earlier one of the envelopes, so that
-/// it is left out. Only processing stores Events, one batch at a time, so this stays true until they are
-/// stored.
-pub fn forget_known(
+/// Those of `waiting` whose Event is stored already, or is in an earlier one of them, by their ids. Only
+/// processing stores Events, one batch at a time, so this stays true until they are stored.
+pub fn known(
     main: &Transaction<'_>,
-    mut waiting: Vec<Waiting>,
-) -> Result<Vec<Waiting>, storage::Error> {
+    waiting: &[(i64, Arc<Envelope>)],
+) -> Result<HashSet<i64>, storage::Error> {
     let mut query =
         main.prepare_cached("SELECT 1 FROM events WHERE project_id = ?1 AND event_id = ?2")?;
-    let mut seen = HashSet::new();
-    for Waiting { envelope, .. } in &mut waiting {
+    let (mut seen, mut known) = (HashSet::new(), HashSet::new());
+    for (id, envelope) in waiting {
         if let Some(event) = envelope.event_id {
             let key = (envelope.project_id, event);
             if !seen.insert(key) || query.exists(key)? {
-                envelope.event_id = None;
+                known.insert(*id);
             }
         }
     }
-    Ok(waiting)
+    Ok(known)
 }
 
 /// Everything about an Event that goes into the database.

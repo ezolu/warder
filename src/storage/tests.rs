@@ -1,11 +1,11 @@
 //! What every caller of storage relies on, and no request can show on its own.
 
-use std::{sync::mpsc, time::Duration};
+use std::{collections::BTreeSet, fs, sync::mpsc, time::Duration};
 
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use super::{Envelope, EnvelopeRoom, Error, Storage, lock, migrations};
+use super::{Envelope, EnvelopeRoom, Error, Failed, Storage, Waiting, backlog, lock, migrations};
 use crate::{
     Clock, ManualClock,
     room::{Patience, Room, Sender, Sharing},
@@ -220,8 +220,8 @@ async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
     let pages = (wal() - before) / 4096;
     assert!(pages < 20, "{pages} pages for 50 envelopes");
     storage.arrived().await;
-    let waiting = storage.waiting().await.unwrap();
-    assert_eq!(waiting[0].envelope.project_id, 0);
+    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    assert_eq!(waiting[0].sender.project_id, 0);
 }
 
 #[tokio::test]
@@ -231,7 +231,7 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
         accept(&storage, envelope(project)).await.unwrap();
     }
     let ids = async |storage: &Storage| {
-        let waiting = storage.waiting().await.unwrap();
+        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
         waiting.iter().map(|one| one.id).collect::<Vec<_>>()
     };
     let both = ids(&storage).await;
@@ -252,6 +252,201 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
     assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
 }
 
+#[tokio::test]
+async fn an_envelope_that_is_set_aside_gives_back_its_room() {
+    let (data_dir, storage) = open();
+    accept(&storage, envelope(7)).await.unwrap();
+    let Waiting { id, sender, .. } = storage.waiting(BTreeSet::new()).await.unwrap().remove(0);
+    let other = Sender {
+        organisation_id: 1,
+        project_id: 8,
+    };
+    // There is room for this only if nothing else has any. Until then it waits, as time stands still.
+    let mut all = storage.backlog_room().hold(other);
+    let mut patience = Patience::new(clock());
+    let all = all.grow(backlog::SIZE, &mut patience);
+    let mut all = std::pin::pin!(all);
+    for expected in [Failed::TryAgain, Failed::TryAgain] {
+        assert_eq!(fail(&storage, id, sender).await, expected);
+        tokio::select! {
+            biased;
+            _ = &mut all => panic!("it has no room any more"),
+            () = std::future::ready(()) => {}
+        }
+    }
+    assert!(matches!(
+        fail(&storage, id, sender).await,
+        Failed::SetAside(_)
+    ));
+    all.await.unwrap();
+    storage.close().await;
+
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    assert!(waiting.is_empty(), "{waiting:?}");
+    let mut all = storage.backlog_room().hold(other);
+    let mut patience = Patience::new(clock());
+    tokio::select! {
+        biased;
+        grown = all.grow(backlog::SIZE, &mut patience) => grown.unwrap(),
+        () = std::future::ready(()) => panic!("it takes room again"),
+    }
+}
+
+async fn fail(storage: &Storage, id: i64, sender: Sender) -> Failed {
+    let failed = storage.count_failure(id, sender, "as the test wants".to_owned(), clock().now());
+    failed.await.unwrap()
+}
+
+#[tokio::test]
+async fn at_most_10_mb_are_set_aside_and_the_oldest_go_first() {
+    let (data_dir, storage) = open();
+    // The last is small, and goes no earlier for that.
+    let sizes = [1000, 3_000_000, 4_000_000, 5_000_000, 1_000_000, 1000];
+    for (project, size) in (1..).zip(sizes) {
+        let mut envelope = envelope(project);
+        envelope.items = vec![b'a'; size];
+        accept(&storage, envelope).await.unwrap();
+        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+        let Waiting { id, sender, .. } = waiting[0];
+        for _ in 0..3 {
+            fail(&storage, id, sender).await;
+        }
+    }
+    let backlog = Connection::open(data_dir.path().join("backlog.sqlite3")).unwrap();
+    let sql = "SELECT project_id FROM set_aside ORDER BY id";
+    let mut query = backlog.prepare(sql).unwrap();
+    let kept = query.query_map([], |row| row.get(0)).unwrap();
+    let kept: Vec<i64> = kept.collect::<Result<_, _>>().unwrap();
+    assert_eq!(kept, [3, 4, 5, 6]);
+}
+
+#[tokio::test]
+async fn a_full_disk_is_told_apart_from_data_that_cannot_be_stored() {
+    let (_data_dir, storage) = open();
+    let full = storage.write(|transaction| {
+        transaction.pragma_update(None, "max_page_count", 1)?;
+        transaction.execute_batch(
+            "CREATE TABLE large (a BLOB); INSERT INTO large VALUES (zeroblob(1000000))",
+        )?;
+        Ok::<_, Error>(())
+    });
+    let full = full.await.unwrap_err();
+    assert!(full.to_string().contains("full"), "{full}");
+    assert!(!full.is_of_the_data());
+
+    let refused = storage.write(|transaction| {
+        let sql = "INSERT INTO organisations (name, created_at) VALUES (NULL, 0)";
+        Ok::<_, Error>(transaction.execute(sql, []).map(drop)?)
+    });
+    assert!(refused.await.unwrap_err().is_of_the_data());
+}
+
+/// Every page of the file in turn but the first, without which it is no database.
+#[tokio::test]
+async fn a_damaged_backlog_opens_with_what_can_still_be_read() {
+    const PAGE: usize = 4096;
+    let (data_dir, storage) = open();
+    let count = 60;
+    for number in 0..count {
+        let mut envelope = envelope(number % 3);
+        // Some share a page, and some take many.
+        envelope.items = vec![b'a'; if number % 10 == 0 { 20_000 } else { 500 }];
+        accept(&storage, envelope).await.unwrap();
+    }
+    for project_id in 0..2 {
+        let sender = Sender {
+            organisation_id: 1,
+            project_id,
+        };
+        for _ in 0..3 {
+            fail(&storage, project_id + 1, sender).await;
+        }
+    }
+    storage.close().await;
+    let path = data_dir.path().join("backlog.sqlite3");
+    let whole = fs::read(&path).unwrap();
+    let pages = whole.len() / PAGE;
+    assert!(pages > 30, "{pages}");
+    let mut lost_by_page = Vec::new();
+    for page in 1..pages {
+        for damage in [0, 0xff] {
+            let mut damaged = whole.clone();
+            damaged[page * PAGE..][..PAGE].fill(damage);
+            fs::write(&path, damaged).unwrap();
+            // It can be used as before, also after the next start.
+            let mut ids = BTreeSet::new();
+            for start in 0..2 {
+                let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+                accept(&storage, envelope(5)).await.unwrap();
+                loop {
+                    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+                    if waiting.is_empty() {
+                        break;
+                    }
+                    let all: Vec<_> = waiting.iter().map(|it| it.id).collect();
+                    for one in waiting {
+                        let size = one.envelope.unwrap().items.len();
+                        assert!([20_000, 500, envelope(5).items.len()].contains(&size));
+                        assert!(ids.insert((start, one.id)));
+                    }
+                    let written = storage.write_processed(all, |_| Ok::<_, Error>(()));
+                    written.await.unwrap();
+                }
+                storage.close().await;
+            }
+            // Two were set aside, and two were added.
+            let lost = count as usize - ids.len();
+            lost_by_page.push(lost);
+            let damaged_path = data_dir.path().join("backlog.damaged");
+            if let Ok(kept) = fs::read(&damaged_path) {
+                assert!(kept[page * PAGE..][..PAGE].iter().all(|it| *it == damage));
+                fs::remove_file(damaged_path).unwrap();
+            } else {
+                // Nothing was on the page, or only a part of someone's text.
+                assert_eq!(lost, 0);
+            }
+        }
+    }
+    // Nothing leads to the envelopes without the page at the top of their table. Any other has a few.
+    lost_by_page.sort_unstable();
+    let (others, top) = lost_by_page.split_at(lost_by_page.len() - 2);
+    assert_eq!(top, [58, 58]);
+    assert!((1..=8).contains(others.last().unwrap()), "{others:?}");
+}
+
+/// No server holds more than one Organisation yet.
+#[tokio::test]
+async fn projects_that_are_paused_have_no_turn_however_many_there_are() {
+    let (_data_dir, storage) = open();
+    let mut paused = BTreeSet::new();
+    for number in 0..50 {
+        let mut envelope = envelope(number);
+        envelope.organisation_id = number / 2 * (number % 4);
+        paused.insert(Sender {
+            organisation_id: envelope.organisation_id,
+            project_id: number,
+        });
+        accept(&storage, envelope).await.unwrap();
+    }
+    let last = Sender {
+        organisation_id: 1000,
+        project_id: 1000,
+    };
+    let mut envelope = envelope(last.project_id);
+    envelope.organisation_id = last.organisation_id;
+    accept(&storage, envelope).await.unwrap();
+    for _ in 0..2 {
+        let waiting = storage.waiting(paused.clone()).await.unwrap();
+        let senders: Vec<_> = waiting.iter().map(|it| it.sender).collect();
+        assert_eq!(senders, [last]);
+    }
+    let (first, rest) = (paused.pop_first().unwrap(), paused);
+    let waiting = storage.waiting(rest).await.unwrap();
+    let senders: BTreeSet<_> = waiting.iter().map(|it| it.sender).collect();
+    assert_eq!(senders, BTreeSet::from([first, last]));
+}
+
 /// No server holds more than one Organisation yet.
 #[tokio::test]
 async fn organisations_take_turns_and_so_do_the_projects_of_each() {
@@ -265,11 +460,11 @@ async fn organisations_take_turns_and_so_do_the_projects_of_each() {
             accept(&storage, of(organisation, project)).await.unwrap();
         }
     }
-    let waiting = storage.waiting().await.unwrap();
-    let projects: Vec<_> = waiting.iter().map(|it| it.envelope.project_id).collect();
+    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    let projects: Vec<_> = waiting.iter().map(|it| it.sender.project_id).collect();
     assert_eq!(projects[..9], [11, 21, 12, 22, 11, 21, 12, 11, 11]);
     assert!(projects[9..].iter().all(|project| *project == 11));
-    let noisy = waiting.iter().filter(|it| it.envelope.project_id == 11);
+    let noisy = waiting.iter().filter(|it| it.sender.project_id == 11);
     let noisy: Vec<_> = noisy.map(|it| it.id).collect();
     assert_eq!(noisy, (1..=noisy.len() as i64).collect::<Vec<_>>());
 }
@@ -287,8 +482,8 @@ async fn whoever_had_no_turn_comes_next() {
         }
         let mut turns = Vec::new();
         while turns.len() < 80 {
-            let waiting = storage.waiting().await.unwrap();
-            turns.extend(waiting.iter().map(|it| it.envelope.project_id));
+            let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+            turns.extend(waiting.iter().map(|it| it.sender.project_id));
             let ids = waiting.iter().map(|it| it.id).collect();
             let written = storage.write_processed(ids, |_| Ok::<_, Error>(()));
             written.await.unwrap();

@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     ingest::envelope::Malformed,
-    storage::{Day, Error, LogFile, LogFiles, Storage},
+    storage::{Day, Envelope, Error, LogFile, LogFiles, Storage},
 };
 
 /// How many dictionaries processing remembers. Each takes about 100 KB.
@@ -92,15 +92,20 @@ struct NewLog {
 }
 
 impl NewLogs {
-    /// Reads and compresses the Logs in `batch`, which the Project sent and Warder received at
-    /// `received_at`. This blocks.
+    /// Reads and compresses the Logs in `batch`, which the Project sent in `envelope`, the one with the id
+    /// `id` in the Backlog. This blocks.
     pub fn add(
         &mut self,
         dictionaries: &mut Dictionaries,
-        project_id: i64,
-        received_at: Timestamp,
+        id: i64,
+        envelope: &Envelope,
         batch: &[u8],
     ) -> Result<Result<(), Malformed>, Error> {
+        let &Envelope {
+            project_id,
+            received_at,
+            ..
+        } = envelope;
         let Ok((_, readable)) = sent::check(batch) else {
             return Ok(Err(Malformed));
         };
@@ -113,7 +118,7 @@ impl NewLogs {
                 .or_insert(0) += 1;
         });
         debug_assert!(read.is_ok());
-        let hash = hash(batch, (!have_times).then_some(received_at));
+        let hash = hash(batch, (!have_times).then_some((received_at, id)));
         // It is read again for each day, so that however many there are, one dictionary is needed at a
         // time. Nearly always there is one day.
         for (day, count) in days {
@@ -160,12 +165,14 @@ impl NewLogs {
 }
 
 /// Tells batches apart. The same one has the same times in it, to the microsecond or with a counter. If it
-/// has none, it is only the same if it was received at the same time, and so is the same in the Backlog.
-fn hash(batch: &[u8], received_at: Option<Timestamp>) -> [u8; 16] {
+/// has none, it is only the same if it is in the same envelope, which is known by when it was received and
+/// its id.
+fn hash(batch: &[u8], envelope: Option<(Timestamp, i64)>) -> [u8; 16] {
     let mut hash = Sha256::new();
     hash.update(batch);
-    if let Some(received_at) = received_at {
+    if let Some((received_at, id)) = envelope {
         hash.update(received_at.as_millisecond().to_be_bytes());
+        hash.update(id.to_be_bytes());
     }
     let mut short = [0; 16];
     short.copy_from_slice(&hash.finalize()[..16]);

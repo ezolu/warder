@@ -1,6 +1,6 @@
 //! Runs the whole server in the test's own process.
 
-use std::{net::SocketAddr, path::Path};
+use std::{fs, net::SocketAddr, path::Path};
 
 use tempfile::TempDir;
 use warder::{
@@ -128,6 +128,16 @@ impl TestServer {
 
     pub fn data_dir(&self) -> &Path {
         self.data_dir.path()
+    }
+
+    /// Lets every Event fail to be stored, as a disk with a fault would: what is in the way of the directory
+    /// for payloads gives the same kind of error. No Event may have been stored before.
+    pub fn break_disk(&self) {
+        fs::write(self.data_dir().join("events"), "").unwrap();
+    }
+
+    pub fn mend_disk(&self) {
+        fs::remove_file(self.data_dir().join("events")).unwrap();
     }
 
     pub async fn stop(self) -> Stopped {

@@ -1,9 +1,13 @@
 //! The Backlog: what was accepted and is not processed yet, in a database of its own (ADR 0015).
 
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{BTreeSet, HashMap, VecDeque},
+    sync::Arc,
+    time::Duration,
+};
 
 use jiff::Timestamp;
-use rusqlite::{Connection, Transaction};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction};
 
 use super::{Error, timestamp};
 use crate::room::{Room, Sender};
@@ -17,6 +21,14 @@ const ROW: usize = 100;
 /// How much is handed out to be processed at once. One envelope always is, whatever its size.
 const ENVELOPES_AT_ONCE: usize = 32;
 const BYTES_AT_ONCE: usize = 2 * 1024 * 1024;
+
+/// How often an envelope can fail before it is set aside.
+const TRIES: i64 = 3;
+/// How long one that was set aside is kept, and how much of them in all, in bytes.
+const KEPT_ASIDE: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const MOST_ASIDE: usize = 10 * 1024 * 1024;
+/// How much is kept of the reason, in characters.
+const LONGEST_REASON: usize = 1000;
 
 /// What Warder keeps of an envelope that an SDK sent.
 #[derive(Debug)]
@@ -42,11 +54,13 @@ impl Envelope {
     }
 }
 
-/// An envelope in the Backlog.
-#[derive(Debug)]
+/// An envelope in the Backlog. Cloning it is cheap.
+#[derive(Clone, Debug)]
 pub(crate) struct Waiting {
     pub id: i64,
-    pub envelope: Envelope,
+    pub sender: Sender,
+    /// An error if this one cannot be read. The others still can.
+    pub envelope: Result<Arc<Envelope>, Arc<Error>>,
 }
 
 /// Saves the envelopes in one transaction, so with one sync to disk.
@@ -112,12 +126,22 @@ struct Lane {
 }
 
 /// The envelopes to process next: the oldest of each Project in turn. Those of one Project keep their
-/// order.
-pub(super) fn next(backlog: &Transaction<'_>, turns: &mut Turns) -> Result<Vec<Waiting>, Error> {
+/// order. Those in `paused` have no turn.
+pub(super) fn next(
+    backlog: &Transaction<'_>,
+    turns: &mut Turns,
+    paused: &BTreeSet<Sender>,
+) -> Result<Vec<Waiting>, Error> {
     let mut find_organisation = backlog
         .prepare_cached("SELECT min(organisation_id) FROM envelopes WHERE organisation_id > ?1")?;
-    let organisations = after(turns.last_organisation, |last| {
-        find_organisation.query_row([last], |row| row.get(0))
+    let organisations = after(turns.last_organisation, |mut last| {
+        while let Some(organisation) = find_organisation.query_row([last], |row| row.get(0))? {
+            if next_project(backlog, organisation, i64::MIN, paused)?.is_some() {
+                return Ok(Some(organisation));
+            }
+            last = organisation;
+        }
+        Ok(None)
     })?;
     let mut lanes: VecDeque<_> = organisations
         .into_iter()
@@ -133,8 +157,8 @@ pub(super) fn next(backlog: &Transaction<'_>, turns: &mut Turns) -> Result<Vec<W
         && let Some(mut lane) = lanes.pop_front()
     {
         // If it has no more, it is left out from now on.
-        if let Some(waiting) = lane.next(backlog, turns)? {
-            bytes += waiting.envelope.items.len();
+        if let Some(waiting) = lane.next(backlog, turns, paused)? {
+            bytes += waiting.envelope.as_ref().map_or(0, |it| it.items.len());
             next.push(waiting);
             turns.last_organisation = Some(lane.organisation);
             lanes.push_back(lane);
@@ -143,49 +167,90 @@ pub(super) fn next(backlog: &Transaction<'_>, turns: &mut Turns) -> Result<Vec<W
     Ok(next)
 }
 
+/// The first Project of `organisation` after `last` that has envelopes and is not in `paused`.
+fn next_project(
+    backlog: &Transaction<'_>,
+    organisation_id: i64,
+    mut last: i64,
+    paused: &BTreeSet<Sender>,
+) -> rusqlite::Result<Option<i64>> {
+    let mut find = backlog.prepare_cached(
+        "SELECT min(project_id) FROM envelopes WHERE organisation_id = ?1 AND project_id > ?2",
+    )?;
+    while let Some(project_id) = find.query_row([organisation_id, last], |row| row.get(0))? {
+        let sender = Sender {
+            organisation_id,
+            project_id,
+        };
+        if !paused.contains(&sender) {
+            return Ok(Some(project_id));
+        }
+        last = project_id;
+    }
+    Ok(None)
+}
+
 impl Lane {
     fn next(
         &mut self,
         backlog: &Transaction<'_>,
         turns: &mut Turns,
+        paused: &BTreeSet<Sender>,
     ) -> Result<Option<Waiting>, Error> {
         let organisation = self.organisation;
         let projects = match &mut self.projects {
             Some(projects) => projects,
             none => {
-                let mut find_project = backlog.prepare_cached(
-                    "SELECT min(project_id) FROM envelopes
-                    WHERE organisation_id = ?1 AND project_id > ?2",
-                )?;
                 let last = turns.last_projects.get(&organisation).copied();
                 let projects = after(last, |last| {
-                    find_project.query_row([organisation, last], |row| row.get(0))
+                    next_project(backlog, organisation, last, paused)
                 })?;
                 none.insert(projects.into_iter().map(|it| (it, i64::MIN)).collect())
             }
         };
         let mut find_envelope = backlog.prepare_cached(
-            "SELECT id, received_at, event_id, items FROM envelopes
-            WHERE organisation_id = ?1 AND project_id = ?2 AND id > ?3 ORDER BY id LIMIT 1",
+            "SELECT min(id) FROM envelopes WHERE organisation_id = ?1 AND project_id = ?2 AND id > ?3",
         )?;
         while let Some((project, last)) = projects.pop_front() {
-            let mut rows = find_envelope.query([organisation, project, last])?;
-            if let Some(row) = rows.next()? {
-                let id = row.get(0)?;
+            let found = find_envelope.query_row([organisation, project, last], |row| row.get(0));
+            if let Some(id) = found? {
                 projects.push_back((project, id));
                 turns.last_projects.insert(organisation, project);
-                let envelope = Envelope {
+                let sender = Sender {
                     organisation_id: organisation,
                     project_id: project,
-                    received_at: timestamp(1, row.get(1)?)?,
-                    event_id: row.get(2)?,
-                    items: row.get(3)?,
                 };
-                return Ok(Some(Waiting { id, envelope }));
+                let envelope = read(backlog, id, sender).map(Arc::new).map_err(Arc::new);
+                return Ok(Some(Waiting {
+                    id,
+                    sender,
+                    envelope,
+                }));
             }
         }
         Ok(None)
     }
+}
+
+fn read(backlog: &Transaction<'_>, id: i64, sender: Sender) -> Result<Envelope, Error> {
+    let read = || {
+        let mut find = backlog
+            .prepare_cached("SELECT received_at, event_id, items FROM envelopes WHERE id = ?1")?;
+        find.query_row([id], |row| {
+            Ok(Envelope {
+                organisation_id: sender.organisation_id,
+                project_id: sender.project_id,
+                received_at: timestamp(0, row.get(0)?)?,
+                event_id: row.get(1)?,
+                items: row.get(2)?,
+            })
+        })
+    };
+    read().map_err(|error| match error.sqlite_error_code() {
+        // SQLite could not read the disk, which says nothing about the envelope.
+        Some(code) if code != ErrorCode::DatabaseCorrupt => Error::Sqlite(error),
+        _ => Error::DamagedEnvelope(error),
+    })
 }
 
 /// The ids after `last`, and then from the first one on up to `last`, as many as can have a turn at
@@ -215,25 +280,99 @@ pub(super) fn remove(
 ) -> Result<(), Error> {
     let transaction = backlog.transaction()?;
     let mut removed = Vec::new();
-    {
-        let mut delete = transaction.prepare_cached(
-            "DELETE FROM envelopes WHERE id = ?1
-            RETURNING organisation_id, project_id, length(items)",
-        )?;
-        for id in envelopes {
-            let mut rows = delete.query([id])?;
-            while let Some(row) = rows.next()? {
-                let sender = Sender {
-                    organisation_id: row.get(0)?,
-                    project_id: row.get(1)?,
-                };
-                removed.push((sender, Envelope::size_with(bytes(row.get(2)?))));
-            }
-        }
+    for id in envelopes {
+        removed.extend(delete(&transaction, *id)?);
     }
     transaction.commit()?;
     for (sender, bytes) in removed {
         room.give_back(sender, bytes);
     }
     Ok(())
+}
+
+/// Deletes an envelope and the count of its tries. Returns whose room to give back once that is
+/// committed, and how much.
+fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<(Sender, usize)>> {
+    backlog
+        .prepare_cached("DELETE FROM tries WHERE envelope = ?1")?
+        .execute([id])?;
+    let mut delete = backlog.prepare_cached(
+        "DELETE FROM envelopes WHERE id = ?1 RETURNING organisation_id, project_id, length(items)",
+    )?;
+    let deleted = delete.query_row([id], |row| {
+        let sender = Sender {
+            organisation_id: row.get(0)?,
+            project_id: row.get(1)?,
+        };
+        Ok((sender, Envelope::size_with(bytes(row.get(2)?))))
+    });
+    deleted.optional()
+}
+
+/// What becomes of an envelope that could not be processed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Failed {
+    /// It stays in the Backlog.
+    TryAgain,
+    /// It was set aside, and is kept until then at the latest.
+    SetAside(Timestamp),
+}
+
+/// Counts a try of the envelope `id` that failed at `now`. After the last one it is set aside, which gives
+/// back its room. For that, those that were set aside first may have to go.
+pub(super) fn count_failure(
+    backlog: &mut Connection,
+    id: i64,
+    sender: Sender,
+    reason: &str,
+    now: Timestamp,
+    room: &Room,
+) -> Result<Failed, Error> {
+    let transaction = backlog.transaction()?;
+    let failed: i64 = transaction.query_row(
+        "INSERT INTO tries (envelope, organisation_id, project_id, failed) VALUES (?1, ?2, ?3, 1)
+        ON CONFLICT DO UPDATE SET failed = failed + 1 RETURNING failed",
+        [id, sender.organisation_id, sender.project_id],
+        |row| row.get(0),
+    )?;
+    if failed < TRIES {
+        transaction.commit()?;
+        return Ok(Failed::TryAgain);
+    }
+    let reason: String = reason.chars().take(LONGEST_REASON).collect();
+    transaction.execute(
+        "INSERT INTO set_aside
+            (organisation_id, project_id, received_at, event_id, items, set_aside_at, reason)
+        SELECT organisation_id, project_id, received_at, event_id, items, ?2, ?3
+        FROM envelopes WHERE id = ?1",
+        (id, now.as_millisecond(), reason),
+    )?;
+    transaction.execute(
+        "DELETE FROM set_aside WHERE id <= (
+            SELECT max(id) FROM (
+                SELECT id, sum(length(items) + octet_length(reason) + ?1) OVER (ORDER BY id DESC) AS bytes
+                FROM set_aside
+            ) WHERE bytes > ?2
+        )",
+        [Envelope::size_with(0) as i64, MOST_ASIDE as i64],
+    )?;
+    let deleted = delete(&transaction, id)?;
+    transaction.commit()?;
+    if let Some((sender, bytes)) = deleted {
+        room.give_back(sender, bytes);
+    }
+    Ok(Failed::SetAside(now + KEPT_ASIDE))
+}
+
+/// Deletes what was set aside too long ago. Returns when the next one is due, if there is any.
+pub(super) fn expire(backlog: &mut Connection, now: Timestamp) -> Result<Option<Timestamp>, Error> {
+    let until = (now - KEPT_ASIDE).as_millisecond();
+    let transaction = backlog.transaction()?;
+    transaction.execute("DELETE FROM set_aside WHERE set_aside_at <= ?1", [until])?;
+    let sql = "SELECT min(set_aside_at) FROM set_aside";
+    let first: Option<i64> = transaction.query_row(sql, [], |row| row.get(0))?;
+    transaction.commit()?;
+    // If the time is damaged, it goes once there is no more room for it.
+    let first = first.and_then(|stored| Timestamp::from_millisecond(stored).ok());
+    Ok(first.and_then(|first| first.checked_add(KEPT_ASIDE).ok()))
 }

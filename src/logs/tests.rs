@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use super::{Dictionaries, IDS_A_MICROSECOND, NewLogs, storing::LONGEST_INDEXED};
 use crate::{
     ManualClock,
-    storage::{Error, LogFile, Storage},
+    storage::{Envelope, Error, LogFile, Storage},
 };
 
 const NOW: &str = "2030-01-01T12:00:00Z";
@@ -38,9 +38,14 @@ impl Shop {
     async fn store(&mut self, logs: &[Value]) {
         let batch = json!({ "items": logs }).to_string();
         let mut new = NewLogs::default();
-        let project = self.file.project_id;
-        let now = NOW.parse().unwrap();
-        let added = new.add(&mut self.dictionaries, project, now, batch.as_bytes());
+        let envelope = Envelope {
+            organisation_id: 1,
+            project_id: self.file.project_id,
+            received_at: NOW.parse().unwrap(),
+            event_id: None,
+            items: Vec::new(),
+        };
+        let added = new.add(&mut self.dictionaries, 1, &envelope, batch.as_bytes());
         added.unwrap().unwrap();
         new.store(&self.storage).await.unwrap();
     }

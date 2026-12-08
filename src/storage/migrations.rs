@@ -38,6 +38,7 @@ pub(super) const BACKLOG: &[Migration] = migrations![
     "migrations/backlog/":
     "0001_envelopes",
     "0002_turns",
+    "0003_set_aside",
 ];
 
 /// Those of each day of Logs, which [`super::log_files`] runs.

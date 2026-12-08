@@ -50,8 +50,15 @@ impl Dictionary {
         for days in 1..=DAYS_BACK {
             let day = file.day.before(days);
             let earlier = LogFile { day, ..file };
-            if let Some(next) = files.read(earlier, next)? {
-                return Ok(Self::new(&next));
+            match files.read(earlier, next) {
+                Ok(Some(next)) => return Ok(Self::new(&next)),
+                Ok(None) => {}
+                // Those of today can do without it. Other errors may pass, and the same file must get the
+                // same dictionary each time until it is created.
+                Err(error) if error.is_damage() => {
+                    tracing::error!(%error, project = file.project_id, %day, "a day of Logs is damaged");
+                }
+                Err(error) => return Err(error),
             }
         }
         Ok(Self::new(FIRST))

@@ -16,9 +16,11 @@ mod log_files;
 mod migrations;
 mod payloads;
 mod readers;
+mod repair;
 mod writer;
 
 use std::{
+    collections::BTreeSet,
     fs::{self, DirBuilder, File, OpenOptions, TryLockError},
     io,
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
@@ -28,7 +30,7 @@ use std::{
 };
 
 use jiff::Timestamp;
-use rusqlite::{Connection, OpenFlags, Transaction, types::Type};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, types::Type};
 use tokio::{
     sync::{Notify, Semaphore},
     task::spawn_blocking,
@@ -41,14 +43,14 @@ use self::{
     writer::{Writable, Writer},
 };
 pub(crate) use self::{
-    backlog::{Envelope, Waiting},
+    backlog::{Envelope, Failed, Waiting},
     log_files::{Day, LogFile, LogFiles},
     payloads::Payloads,
     writer::EnvelopeRoom,
 };
 use crate::{
     Clock,
-    room::{Room, Sharing},
+    room::{Room, Sender, Sharing},
 };
 
 /// How many people's reads of Logs run at the same time. Each has one file open at a time.
@@ -66,10 +68,56 @@ pub enum Error {
     UnknownMigration(String),
     #[error("Logs cannot be compressed or decompressed: {0}")]
     Compression(io::Error),
+    #[error("the envelope in the Backlog is damaged: {0}")]
+    DamagedEnvelope(rusqlite::Error),
     #[error("the Backlog could not be written, and the log says why")]
     NotSaved,
     #[error("storage is closed, because the server is stopping")]
     Closed,
+}
+
+impl Error {
+    /// Whether a file was read, but makes no sense. This stays so.
+    pub(crate) fn is_damage(&self) -> bool {
+        match self {
+            Self::Sqlite(error) => matches!(
+                error.sqlite_error_code(),
+                None | Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+            ),
+            Self::DamagedEnvelope(_) | Self::Compression(_) => true,
+            _ => false,
+        }
+    }
+
+    /// Whether it comes from what was to be stored, and would come again on a disk without fault. If not,
+    /// it comes from the disk, or from a file there that cannot be used.
+    pub(crate) fn is_of_the_data(&self) -> bool {
+        match self {
+            Self::Sqlite(error) => !matches!(
+                error.sqlite_error_code(),
+                Some(
+                    ErrorCode::CannotOpen
+                        | ErrorCode::DatabaseBusy
+                        | ErrorCode::DatabaseCorrupt
+                        | ErrorCode::DatabaseLocked
+                        | ErrorCode::DiskFull
+                        | ErrorCode::FileLockingProtocolFailed
+                        | ErrorCode::NoLargeFileSupport
+                        | ErrorCode::NotADatabase
+                        | ErrorCode::OutOfMemory
+                        | ErrorCode::PermissionDenied
+                        | ErrorCode::ReadOnly
+                        | ErrorCode::SystemIoFailure
+                )
+            ),
+            Self::DamagedEnvelope(_) | Self::Compression(_) => true,
+            Self::File { .. }
+            | Self::InUse(_)
+            | Self::UnknownMigration(_)
+            | Self::NotSaved
+            | Self::Closed => false,
+        }
+    }
 }
 
 /// The open data directory. Cloning it gives the same one.
@@ -111,16 +159,14 @@ impl Storage {
         let lock = lock(data_dir)?;
         let log_files = LogFiles::new(data_dir);
 
-        let open = |name, migrations, readers| {
-            let path = data_dir.join(name);
-            let mut database = open_writable(&path)?;
-            migrations::run(&mut database, migrations, clock)?;
-            let readers = Readers::open(readers, || open_read_only(&path))?;
-            Ok::<_, Error>((database, readers))
-        };
-        let (main, main_readers) = open(MAIN, migrations::MAIN, 4)?;
+        let path = data_dir.join(MAIN);
+        let mut main = open_writable(&path)?;
+        migrations::run(&mut main, migrations::MAIN, clock)?;
+        let main_readers = Readers::open(4, || open_read_only(&path))?;
+        let path = data_dir.join("backlog.sqlite3");
+        let backlog = repair::open(&path, clock)?;
         // Only processing reads it, one batch at a time.
-        let (backlog, backlog_readers) = open("backlog.sqlite3", migrations::BACKLOG, 1)?;
+        let backlog_readers = Readers::open(1, || open_read_only(&path))?;
         let backlog_room = Room::new(backlog::SIZE, Sharing::Projects);
         backlog::count(&backlog, &backlog_room)?;
         let writable = Writable {
@@ -221,13 +267,13 @@ impl Storage {
     }
 
     /// The envelopes in the Backlog to process next. Organisations take turns, and so do the Projects
-    /// of each; those of one Project come in order. They stay there until
-    /// [`Storage::write_processed`].
-    pub(crate) async fn waiting(&self) -> Result<Vec<Waiting>, Error> {
+    /// of each; those of one Project come in order. Those in `paused` are left out. They stay there until
+    /// [`Storage::write_processed`], or until they are set aside.
+    pub(crate) async fn waiting(&self, paused: BTreeSet<Sender>) -> Result<Vec<Waiting>, Error> {
         let turns = self.0.turns.clone();
         let next = move |backlog: &mut Connection| {
             let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
-            backlog::next(&backlog.transaction()?, &mut turns)
+            backlog::next(&backlog.transaction()?, &mut turns, &paused)
         };
         self.0.backlog.run(next).await?
     }
@@ -253,6 +299,33 @@ impl Storage {
             Ok(backlog::remove(&mut writable.backlog, &processed, &room)?)
         };
         self.0.writer.run(in_transactions).await?
+    }
+
+    /// Counts a try to process `envelope` that failed at `now`, for `reason`. After the third it is set
+    /// aside, and gives back its room. A failure of the disk is no try.
+    pub(crate) async fn count_failure(
+        &self,
+        envelope: i64,
+        sender: Sender,
+        reason: String,
+        now: Timestamp,
+    ) -> Result<Failed, Error> {
+        let room = self.0.backlog_room.clone();
+        let count = move |writable: &mut Writable| {
+            let backlog = &mut writable.backlog;
+            backlog::count_failure(backlog, envelope, sender, &reason, now, &room)
+        };
+        self.0.writer.run(count).await?
+    }
+
+    /// Deletes the envelopes that were set aside 7 days before `now` or earlier. Returns when the next one
+    /// is due, if there is any.
+    pub(crate) async fn expire_set_aside(
+        &self,
+        now: Timestamp,
+    ) -> Result<Option<Timestamp>, Error> {
+        let expire = move |writable: &mut Writable| backlog::expire(&mut writable.backlog, now);
+        self.0.writer.run(expire).await?
     }
 
     /// Runs `work` on the writer, in one transaction on `file`. If there is no such file, it is created
@@ -373,6 +446,13 @@ pub(crate) fn timestamp(column: usize, stored: i64) -> rusqlite::Result<Timestam
     Timestamp::from_millisecond(stored).map_err(|error| {
         rusqlite::Error::FromSqlConversionFailure(column, Type::Integer, error.into())
     })
+}
+
+/// Makes sure that what was created in `directory`, or renamed, is still there after a power cut.
+fn sync_directory(directory: &Path) -> Result<(), Error> {
+    File::open(directory)
+        .and_then(|opened| opened.sync_all())
+        .map_err(file_error(directory))
 }
 
 fn file_error(path: &Path) -> impl FnOnce(io::Error) -> Error {

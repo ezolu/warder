@@ -239,21 +239,9 @@ async fn whoever_takes_more_than_30_seconds_to_send_a_request_loses_its_room() {
     }
 }
 
-/// Lets processing store `events` in all and then fail, as if the disk did, until it is let on.
-fn hold_processing(server: &TestServer, events: usize) {
-    let main = Connection::open(server.data_dir().join("warder.sqlite3")).unwrap();
-    let sql = format!(
-        "DROP TRIGGER IF EXISTS held;
-        CREATE TRIGGER held BEFORE INSERT ON events
-        WHEN (SELECT count(*) FROM events) >= {events}
-        BEGIN SELECT raise(ABORT, 'held by the test'); END"
-    );
-    main.execute_batch(&sql).unwrap();
-}
-
-/// Returns once processing has failed. It tries again after 10 seconds.
-async fn until_processing_failed(server: &TestServer) {
-    let again = server.clock.now() + Duration::from_secs(10);
+/// Returns once processing has failed and waits for `seconds`.
+async fn until_processing_failed(server: &TestServer, seconds: u64) {
+    let again = server.clock.now() + Duration::from_secs(seconds);
     until(|| server.clock.deadlines().contains(&again)).await;
 }
 
@@ -263,7 +251,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     let (mut browser, _) = set_up(&server).await;
     let noisy = Sdk::new(&create_project(&mut browser, "Checkout").await);
     let quiet = Sdk::new(&create_project(&mut browser, "Storefront").await);
-    hold_processing(&server, 0);
+    server.break_disk();
     // While 128 MB are held, less than 128 MB are free.
     let mut taken = 0;
     let refused = loop {
@@ -287,7 +275,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     let mut browser = browser.on(&server);
     let noisy = Sdk::new(&browser.open("/projects/1/settings").await);
     let quiet = Sdk::new(&browser.open("/projects/2/settings").await);
-    until_processing_failed(&server).await;
+    until_processing_failed(&server, 10).await;
     let refused = send(&noisy, small(1000));
     until(|| waiting(&server) == 1).await;
     assert_eq!(quiet.send(large(5)).await.status, 200);
@@ -295,7 +283,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     had_no_room(&soon(refused).await.unwrap(), EVENTS);
 
     // The one that waits gets the room that processing gives back.
-    hold_processing(&server, 1_000_000);
+    server.mend_disk();
     server.clock.advance(Duration::from_millis(8_500));
     let waits = send(&noisy, small(taken));
     until(|| waiting(&server) == 1).await;
@@ -328,7 +316,7 @@ async fn an_event_does_not_wait_until_all_that_another_project_sent_is_processed
     let server = TestServer::start().await;
     let (mut browser, _) = set_up(&server).await;
     let noisy = Sdk::new(&create_project(&mut browser, "Checkout").await);
-    hold_processing(&server, 0);
+    server.break_disk();
     for number in 0..200 {
         assert_eq!(noisy.send(small(number)).await.status, 200);
     }
@@ -336,15 +324,21 @@ async fn an_event_does_not_wait_until_all_that_another_project_sent_is_processed
         let quiet = Sdk::new(&create_project(&mut browser, "Quiet").await);
         assert_eq!(quiet.send(small(project)).await.status, 200);
     }
-    until_processing_failed(&server).await;
-    hold_processing(&server, 100);
+    until_processing_failed(&server, 10).await;
+    // It stores 100 Events in all, and no more.
+    let main = Connection::open(server.data_dir().join("warder.sqlite3")).unwrap();
+    let stop = "CREATE TRIGGER stop BEFORE INSERT ON events
+        WHEN (SELECT count(*) FROM events) >= 100
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    main.execute_batch(stop).unwrap();
+    server.mend_disk();
     server.clock.advance(Duration::from_secs(10));
     for project in 2..5 {
         let issues = format!("/projects/{project}/issues");
         open_until_it_shows(&mut browser, &issues, "It broke").await;
     }
-    until_processing_failed(&server).await;
-    hold_processing(&server, 1_000_000);
-    server.clock.advance(Duration::from_secs(10));
+    until_processing_failed(&server, 1).await;
+    main.execute_batch("DROP TRIGGER stop").unwrap();
+    server.clock.advance(Duration::from_secs(1));
     open_until_it_shows(&mut browser, "/projects/1/issues", "200 Events").await;
 }
