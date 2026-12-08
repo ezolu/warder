@@ -20,7 +20,7 @@ use crate::support::{
 };
 
 /// The title and the number of Events of each Issue in the list, as the page writes them.
-fn listed(issues: &Page) -> Vec<(String, String)> {
+pub fn listed(issues: &Page) -> Vec<(String, String)> {
     let (_, rows) = issues.html.split_once("<ul class=\"rows\">").unwrap();
     let rows = rows.split("<li>").skip(1);
     rows.map(|row| {

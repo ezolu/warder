@@ -14,7 +14,8 @@
 //! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
 //! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
-//!   signals, crashes, commands and what an idle server does.
+//!   signals, commands and what an idle server does.
+//! - `crashes`: the same, killed at many moments while SDKs send to it.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
@@ -22,6 +23,7 @@
 mod budget;
 mod captures;
 mod certificates;
+mod crashes;
 mod ingest;
 mod issues;
 mod live;

@@ -29,7 +29,7 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 
 After a change to TLS or certificates, also run `cargo test --locked certificates:: -- --ignored`. It needs Docker, and CI runs it too.
 
-`cargo test server::` runs only the tests over HTTP, and `cargo test process::` those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes.
+`cargo test server::` runs only the tests over HTTP, and `cargo test process::` those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes. `cargo test crashes::` kills the binary at many moments. Run it a few times after a change to what is written, or in which order.
 
 ## How the code is laid out
 
@@ -87,6 +87,7 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 - `tests/sdks/` holds one folder for each Sentry SDK, with a small application and the `captures` of what its SDK sent with its own transport. `tests/suite/captures.rs` sends them to Warder again, without Docker or the network. `tests/suite/live.rs` runs the applications in Docker: `live::check` sees whether the SDKs do what Warder answers, and whether the snippets in a Project's settings work.
 - `tests/suite/certificates.rs` tests TLS. `Authority` in `tests/suite/support/authority.rs` is a certificate authority in Docker, with keys made for each test, and stands for the way to Warder's host. `TestServer::start_with_tls` uses it with a clock that the test moves. No test asks a real authority.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
+- `tests/suite/crashes.rs` kills it again and again while SDKs send to it, at set times and right after a file has changed. Then it counts what was answered. If Warder writes something new, send it there too, and add its file to `moments`.
 - `TestServer::break_disk` makes storing Events fail as a disk would, which keeps them in the Backlog until `mend_disk`. `tests/suite/setting_aside.rs` also shows how to make one envelope fail.
 - `tests/suite/budget.rs` runs the release build in a container with hard limits, under load. `application_event` in `tests/suite/support/generated/events.rs` makes its Events. To load Warder with something new, add it to `Load`.
 - A request without room waits for a second of the test's clock, so it waits until the test moves that. `tests/suite/room.rs` shows how, and `Sdk::stall` holds room.

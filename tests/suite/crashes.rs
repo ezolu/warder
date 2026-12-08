@@ -1,0 +1,296 @@
+//! The built binary, killed again and again while SDKs send to it. Whatever it answered `200` must be there
+//! once, at whatever moment it ended.
+
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
+};
+
+use rusqlite::Connection;
+use serde_json::json;
+use tokio::task::{JoinSet, spawn_blocking};
+
+use crate::{
+    issues::listed,
+    support::{
+        PATIENCE,
+        browser::Browser,
+        people::set_up_in,
+        process::WarderProcess,
+        sdk::{Sdk, create_project, envelope, event_id, logs_envelope, open_until_it_shows},
+        soon,
+    },
+};
+
+/// Those whose Events and Logs are fine. One more sends what cannot be processed.
+const PROJECTS: usize = 3;
+/// How many send to each Project at the same time.
+const SENDERS: usize = 2;
+/// How many envelopes cannot be processed.
+const BAD: i64 = 4;
+
+/// When to kill the server, from the moment that SDKs send to it.
+#[derive(Clone, Copy, Debug)]
+enum Moment {
+    After(Duration),
+    /// Right after something below this path has changed so many times. What is written one after the other
+    /// is the Backlog, payloads, Logs, the main database, and the Backlog again.
+    Change(&'static str, usize),
+}
+
+fn moments() -> Vec<Moment> {
+    let mut moments = Vec::new();
+    for round in 0..8 {
+        moments.push(Moment::After(Duration::from_micros(500 + 7300 * round)));
+        for path in [
+            "backlog.sqlite3-wal",
+            "events",
+            "logs",
+            "warder.sqlite3-wal",
+        ] {
+            moments.push(Moment::Change(path, 1 + round as usize * 3));
+        }
+    }
+    moments
+}
+
+/// Returns when it has come.
+fn wait_for(moment: Moment, data_dir: &Path) {
+    match moment {
+        Moment::After(time) => std::thread::sleep(time),
+        Moment::Change(path, times) => {
+            let path = data_dir.join(path);
+            let started = Instant::now();
+            let mut last = state(&path);
+            let mut changes = 0;
+            // It never sleeps, as what follows on a change comes soon.
+            while changes < times {
+                assert!(started.elapsed() < PATIENCE, "{path:?} does not change");
+                let now = state(&path);
+                if now != last {
+                    last = now;
+                    changes += 1;
+                }
+            }
+        }
+    }
+}
+
+/// Changes when something is written below `path`.
+fn state(path: &Path) -> Vec<(PathBuf, u64, Option<SystemTime>)> {
+    // A file can be gone by the time it is looked at.
+    let Ok(metadata) = fs::metadata(path) else {
+        return Vec::new();
+    };
+    let mut state = vec![(path.to_owned(), metadata.len(), metadata.modified().ok())];
+    if metadata.is_dir() {
+        for entry in fs::read_dir(path).into_iter().flatten().flatten() {
+            state.extend(self::state(&entry.path()));
+        }
+    }
+    state
+}
+
+/// What one sender sent in one round.
+#[derive(Default)]
+struct Sent {
+    /// The message of each Log.
+    logs: Vec<String>,
+    /// How many Events, which all belong to one Issue.
+    events: usize,
+    /// What got no answer. An SDK can send that again.
+    unanswered: Option<String>,
+}
+
+/// Sends one envelope after the other until the server is gone.
+async fn send_until_killed(sdk: Sdk, round: usize, sender: usize) -> Sent {
+    let mut sent = Sent::default();
+    for number in 0.. {
+        let mut body = String::new();
+        if number % 3 != 1 {
+            let event = json!({
+                "message": issue(round, sender),
+                "fingerprint": [issue(round, sender)],
+                "extra": "a".repeat(if number % 5 == 0 { 50_000 } else { 100 }),
+            });
+            let id = event_id((round * 100 + sender) * 1_000_000 + number);
+            body = envelope(&id, &event);
+            sent.events += 1;
+        }
+        if number % 3 != 0 {
+            let messages = [0, 1].map(|log| format!("Paid {round}-{sender}-{number}-{log}"));
+            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+            let now = now.unwrap().as_secs_f64();
+            let logs = messages
+                .clone()
+                .map(|message| json!({ "timestamp": now, "level": "info", "body": message }));
+            let logs = logs_envelope(&logs);
+            if body.is_empty() {
+                body = logs;
+            } else {
+                body += logs.split_once('\n').unwrap().1;
+            }
+            sent.logs.extend(messages);
+        }
+        match sdk.post().body(body.clone()).send().await {
+            Ok(answer) => assert_eq!(answer.status(), 200),
+            Err(_) => {
+                sent.unanswered = Some(body);
+                return sent;
+            }
+        }
+        // Slow enough for processing to keep up, so that each step of it comes again and again.
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    sent
+}
+
+fn issue(round: usize, sender: usize) -> String {
+    format!("Round {round} of sender {sender}")
+}
+
+/// Starts the server again, for the same people and SDKs.
+async fn start(data_dir: &Path, before: &Browser) -> (WarderProcess, Browser, Vec<Sdk>) {
+    let warder = WarderProcess::start(data_dir);
+    let mut browser = Browser::at(warder.url(""), warder.url(""));
+    browser.cookies = before.cookies.clone();
+    let mut sdks = Vec::new();
+    for project in 1..=PROJECTS {
+        let settings = format!("/projects/{project}/settings");
+        sdks.push(Sdk::new(&browser.open(&settings).await));
+    }
+    (warder, browser, sdks)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn everything_that_was_answered_is_there_once_whenever_the_server_is_killed() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = data_dir.path();
+    let warder = WarderProcess::start(data_dir);
+    let browser = Browser::at(warder.url(""), warder.url(""));
+    let (mut browser, _) = set_up_in(browser, "").await;
+    for _ in 0..PROJECTS {
+        create_project(&mut browser, "Checkout").await;
+    }
+    let bad = Sdk::new(&create_project(&mut browser, "Bad").await);
+    let main = Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON issues WHEN new.title = 'Bad'
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    main.execute_batch(refuse).unwrap();
+    drop(main);
+    for number in 0..BAD {
+        bad.capture(&event_id(number as usize), &json!({ "message": "Bad" }))
+            .await;
+    }
+    warder.kill();
+
+    let mut logs = vec![BTreeSet::new(); PROJECTS];
+    let mut issues = vec![BTreeMap::new(); PROJECTS];
+    let mut unanswered: Vec<(usize, String)> = Vec::new();
+    for (round, moment) in moments().into_iter().enumerate() {
+        let (warder, _, sdks) = start(data_dir, &browser).await;
+        let mut sending = JoinSet::new();
+        for sender in 0..PROJECTS * SENDERS {
+            let project = sender % PROJECTS;
+            let sdk = sdks[project].clone();
+            sending.spawn(
+                async move { (project, sender, send_until_killed(sdk, round, sender).await) },
+            );
+        }
+        // Beside the others, and perhaps in vain again.
+        let mut sending_again = JoinSet::new();
+        for (project, body) in unanswered {
+            let request = sdks[project].post().body(body.clone());
+            sending_again.spawn(async move {
+                let answer = request.send().await;
+                assert!(answer.as_ref().is_ok_and(|it| it.status() == 200) || answer.is_err());
+                answer.is_err().then_some((project, body))
+            });
+        }
+        let killed = {
+            let data_dir = data_dir.to_owned();
+            spawn_blocking(move || {
+                wait_for(moment, &data_dir);
+                warder.kill()
+            })
+        };
+        let killed = killed.await.unwrap();
+        for entry in &killed.log {
+            // Nothing went wrong but what was meant to.
+            let is_fine = entry["level"] == "INFO" || entry["fields"]["project"] == PROJECTS + 1;
+            assert!(is_fine, "{moment:?}: {entry}");
+        }
+        unanswered = sending_again
+            .join_all()
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        while let Some(sent) = sending.join_next().await {
+            let (project, sender, sent) = sent.unwrap();
+            logs[project].extend(sent.logs);
+            if sent.events > 0 {
+                issues[project].insert(issue(round, sender), sent.events);
+            }
+            unanswered.extend(sent.unanswered.map(|body| (project, body)));
+        }
+    }
+
+    let (warder, mut browser, sdks) = start(data_dir, &browser).await;
+    for (project, body) in unanswered {
+        assert_eq!(sdks[project].send(body).await.status, 200);
+    }
+    for (project, sdk) in sdks.iter().enumerate() {
+        // Those before it were processed by the time it shows.
+        sdk.capture(&event_id(1), &json!({ "message": "The end" }))
+            .await;
+        let address = format!("/projects/{}", project + 1);
+        let page = open_until_it_shows(&mut browser, &format!("{address}/issues"), "The end").await;
+        let mut found: BTreeMap<_, _> = listed(&page).into_iter().collect();
+        assert_eq!(found.remove("The end").unwrap(), "1 Event");
+        let expected = issues[project].iter().map(|(title, events)| {
+            let plural = if *events == 1 { "" } else { "s" };
+            (title.clone(), format!("{events} Event{plural}"))
+        });
+        assert_eq!(found, expected.collect());
+        for title in found.keys() {
+            let issue = browser
+                .open(&page.link(&format!("<b>{title}</b>")).unwrap())
+                .await;
+            assert!(!issue.html.contains("cannot be read"), "{title}");
+            issue.shows("<h3>Payload</h3>");
+        }
+
+        let mut found = Vec::new();
+        let mut page = browser.open(&format!("{address}/logs")).await;
+        loop {
+            found.extend(page.logs().into_iter().map(|log| log.message));
+            let Some(older) = page.link("Older Logs") else {
+                break;
+            };
+            page = browser.open(&older).await;
+        }
+        found.sort();
+        let expected: Vec<_> = logs[project].iter().cloned().collect();
+        assert_eq!(found, expected);
+    }
+    // The bad ones were tried in each round, and are kept apart once each.
+    let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();
+    let count = |sql| {
+        backlog
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    let all_set_aside = async {
+        while count("SELECT count(*) FROM envelopes") > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(all_set_aside).await;
+    assert_eq!(count("SELECT count(*) FROM set_aside"), BAD);
+    assert_eq!(count("SELECT count(DISTINCT event_id) FROM set_aside"), BAD);
+    assert_eq!(count("SELECT count(*) FROM tries"), 0);
+    assert!(warder.stop().status.success());
+}
