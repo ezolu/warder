@@ -153,7 +153,17 @@ async fn logs_of_many_projects_and_days_take_little_memory_and_few_open_files() 
         };
         soon(shown).await;
     }
-    assert_eq!(browser.open("/logs").await.logs().len(), 100);
+    // Other tests can keep the disk so busy that a search does not get through 40 files in its second. Then it
+    // says so, and goes on from there.
+    let all = async {
+        let mut page = browser.open("/logs").await;
+        let mut seen = page.logs().len();
+        while seen < 100 {
+            page = browser.open(&page.link("Search older Logs").unwrap()).await;
+            seen += page.logs().len();
+        }
+    };
+    soon(all).await;
     let files = files(&data_dir.path().join("logs"));
     let days = files
         .keys()
