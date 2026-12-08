@@ -7,6 +7,7 @@ mod in_trace;
 mod index;
 mod lifecycle;
 mod list;
+mod mutes;
 mod payload;
 mod releases;
 mod search;
@@ -15,14 +16,15 @@ mod tags;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
-use tokio::task::spawn_blocking;
+use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
     hours::Hours,
     in_trace::InTrace,
-    lifecycle::{Action, Entry, Happening, History, Outcome, Status},
+    lifecycle::{Action, End, Entry, Happening, History, Outcome, Status},
     list::{Listed, Position, State, Wanted},
+    mutes::{EndingMutes, MOST_EVENTS as MOST_MUTED_EVENTS, Mute, Volume},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
     releases::{OFFERED as RELEASES_OFFERED, Release, precedence},
     search::Search,
@@ -96,11 +98,17 @@ pub struct Steps {
 pub struct Issues {
     storage: Storage,
     clock: Clock,
+    /// When the first Mute until a time ends, as [`EndingMutes`] waits for it. It follows the database.
+    next_end: watch::Sender<Option<Timestamp>>,
 }
 
 impl Issues {
     pub fn new(storage: Storage, clock: Clock) -> Self {
-        Self { storage, clock }
+        Self {
+            storage,
+            clock,
+            next_end: watch::Sender::default(),
+        }
     }
 
     /// Does `action` with the Issue of `project` with the id `issue`, unless it changed since it had `revision`.
@@ -117,8 +125,17 @@ impl Issues {
             revision,
         };
         let (member, now) = (member.clone(), self.clock.now());
-        let act = move |main: &Transaction<'_>| lifecycle::act(main, target, action, &member, now);
-        self.storage.write(act).await
+        let act = move |main: &Transaction<'_>, last_envelope| {
+            let moment = mutes::Moment { now, last_envelope };
+            let outcome = lifecycle::act(main, target, action, &member, moment)?;
+            Ok::<_, storage::Error>((outcome, mutes::first_end(main)?))
+        };
+        let next_end = self.next_end.clone();
+        let then = move |(_, first): &(Outcome, Option<Timestamp>)| {
+            next_end.send_if_modified(|next| std::mem::replace(next, *first) != *first);
+        };
+        let (outcome, _) = self.storage.write_among_arrivals(act, then).await?;
+        Ok(outcome)
     }
 
     /// What happened to the Issue with the id `issue`, the last first. A long history has several parts, and
@@ -219,8 +236,11 @@ impl Issues {
 fn read_issue(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Issue> {
     let mut query = main.prepare_cached(
         "SELECT issues.project_id, title, event_count, first_seen_at, last_seen_at, hours, revision,
-            state, awaits_release, releases.id, releases.name
-        FROM issues LEFT JOIN releases ON releases.id = fixed_in WHERE issues.id = ?1",
+            state, awaits_release, releases.id, releases.name, until_at, events, window_seconds
+        FROM issues
+        LEFT JOIN releases ON releases.id = fixed_in
+        LEFT JOIN mutes ON mutes.issue_id = issues.id
+        WHERE issues.id = ?1",
     )?;
     query.query_row([id], |row| {
         Ok(Issue {

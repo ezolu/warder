@@ -473,6 +473,23 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     for page in [&changed_issue, &changed_preview] {
         assert_eq!(page.status, 409);
     }
+    let fields = [("until", "2030-01-02T00:00")];
+    let muted_issue = browser.submit(&resolved_issue, "Mute until then", &fields);
+    let muted_issue = muted_issue.await;
+    muted_issue.shows("It is muted until");
+    let wrong_mutes = [
+        ("Mute until then", "until"),
+        ("Mute until that many", "events"),
+    ];
+    let mut wrong_mute = Vec::new();
+    for (button, field) in wrong_mutes {
+        let fields = [(field, "never"), ("within", "3600")];
+        for page in [&muted_issue, &preview_of_stack] {
+            let refused = browser.submit(page, button, &fields).await;
+            assert_eq!(refused.status, 422);
+            wrong_mute.push(refused);
+        }
+    }
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())
@@ -504,7 +521,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
             pages.push(visitor.submit(&forgot, "Email me a link", fields).await);
         }
     }
+    pages.extend(wrong_mute);
     pages.extend([
+        muted_issue,
         forgot,
         visitor.open(&format!("{path}/sign-in?after=reset")).await,
         password,

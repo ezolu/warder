@@ -48,6 +48,8 @@ pub struct NewEvent {
     title: String,
     happened_at: Timestamp,
     received_at: Timestamp,
+    /// The id of its envelope in the Backlog.
+    envelope: i64,
     release: Option<String>,
     environment: Option<String>,
     trace_id: Option<[u8; 16]>,
@@ -60,8 +62,8 @@ pub struct NewEvent {
 }
 
 impl NewEvent {
-    /// The Event in `envelope` with the id `event_id`.
-    pub fn new(envelope: &Envelope, event_id: [u8; 16], event: &Value) -> Self {
+    /// The Event with the id `event_id` in `envelope`, which has the id `waiting` in the Backlog.
+    pub fn new(waiting: i64, envelope: &Envelope, event_id: [u8; 16], event: &Value) -> Self {
         let &Envelope {
             organisation_id,
             project_id,
@@ -76,6 +78,7 @@ impl NewEvent {
             title: payload::title(event),
             happened_at: payload::happened_at(event, received_at),
             received_at,
+            envelope: waiting,
             release: payload::name(&event["release"]),
             environment: payload::name(&event["environment"]),
             trace_id: payload::trace_id(event),
@@ -173,6 +176,7 @@ fn store_one(
         project: event.project_id,
         issue: issue.id,
         row,
+        arrival: (event.envelope, event.received_at),
         is_first: number == 1,
         seen: seen.as_ref(),
     };

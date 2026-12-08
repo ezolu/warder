@@ -7,15 +7,22 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
+use jiff::{SignedDuration, Timestamp};
 use serde::Deserialize;
+use serde_json::Value;
 
-use super::{Asked, list, query, short, show};
+use super::{Asked, list, query, short, show, span};
 use crate::{
-    events::{Action, Issue, Outcome, RELEASES_OFFERED, Release, Status, hex_id},
+    events::{
+        self, Action, Issue, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED, Release, Status,
+        Volume, hex_id,
+    },
     links::Link,
     pages::{
-        App,
+        App, date,
         failure::Failure,
+        field::Field,
+        number,
         projects::{IssueId, OpenProject},
         redirect,
         visit::Visit,
@@ -34,6 +41,105 @@ const OPEN: &str = "open";
 const RESOLVE: &str = "resolve";
 const RESOLVE_IN_NEXT: &str = "resolve_in_next";
 const RESOLVE_IN: &str = "resolve_in";
+const MUTE: &str = "mute";
+const MUTE_UNTIL: &str = "mute_until";
+const MUTE_UNTIL_VOLUME: &str = "mute_until_volume";
+
+/// What the form for a Mute offers as the time within which so many Events arrive, in seconds.
+const WINDOWS: [i64; 5] = [
+    60,
+    60 * 60,
+    24 * 60 * 60,
+    7 * 24 * 60 * 60,
+    30 * 24 * 60 * 60,
+];
+
+/// What the forms for a Mute start with.
+const USUAL: Volume = Volume {
+    events: 100,
+    seconds: 60 * 60,
+};
+
+/// Why nothing was done.
+pub enum Refused {
+    /// Something else has changed the Issue since the person saw it.
+    Stale,
+    /// This is no time to mute it until.
+    Until(String),
+    /// This is no number of Events to mute it until.
+    Volume { events: String, seconds: i64 },
+}
+
+impl Refused {
+    fn status(&self) -> StatusCode {
+        match self {
+            Self::Stale => StatusCode::CONFLICT,
+            Self::Until(_) | Self::Volume { .. } => StatusCode::UNPROCESSABLE_ENTITY,
+        }
+    }
+}
+
+/// What the forms for a Mute show.
+struct MuteForms {
+    until: String,
+    until_problem: Option<&'static str>,
+    events: String,
+    events_problem: Option<String>,
+    seconds: i64,
+}
+
+impl MuteForms {
+    fn new(status: &Status, refused: Option<&Refused>, now: Timestamp) -> Self {
+        let until = match status {
+            Status::Muted(Mute::Until(time)) => Some(*time),
+            _ => now.checked_add(SignedDuration::from_hours(24)).ok(),
+        };
+        let volume = match status {
+            Status::Muted(Mute::UntilVolume(volume)) => *volume,
+            _ => USUAL,
+        };
+        let mut forms = Self {
+            until: until.map_or_else(String::new, |it| it.strftime("%Y-%m-%dT%H:%M").to_string()),
+            until_problem: None,
+            events: volume.events.to_string(),
+            events_problem: None,
+            seconds: volume.seconds,
+        };
+        match refused {
+            Some(Refused::Until(typed)) => {
+                forms.until.clone_from(typed);
+                forms.until_problem = Some("Enter a date and a time that are still to come.");
+            }
+            Some(Refused::Volume { events, seconds }) => {
+                forms.events.clone_from(events);
+                forms.seconds = *seconds;
+                let most = number(MOST_MUTED_EVENTS);
+                forms.events_problem = Some(format!("Enter a whole number from 1 to {most}."));
+            }
+            Some(Refused::Stale) | None => {}
+        }
+        forms
+    }
+
+    /// Whether they are shown before someone asks for them.
+    fn are_open(&self) -> bool {
+        self.until_problem.is_some() || self.events_problem.is_some()
+    }
+
+    fn until(&self) -> Field<'_> {
+        Field::new("Until, in UTC", "until", "datetime-local", "off")
+            .value(&self.until)
+            .problem(self.until_problem)
+    }
+
+    fn events(&self) -> Field<'_> {
+        Field::new("Events", "events", "text", "off")
+            .value(&self.events)
+            .number()
+            .help("Those count that arrive after you mute it.")
+            .problem(self.events_problem.as_deref())
+    }
+}
 
 impl Member {
     fn works_issues(&self) -> bool {
@@ -53,6 +159,7 @@ pub struct Actions {
     fields: Vec<(&'static str, String)>,
     /// `None` if the Member may only read.
     releases: Option<Vec<Release>>,
+    mute: MuteForms,
     is_stale: bool,
 }
 
@@ -67,7 +174,7 @@ impl Actions {
         project: &Project,
         issue: &Issue,
         fields: Vec<(&'static str, String)>,
-        is_stale: bool,
+        refused: Option<&Refused>,
     ) -> Result<Self, Failure> {
         let to = project.address(&format!("issues/{}/state", issue.id));
         let releases = match member.works_issues() {
@@ -81,7 +188,8 @@ impl Actions {
             revision: issue.revision,
             fields,
             releases,
-            is_stale,
+            mute: MuteForms::new(&issue.status, refused, app.clock.now()),
+            is_stale: matches!(refused, Some(Refused::Stale)),
         })
     }
 
@@ -94,10 +202,22 @@ impl Actions {
         !self.offers(Action::ResolveIn(release.id))
     }
 
+    fn is_muted(&self) -> bool {
+        matches!(self.status, Status::Muted(_))
+    }
+
     /// What will change the Issue by itself.
     fn outlook(&self) -> Option<String> {
         match &self.status {
-            Status::Open | Status::Muted => None,
+            Status::Open => None,
+            Status::Muted(mute) => Some(match mute {
+                Mute::Forever => "It stays muted until someone ends that.".to_owned(),
+                Mute::Until(time) => format!("It is muted until {}.", date(time)),
+                Mute::UntilVolume(volume) => {
+                    let events = volume.in_words("arrives", "arrive");
+                    format!("It is muted until {events}.")
+                }
+            }),
             Status::AwaitsRelease => {
                 Some("It will be resolved when an Event comes from a newer Release.".to_owned())
             }
@@ -118,6 +238,11 @@ pub struct Fields {
     revision: String,
     /// The id of the Release with the fix, for [`RESOLVE_IN`].
     fixed_in: String,
+    /// For [`MUTE_UNTIL`].
+    until: String,
+    /// For [`MUTE_UNTIL_VOLUME`], with the time in seconds.
+    events: String,
+    within: String,
     /// [`LIST`].
     list: String,
     /// The id of the Event that the page of the Issue showed, unless it was the latest, and which frames.
@@ -129,19 +254,38 @@ pub struct Fields {
 }
 
 impl Fields {
-    fn action(&self) -> Option<Action> {
-        Some(match self.action.as_str() {
+    /// What to do, or why that cannot be done at `now`. `None` if no form sends this.
+    fn action(&self, now: Timestamp) -> Option<Result<Action, Refused>> {
+        Some(Ok(match self.action.as_str() {
             OPEN => Action::Open,
             RESOLVE => Action::Resolve,
             RESOLVE_IN_NEXT => Action::ResolveInNextRelease,
             RESOLVE_IN => Action::ResolveIn(self.fixed_in.parse().ok()?),
+            MUTE => Action::Mute(Mute::Forever),
+            MUTE_UNTIL => match events::time(&Value::from(self.until.trim())) {
+                Some(time) if time > now => Action::Mute(Mute::Until(time)),
+                _ => return Some(Err(Refused::Until(self.until.clone()))),
+            },
+            MUTE_UNTIL_VOLUME => {
+                let seconds = self.within.parse().ok();
+                let seconds = seconds.filter(|seconds| WINDOWS.contains(seconds))?;
+                match self.events.trim().parse() {
+                    Ok(events @ 1..=MOST_MUTED_EVENTS) => {
+                        Action::Mute(Mute::UntilVolume(Volume { events, seconds }))
+                    }
+                    _ => {
+                        let events = self.events.clone();
+                        return Some(Err(Refused::Volume { events, seconds }));
+                    }
+                }
+            }
             _ => return None,
-        })
+        }))
     }
 }
 
-/// Does what the form says and leads back to where it was. If something else has changed the Issue since, it changes
-/// nothing, and shows the Issue as it is now.
+/// Does what the form says and leads back to where it was. If that cannot be done, or something else has changed the
+/// Issue since, it changes nothing, and shows the Issue as it is now.
 pub async fn act(
     State(app): State<App>,
     visit: Visit,
@@ -150,7 +294,7 @@ pub async fn act(
     IssueId(id): IssueId,
     Form(fields): Form<Fields>,
 ) -> Result<Response, Failure> {
-    let action = fields.action().ok_or(Failure::NotFound)?;
+    let action = fields.action(app.clock.now()).ok_or(Failure::NotFound)?;
     let revision = fields.revision.parse().map_err(|_| Failure::NotFound)?;
     let of = match fields.list.as_str() {
         "" => None,
@@ -168,12 +312,20 @@ pub async fn act(
     };
     asked.only_own()?;
     let list = fields.asked.with_preview(id);
-    let acting = app
-        .issues
-        .act(&open.project, (id, revision), action, &member);
-    match acting.await? {
-        Outcome::Gone => Err(Failure::NotFound),
-        Outcome::Changed | Outcome::Unchanged => {
+    let outcome = match action {
+        Ok(action) => {
+            let seen = (id, revision);
+            let acting = app.issues.act(&open.project, seen, action, &member);
+            match acting.await? {
+                Outcome::Gone => return Err(Failure::NotFound),
+                Outcome::Changed | Outcome::Unchanged => Ok(()),
+                Outcome::Stale => Err(Refused::Stale),
+            }
+        }
+        Err(refused) => Err(refused),
+    };
+    match outcome {
+        Ok(()) => {
             let address = match (of, &fields.event[..]) {
                 (Some(of), _) => {
                     let address = list.address(&list::page_of(of));
@@ -192,12 +344,13 @@ pub async fn act(
                 &app.links.in_organisation(&member.organisation, &address),
             ))
         }
-        Outcome::Stale => {
+        Err(refused) => {
+            let why = Some(&refused);
             let page = match of {
-                Some(of) => list::draw(&app, &visit, &member, of, &list, true).await?,
-                None => show(&app, &visit, &member, &open, (id, event), &asked, true).await?,
+                Some(of) => list::draw(&app, &visit, &member, of, &list, why).await?,
+                None => show(&app, &visit, &member, &open, (id, event), &asked, why).await?,
             };
-            Ok((StatusCode::CONFLICT, page).into_response())
+            Ok((refused.status(), page).into_response())
         }
     }
 }

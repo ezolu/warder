@@ -10,6 +10,7 @@ pub mod people;
 pub mod process;
 pub mod sdk;
 pub mod server;
+pub mod shop;
 
 use std::time::Duration;
 

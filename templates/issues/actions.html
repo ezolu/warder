@@ -24,7 +24,7 @@
 {%- endif %}
 {%- if self.offers(Action::Open) %}
 {%- call start(OPEN) %}{% endcall %}
-<button data-variant="secondary">Open again</button>
+<button data-variant="secondary">{% if self.is_muted() %}End Mute{% else %}Open again{% endif %}</button>
 </form>
 {%- endif %}
 {%- if self.offers(Action::ResolveInNextRelease) %}
@@ -49,6 +49,37 @@
 </form>
 </details>
 {%- endif %}
+<details class="inline"{% if mute.are_open() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{% if self.is_muted() %}Change Mute{% else %}Mute{% endif %}</summary>
+<div>
+<p class="help">A muted Issue still takes Events and counts them. It opens when the Mute ends.</p>
+{%- if self.offers(Action::Mute(Mute::Forever)) %}
+{%- call start(MUTE) %}{% endcall %}
+<button>Mute forever</button>
+</form>
+{%- endif %}
+{%- call start(MUTE_UNTIL) %}{% endcall %}
+<div class="mute-fields">
+{{ mute.until() }}
+</div>
+<button>Mute until then</button>
+</form>
+{%- call start(MUTE_UNTIL_VOLUME) %}{% endcall %}
+<div class="mute-fields">
+{{ mute.events() }}
+<div class="field">
+<label for="within">Arrive within</label>
+<select id="within" name="within">
+{%- for seconds in WINDOWS %}
+<option value="{{ seconds }}"{% if seconds == mute.seconds %} selected{% endif %}>{{ self::span(seconds) }}</option>
+{%- endfor %}
+</select>
+</div>
+</div>
+<button>Mute until that many arrive</button>
+</form>
+</div>
+</details>
 </div>
 {%- endif %}
 </div>

@@ -223,12 +223,24 @@ impl Storage {
         T: Send + 'static,
         E: From<Error> + Send + 'static,
     {
+        let in_transaction = |writable: &mut Writable| change(&mut writable.main, work, then);
+        self.0.writer.run(in_transaction).await?
+    }
+
+    /// Like [`Storage::write_then`], and also gives `work` the id of the envelope that was saved last in the Backlog,
+    /// whether it was processed since or not. Whatever arrives after `work` gets a higher one.
+    pub(crate) async fn write_among_arrivals<T, E>(
+        &self,
+        work: impl FnOnce(&Transaction<'_>, i64) -> Result<T, E> + Send + 'static,
+        then: impl FnOnce(&T) + Send + 'static,
+    ) -> Result<T, E>
+    where
+        T: Send + 'static,
+        E: From<Error> + Send + 'static,
+    {
         let in_transaction = |writable: &mut Writable| {
-            let transaction = writable.main.transaction().map_err(Error::from)?;
-            let value = work(&transaction)?;
-            transaction.commit().map_err(Error::from)?;
-            then(&value);
-            Ok(value)
+            let last = backlog::last(&writable.backlog)?;
+            change(&mut writable.main, |main| work(main, last), then)
         };
         self.0.writer.run(in_transaction).await?
     }
@@ -438,6 +450,19 @@ impl Storage {
         self.0.log_reads.close();
         self.0.writer.close().await;
     }
+}
+
+/// Runs `work` in one transaction, and then `then` with what it returned.
+fn change<T, E: From<Error>>(
+    main: &mut Connection,
+    work: impl FnOnce(&Transaction<'_>) -> Result<T, E>,
+    then: impl FnOnce(&T),
+) -> Result<T, E> {
+    let transaction = main.transaction().map_err(Error::from)?;
+    let value = work(&transaction)?;
+    transaction.commit().map_err(Error::from)?;
+    then(&value);
+    Ok(value)
 }
 
 /// Lets its holder read Logs. Dropping it lets the next one in.

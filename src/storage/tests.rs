@@ -359,8 +359,10 @@ async fn a_damaged_backlog_opens_with_what_can_still_be_read() {
             organisation_id: 1,
             project_id,
         };
+        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+        let first = waiting.iter().find(|one| one.sender == sender).unwrap();
         for _ in 0..3 {
-            fail(&storage, project_id + 1, sender).await;
+            fail(&storage, first.id, sender).await;
         }
     }
     storage.close().await;
@@ -466,7 +468,9 @@ async fn organisations_take_turns_and_so_do_the_projects_of_each() {
     assert!(projects[9..].iter().all(|project| *project == 11));
     let noisy = waiting.iter().filter(|it| it.sender.project_id == 11);
     let noisy: Vec<_> = noisy.map(|it| it.id).collect();
-    assert_eq!(noisy, (1..=noisy.len() as i64).collect::<Vec<_>>());
+    // None is left out, from the one on that was saved before all others.
+    assert_eq!(Some(noisy[0]), waiting.iter().map(|it| it.id).min());
+    assert_eq!(noisy, (noisy[0]..).take(noisy.len()).collect::<Vec<_>>());
 }
 
 #[tokio::test]

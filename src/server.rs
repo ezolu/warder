@@ -24,7 +24,7 @@ use tokio::{
 use crate::{
     BaseUrl, Clock,
     commands::{self, Socket},
-    events::Issues,
+    events::{EndingMutes, Issues},
     ingest::Ingest,
     links::Links,
     logs::{Live, Logs},
@@ -101,6 +101,7 @@ pub struct Server {
     commands: Socket,
     live: Live,
     processing: Processing,
+    ending_mutes: EndingMutes,
     saving_losses: Saving,
     sending: Option<Sending>,
 }
@@ -168,11 +169,12 @@ impl Server {
         };
         let saving_losses = Saving::start(losses.clone());
         let live = Live::default();
+        let issues = Issues::new(storage.clone(), clock.clone());
         let app = App {
             links,
             clock: clock.clone(),
             people,
-            issues: Issues::new(storage.clone(), clock.clone()),
+            issues: issues.clone(),
             logs: Logs::new(storage.clone(), live.clone(), clock.clone()),
             ingest,
             losses,
@@ -180,6 +182,7 @@ impl Server {
             mailer,
         };
         let processing = Processing::start(storage.clone(), live.clone(), clock.clone());
+        let ending_mutes = EndingMutes::start(issues);
         let router = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
@@ -208,6 +211,7 @@ impl Server {
             commands,
             live,
             processing,
+            ending_mutes,
             saving_losses,
             sending,
         })
@@ -260,6 +264,7 @@ impl Server {
             }
         }
         self.processing.stop().await;
+        self.ending_mutes.stop().await;
         self.saving_losses.stop().await;
         self.storage.close().await;
     }

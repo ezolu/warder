@@ -11,6 +11,7 @@ use super::{
     Issues, Listed, NewEvent, Search, State, Wanted,
     lifecycle::AWAITING_RELEASE,
     list::{BELOW, LAST_BEFORE, MOVED, NAMES},
+    mutes::{FIRST_END, OVER},
     releases::HIGHEST,
     store,
 };
@@ -48,7 +49,7 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
     let (_data_dir, storage, _) = open().await;
     let check = |main: &Transaction<'_>| {
         let place = params![1, "open", 5, 5, 50];
-        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 6] = [
+        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 8] = [
             (BELOW, place, "COVERING INDEX issues_by_last_seen"),
             (MOVED, place, "COVERING INDEX issues_by_last_seen"),
             (LAST_BEFORE, params![1, 5], "COVERING INDEX events_of_issue"),
@@ -63,6 +64,8 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
                 params![1],
                 "INDEX issues_awaiting_release",
             ),
+            (FIRST_END, params![], "INDEX mutes_by_end"),
+            (OVER, params![1, 5], "INDEX mutes_by_end"),
         ];
         for (sql, values, index) in queries {
             let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
@@ -140,7 +143,7 @@ fn new_event(number: u64, issue: u64, at: Timestamp) -> NewEvent {
         items: Vec::new(),
     };
     let id = u128::from(number).to_be_bytes();
-    NewEvent::new(&envelope, id, &event(number, issue))
+    NewEvent::new(0, &envelope, id, &event(number, issue))
 }
 
 /// Fills a database as if 90 days had gone by, and prints how long each kind of list takes. `ISSUES` and `EVENTS`

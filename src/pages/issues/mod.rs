@@ -16,7 +16,11 @@ use axum::{
 };
 use serde::Deserialize;
 
-use self::{acting::Actions, breakdown::Beside, carried::Carried};
+use self::{
+    acting::{Actions, Refused},
+    breakdown::Beside,
+    carried::Carried,
+};
 
 use super::{
     App, date,
@@ -28,7 +32,9 @@ use super::{
     visit::Visit,
 };
 use crate::{
-    events::{Entry, EventId, Happening, History, Issue, OpenEvent, Status, Steps},
+    events::{
+        End, Entry, EventId, Happening, History, Issue, Mute, OpenEvent, Status, Steps, Volume,
+    },
     links::Link,
     people::{Member, hex},
     projects::Project,
@@ -161,13 +167,36 @@ fn short(name: &str) -> String {
 
 /// What the template uses.
 impl Entry {
-    fn what(&self) -> &'static str {
-        match self.happening {
+    fn what(&self) -> String {
+        let what = match self.happening {
             Happening::New => "New Issue",
             Happening::Regression => "Regression",
             Happening::Resolved => "Resolved",
             Happening::AwaitsRelease => "Set to be resolved in the next Release",
             Happening::Opened => "Opened again",
+            Happening::Muted => {
+                return match self.mute {
+                    Some(Mute::Until(time)) => format!("Muted until {}", date(&time)),
+                    Some(Mute::UntilVolume(volume)) => {
+                        format!("Muted until {}", volume.in_words("arrives", "arrive"))
+                    }
+                    Some(Mute::Forever) | None => "Muted forever".to_owned(),
+                };
+            }
+            Happening::MuteEnded(_) => "Mute ended",
+        };
+        what.to_owned()
+    }
+
+    /// Why a Mute ended, unless someone just wanted it to.
+    fn about_end(&self) -> Option<String> {
+        match (self.happening, self.mute) {
+            (Happening::MuteEnded(End::Resolved), _) => Some("The Issue was resolved".to_owned()),
+            (Happening::MuteEnded(End::Time), _) => Some("Its time had come".to_owned()),
+            (Happening::MuteEnded(End::Volume), Some(Mute::UntilVolume(volume))) => {
+                Some(volume.in_words("arrived", "arrived"))
+            }
+            _ => None,
         }
     }
 
@@ -179,6 +208,30 @@ impl Entry {
             (Happening::Resolved, Some(_)) => format!("Fixed in Release {name}"),
             _ => format!("From Release {name}"),
         })
+    }
+}
+
+impl Volume {
+    /// "100 Events arrive within 1 hour", with `one` or `more` as the verb.
+    fn in_words(&self, one: &str, more: &str) -> String {
+        let events = match self.events {
+            1 => format!("1 Event {one}"),
+            events => format!("{} Events {more}", number(events)),
+        };
+        format!("{events} within {}", span(&self.seconds))
+    }
+}
+
+/// So many seconds, in words.
+fn span(seconds: &i64) -> String {
+    let units = [(24 * 60 * 60, "day"), (60 * 60, "hour"), (60, "minute")];
+    let unit = units.into_iter().find(|(unit, _)| seconds % unit == 0);
+    let (count, unit) = unit.map_or((*seconds, "second"), |(length, unit)| {
+        (seconds / length, unit)
+    });
+    match count {
+        1 => format!("1 {unit}"),
+        count => format!("{count} {unit}s"),
     }
 }
 
@@ -204,7 +257,7 @@ pub async fn issue(
     IssueId(id): IssueId,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    show(&app, &visit, &member, &open, (id, None), &asked, false).await
+    show(&app, &visit, &member, &open, (id, None), &asked, None).await
 }
 
 pub async fn event(
@@ -223,13 +276,13 @@ pub async fn event(
         &open,
         (id, Some(event)),
         &asked,
-        false,
+        None,
     )
     .await
 }
 
-/// The page of an Issue, with its Event `event` or else the latest. `is_stale` says that someone wanted to change the
-/// Issue, but something else had.
+/// The page of an Issue, with its Event `event` or else the latest. `refused` says why what
+/// someone wanted to do with the Issue was not done.
 async fn show(
     app: &App,
     visit: &Visit,
@@ -237,7 +290,7 @@ async fn show(
     open: &OpenProject,
     (id, event): (i64, Option<EventId>),
     asked: &Asked,
-    is_stale: bool,
+    refused: Option<&Refused>,
 ) -> Result<Response, Failure> {
     let (only_own, before) = (asked.only_own()?, asked.before()?);
     let found = app
@@ -252,7 +305,7 @@ async fn show(
     if let Some(event) = event {
         fields.push(("event", hex(&event)));
     }
-    let actions = Actions::new(app, visit, member, &open.project, &issue, fields, is_stale).await?;
+    let actions = Actions::new(app, visit, member, &open.project, &issue, fields, refused).await?;
     let history = app.issues.history(id, before).await?;
     let breakdown = app.issues.breakdown(id).await?;
     let breakdown = breakdown.and_then(|breakdown| {

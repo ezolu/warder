@@ -87,6 +87,23 @@ pub(super) fn save<'a>(
     Ok(transaction.commit()?)
 }
 
+/// Gives the envelopes of a new Backlog ids above those of any that was there before it, because the main database
+/// compares them: the first is the time in milliseconds, and there were never as many envelopes as that. Nothing
+/// changes if it has had ids before.
+pub(super) fn start_ids(backlog: &Connection, now: Timestamp) -> Result<(), Error> {
+    let sql = "INSERT INTO sqlite_sequence (name, seq) SELECT 'envelopes', ?1
+        WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'envelopes')";
+    backlog.execute(sql, [now.as_millisecond().max(0)])?;
+    Ok(())
+}
+
+/// The id of the envelope that was saved last, also if it is gone.
+pub(super) fn last(backlog: &Connection) -> Result<i64, Error> {
+    let mut find =
+        backlog.prepare_cached("SELECT seq FROM sqlite_sequence WHERE name = 'envelopes'")?;
+    Ok(find.query_row([], |row| row.get(0))?)
+}
+
 /// Counts what waits already in `room`.
 pub(super) fn count(backlog: &Connection, room: &Room) -> Result<(), Error> {
     let mut query = backlog.prepare(

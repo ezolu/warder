@@ -11,7 +11,7 @@ use serde::Deserialize;
 use url::form_urlencoded;
 
 use super::{
-    acting::{Actions, LIST, OF_ALL, OF_PROJECT},
+    acting::{Actions, LIST, OF_ALL, OF_PROJECT, Refused},
     preview::Preview,
 };
 use crate::{
@@ -263,7 +263,7 @@ pub async fn of_project(
     open: OpenProject,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, Some(&open), &asked, false).await
+    draw(&app, &visit, &member, Some(&open), &asked, None).await
 }
 
 pub async fn all(
@@ -272,7 +272,7 @@ pub async fn all(
     member: Member,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, None, &asked, false).await
+    draw(&app, &visit, &member, None, &asked, None).await
 }
 
 /// Puts what was typed into the address.
@@ -311,14 +311,14 @@ pub fn of_search(project: &Project, q: &str) -> String {
     asked.address(&project.address("issues"))
 }
 
-/// `is_stale` says that someone wanted to change the Issue in the preview, but something else had.
+/// `refused` says why what someone wanted to do with the Issue in the preview was not done.
 pub async fn draw(
     app: &App,
     visit: &Visit,
     member: &Member,
     open: Option<&OpenProject>,
     asked: &Asked,
-    is_stale: bool,
+    refused: Option<&Refused>,
 ) -> Result<Response, Failure> {
     let project = open.map(|open| &open.project);
     let projects = match project {
@@ -364,7 +364,7 @@ pub async fn draw(
                 of: if open.is_some() { OF_PROJECT } else { OF_ALL },
                 asked,
                 page: &page,
-                is_stale,
+                refused,
             };
             Some(preview(app, visit, member, id, &around).await?)
         }
@@ -416,7 +416,7 @@ struct Around<'a> {
     asked: &'a Asked,
     /// Its address without what is asked.
     page: &'a str,
-    is_stale: bool,
+    refused: Option<&'a Refused>,
 }
 
 /// The preview of the Issue with the id `id`.
@@ -440,7 +440,6 @@ async fn preview(
     // With these, whoever acts on it comes back to the same list.
     let fields = [(LIST, around.of)].into_iter().chain(asked.fields());
     let fields = fields.map(|(name, value)| (name, value.to_owned()));
-    let is_stale = around.is_stale;
     let actions = Actions::new(
         app,
         visit,
@@ -448,7 +447,7 @@ async fn preview(
         project,
         issue,
         fields.collect(),
-        is_stale,
+        around.refused,
     );
     let actions = actions.await?;
     let list = asked.without_preview().address(page);

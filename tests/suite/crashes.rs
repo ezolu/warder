@@ -194,9 +194,9 @@ async fn reopen_until_killed(sdk: Sdk, round: usize) -> String {
     unreachable!()
 }
 
-/// What happened to that Issue, the last first, each with the link to its Event if it has one.
-async fn history(browser: &mut Browser, list: &str) -> Vec<(String, Option<String>)> {
-    let listed = browser.open(&format!("{list}&q=\"{RESOLVED}\"")).await;
+/// What happened to the Issue called `title`, the last first, each with the link to its Event if it has one.
+async fn history(browser: &mut Browser, list: &str, title: &str) -> Vec<(String, Option<String>)> {
+    let listed = browser.open(&format!("{list}&q=\"{title}\"")).await;
     let preview = browser.open(&listed.issues()[0].link).await;
     let mut page = browser.open(&preview.link("Open Issue").unwrap()).await;
     let mut entries = Vec::new();
@@ -214,6 +214,63 @@ async fn history(browser: &mut Browser, list: &str) -> Vec<(String, Option<Strin
             return entries;
         };
         page = browser.open(&older).await;
+    }
+}
+
+/// The Issue of each Project that is muted until a volume, again whenever that has ended the Mute.
+const MUTED: &str = "Is noise";
+
+/// How many Events end each Mute. They come in more than one round.
+const VOLUME: usize = 4;
+
+/// What was sent of that Issue to one Project, always one after the other. An Event that got no answer is sent again
+/// before the next one, so they are stored in the order of their numbers.
+#[derive(Clone, Default)]
+struct Noise {
+    /// How many have an answer.
+    sent: usize,
+    /// The number of each Event that has to end a Mute.
+    ends: Vec<usize>,
+}
+
+/// The number is in the last digits of the id, which no other Event has.
+fn noise_id(number: usize) -> String {
+    event_id(90_000_000_000 + number)
+}
+
+impl Noise {
+    /// Returns whether it got an answer.
+    async fn send(&mut self, sdk: &Sdk) -> bool {
+        let event = json!({ "message": MUTED, "fingerprint": [MUTED] });
+        let body = envelope(&noise_id(self.sent), &event);
+        let Ok(answer) = sdk.post().body(body).send().await else {
+            return false;
+        };
+        assert_eq!(answer.status(), 200);
+        self.sent += 1;
+        true
+    }
+
+    /// Sends the one that the last round ended with, and mutes the Issue in the Project with the id `project` if it is
+    /// open. What is in the Backlog by then does not count.
+    async fn mute(&mut self, browser: &mut Browser, sdk: &Sdk, project: usize) {
+        assert!(self.send(sdk).await);
+        let list = format!("/projects/{project}/issues?q=\"{MUTED}\"");
+        if let Some(listed) = browser.open(&list).await.issues().first() {
+            let preview = browser.open(&listed.link).await;
+            let volume = VOLUME.to_string();
+            let fields = [("events", &volume[..]), ("within", "2592000")];
+            let muted = browser.submit(&preview, "Mute until that many", &fields);
+            assert_eq!(muted.await.status, 200);
+            self.ends.push(self.sent + VOLUME - 1);
+        }
+    }
+
+    async fn send_until_killed(mut self, sdk: Sdk) -> Self {
+        while self.send(&sdk).await {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        self
     }
 }
 
@@ -258,13 +315,19 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
 
     let mut logs = vec![BTreeSet::new(); PROJECTS];
     let mut issues = vec![BTreeMap::new(); PROJECTS];
+    let mut noise = vec![Noise::default(); PROJECTS];
     let mut unanswered: Vec<(usize, String)> = Vec::new();
     for (round, moment) in moments().into_iter().enumerate() {
         let (warder, mut browser, sdks) = start(data_dir, &browser).await;
         let mut sending = JoinSet::new();
         let mut reopening = JoinSet::new();
+        let mut making_noise = JoinSet::new();
         for (project, sdk) in sdks.iter().enumerate() {
             resolve(&mut browser, sdk, project + 1, round).await;
+            let mut noise = std::mem::take(&mut noise[project]);
+            noise.mute(&mut browser, sdk, project + 1).await;
+            let sending = noise.send_until_killed(sdk.clone());
+            making_noise.spawn(async move { (project, sending.await) });
             let sdk = sdk.clone();
             reopening.spawn(async move { (project, reopen_until_killed(sdk, round).await) });
         }
@@ -313,6 +376,9 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             unanswered.extend(sent.unanswered.map(|body| (project, body)));
         }
         unanswered.extend(reopening.join_all().await);
+        for (project, sent) in making_noise.join_all().await {
+            noise[project] = sent;
+        }
     }
 
     let (warder, mut browser, sdks) = start(data_dir, &browser).await;
@@ -320,6 +386,13 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         assert_eq!(sdks[project].send(body).await.status, 200);
     }
     for (project, sdk) in sdks.iter().enumerate() {
+        let Noise { ends, .. } = &noise[project];
+        let mut ends = ends.clone();
+        assert!(ends.len() > 5, "{ends:?}");
+        // At least the last Mute is over then.
+        for _ in 0..=VOLUME {
+            assert!(noise[project].send(sdk).await);
+        }
         // Those before it were processed by the time it shows.
         sdk.capture(&event_id(1), &json!({ "message": "The end" }))
             .await;
@@ -339,7 +412,8 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         assert_eq!(found.len(), count);
         assert_eq!(found.remove("The end").unwrap().events, "1 Event");
         // It was reopened once each time that it had been resolved, and each time by another Event.
-        let history = history(&mut browser, &format!("{address}/issues?state=all")).await;
+        let all = format!("{address}/issues?state=all");
+        let history = history(&mut browser, &all, RESOLVED).await;
         let is_open = found.remove(RESOLVED).is_some();
         assert_eq!(is_open, history[0].0 != "Resolved");
         let mut happened = history.iter().rev().map(|(what, _)| what.as_str());
@@ -352,6 +426,23 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         let caused = history.iter().filter_map(|(_, event)| event.as_ref());
         let events: BTreeSet<_> = caused.clone().collect();
         assert_eq!(events.len(), caused.count(), "{history:?}");
+        // Each Mute was ended by the Event that was the last to be missing.
+        let events = format!("{} Events", noise[project].sent);
+        assert_eq!(found.remove(MUTED).unwrap().events, events);
+        let mutes = self::history(&mut browser, &all, MUTED).await;
+        let mut mutes = mutes.into_iter().rev();
+        assert_eq!(mutes.next().unwrap().0, "New Issue");
+        ends.reverse();
+        while let Some(end) = ends.pop() {
+            let (muted, _) = mutes.next().unwrap();
+            let within = format!("Muted until {VOLUME} Events arrive within 30 days");
+            assert_eq!(muted, within);
+            let (ended, event) = mutes.next().unwrap();
+            assert_eq!(ended, "Mute ended");
+            let event = event.unwrap();
+            assert!(event.ends_with(&noise_id(end)), "{event}: {end}");
+        }
+        assert_eq!(mutes.next(), None);
         let titles: Vec<_> = found.keys().collect();
         assert_eq!(titles, issues[project].keys().collect::<Vec<_>>());
         for (title, issue) in &found {

@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, fs, io::ErrorKind, path::Path};
 
 use rusqlite::{Connection, ErrorCode, params_from_iter, types::Value};
 
-use super::{Error, file_error, migrations, open_writable, sync_directory};
+use super::{Error, backlog::start_ids, file_error, migrations, open_writable, sync_directory};
 use crate::Clock;
 
 /// A table to rescue. Counts of tries are not worth it: they start again.
@@ -54,6 +54,7 @@ pub(super) fn open(path: &Path, clock: &Clock) -> Result<Connection, Error> {
         Err(error) => return Err(error),
     };
     let Some(damage) = damage else {
+        start_ids(&backlog, clock.now())?;
         return Ok(backlog);
     };
     let (kept, lost) = replace(backlog, path, clock)?;
@@ -92,6 +93,7 @@ fn replace(damaged: Connection, path: &Path, clock: &Clock) -> Result<(usize, us
     remove_with_log(&new_path)?;
     let mut new = open_writable(&new_path)?;
     migrations::run(&mut new, migrations::BACKLOG, clock)?;
+    start_ids(&new, clock.now())?;
     let (mut kept, mut lost) = (0, 0);
     let transaction = new.transaction()?;
     for table in &TABLES {

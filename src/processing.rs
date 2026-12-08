@@ -297,7 +297,7 @@ fn prepare(
             match (item.kind.as_str(), event_id) {
                 (envelope::EVENT, Some(event_id)) => {
                     let event = parse_payload(item.payload).ok_or(Error::Malformed)?;
-                    let event = NewEvent::new(envelope, event_id, &event);
+                    let event = NewEvent::new(*id, envelope, event_id, &event);
                     saving.add(&event.payload, item.payload)?;
                     events.push(event);
                 }

@@ -4,80 +4,10 @@ use serde_json::json;
 
 use crate::support::{
     browser::{Browser, Page},
-    people::{PASSWORD, set_up},
+    people::PASSWORD,
     sdk::{Sdk, create_project, event_id, until_processed},
-    server::TestServer,
+    shop::{ISSUE, Shop, history, state},
 };
-
-const ISSUE: &str = "/projects/1/issues/1";
-
-/// One Project with its SDK. Each Event and each marker that it sends gets another id.
-struct Shop {
-    server: TestServer,
-    browser: Browser,
-    sdk: Sdk,
-    sent: usize,
-}
-
-impl Shop {
-    async fn open() -> Self {
-        let server = TestServer::start().await;
-        let (mut browser, _) = set_up(&server).await;
-        let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
-        Self {
-            server,
-            browser,
-            sdk,
-            sent: 0,
-        }
-    }
-
-    /// Sends an Event of the Issue called `title`, from `release` unless that is empty.
-    async fn send(&mut self, title: &str, release: &str) {
-        self.sent += 1;
-        let mut event = json!({ "message": title, "fingerprint": [title] });
-        if !release.is_empty() {
-            event["release"] = release.into();
-        }
-        self.sdk.capture(&event_id(self.sent), &event).await;
-    }
-
-    /// The page at `address`, once all that was sent is processed.
-    async fn see(&mut self, address: &str) -> Page {
-        self.sent += 1;
-        until_processed(&mut self.browser, &self.sdk, self.sent).await;
-        self.browser.open(address).await
-    }
-
-    /// Presses `button` on the page of the first Issue.
-    async fn press(&mut self, button: &str) -> Page {
-        let issue = self.see(ISSUE).await;
-        let pressed = self.browser.submit(&issue, button, &[]).await;
-        assert_eq!((pressed.status, pressed.address.as_str()), (200, ISSUE));
-        pressed
-    }
-}
-
-/// What has become of an Issue, as its page says.
-fn state(page: &Page) -> String {
-    let (_, state) = page.html.split_once("class=\"issue-state\">").unwrap();
-    state.split('<').next().unwrap().to_owned()
-}
-
-/// What happened to an Issue, the last first: "Resolved by Amira Khan".
-fn history(page: &Page) -> Vec<String> {
-    let (_, history) = page.html.split_once(">History</h2>").unwrap();
-    let history = history.split("</section>").next().unwrap();
-    let rows = history.split("<li>").skip(1);
-    rows.map(|row| {
-        let (what, _) = row.split_once("</p>").unwrap();
-        what.replace("<p>", "")
-            .replace("<b>", "")
-            .replace("</b>", "")
-    })
-    .map(|row| row.trim().to_owned())
-    .collect()
-}
 
 #[tokio::test]
 async fn an_event_at_or_after_the_fix_reopens_the_issue_and_an_older_one_does_not() {
@@ -119,7 +49,11 @@ async fn an_event_at_or_after_the_fix_reopens_the_issue_and_an_older_one_does_no
 
 /// The Releases that someone can choose from, each with the value of its option.
 fn releases(page: &Page) -> Vec<(String, String)> {
-    let options = page.html.split("<option value=\"").skip(1);
+    let Some((_, choice)) = page.html.split_once("<select id=\"fixed_in\"") else {
+        return Vec::new();
+    };
+    let choice = choice.split("</select>").next().unwrap();
+    let options = choice.split("<option value=\"").skip(1);
     let options = options.filter_map(|option| option.split_once("</option>")?.0.split_once('>'));
     options
         .map(|(value, name)| (value.split('"').next().unwrap(), name))
@@ -522,6 +456,9 @@ async fn contributors_and_above_can_act_and_viewers_cannot() {
         "Resolve now",
         "Resolve in next Release",
         "Resolve in this Release",
+        "Mute forever",
+        "Mute until then",
+        "Mute until that many",
     ];
     server = server.stop().await.with_role("viewer").await.start().await;
     let mut browser = owner.on(&server);

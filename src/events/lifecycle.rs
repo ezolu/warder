@@ -1,14 +1,15 @@
-//! What becomes of an Issue: whether it is open or resolved, what changes that, and the history that says so.
+//! What becomes of an Issue: whether it is open, resolved or muted, what changes that, and the history that says so.
 //!
-//! Everything that changes it, a person or an Event, comes through [`change`], which also adds to the history. Both are
-//! written in the transaction of whatever caused it. An Event that is processed again is known by then, and so it
-//! reopens an Issue once.
+//! Everything that changes it, a person, an Event or the time, comes through [`change`], which also adds to the history.
+//! Both are written in the transaction of whatever caused it. An Event that is processed again is known by then, and so
+//! it reopens an Issue once, and counts once for a Mute.
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction, types::Type};
 
 use super::{
     EventId, State,
+    mutes::{self, Moment, Mute},
     releases::{self, Release, Seen},
 };
 use crate::{
@@ -27,7 +28,8 @@ pub enum Status {
     AwaitsRelease,
     /// An Event from this Release or a later one reopens it. If there is none, any Event does.
     Resolved(Option<Release>),
-    Muted,
+    /// Events change nothing, unless they are the volume that it waits for.
+    Muted(Mute),
 }
 
 impl Status {
@@ -35,7 +37,7 @@ impl Status {
         match self {
             Self::Open | Self::AwaitsRelease => State::Open,
             Self::Resolved(_) => State::Resolved,
-            Self::Muted => State::Muted,
+            Self::Muted(_) => State::Muted,
         }
     }
 
@@ -48,13 +50,15 @@ impl Status {
     }
 
     /// Whether `action` would make a difference. One that would not is skipped. An Issue that is resolved keeps the
-    /// Release with its fix when someone resolves it once more, and so does one that awaits that Release.
+    /// Release with its fix when someone resolves it once more, and so does one that awaits that Release. One that is
+    /// muted in the same way goes on counting.
     pub fn is_changed_by(&self, action: Action) -> bool {
         match (action, self) {
             (Action::Open, Self::Open)
             | (Action::Resolve, Self::Resolved(_) | Self::AwaitsRelease)
             | (Action::ResolveInNextRelease, Self::AwaitsRelease) => false,
             (Action::ResolveIn(release), Self::Resolved(Some(fixed_in))) => fixed_in.id != release,
+            (Action::Mute(mute), Self::Muted(now)) => mute != *now,
             _ => true,
         }
     }
@@ -69,6 +73,8 @@ pub enum Action {
     ResolveInNextRelease,
     /// The fix is in the Release with this id.
     ResolveIn(i64),
+    /// If it is muted already, this takes the place of the other Mute.
+    Mute(Mute),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -98,15 +104,36 @@ pub enum Happening {
     Resolved,
     AwaitsRelease,
     Opened,
+    Muted,
+    /// The Issue is not muted any more. If it did not end by being resolved, it is open.
+    MuteEnded(End),
+}
+
+/// Why a Mute ended.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum End {
+    /// A Member wanted it to.
+    ByHand,
+    /// A Member resolved the Issue, or set it to be resolved. The entry that follows says how.
+    Resolved,
+    /// Its time had come.
+    Time,
+    /// So many Events had arrived.
+    Volume,
 }
 
 impl Happening {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 10] = [
         Self::New,
         Self::Regression,
         Self::Resolved,
         Self::AwaitsRelease,
         Self::Opened,
+        Self::Muted,
+        Self::MuteEnded(End::ByHand),
+        Self::MuteEnded(End::Resolved),
+        Self::MuteEnded(End::Time),
+        Self::MuteEnded(End::Volume),
     ];
 
     /// As the column `kind` has it.
@@ -117,6 +144,11 @@ impl Happening {
             Self::Resolved => "resolved",
             Self::AwaitsRelease => "awaits_release",
             Self::Opened => "opened",
+            Self::Muted => "muted",
+            Self::MuteEnded(End::ByHand) => "mute_ended_by_hand",
+            Self::MuteEnded(End::Resolved) => "mute_ended_by_resolving",
+            Self::MuteEnded(End::Time) => "mute_ended_by_time",
+            Self::MuteEnded(End::Volume) => "mute_ended_by_volume",
         }
     }
 
@@ -146,6 +178,8 @@ enum Cause<'a> {
     Event(i64),
     /// The next Release was seen.
     Release,
+    /// It was due.
+    Time,
 }
 
 /// One line of the history of an Issue.
@@ -159,6 +193,8 @@ pub struct Entry {
     pub release: Option<String>,
     /// Who did it, if it was a person.
     pub member: Option<Actor>,
+    /// The Mute that began or ended.
+    pub mute: Option<Mute>,
 }
 
 #[derive(Clone, Debug)]
@@ -176,13 +212,13 @@ pub struct History {
     pub rest: Option<i64>,
 }
 
-/// Does what `member` wants with an Issue, if it is still as they saw it.
+/// Does what `member` wants with an Issue, if it is still as they saw it. A Mute counts Events from `moment` on.
 pub fn act(
     main: &Transaction<'_>,
     target: Target,
     action: Action,
     member: &Member,
-    now: Timestamp,
+    moment: Moment,
 ) -> Result<Outcome, storage::Error> {
     let Target { project, issue, .. } = target;
     let Some((status, revision)) = read(main, project, issue)? else {
@@ -195,6 +231,9 @@ pub fn act(
         return Ok(Outcome::Unchanged);
     }
     let (happening, to) = match action {
+        Action::Open if matches!(status, Status::Muted(_)) => {
+            (Happening::MuteEnded(End::ByHand), Status::Open)
+        }
         Action::Open => (Happening::Opened, Status::Open),
         Action::Resolve => {
             let highest = releases::highest(main, project, 1)?.pop();
@@ -205,14 +244,18 @@ pub fn act(
             Some(release) => (Happening::Resolved, Status::Resolved(Some(release))),
             None => return Ok(Outcome::Gone),
         },
+        Action::Mute(mute) => (Happening::Muted, Status::Muted(mute)),
     };
     let entry = NewEntry {
         happening,
         cause: Cause::Member(member),
         release: to.fixed_in(),
-        now,
+        now: moment.now,
     };
     change(main, issue, &to, entry)?;
+    if let Status::Muted(mute) = to {
+        mutes::start(main, issue, mute, moment)?;
+    }
     Ok(Outcome::Changed)
 }
 
@@ -222,6 +265,8 @@ pub struct Stored<'a> {
     pub issue: i64,
     /// The id of its row.
     pub row: i64,
+    /// The id of the envelope that it came in, and when that arrived.
+    pub arrival: (i64, Timestamp),
     /// Whether it is the first of its Issue.
     pub is_first: bool,
     /// The Release that it came from.
@@ -229,7 +274,7 @@ pub struct Stored<'a> {
 }
 
 /// Changes what follows from an Event: if its Release is the next one, the Issues that await that are resolved, and
-/// then its own Issue may be reopened, even if it was one of those.
+/// then its own Issue may be reopened, even if it was one of those. If it is muted until a volume, the Event is counted.
 pub fn follow(
     main: &Transaction<'_>,
     event: &Stored<'_>,
@@ -244,7 +289,7 @@ pub fn follow(
     };
     let this = Cause::Event(event.row);
     if event.is_first {
-        record(main, event.issue, entry(Happening::New, this))?;
+        record(main, event.issue, entry(Happening::New, this), None)?;
     }
     if let Some(next) = event.seen.filter(|seen| seen.is_next) {
         let fixed = Status::Resolved(Some(next.release.clone()));
@@ -253,22 +298,40 @@ pub fn follow(
             change(main, issue, &fixed, entry)?;
         }
     }
-    let Some((Status::Resolved(fixed_in), _)) = read(main, event.project, event.issue)? else {
-        return Ok(());
+    let reopens = match read(main, event.project, event.issue)? {
+        Some((Status::Resolved(fixed_in), _)) => {
+            let is_regression = match (fixed_in, release) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(fix), Some(release)) => releases::is_at_or_after(main, release, fix.id)?,
+            };
+            is_regression.then_some(Happening::Regression)
+        }
+        Some((Status::Muted(Mute::UntilVolume(volume)), _)) => {
+            let is_reached = mutes::count(main, event.issue, volume, event.arrival)?;
+            is_reached.then_some(Happening::MuteEnded(End::Volume))
+        }
+        _ => None,
     };
-    let is_regression = match (fixed_in, release) {
-        (None, _) => true,
-        (Some(_), None) => false,
-        (Some(fixed_in), Some(release)) => releases::is_at_or_after(main, release, fixed_in.id)?,
-    };
-    if is_regression {
-        let entry = entry(Happening::Regression, this);
-        change(main, event.issue, &Status::Open, entry)?;
+    if let Some(happening) = reopens {
+        change(main, event.issue, &Status::Open, entry(happening, this))?;
     }
     Ok(())
 }
 
-/// The one place that changes what has become of an Issue, and says so in its history.
+/// Opens `issue`, whose Mute was over at `at`.
+pub(super) fn end_mute(main: &Transaction<'_>, issue: i64, at: Timestamp) -> rusqlite::Result<()> {
+    let entry = NewEntry {
+        happening: Happening::MuteEnded(End::Time),
+        cause: Cause::Time,
+        release: None,
+        now: at,
+    };
+    change(main, issue, &Status::Open, entry)
+}
+
+/// The one place that changes what has become of an Issue, and says so in its history. If it was muted, that ends, and
+/// the history says this too.
 fn change(
     main: &Transaction<'_>,
     issue: i64,
@@ -285,19 +348,41 @@ fn change(
         *to == Status::AwaitsRelease,
         to.fixed_in(),
     ))?;
-    record(main, issue, entry)
+    let ended = mutes::remove(main, issue)?;
+    let mute = match (entry.happening, to) {
+        (Happening::MuteEnded(_), _) => ended,
+        (_, Status::Muted(mute)) => Some(*mute),
+        _ => {
+            if ended.is_some() {
+                let end = NewEntry {
+                    happening: Happening::MuteEnded(End::Resolved),
+                    release: None,
+                    ..entry
+                };
+                record(main, issue, end, ended)?;
+            }
+            None
+        }
+    };
+    record(main, issue, entry, mute)
 }
 
-fn record(main: &Transaction<'_>, issue: i64, entry: NewEntry<'_>) -> rusqlite::Result<()> {
+fn record(
+    main: &Transaction<'_>,
+    issue: i64,
+    entry: NewEntry<'_>,
+    mute: Option<Mute>,
+) -> rusqlite::Result<()> {
     let (event, member) = match entry.cause {
         Cause::Member(member) => (None, Some(member)),
         Cause::Event(event) => (Some(event), None),
-        Cause::Release => (None, None),
+        Cause::Release | Cause::Time => (None, None),
     };
+    let (until, events, seconds) = mute.map(Mute::columns).unwrap_or_default();
     main.prepare_cached(
         "INSERT INTO issue_history (organisation_id, issue_id, kind, happened_at, event, release,
-            member_id, member_name)
-        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7 FROM issues WHERE id = ?1",
+            member_id, member_name, until_at, events, window_seconds)
+        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10 FROM issues WHERE id = ?1",
     )?
     .execute((
         issue,
@@ -307,6 +392,9 @@ fn record(main: &Transaction<'_>, issue: i64, entry: NewEntry<'_>) -> rusqlite::
         entry.release,
         member.map(|member| member.id),
         member.map(|member| &member.user.name),
+        until,
+        events,
+        seconds,
     ))?;
     Ok(())
 }
@@ -320,7 +408,8 @@ pub fn history(
     // Someone who is still a Member is called what they are called now.
     let mut query = main.prepare_cached(
         "SELECT entry.id, kind, entry.happened_at, events.event_id, releases.name,
-            coalesce(users.name, member_name), users.id IS NULL
+            coalesce(users.name, member_name), users.id IS NULL,
+            until_at, entry.events, window_seconds
         FROM issue_history AS entry
         LEFT JOIN events ON events.id = entry.event
         LEFT JOIN releases ON releases.id = entry.release
@@ -338,12 +427,18 @@ pub fn history(
             }),
             None => None,
         };
+        let happening = Happening::stored(1, &row.get::<_, String>(1)?)?;
+        let mute = match happening {
+            Happening::Muted | Happening::MuteEnded(_) => Some(Mute::stored(row, 7)?),
+            _ => None,
+        };
         let entry = Entry {
-            happening: Happening::stored(1, &row.get::<_, String>(1)?)?,
+            happening,
             happened_at: timestamp(2, row.get(2)?)?,
             event: row.get::<_, Option<EventId>>(3)?.map(|id| hex(&id)),
             release: row.get(4)?,
             member,
+            mute,
         };
         Ok((row.get(0)?, entry))
     })?;
@@ -372,16 +467,19 @@ fn read(
     issue: i64,
 ) -> rusqlite::Result<Option<(Status, i64)>> {
     let mut query = main.prepare_cached(
-        "SELECT state, awaits_release, releases.id, releases.name, revision
-        FROM issues LEFT JOIN releases ON releases.id = fixed_in
+        "SELECT state, awaits_release, releases.id, releases.name, until_at, events, window_seconds,
+            revision
+        FROM issues
+        LEFT JOIN releases ON releases.id = fixed_in
+        LEFT JOIN mutes ON mutes.issue_id = issues.id
         WHERE issues.id = ?1 AND issues.project_id = ?2",
     )?;
-    let found = query.query_row((issue, project), |row| Ok((status(row, 0)?, row.get(4)?)));
+    let found = query.query_row((issue, project), |row| Ok((status(row, 0)?, row.get(7)?)));
     found.optional()
 }
 
-/// Reads the status in four columns from `first` on: the state, whether it awaits a Release, and the id and the name of
-/// the Release with the fix.
+/// Reads the status in seven columns from `first` on: the state, whether it awaits a Release, the id and the name of
+/// the Release with the fix, and the three of a [`Mute`].
 pub(super) fn status(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Status> {
     let state = State::stored(first, &row.get::<_, String>(first)?)?;
     let fixed_in = match row.get(first + 2)? {
@@ -395,6 +493,6 @@ pub(super) fn status(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<
         State::Open if row.get(first + 1)? => Status::AwaitsRelease,
         State::Open => Status::Open,
         State::Resolved => Status::Resolved(fixed_in),
-        State::Muted => Status::Muted,
+        State::Muted => Status::Muted(Mute::stored(row, first + 4)?),
     })
 }

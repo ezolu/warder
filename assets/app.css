@@ -179,6 +179,7 @@ button, .btn {
 /* What has become of an Issue, and what to do about it. */
 .issue-actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; overflow-wrap: anywhere; }
 .issue-actions > .key-actions { margin-top: 0; }
+.mute-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(12rem, 100%), 14rem)); align-items: start; gap: .75rem; margin-bottom: .75rem; }
 
 /* The search for them. On a small screen, the fields are below each other. */
 .issue-search { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: .75rem; }
