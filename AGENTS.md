@@ -86,6 +86,7 @@ After a change to TLS or certificates, also run `cargo test --locked certificate
 5. Make it work without JavaScript. The content security policy allows no script and no inline style. Only the Stream view of Logs has a script, `assets/live.js`, and the lists of Issues, `assets/preview.js`; `allow_script` opens the policy for those pages alone. What needs a script is `hidden` until it runs.
 6. Use the classes and colours of `assets/app.css`. A new colour goes at its top with a light and a dark value, and into the pairs of `scripts/check-assets`. A new icon is a symbol in `assets/icons.svg`, from the same version of Lucide.
 7. Add it to `all_pages` in `tests/suite/signing_in.rs`, which checks the links, forms, ids and icons of every page.
+8. Say in `tests/suite/roles.rs` which right of ADR 0010 it needs. The test there fails for every address that has no entry. It tries each with every Role, and checks that no page offers a Role what it may not do. Where the right depends on more than the address, as for an Admin who invites an Owner, the handler has to check it, and needs a test of its own.
 
 ## Adding a command
 
@@ -108,7 +109,7 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 
 - `tests/suite/server.rs`: nearly every test. `TestServer::start()` runs the real server in the test's process, over real HTTP, on a temporary data directory. Time stands still until the test calls `server.clock.advance(...)`. Work that this wakes has not finished when `advance` returns, so wait for what it changes. `server.clock.next_deadline()` waits until the server sleeps, and says until when.
 - `Browser` in `tests/suite/support/browser.rs` is a browser without JavaScript: it opens pages, keeps cookies and sends forms by the name of their button. `tests/suite/signing_in.rs` shows how, and `set_up` in `tests/suite/support/people.rs` starts with an Owner signed in. `join` there adds someone with any Role, through an Invitation.
-- `tests/suite/inviting.rs` tests Invitations and the list of Members, with and without a mail server.
+- `tests/suite/inviting.rs` tests Invitations and the list of Members, with and without a mail server, and `tests/suite/roles.rs` what each Role may do.
 - `Sdk` in `tests/suite/support/sdk.rs` sends Events with the DSN from a Project's settings. They are grouped after the answer, so open the page with `open_until_it_shows`. Those of one Project are processed in order: once a later one shows, the earlier ones were processed too.
 - `tests/suite/events.rs` tests the page of an Event. `Page::section` gives the text below a heading. If the page shows something new, add it to `filled_with`, which checks that it is escaped, and to the parts in `an_event_of_any_shape_opens`.
 - `tests/suite/finding.rs` tests the lists of Issues, their pages and the search. `Page::issues` reads a list. After a change to how they are found, also run `cargo test --locked --release --lib lists_stay_quick -- --ignored --nocapture`, which prints how long they take with 50,000 Issues. It needs two minutes and about half a gigabyte of space.

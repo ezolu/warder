@@ -114,6 +114,11 @@ impl TestServer {
         self.server.redirects_from().unwrap()
     }
 
+    /// Every address it answers, with its method in front.
+    pub fn routes(&self) -> &[String] {
+        self.server.routes()
+    }
+
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.address())
     }

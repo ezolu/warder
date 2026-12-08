@@ -68,7 +68,8 @@ impl FromRef<App> for Ingest {
     }
 }
 
-pub fn router(app: App) -> Router {
+/// What answers every request, and the addresses it has, as [`Routes::added`] gives them.
+pub fn router(app: App) -> (Router, Vec<String>) {
     let reads = Access::Member(Role::Viewer);
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
@@ -201,9 +202,11 @@ pub fn router(app: App) -> Router {
         .post("/invitations/{link}", Access::Anyone, joining::submit)
         .post("/sign-out", Access::SignedIn, sign_in::sign_out)
         .post("/theme", Access::Anyone, theme::choose);
-    routes
+    let added = routes.added().to_vec();
+    let router = routes
         .into_router()
-        .layer(middleware::map_response(protect))
+        .layer(middleware::map_response(protect));
+    (router, added)
 }
 
 /// The browser may load styles and images from Warder, and send forms to it. Nothing else.

@@ -2,7 +2,7 @@
 //!
 //! - `server`: the whole server over HTTP, started in this process with a clock the test moves.
 //!   Nearly every test goes here.
-//!   `signing_in` holds those about setup, sessions and what every page has in common, `inviting` those about Invitations and Members,
+//!   `signing_in` holds those about setup, sessions and what every page has in common, `inviting` those about Invitations and Members, `roles` the one that tries every address with every Role,
 //!   `projects` those about Projects and their DSNs, `ingest` those about what SDKs may send and are answered,
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
@@ -44,6 +44,7 @@ mod recovery;
 mod refusals;
 mod resetting;
 mod resolving;
+mod roles;
 mod room;
 mod saving;
 mod searching;

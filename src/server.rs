@@ -92,6 +92,7 @@ pub enum StartError {
 pub struct Server {
     address: SocketAddr,
     redirects_from: Option<SocketAddr>,
+    routes: Vec<String>,
     clock: Clock,
     storage: Storage,
     stop: watch::Sender<()>,
@@ -183,7 +184,7 @@ impl Server {
         };
         let processing = Processing::start(storage.clone(), live.clone(), clock.clone());
         let ending_mutes = EndingMutes::start(issues);
-        let router = pages::router(app);
+        let (router, routes) = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
             None => (serve(listener, router, &clock, stopping), None, None, None),
@@ -202,6 +203,7 @@ impl Server {
         Ok(Self {
             address,
             redirects_from,
+            routes,
             clock,
             storage,
             stop,
@@ -225,6 +227,12 @@ impl Server {
     /// The address from which it sends plain HTTP requests to `https`, if it serves TLS.
     pub fn redirects_from(&self) -> Option<SocketAddr> {
         self.redirects_from
+    }
+
+    /// Every address it answers, with the method in front or `ANY`: `GET /projects/{project}/settings`. A test needs
+    /// them to find one for which nobody has said who may open it.
+    pub fn routes(&self) -> &[String] {
+        &self.routes
     }
 
     /// Takes no more requests and commands, lets those under way and the emails that wait finish for up to

@@ -46,12 +46,17 @@ pub enum Access {
 pub struct Routes {
     app: App,
     router: Router<App>,
+    /// Each as `GET /projects/{project}/settings`.
+    added: Vec<String>,
 }
 
 impl Routes {
     pub fn new(app: App) -> Self {
-        let router = Router::new();
-        Self { app, router }
+        Self {
+            app,
+            router: Router::new(),
+            added: Vec::new(),
+        }
     }
 
     /// Adds a page. It must change nothing, because no form token is asked for.
@@ -62,7 +67,7 @@ impl Routes {
         handler: impl Handler<T, App>,
     ) -> Self {
         let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        self.add(address, routing::get(handler).route_layer(guard))
+        self.add("GET", address, routing::get(handler).route_layer(guard))
     }
 
     /// Adds what a form is sent to. The form must carry this browser's token and come from Warder,
@@ -74,7 +79,7 @@ impl Routes {
         handler: impl Handler<T, App>,
     ) -> Self {
         let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        self.add(address, routing::post(handler).route_layer(guard))
+        self.add("POST", address, routing::post(handler).route_layer(guard))
     }
 
     /// Adds an address whose handler answers every method itself, for programs that could not read
@@ -87,16 +92,22 @@ impl Routes {
     ) -> Self {
         let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
         // A handler for any method is the fallback, which `route_layer` leaves out.
-        self.add(address, routing::any(handler).layer(guard))
+        self.add("ANY", address, routing::any(handler).layer(guard))
     }
 
     #[expect(
         clippy::disallowed_methods,
         reason = "this is the one place, and each caller puts a guard in front"
     )]
-    fn add(mut self, address: &str, guarded: MethodRouter<App>) -> Self {
+    fn add(mut self, method: &str, address: &str, guarded: MethodRouter<App>) -> Self {
+        self.added.push(format!("{method} {address}"));
         self.router = self.router.route(address, guarded);
         self
+    }
+
+    /// Every address that was added, with its method in front, or `ANY`.
+    pub fn added(&self) -> &[String] {
+        &self.added
     }
 
     /// The finished router, which answers with and without the base URL's path in front: some

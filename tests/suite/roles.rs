@@ -1,0 +1,351 @@
+//! What each Role may open and do: every address that Warder answers, tried by each Role and by someone who is not
+//! signed in.
+//!
+//! The rights are those of the table in ADR 0010, which the test reads. A new address goes into [`pages`], or into
+//! [`STEPS`] if a form is sent to it, with the line of that table that it falls under.
+
+use std::collections::BTreeSet;
+
+use serde_json::json;
+
+use crate::support::{
+    browser::{Browser, Page},
+    people::{invite, join, set_up, shown_link},
+    process::recovery_link,
+    sdk::{Sdk, create_project, event_id, log, open_until_it_shows},
+    server::TestServer,
+};
+
+const ADR: &str =
+    include_str!("../../docs/adr/0010-one-organisation-with-members-in-four-fixed-roles.md");
+
+/// Who may open an address.
+#[derive(Clone, Copy, PartialEq)]
+enum Who {
+    /// Also someone who is not signed in.
+    Anyone,
+    EveryMember,
+    /// Those with a tick in the line of the ADR's table that starts with this.
+    Those(&'static str),
+}
+
+const READ: Who = Who::Those("Read Issues, Logs, Cron Monitors and the Dashboard");
+const SEE_MEMBERS: Who = Who::Those("See the list of Members");
+const WORK: Who = Who::Those("Resolve, Mute and Label Issues; save searches");
+const RUN_PROJECTS: Who = Who::Those("Create Projects, change their settings, rotate and revoke");
+const INVITE: Who = Who::Those("Invite and remove Members below Owner");
+
+impl Who {
+    fn may(self, role: &str) -> bool {
+        let Self::Those(right) = self else {
+            return true;
+        };
+        let cells = |line: &'static str| line.split('|').map(str::trim).collect::<Vec<_>>();
+        let mut table = ADR.lines().filter(|line| line.starts_with('|')).map(cells);
+        let roles = table.next().unwrap();
+        let column = roles.iter().position(|it| *it == role).unwrap();
+        let mut lines = table.filter(|cells| cells[1].starts_with(right));
+        let line = lines.next();
+        let line = line.unwrap_or_else(|| panic!("the ADR has no right {right:?}"));
+        assert!(lines.next().is_none(), "the ADR has {right:?} twice");
+        match line[column] {
+            "✓" => true,
+            "–" => false,
+            other => panic!("the ADR says {other:?} about {right:?}"),
+        }
+    }
+}
+
+const ISSUE: &str = "/projects/1/issues/1";
+const ALL_ISSUES: &str = "/issues?state=all";
+const ISSUES: &str = "/projects/1/issues?state=all";
+const LOGS: &str = "/projects/1/logs?q=card";
+const SETTINGS: &str = "/projects/1/settings";
+
+/// What someone types: the names of the fields, and their values.
+type Typed = &'static [(&'static str, &'static str)];
+
+/// Something that a person does: the address that it is sent to, who may, the page that has the form, its button, and
+/// what they type.
+type Step = (&'static str, Who, &'static str, &'static str, Typed);
+
+/// Together they leave what the next Role needs as it was. The last one ends the session.
+#[rustfmt::skip]
+const STEPS: &[Step] = &[
+    ("POST /projects", RUN_PROJECTS, "/projects", "Create Project", &[("name", "Till")]),
+    ("POST /projects/{project}/settings", RUN_PROJECTS, SETTINGS, "Save name", &[("name", "Shop")]),
+    ("POST /projects/{project}/rate-limit", RUN_PROJECTS, SETTINGS, "Save limit", &[("rate_limit", "50")]),
+    ("POST /projects/{project}/keys/{key}/rotate", RUN_PROJECTS, SETTINGS, "Rotate key", &[]),
+    ("POST /projects/{project}/keys/{key}/revoke", RUN_PROJECTS, SETTINGS, "Revoke key", &[]),
+    ("POST /projects/{project}/keys", RUN_PROJECTS, SETTINGS, "Create key", &[]),
+    ("POST /issues", READ, ALL_ISSUES, "Search", &[("q", "broke")]),
+    ("POST /projects/{project}/issues", READ, ISSUES, "Search", &[("q", "broke")]),
+    ("POST /issues/state", WORK, ALL_ISSUES, "Resolve selected", &[("issue", "1:1")]),
+    ("POST /projects/{project}/issues/state", WORK, ISSUES, "Open selected", &[("issue", "1:1")]),
+    ("POST /projects/{project}/issues/{issue}/state", WORK, ISSUE, "Mute forever", &[]),
+    ("POST /projects/{project}/issues/{issue}/state", WORK, ISSUE, "End Mute", &[]),
+    ("POST /projects/{project}/issues/{issue}/state", WORK, ISSUE, "Resolve now", &[]),
+    ("POST /projects/{project}/issues/{issue}/state", WORK, ISSUE, "Open again", &[]),
+    ("POST /projects/{project}/issues/{issue}/labels", WORK, ISSUE, "Add Label", &[("name", "Card")]),
+    ("POST /labels/{label}", WORK, "/labels", "Save name", &[("name", "Cards")]),
+    ("POST /projects/{project}/issues/{issue}/labels/{label}/remove", WORK, ISSUE, "Remove Label", &[]),
+    ("POST /labels/{label}/delete", WORK, "/labels", "Delete Label", &[]),
+    ("POST /logs", READ, "/logs", "Search", &[("q", "card")]),
+    ("POST /projects/{project}/logs", READ, LOGS, "Search", &[("q", "card")]),
+    ("POST /logs/saved", WORK, "/logs?q=card", "Save search", &[("name", "Cards")]),
+    ("POST /logs/saved/{saved}/delete", WORK, "/logs?q=card", "Delete saved search", &[]),
+    ("POST /projects/{project}/logs/saved", WORK, LOGS, "Save search", &[("name", "Cards")]),
+    ("POST /projects/{project}/logs/saved/{saved}/delete", WORK, LOGS, "Delete saved search", &[]),
+    ("POST /members/invitations", INVITE, "/members", "Create Invitation",
+        &[("email", "hana@example.com"), ("role", "viewer")]),
+    ("POST /members/invitations/{invitation}/resend", INVITE, "/members", "New link", &[]),
+    ("POST /members/invitations/{invitation}/revoke", INVITE, "/members", "Revoke Invitation", &[]),
+    ("POST /sign-out", Who::EveryMember, "/", "Sign out", &[]),
+];
+
+/// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
+#[rustfmt::skip]
+const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
+    ("POST /setup", "/setup", &[], 422),
+    ("POST /sign-in", "/sign-in", &[], 422),
+    ("POST /password", "/password", &[], 200),
+    ("POST /password/{link}", "/password/none", &[], 410),
+    ("POST /invitations/{link}", "/invitations/none", &[], 410),
+    ("POST /theme", "/theme", &[("theme", "dark"), ("back", "/up")], 200),
+];
+
+/// For programs, which have no Role.
+const OUTSIDE_CALL: &str = "ANY /api/{*address}";
+
+/// Every page, at an address where it has something to show.
+#[rustfmt::skip]
+async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, Who, String)> {
+    let logs = open_until_it_shows(owner, "/projects/1/logs", "The card was").await;
+    open_until_it_shows(owner, "/projects/1/issues", "It broke").await;
+    let event = format!("{ISSUE}/events/{}", event_id(1));
+    let stylesheet = logs.tags().into_iter().find(|tag| tag.name == "link");
+    let stylesheet = stylesheet.unwrap().attributes["href"].clone();
+    let password = recovery_link(server.data_dir(), "amira@example.com").await;
+    let password = password.strip_prefix(server.origin()).unwrap().to_owned();
+    let invited = invite(owner, "hana@example.com", "viewer").await;
+    let all_live = owner.open("/logs?view=stream").await.live().unwrap();
+    let live = owner.open("/projects/1/logs?view=stream").await.live().unwrap();
+    vec![
+        ("GET /up", Who::Anyone, "/up".to_owned()),
+        ("GET /assets/{name}", Who::Anyone, stylesheet),
+        ("GET /setup", Who::Anyone, "/setup".to_owned()),
+        ("GET /sign-in", Who::Anyone, "/sign-in".to_owned()),
+        ("GET /password", Who::Anyone, "/password".to_owned()),
+        ("GET /password/{link}", Who::Anyone, password),
+        ("GET /invitations/{link}", Who::Anyone, shown_link(server, &invited)),
+        ("GET /", READ, "/".to_owned()),
+        ("GET /projects", READ, "/projects".to_owned()),
+        ("GET /projects/{project}/settings", READ, SETTINGS.to_owned()),
+        ("GET /issues", READ, format!("{ALL_ISSUES}&preview=1")),
+        ("GET /projects/{project}/issues", READ, format!("{ISSUES}&preview=1")),
+        ("GET /projects/{project}/issues/{issue}", READ, ISSUE.to_owned()),
+        ("GET /projects/{project}/issues/{issue}/events/{event}", READ, event.clone()),
+        ("GET /projects/{project}/issues/{issue}/events/{event}/payload", READ, format!("{event}/payload")),
+        ("GET /labels", READ, "/labels".to_owned()),
+        ("GET /logs", READ, "/logs?q=card".to_owned()),
+        ("GET /projects/{project}/logs", READ, LOGS.to_owned()),
+        ("GET /logs/live", READ, all_live),
+        ("GET /projects/{project}/logs/live", READ, live),
+        ("GET /projects/{project}/logs/{day}/{log}", READ, logs.logs()[0].link.clone()),
+        ("GET /members", SEE_MEMBERS, "/members".to_owned()),
+    ]
+}
+
+/// The one of `routes` that answers `method` at `address`.
+fn route_of<'a>(routes: &'a [String], method: &str, address: &str) -> &'a str {
+    let path = address.split(['?', '#']).next().unwrap();
+    let sent: Vec<_> = path.split('/').collect();
+    let found = routes.iter().filter_map(|route| {
+        let (its_method, pattern) = route.split_once(' ').unwrap();
+        let pattern: Vec<_> = pattern.split('/').collect();
+        let mut pairs = pattern.iter().zip(&sent);
+        let fits = its_method == method
+            && pattern.len() == sent.len()
+            && pairs.all(|(part, sent)| part.starts_with('{') || part == sent);
+        let named = pattern.iter().filter(|part| part.starts_with('{')).count();
+        fits.then_some((named, route.as_str()))
+    });
+    // `/issues/state` is not an Issue.
+    let found = found.min_by_key(|(named, _)| *named);
+    found
+        .unwrap_or_else(|| panic!("nothing answers {method} {address}"))
+        .1
+}
+
+/// Sends `fields` to `action` with the token of `own`, a page of the same browser.
+async fn send(
+    browser: &mut Browser,
+    own: &Page,
+    action: &str,
+    fields: impl IntoIterator<Item = (String, String)>,
+) -> Page {
+    let token = own.field("form_token").attributes["value"].clone();
+    let token = ("form_token".to_owned(), token);
+    let fields = fields.into_iter().chain([token]).collect();
+    browser.post(action, &fields).await
+}
+
+/// Does the steps with `button`.
+async fn do_as_owner(owner: &mut Browser, button: &str) {
+    for (_, _, address, _, fields) in STEPS.iter().filter(|step| step.3 == button) {
+        let page = owner.open(address).await;
+        let done = owner.submit(&page, button, fields).await;
+        assert_eq!(done.status, 200, "{button}");
+    }
+}
+
+fn typed(fields: Typed) -> impl Iterator<Item = (String, String)> {
+    let fields = fields.iter();
+    fields.map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+}
+
+#[tokio::test]
+async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing_else() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
+    let event = json!({ "message": "It broke", "release": "1.0.0" });
+    sdk.capture(&event_id(1), &event).await;
+    sdk.log(&[log(0.0, "The card was declined")]).await;
+    let pages = pages(&server, &mut amira).await;
+
+    let routes = server.routes();
+    let who: Vec<(&str, Who)> = pages
+        .iter()
+        .map(|(route, who, _)| (*route, *who))
+        .chain(STEPS.iter().map(|step| (step.0, step.1)))
+        .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
+        .chain([(OUTSIDE_CALL, Who::Anyone)])
+        .collect();
+    let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
+    let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
+    let unsaid: Vec<_> = answered.difference(&said).collect();
+    assert!(
+        unsaid.is_empty(),
+        "say here what each Role may do with {unsaid:?}"
+    );
+    let gone: Vec<_> = said.difference(&answered).collect();
+    assert!(gone.is_empty(), "nothing answers {gone:?} any more");
+    let may = |role: &str, route: &str| {
+        let mut who = who.iter().filter(|(it, _)| *it == route);
+        who.all(|(_, who)| who.may(role))
+    };
+
+    // So that the pages offer all they can.
+    for button in ["Add Label", "Save search"] {
+        do_as_owner(&mut amira, button).await;
+    }
+    let mut visitor = Browser::new(&server);
+    let mut people = Vec::new();
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let browser = join(&server, &mut amira, (role, &email), &stored).await;
+        people.push((role, browser));
+    }
+
+    for (route, who, address) in &pages {
+        assert_eq!(route_of(routes, "GET", address), *route);
+        let answer = visitor.request_live(address).await;
+        let sent_to = answer.headers().get("location");
+        let is_sent_to_sign_in =
+            sent_to.is_some_and(|it| it.to_str().unwrap().starts_with("/sign-in"));
+        assert_eq!(is_sent_to_sign_in, *who != Who::Anyone, "{route}");
+
+        for (role, browser) in &mut people {
+            let answer = browser.request_live(address).await;
+            let status = answer.status().as_u16();
+            if !who.may(role) {
+                assert_eq!(status, 403, "{role}: {route}");
+                continue;
+            }
+            // Setting up and signing in lead on.
+            let expected: &[u16] = match who {
+                Who::Anyone => &[200, 303],
+                _ => &[200],
+            };
+            assert!(expected.contains(&status), "{role}: {route}: {status}");
+            let kind = answer.headers().get("content-type");
+            if !kind.is_some_and(|it| it.to_str().unwrap().starts_with("text/html")) {
+                continue;
+            }
+            for tag in browser.open(address).await.tags() {
+                let (method, leads_to) = match tag.name.as_str() {
+                    "a" => ("GET", tag.attributes.get("href")),
+                    "form" => ("POST", tag.attributes.get("action")),
+                    _ => continue,
+                };
+                if let Some(leads_to) = leads_to.filter(|it| it.starts_with('/')) {
+                    let offered = route_of(routes, method, leads_to);
+                    assert!(may(role, offered), "{role}: {offered} on {address}");
+                }
+            }
+        }
+    }
+
+    for (route, action, fields, status) in FOR_ANYONE {
+        assert_eq!(route_of(routes, "POST", action), *route);
+        let everyone = people.iter_mut().map(|(_, browser)| browser);
+        for browser in everyone.chain([&mut visitor]) {
+            let own = browser.open("/password").await;
+            let answer = send(browser, &own, action, typed(fields)).await;
+            let leads_to = match *route {
+                "POST /theme" => "/up",
+                _ => action,
+            };
+            assert_eq!(
+                (answer.status, answer.address.as_str()),
+                (*status, leads_to)
+            );
+        }
+    }
+
+    // A session makes no difference to it.
+    let everyone = people.iter().map(|(_, browser)| browser);
+    for browser in everyone.chain([&visitor]) {
+        let answer = browser.request_live("/api/1/envelope/").await;
+        assert_eq!(answer.status(), 405);
+    }
+
+    // As it was at first, so that each step below finds what it needs.
+    for button in [
+        "Remove Label",
+        "Delete Label",
+        "Delete saved search",
+        "Revoke Invitation",
+    ] {
+        do_as_owner(&mut amira, button).await;
+    }
+    for (role, browser) in &mut people {
+        for (route, who, address, button, fields) in STEPS {
+            // Amira is an Owner, so she has every form.
+            let offered = amira.open(address).await;
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(routes, "POST", &action), *route);
+            let form = || form.clone().into_iter().chain(typed(fields));
+            let sign_in = visitor.open("/sign-in").await;
+            let refused = send(&mut visitor, &sign_in, &action, form()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+
+            let own = browser.open(address).await;
+            assert_eq!(own.status, 200, "{role}: {address}");
+            assert_eq!(own.offers(button), who.may(role), "{role}: {button}");
+            if who.may(role) {
+                let done = browser.submit(&own, button, fields).await;
+                assert_eq!(done.status, 200, "{role}: {route}: {}", done.html);
+            } else {
+                let refused = send(browser, &own, &action, form()).await;
+                assert_eq!(refused.status, 403, "{role}: {route}");
+                assert!(refused.html.contains("Your Role does not allow this"));
+                let done = amira.submit(&offered, button, fields).await;
+                assert_eq!(done.status, 200, "{route}");
+            }
+        }
+        assert_eq!(browser.open("/").await.address, "/sign-in");
+    }
+}
