@@ -23,6 +23,8 @@ scripts/check-assets              # needs Python 3; contrast of the colours and 
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
+After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, as `docs/budget.md` says. It needs Docker and about 12 minutes, and CI does not run it.
+
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
 
 `cargo test server::` runs only the tests over HTTP, and `cargo test process::` only those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes.
@@ -65,6 +67,7 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 - `Sdk::log` sends Logs, which `log` makes for a time in seconds after the server's start. `Page::logs` reads a list of them, and `tests/suite/support/generated.rs` makes many that look real.
 - `tests/sdks/` holds one folder for each Sentry SDK, with a small application and the `captures` of what its SDK sent with its own transport. `tests/suite/captures.rs` sends them to Warder again, without Docker or the network. `tests/suite/live.rs` runs the applications in Docker: `live::check` sees whether the SDKs do what Warder answers, and whether the snippets in a Project's settings work.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
+- `tests/suite/budget.rs` runs the release build in a container with hard limits, under load. `application_event` in `tests/suite/support/generated/events.rs` makes its Events. To load Warder with something new, add it to `Load`.
 - A request without room waits for a second of the test's clock, so it waits until the test moves that. `tests/suite/room.rs` shows how, and `Sdk::stall` holds room.
 - Wrap a wait that could last forever in `soon(...)`, so that the test fails and does not hang.
 
