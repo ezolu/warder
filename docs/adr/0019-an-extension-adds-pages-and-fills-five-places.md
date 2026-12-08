@@ -4,9 +4,9 @@ A binary built on the core (ADR 0017) can add pages that look and behave like Wa
 
 **Whole pages.** An Extension renders only the middle of its page, with its own templates. A function of the core puts the frame around it. There are two frames: the signed-in one, with the side rail, tabs and footer, and the split one of the sign-in page.
 
-**Five places.** On each full page the core asks the Extension what it adds, and gives it the User, their Organisations, the current Organisation and the Member's Role. The answer is data, such as a label, an address, an icon or a tone. The core draws and escapes it.
+**Five places.** On each full page the core asks the Extension what it adds, and gives it the page's address, the User, their Organisations, the current Organisation and the Member's Role. The answer is data, such as a label, an address, an icon or a tone. The core draws and escapes it.
 
-1. A menu at the top of the side rail.
+1. A menu at the top of the side rail. It takes the place of Warder's name there: the logo stays, with the menu's label beside it.
 2. A banner above the content.
 3. Tabs in the Organisation's area and in the Operator area.
 4. Links in the account menu and under the sign-in form.

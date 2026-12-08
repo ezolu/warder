@@ -31,6 +31,14 @@ With one Organisation, an email Channel sends to any address: the installation's
 - The Extension may limit how many recipients an Organisation has. A Member or an address counts once, however many Channels send to it. The limit is checked only when a recipient is added, so lowering it removes nobody.
 - The hourly limit, after which Notifications are gathered into one digest, counts per recipient across the Organisation's Projects.
 
+## The pages
+
+- **Choosing a recipient** starts with a choice between a Member, picked from a list, and another address, which is typed.
+- **A Channel that is not sending** says why in a banner in its own row: waiting for confirmation, stopped by its recipient, turned off by the Member, or needing a new recipient.
+- **Removing a Member** lists the Channels that send to them, with their Projects, in the confirmation.
+- **The Account page**, with many Organisations, has a table of the User's Organisations with the Role, the choice about emails and a way to leave each one.
+- **The confirm and stop pages** are a plain card, without the description of Warder beside the sign-in form. Their readers may not use Warder.
+
 ## Considered Options
 
 - **Any address, with sending limits only.** Strangers would still get unwanted email, only less of it, and the shared sender's reputation would suffer for every Organisation.

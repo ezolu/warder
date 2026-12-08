@@ -16,7 +16,7 @@ The core is a library crate that other binaries can build on without forking it 
 - It comes after the checks for an unknown DSN, a Closed Organisation (ADR 0018), an Archived Project and the Rate limit, and before the wait for room.
 - It is never asked about Check-ins.
 
-**Running totals.** For each Organisation the core counts the Events and the bytes of Logs it has answered `200` for. These totals only go up, whatever later expires, is set aside or is purged. After a restart they are the stored totals plus what is in the Backlog, so a crash loses nothing. The use over any period is the difference between two readings. For each Project the core also keeps Events and bytes of Logs by the hour. A Log's size is the bytes of its message and of its Attributes' names and values, where a number counts as 8 bytes and a true or false as 1.
+**Running totals.** For each Organisation the core counts the Events and the bytes of Logs it has answered `200` for. These totals only go up, whatever later expires, is set aside or is purged. After a restart they are the stored totals plus what is in the Backlog, so a crash loses nothing. The use over any period is the difference between two readings. For each Project the core also keeps Events and bytes of Logs by the hour, for 35 days, so that an Extension can show a month of them. They are read through a function of the core. A Log's size is the bytes of its message and of its Attributes' names and values, where a number counts as 8 bytes and a true or false as 1.
 
 **One switch.** A binary can declare, in code, that it holds many Organisations. It is not a setting. Then:
 
