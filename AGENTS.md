@@ -7,11 +7,11 @@ Warder is source-available under the Functional Source License (`LICENSE.md`, FS
 Warder needs the Rust version in `rust-toolchain.toml` (rustup installs it by itself), a C compiler for SQLite, and Linux or macOS. Releases are for Linux, and CI runs there.
 
 ```sh
-cargo run -- --data-dir data      # run it: http://127.0.0.1:3000/up answers 200; Ctrl-C stops it
+cargo run -- --data-dir data      # run it, and open http://127.0.0.1:3000; Ctrl-C stops it
 cargo build --release             # build target/release/warder
 ```
 
-`cargo run -- --help` lists the settings. Each is a flag or an environment variable.
+`cargo run -- --help` lists the settings. Each is a flag or an environment variable. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
 
 CI runs these on every pull request. Run them before you commit:
 
@@ -19,6 +19,7 @@ CI runs these on every pull request. Run them before you commit:
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
+scripts/check-assets              # needs Python 3; contrast of the colours and size of the assets
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
@@ -30,14 +31,27 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 - `src/server.rs` starts and stops the whole server. The binary and the tests start it the same way.
 - `src/storage/` holds the databases. `Storage::write` runs on the one writer, in one transaction; `Storage::read` uses a read-only connection. Nothing else opens a database.
 - `src/storage/migrations/` holds the schema. To change it, add a file and name it in `migrations.rs`. Never change one that was released. Every table with an Organisation's data has `organisation_id INTEGER NOT NULL`, and a test checks it.
+- `src/people/` holds the Organisation, Users, Members, Roles, passwords and sessions.
+- `src/pages/` holds the pages, with their templates in `templates/` and their files in `assets/`. All of it is compiled in, and there is no front-end build.
 - `src/clock.rs` is the only place that reads the time or sleeps. Pass the `Clock` in, and wait with `Clock::sleep_until`. Clippy refuses the usual ways around it; in SQL, never use `CURRENT_TIMESTAMP` or `'now'`.
 - Nothing polls (ADR 0016). Work waits for a message or for a time when something is due.
+
+## Adding a page
+
+1. Write a handler that returns `Result<Response, Failure>`, and a template of the page's middle only. `frames::signed_in` or `frames::split` puts the frame around it.
+2. Add its address in `src/pages/mod.rs` with `Routes::get` or `Routes::post`, which need an `Access`: who may open it. There is no other way to add one; clippy refuses axum's own. The check runs at each request, before the handler. Ask for a `Member` to know who it is.
+3. Build every link with `links.in_organisation(...)` if it shows or changes an Organisation's data, and with `links.of_installation(...)` if not, in templates too. `redirect` takes nothing else.
+4. Put `{{ visit.form_token() }}` in every form, and send it with `post`. A form without it is refused. Draw its fields with `Field`.
+5. Make it work without JavaScript. The content security policy allows no script and no inline style.
+6. Use the classes and colours of `assets/app.css`. A new colour goes at its top with a light and a dark value, and into the pairs of `scripts/check-assets`. A new icon is a symbol in `assets/icons.svg`, from the same version of Lucide.
+7. Add it to `all_pages` in `tests/suite/signing_in.rs`, which checks the links, forms, ids and icons of every page.
 
 ## Tests
 
 Test what an SDK, a browser or a person would see, not tables or private functions.
 
 - `tests/suite/server.rs`: nearly every test. `TestServer::start()` runs the real server in the test's process, over real HTTP, on a temporary data directory. Time stands still until the test calls `server.clock.advance(...)`. Work that this wakes has not finished when `advance` returns, so wait for what it changes. `server.clock.next_deadline()` waits until the server sleeps, and says until when.
+- `Browser` in `tests/suite/support/browser.rs` is a browser without JavaScript: it opens pages, keeps cookies and sends forms by the name of their button. `tests/suite/signing_in.rs` shows how.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
 - Wrap a wait that could last forever in `soon(...)`, so that the test fails and does not hang.
 
