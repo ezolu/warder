@@ -29,3 +29,16 @@ jobs:
         run: scripts/check-assets
       - name: Licences
         run: scripts/check-licences
+
+  # Real SDKs in Docker, which send to Warder and must do what it answers.
+  sdks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Live SDKs
+        run: cargo test --locked live::check -- --ignored
