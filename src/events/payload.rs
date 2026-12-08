@@ -59,11 +59,16 @@ pub fn text(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| !text.trim().is_empty())
 }
 
-/// The outermost exception. SDKs send the causes before it.
-pub fn exception(event: &Value) -> Option<&Value> {
+/// The exceptions, each after those that caused it.
+pub fn exceptions(event: &Value) -> &[Value] {
     let exceptions = &event["exception"];
     let all = exceptions["values"].as_array().or(exceptions.as_array());
-    all?.last()
+    all.map(Vec::as_slice).unwrap_or_default()
+}
+
+/// The outermost exception.
+pub fn exception(event: &Value) -> Option<&Value> {
+    exceptions(event).last()
 }
 
 /// The frames of the stack trace, the newest last.

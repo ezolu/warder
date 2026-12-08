@@ -22,6 +22,7 @@
 {%- endif %}
 <p class="group-label">Everything</p>
 <a href="{{ visit.links.in_organisation(member.organisation, "/projects") }}"{% if let Some(Section::Projects) = section %} aria-current="page"{% endif %}>{{ visit.icon("folder") }}All Projects</a>
+<a href="{{ visit.links.in_organisation(member.organisation, "/issues") }}"{% if let Some(Section::Issues) = section %} aria-current="page"{% endif %}>{{ visit.icon("triangle-alert") }}All Issues</a>
 <a href="{{ visit.links.in_organisation(member.organisation, "/logs") }}"{% if let Some(Section::Logs) = section %} aria-current="page"{% endif %}>{{ visit.icon("scroll-text") }}All Logs</a>
 </nav>
 <div class="rail-bottom">

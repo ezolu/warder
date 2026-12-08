@@ -1,0 +1,327 @@
+//! The Issues of one Project or of all, and the search for them.
+
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Query, State as Extracted},
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
+use serde::Deserialize;
+use url::form_urlencoded;
+
+use crate::{
+    events::{Hours, Issue, Listed, Position, Search, State, Wanted},
+    links::Link,
+    pages::{
+        App, date,
+        failure::Failure,
+        field::{Field, focus_on_problem},
+        frames::{self, Section},
+        number,
+        projects::OpenProject,
+        redirect,
+        visit::Visit,
+    },
+    people::Member,
+    projects::Project,
+};
+
+/// The state in the address that asks for Issues in any. Without one, it is those that are open.
+const ANY_STATE: &str = "all";
+
+/// What someone asks of a list, as it was typed. All of it is in the address, so that a link shows the same to
+/// others. An empty field is the same as none.
+#[derive(Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Asked {
+    /// The search.
+    q: String,
+    /// The name of a [`State`], or [`ANY_STATE`].
+    state: String,
+    environment: String,
+    release: String,
+    /// The page has the Issues after this [`Position`].
+    after: String,
+}
+
+impl Asked {
+    fn state(&self) -> Result<Option<State>, Failure> {
+        match self.state.as_str() {
+            "" => Ok(Some(State::Open)),
+            ANY_STATE => Ok(None),
+            name => State::named(name).map(Some).ok_or(Failure::NotFound),
+        }
+    }
+
+    fn after(&self) -> Result<Option<Position>, Failure> {
+        let after = Some(&self.after).filter(|it| !it.is_empty());
+        let after = after.map(|position| position.parse()).transpose();
+        after.map_err(|()| Failure::NotFound)
+    }
+
+    /// The first page of the same list, with Issues in this state.
+    fn in_state(&self, state: Option<State>) -> Self {
+        let state = match state {
+            Some(State::Open) => "",
+            Some(state) => state.name(),
+            None => ANY_STATE,
+        };
+        Self {
+            state: state.to_owned(),
+            ..self.first()
+        }
+    }
+
+    fn first(&self) -> Self {
+        Self {
+            after: String::new(),
+            ..self.clone()
+        }
+    }
+
+    fn next(&self, position: &Position) -> Self {
+        Self {
+            after: position.to_string(),
+            ..self.clone()
+        }
+    }
+
+    /// Whether it asks for something that an Event must have.
+    fn is_search(&self) -> bool {
+        [&self.q, &self.environment, &self.release]
+            .iter()
+            .any(|it| !it.trim().is_empty())
+    }
+
+    /// The address of `page` with all this in it.
+    fn address(&self, page: &str) -> String {
+        let fields = [
+            ("q", self.q.trim()),
+            ("state", &self.state),
+            ("environment", self.environment.trim()),
+            ("release", self.release.trim()),
+            ("after", &self.after),
+        ];
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs(fields.into_iter().filter(|(_, value)| !value.is_empty()));
+        match query.finish().as_str() {
+            "" => page.to_owned(),
+            query => format!("{page}?{query}"),
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "issues/list.html")]
+struct List<'a> {
+    visit: &'a Visit,
+    member: &'a Member,
+    title: &'a str,
+    /// `None` if the list has those of all Projects.
+    project: Option<&'a Project>,
+    /// Those that the list can have Issues of.
+    projects: &'a [Project],
+    asked: &'a Asked,
+    /// The address of this page without what is asked.
+    page: &'a str,
+    state: Option<State>,
+    fields: [Field<'a>; 3],
+    /// `None` if the search has a mistake.
+    listed: Option<&'a Listed>,
+}
+
+/// What the template uses.
+impl List<'_> {
+    fn to(&self, address: &str) -> Link {
+        let links = &self.visit.links;
+        links.in_organisation(&self.member.organisation, address)
+    }
+
+    /// The choices of a state, each with its link and whether it is this one.
+    fn states(&self) -> impl Iterator<Item = (&'static str, Link, bool)> {
+        let states = State::ALL.map(Some).into_iter().chain([None]);
+        states.map(|state| {
+            let link = self.to(&self.asked.in_state(state).address(self.page));
+            (state.map_or("All", State::shown), link, state == self.state)
+        })
+    }
+
+    fn issue(&self, issue: &Issue) -> Link {
+        self.to(&format!(
+            "/projects/{}/issues/{}",
+            issue.project_id, issue.id
+        ))
+    }
+
+    fn project_name(&self, issue: &Issue) -> &str {
+        let mut projects = self.projects.iter();
+        let project = projects.find(|project| project.id == issue.project_id);
+        project.map_or("", |project| &project.name)
+    }
+}
+
+/// What templates use.
+impl State {
+    fn shown(self) -> &'static str {
+        match self {
+            Self::Open => "Open",
+            Self::Resolved => "Resolved",
+            Self::Muted => "Muted",
+        }
+    }
+}
+
+/// How wide the place of an hour is in the sparkline, and how high its highest bar.
+const HOUR_WIDTH: usize = 10;
+const HIGHEST: u64 = 100;
+/// So that a single Event can be seen beside many.
+const LOWEST: u64 = 6;
+
+impl Hours {
+    /// The bar of each hour that had Events: where it starts from the left and from the top, and its height.
+    fn bars(&self) -> Vec<(usize, u64, u64)> {
+        let most = u64::from(self.most());
+        let hours = self.0.iter().enumerate().filter(|(_, events)| **events > 0);
+        hours
+            .map(|(hour, events)| {
+                let height = (u64::from(*events) * HIGHEST / most).max(LOWEST);
+                (hour * HOUR_WIDTH, HIGHEST - height, height)
+            })
+            .collect()
+    }
+
+    fn most(&self) -> u32 {
+        self.0.iter().copied().max().unwrap_or_default()
+    }
+
+    /// The same in words.
+    fn described(&self) -> String {
+        let all = self.0.iter().map(|events| i64::from(*events)).sum::<i64>();
+        format!(
+            "{} in all, at most {} in an hour",
+            number(all),
+            number(self.most())
+        )
+    }
+}
+
+pub async fn of_project(
+    Extracted(app): Extracted<App>,
+    visit: Visit,
+    member: Member,
+    open: OpenProject,
+    Query(asked): Query<Asked>,
+) -> Result<Response, Failure> {
+    draw(&app, &visit, &member, Some(&open), &asked).await
+}
+
+pub async fn all(
+    Extracted(app): Extracted<App>,
+    visit: Visit,
+    member: Member,
+    Query(asked): Query<Asked>,
+) -> Result<Response, Failure> {
+    draw(&app, &visit, &member, None, &asked).await
+}
+
+/// Puts what was typed into the address.
+pub async fn search(
+    Extracted(app): Extracted<App>,
+    member: Member,
+    open: OpenProject,
+    Form(asked): Form<Asked>,
+) -> Response {
+    let address = asked.address(&page_of(Some(&open)));
+    redirect(&app.links.in_organisation(&member.organisation, &address))
+}
+
+pub async fn search_all(
+    Extracted(app): Extracted<App>,
+    member: Member,
+    Form(asked): Form<Asked>,
+) -> Response {
+    let address = asked.address(&page_of(None));
+    redirect(&app.links.in_organisation(&member.organisation, &address))
+}
+
+/// The address of the Issues of one Project or of all, without what is asked.
+fn page_of(open: Option<&OpenProject>) -> String {
+    let of_project = open.map(|open| open.project.address("issues"));
+    of_project.unwrap_or_else(|| "/issues".to_owned())
+}
+
+async fn draw(
+    app: &App,
+    visit: &Visit,
+    member: &Member,
+    open: Option<&OpenProject>,
+    asked: &Asked,
+) -> Result<Response, Failure> {
+    let project = open.map(|open| &open.project);
+    let projects = match project {
+        Some(project) => vec![project.clone()],
+        None => app.projects.all(&member.organisation).await?,
+    };
+    let (title, section) = match open {
+        Some(open) => (
+            format!("{} Issues", open.project.name),
+            Section::ProjectIssues(open),
+        ),
+        None => ("All Issues".to_owned(), Section::Issues),
+    };
+    let (state, after) = (asked.state()?, asked.after()?);
+    let names = app.issues.names(&projects).await?;
+    let mut problem = None;
+    let mut listed = None;
+    match Search::parse(&asked.q) {
+        Err(mistake) => problem = Some(mistake.0),
+        Ok(mut search) => {
+            // Each Event that has one has a Tag with it, too.
+            for (key, name) in [
+                ("environment", asked.environment.trim()),
+                ("release", asked.release.trim()),
+            ] {
+                if !name.is_empty() {
+                    search = search.with_tag(key, name);
+                }
+            }
+            let wanted = Wanted {
+                state,
+                search,
+                after,
+            };
+            listed = Some(app.issues.list(&projects, wanted).await?);
+        }
+    }
+    let middle = List {
+        visit,
+        member,
+        title: &title,
+        project,
+        projects: &projects,
+        asked,
+        page: &page_of(open),
+        state,
+        fields: focus_on_problem([
+            Field::new("Search", "q", "search", "off")
+                .value(&asked.q)
+                .optional("timeout region:eu")
+                .problem(problem.as_deref()),
+            Field::new("Environment", "environment", "text", "off")
+                .value(&asked.environment)
+                .optional("Any")
+                .offers(&names.environments),
+            Field::new("Release", "release", "text", "off")
+                .value(&asked.release)
+                .optional("Any")
+                .offers(&names.releases),
+        ]),
+        listed: listed.as_ref(),
+    };
+    let drawn = frames::signed_in(visit, member, Some(section), &title, &middle)?;
+    Ok(match listed {
+        Some(_) => drawn,
+        None => (StatusCode::UNPROCESSABLE_ENTITY, drawn).into_response(),
+    })
+}

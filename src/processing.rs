@@ -273,12 +273,7 @@ async fn process(
         Err(_) => return Err(storage::Error::Closed.into()),
     };
     logs.store(&storage, &live).await?;
-    let store = move |main: &Transaction<'_>| {
-        for event in &events {
-            events::store(main, event)?;
-        }
-        Ok::<_, storage::Error>(())
-    };
+    let store = move |main: &Transaction<'_>| events::store(main, &events);
     Ok(storage.write_processed(ids, store).await?)
 }
 

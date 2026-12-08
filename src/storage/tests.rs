@@ -541,6 +541,49 @@ const OF_THE_INSTALLATION: &[&str] = &[
 ];
 
 #[test]
+fn events_from_before_they_could_be_searched_are_kept() {
+    let mut main = Connection::open_in_memory().unwrap();
+    main.pragma_update(None, "foreign_keys", true).unwrap();
+    let before = migrations::MAIN
+        .iter()
+        .position(|it| it.name == "0011_finding_issues");
+    migrations::run(&mut main, &migrations::MAIN[..before.unwrap()], &clock()).unwrap();
+    let fill = "INSERT INTO organisations (id, name, created_at) VALUES (1, 'Acme', 0);
+        INSERT INTO projects (id, organisation_id, name, created_at) VALUES (1, 1, 'Shop', 0);
+        INSERT INTO issues VALUES (4, 1, 1, 'Not paid', 2, 10, 30), (5, 1, 1, 'Closed', 1, 20, 20);
+        INSERT INTO events VALUES
+            (7, 1, 1, 4, x'01', 30, 30, '1.0', 'staging', NULL, NULL, 'a'),
+            (8, 1, 1, 5, x'02', 20, 30, '1.1', NULL, NULL, NULL, 'b'),
+            (9, 1, 1, 4, x'03', 10, 30, '1.0', 'production', x'04', x'05', 'c');
+        INSERT INTO event_tags VALUES (7, 'region', 'eu', 1), (9, 'region', 'us', 1);";
+    main.execute_batch(fill).unwrap();
+    migrations::run(&mut main, migrations::MAIN, &clock()).unwrap();
+
+    let read = |sql: &str| {
+        let mut query = main.prepare(sql).unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap().join(" ")
+    };
+    let events = "SELECT concat_ws('-', id, issue_id, number, hex(event_id), happened_at, release,
+        environment, payload) FROM events ORDER BY id";
+    let expected = "7-4-1-01-30-1.0-staging-a 8-5-1-02-20-1.1-b 9-4-2-03-10-1.0-production-c";
+    assert_eq!(read(events), expected);
+    let tags = "SELECT concat_ws('-', event, key, value) FROM event_tags";
+    assert_eq!(read(tags), "7-region-eu 9-region-us");
+    let issues = "SELECT concat_ws('-', id, state, first_event, last_event) FROM issues";
+    assert_eq!(read(issues), "4-open-7-9 5-open-8-8");
+    let names = "SELECT name FROM event_names ORDER BY kind, id";
+    assert_eq!(read(names), "staging production 1.0 1.1");
+    let found = "SELECT concat(rowid >> 32) FROM event_index WHERE event_index MATCH 'words : paid AND tags : p1'";
+    assert_eq!(read(found), "4");
+    assert_eq!(read("SELECT \"table\" FROM pragma_foreign_key_check"), "");
+    let next =
+        "INSERT INTO events (organisation_id, project_id, issue_id, number, event_id, happened_at,
+        received_at, payload) VALUES (1, 1, 5, 2, x'06', 0, 0, 'd') RETURNING concat(id)";
+    assert_eq!(read(next), "10");
+}
+
+#[test]
 fn every_table_with_an_organisations_data_has_its_id() {
     for migrations in [migrations::MAIN, migrations::BACKLOG] {
         let mut database = Connection::open_in_memory().unwrap();

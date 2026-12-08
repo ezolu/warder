@@ -12,16 +12,13 @@ use rusqlite::Connection;
 use serde_json::json;
 use tokio::task::{JoinSet, spawn_blocking};
 
-use crate::{
-    issues::listed,
-    support::{
-        PATIENCE,
-        browser::Browser,
-        people::set_up_in,
-        process::WarderProcess,
-        sdk::{Sdk, create_project, envelope, event_id, logs_envelope, open_until_it_shows},
-        soon,
-    },
+use crate::support::{
+    PATIENCE,
+    browser::Browser,
+    people::set_up_in,
+    process::WarderProcess,
+    sdk::{Sdk, create_project, envelope, event_id, logs_envelope, open_until_it_shows},
+    soon,
 };
 
 /// Those whose Events and Logs are fine. One more sends what cannot be processed.
@@ -100,6 +97,8 @@ struct Sent {
     logs: Vec<String>,
     /// How many Events, which all belong to one Issue.
     events: usize,
+    /// The number that the last of them has as a Tag.
+    last_event: usize,
     /// What got no answer. An SDK can send that again.
     unanswered: Option<String>,
 }
@@ -113,11 +112,13 @@ async fn send_until_killed(sdk: Sdk, round: usize, sender: usize) -> Sent {
             let event = json!({
                 "message": issue(round, sender),
                 "fingerprint": [issue(round, sender)],
+                "tags": { "number": number },
                 "extra": "a".repeat(if number % 5 == 0 { 50_000 } else { 100 }),
             });
             let id = event_id((round * 100 + sender) * 1_000_000 + number);
             body = envelope(&id, &event);
             sent.events += 1;
+            sent.last_event = number;
         }
         if number % 3 != 0 {
             let messages = [0, 1].map(|log| format!("Paid {round}-{sender}-{number}-{log}"));
@@ -237,7 +238,7 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             let (project, sender, sent) = sent.unwrap();
             logs[project].extend(sent.logs);
             if sent.events > 0 {
-                issues[project].insert(issue(round, sender), sent.events);
+                issues[project].insert(issue(round, sender), (sent.events, sent.last_event));
             }
             unanswered.extend(sent.unanswered.map(|body| (project, body)));
         }
@@ -253,17 +254,33 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             .await;
         let address = format!("/projects/{}", project + 1);
         let page = open_until_it_shows(&mut browser, &format!("{address}/issues"), "The end").await;
-        let mut found: BTreeMap<_, _> = listed(&page).into_iter().collect();
-        assert_eq!(found.remove("The end").unwrap(), "1 Event");
-        let expected = issues[project].iter().map(|(title, events)| {
-            let plural = if *events == 1 { "" } else { "s" };
-            (title.clone(), format!("{events} Event{plural}"))
-        });
-        assert_eq!(found, expected.collect());
-        for title in found.keys() {
-            let issue = browser
-                .open(&page.link(&format!("<b>{title}</b>")).unwrap())
-                .await;
+        let mut listed = page.issues();
+        let mut page = page;
+        while let Some(older) = page.link("Older Issues") {
+            page = browser.open(&older).await;
+            listed.extend(page.issues());
+        }
+        let count = listed.len();
+        let mut found: BTreeMap<_, _> = listed
+            .into_iter()
+            .map(|issue| (issue.title.clone(), issue))
+            .collect();
+        assert_eq!(found.len(), count);
+        assert_eq!(found.remove("The end").unwrap().events, "1 Event");
+        let titles: Vec<_> = found.keys().collect();
+        assert_eq!(titles, issues[project].keys().collect::<Vec<_>>());
+        for (title, issue) in &found {
+            let (events, last_event) = issues[project][title];
+            let plural = if events == 1 { "" } else { "s" };
+            assert_eq!(issue.events, format!("{events} Event{plural}"), "{title}");
+            // All of them came within the hours of the sparkline.
+            let in_all = format!(": {events} in all,");
+            assert!(issue.described.contains(&in_all), "{title}: {issue:?}");
+            let search = format!("{address}/issues?q=\"{title}\"+number:{last_event}");
+            let searched = browser.open(&search).await.issues();
+            let searched: Vec<_> = searched.iter().map(|issue| &issue.title).collect();
+            assert_eq!(searched, [title], "{search}");
+            let issue = browser.open(&issue.link).await;
             assert!(!issue.html.contains("cannot be read"), "{title}");
             issue.shows(">Payload as JSON</a>");
         }

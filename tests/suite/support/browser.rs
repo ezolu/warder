@@ -48,6 +48,22 @@ pub struct ListedLog {
     pub project: String,
 }
 
+/// One Issue in a list.
+#[derive(Clone, Debug)]
+pub struct ListedIssue {
+    pub link: String,
+    pub title: String,
+    /// As the page writes it: "3 Events".
+    pub events: String,
+    pub project: String,
+    pub first_seen: String,
+    pub last_seen: String,
+    /// The height of each bar of the sparkline, from the left. The highest is 100.
+    pub hours: Vec<u32>,
+    /// What the sparkline says to whoever cannot see it.
+    pub described: String,
+}
+
 /// What the script of the Stream view gets, as long as the view is open. Dropping it closes the connection.
 pub struct Live {
     response: reqwest::Response,
@@ -297,6 +313,53 @@ impl Page {
             .attributes
             .get("href")
             .cloned()
+    }
+
+    /// The same for a link of the side rail, which has an icon in front.
+    pub fn link_in_rail(&self, text: &str) -> Option<String> {
+        self.link(&format!("</svg>{text}"))
+    }
+
+    /// The Issues in a list, from the top.
+    pub fn issues(&self) -> Vec<ListedIssue> {
+        let list = self.html.split_once("<ul class=\"rows issues\">");
+        let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
+        let rows = list.split("<li>").skip(1);
+        rows.map(|row| {
+            let after = |start: &str| {
+                let (_, rest) = row.split_once(start).unwrap();
+                unescape(rest.split('<').next().unwrap())
+            };
+            let tags = tags(row);
+            let first = |name| tags.iter().find(|tag| tag.name == name).unwrap();
+            let mut hours = vec![0; 24];
+            for bar in tags.iter().filter(|tag| tag.name == "rect") {
+                let number = |name: &str| bar.attributes[name].parse::<u32>().unwrap();
+                let height = number("height");
+                assert_eq!(number("y") + height, 100);
+                hours[number("x") as usize / 10] = height;
+            }
+            let (_, after_title) = row.split_once("</a>").unwrap();
+            ListedIssue {
+                link: first("a").attributes["href"].clone(),
+                title: after("<b>"),
+                events: unescape(
+                    after_title
+                        .split("<b>")
+                        .nth(1)
+                        .unwrap()
+                        .split('<')
+                        .next()
+                        .unwrap(),
+                ),
+                project: after("class=\"issue-project\">"),
+                first_seen: after("First seen ").split(" · ").next().unwrap().to_owned(),
+                last_seen: after("Last seen "),
+                hours,
+                described: first("svg").attributes["aria-label"].clone(),
+            }
+        })
+        .collect()
     }
 
     /// The Logs in a list, from the top.

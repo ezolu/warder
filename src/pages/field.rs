@@ -17,6 +17,8 @@ pub struct Field<'a> {
     longest: Option<usize>,
     /// What an empty field shows, if it may be left empty.
     when_empty: Option<&'a str>,
+    /// Values to choose from. Any other can be typed.
+    offers: &'a [String],
     is_number: bool,
     help: &'a str,
     problem: Option<&'a str>,
@@ -36,6 +38,7 @@ impl<'a> Field<'a> {
             shortest: None,
             longest: None,
             when_empty: None,
+            offers: &[],
             is_number: false,
             help: "",
             problem: None,
@@ -62,6 +65,11 @@ impl<'a> Field<'a> {
     pub fn optional(self, shown: &'a str) -> Self {
         let when_empty = Some(shown);
         Self { when_empty, ..self }
+    }
+
+    /// Offers these values, and still takes any other.
+    pub fn offers(self, offers: &'a [String]) -> Self {
+        Self { offers, ..self }
     }
 
     /// Asks a phone for the keys with digits.

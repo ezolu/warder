@@ -82,9 +82,27 @@ Memory steps up by about 4 MB when the day changes, probably because both days' 
 - **Disk.** Warder asks for about 100 syncs a second under this load, counted with `strace` for 30 seconds. Here one takes about 1.5 ms. Envelopes that wait are saved and processed together, so a slower disk needs fewer, but how slow it may be was not measured.
 - **Writes.** 0.67 MB of envelopes arrive in a second, and up to 11 MB are written for them, 16 times as much. At first it is 5 MB. It grows with the files of the day, as each Log goes to more places in larger indexes, and levels off at 11 MB. A server that had this load all day would write about 900 GB.
 - **Counting Logs** by the hour came after these results, and was measured apart from them, on macOS: 16 batches a second with 200 Logs, to 8 Projects for a minute, and no Events. Each batch writes 26 KB more to disk with it, 299 instead of 273, and takes 3% more CPU. That is 0.4 MB/s at this load, and one more sync for each batch.
+- **Finding Issues** came after these results too, and was measured apart from them: 6,000 of the same Events one after the other, to 8 Projects, on a Docker volume and without limits. Each Event writes about 40 KB more to disk with the search, the sparkline and the rest of what the lists need, 432 instead of 392 without any other Event to share a sync with. That is 0.4 MB/s at 10 Events a second. CPU did not change, at 2.7 ms an Event. The database was nearly empty, and a large one writes more. Over 20,000 Events with the data in memory, the process stayed between 25 and 30 MB.
 - **Counting Log patterns** came after these results too, and was measured apart from them: the same limits, a dynamic build with glibc, 300,000 Logs over 30 days in 4 Projects, and for a minute 10 Events of 40 KB and 200 Logs a second. One count over the 30 days followed the other all the time, each reading every Log for about 0.8 s. Nothing was refused. 99% of the answers to Events took up to 6.6 ms with the counts and 10.5 ms without, so ingest was not slower. Three people who counted at once waited for each other, 2.4 s each, and changed nothing for ingest. After a restart, 20 counts added 2 MB to the process. The test of the budget itself does not count yet.
 - **Space.** A day of this load is about 9 GB of Logs and 10 GB of payloads.
 - **Not covered:** amd64, a main database with months of Events, people who read pages meanwhile, and whatever Warder does not have yet.
+
+### Reading the lists of Issues
+
+With 50,000 Issues and 500,000 Events in 2 Projects, on the same computer but on macOS, and without HTTP. `cargo test --locked --release --lib lists_stay_quick -- --ignored --nocapture` prints more of them:
+
+| The list of all Projects | Issues found | First page | Slowest page |
+| --- | --- | --- | --- |
+| No search | 49,882 | 0.4 ms | 2 ms |
+| A Tag that most Events have | 49,455 | 5 ms | 7 ms |
+| Two such Tags | 38,943 | 8 ms | 20 ms |
+| A phrase that all have | 49,882 | 13 ms | 16 ms |
+| A word and a Tag | 3,092 | 24 ms | 25 ms |
+| A Tag that few Issues have | 250 | 4 ms | 5 ms |
+| A Tag that one Event has | 1 | 0.8 ms | 0.8 ms |
+| Two Tags that many Events have, but none has both | 0 | 24 ms | 24 ms |
+
+The last grows with the number of Events, as the index has to go through all that have either. The next page took 89 ms after 50,000 more Events had come since the first.
 
 ### With a flood
 

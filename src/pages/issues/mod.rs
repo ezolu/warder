@@ -1,6 +1,7 @@
-//! The Issues of a Project, and one Issue with one of its Events.
+//! The lists of Issues, and one Issue with one of its Events.
 
 mod carried;
+pub mod list;
 
 use askama::Template;
 use axum::{
@@ -21,20 +22,11 @@ use super::{
     visit::Visit,
 };
 use crate::{
-    events::{EventId, Issue, LISTED, OpenEvent, Steps},
+    events::{EventId, Issue, OpenEvent, Steps},
     links::Link,
     people::Member,
     projects::Project,
 };
-
-#[derive(Template)]
-#[template(path = "issues/list.html")]
-struct List<'a> {
-    visit: &'a Visit,
-    member: &'a Member,
-    project: &'a Project,
-    issues: &'a [Issue],
-}
 
 #[derive(Template)]
 #[template(path = "issues/issue.html")]
@@ -131,24 +123,6 @@ impl Issue {
             count => format!("{count} Events"),
         }
     }
-}
-
-pub async fn list(
-    State(app): State<App>,
-    visit: Visit,
-    member: Member,
-    open: OpenProject,
-) -> Result<Response, Failure> {
-    let issues = app.issues.latest(&open.project).await?;
-    let middle = List {
-        visit: &visit,
-        member: &member,
-        project: &open.project,
-        issues: &issues,
-    };
-    let title = format!("{} Issues", open.project.name);
-    let section = Some(Section::ProjectIssues(&open));
-    frames::signed_in(&visit, &member, section, &title, &middle)
 }
 
 pub async fn issue(

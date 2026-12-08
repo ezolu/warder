@@ -443,6 +443,24 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let issue = browser.open(&format!("{address}/1")).await;
+    // More than one page.
+    for number in 0..50 {
+        let title = format!("More {number}");
+        let event = json!({
+            "message": title, "fingerprint": [title], "environment": "test", "release": "1",
+        });
+        let id = event_id(1000 + number);
+        Sdk::with_dsn(&dsn).capture(&id, &event).await;
+    }
+    let all_issues = format!("{path}/issues");
+    let all_issues = open_until_it_shows(&mut browser, &all_issues, "More 49<").await;
+    let older_issues = browser
+        .open(&all_issues.link("Older Issues").unwrap())
+        .await;
+    let fields = [("q", "lost"), ("environment", "test")];
+    let unfound_issues = browser.submit(&all_issues, "Search", &fields).await;
+    let wrong_issues = browser.submit(&issues, "Search", &[("q", "a:")]).await;
+    let resolved_issues = browser.open(&issues.link("Resolved").unwrap()).await;
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())
@@ -490,6 +508,11 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         without_key,
         no_issues,
         issues,
+        all_issues,
+        older_issues,
+        unfound_issues,
+        wrong_issues,
+        resolved_issues,
         refused,
         dropped,
         no_logs,

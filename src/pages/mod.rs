@@ -73,7 +73,14 @@ pub fn router(app: App) -> Router {
         .get("/", reads, dashboard::page)
         .get("/projects", reads, projects::list)
         .post("/projects", runs_projects, projects::create)
-        .get("/projects/{project}/issues", reads, issues::list)
+        .get("/issues", reads, issues::list::all)
+        .post("/issues", reads, issues::list::search_all)
+        .get(
+            "/projects/{project}/issues",
+            reads,
+            issues::list::of_project,
+        )
+        .post("/projects/{project}/issues", reads, issues::list::search)
         .get("/projects/{project}/issues/{issue}", reads, issues::issue)
         .get(
             "/projects/{project}/issues/{issue}/events/{event}",

@@ -6,10 +6,16 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::Value;
 
-use super::{grouping, payload, tags::tags};
+use super::{
+    grouping,
+    hours::{self, Hours},
+    index::{self, NewRows, Owner},
+    payload,
+    tags::tags,
+};
 use crate::{
     people::hex,
-    storage::{self, Envelope, Payloads},
+    storage::{self, Envelope, Payloads, timestamp},
 };
 
 /// Those of `waiting` whose Event is stored already, or is in an earlier one of them, by their ids. Only
@@ -46,6 +52,8 @@ pub struct NewEvent {
     trace_id: Option<[u8; 16]>,
     span_id: Option<[u8; 8]>,
     tags: Vec<(String, String)>,
+    /// What it can be found by, besides its Tags.
+    words: String,
     /// The path of its file.
     pub payload: String,
 }
@@ -72,28 +80,47 @@ impl NewEvent {
             trace_id: payload::trace_id(event),
             span_id: payload::span_id(event),
             tags: tags(event).into_iter().collect(),
+            words: index::words(event),
             payload: Payloads::path(project_id, received_at, &hex(&event_id)),
+        }
+    }
+
+    fn owner(&self, issue: i64) -> Owner {
+        Owner {
+            organisation: self.organisation_id,
+            project: self.project_id,
+            issue,
         }
     }
 }
 
-pub fn store(main: &Transaction<'_>, event: &NewEvent) -> Result<(), storage::Error> {
-    let issue = issue_of(main, event)?;
+/// Stores `events`, in this order. Whatever is counted of an Event changes in the same transaction that adds its
+/// row, so one that is processed again and is [`known`] by then is not counted twice.
+pub fn store(main: &Transaction<'_>, events: &[NewEvent]) -> Result<(), storage::Error> {
+    let mut rows = NewRows::default();
+    for event in events {
+        store_one(main, event, &mut rows)?;
+    }
+    rows.store(main)
+}
+
+fn store_one(
+    main: &Transaction<'_>,
+    event: &NewEvent,
+    rows: &mut NewRows,
+) -> Result<(), storage::Error> {
+    let mut issue = issue_of(main, event, rows)?;
+    let number = issue.event_count + 1;
     main.prepare_cached(
-        "UPDATE issues SET event_count = event_count + 1,
-            first_seen_at = min(first_seen_at, ?2), last_seen_at = max(last_seen_at, ?2)
-        WHERE id = ?1",
-    )?
-    .execute((issue, event.happened_at.as_millisecond()))?;
-    main.prepare_cached(
-        "INSERT INTO events (organisation_id, project_id, issue_id, event_id, happened_at,
+        "INSERT INTO events (organisation_id, project_id, issue_id, number, event_id, happened_at,
             received_at, release, environment, trace_id, span_id, payload)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
     )?
     .execute((
         event.organisation_id,
         event.project_id,
-        issue,
+        issue.id,
+        number,
         event.event_id,
         event.happened_at.as_millisecond(),
         event.received_at.as_millisecond(),
@@ -104,25 +131,110 @@ pub fn store(main: &Transaction<'_>, event: &NewEvent) -> Result<(), storage::Er
         &event.payload,
     ))?;
     let row = main.last_insert_rowid();
+    issue.hours.add(issue.last_seen_at, event.happened_at);
+    main.prepare_cached(
+        "UPDATE issues SET event_count = ?2, hours = ?3, last_event = ?4,
+            first_event = CASE ?2 WHEN 1 THEN ?4 ELSE first_event END,
+            left_at = CASE WHEN ?6 THEN last_seen_at ELSE left_at END,
+            first_seen_at = min(first_seen_at, ?5), last_seen_at = max(last_seen_at, ?5)
+        WHERE id = ?1",
+    )?
+    .execute((
+        issue.id,
+        number,
+        issue.hours.stored(),
+        row,
+        event.happened_at.as_millisecond(),
+        !issue.has_events,
+    ))?;
     let mut add_tag = main.prepare_cached(
         "INSERT INTO event_tags (event, key, value, organisation_id) VALUES (?1, ?2, ?3, ?4)",
     )?;
     for (key, value) in &event.tags {
         add_tag.execute((row, key, value, event.organisation_id))?;
     }
+    for (kind, name) in [
+        (NameKind::Environment, &event.environment),
+        (NameKind::Release, &event.release),
+    ] {
+        if let Some(name) = name {
+            add_name(main, event, kind, name)?;
+        }
+    }
+    rows.add(event.owner(issue.id), number, &event.words, &event.tags);
     Ok(())
 }
 
-/// The id of the Issue that the Event belongs to. If there is none yet, it is created, with no
-/// Events.
-fn issue_of(main: &Transaction<'_>, event: &NewEvent) -> Result<i64, storage::Error> {
+/// What a filter offers the names of, as the column `kind` has it.
+#[derive(Clone, Copy)]
+pub enum NameKind {
+    Environment,
+    Release,
+}
+
+impl NameKind {
+    /// This is also the key of the Tag that Events with such a name have.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Environment => "environment",
+            Self::Release => "release",
+        }
+    }
+}
+
+/// Keeps `name`, if the Project did not have it before. Nothing is written for one that it had.
+fn add_name(
+    main: &Transaction<'_>,
+    event: &NewEvent,
+    kind: NameKind,
+    name: &str,
+) -> Result<(), storage::Error> {
+    let mut find = main.prepare_cached(
+        "SELECT 1 FROM event_names WHERE project_id = ?1 AND kind = ?2 AND name = ?3",
+    )?;
+    if !find.exists((event.project_id, kind.key(), name))? {
+        main.prepare_cached(
+            "INSERT INTO event_names (organisation_id, project_id, kind, name)
+            VALUES (?1, ?2, ?3, ?4)",
+        )?
+        .execute((event.organisation_id, event.project_id, kind.key(), name))?;
+    }
+    Ok(())
+}
+
+/// What changes in an Issue with each Event.
+struct Counted {
+    id: i64,
+    event_count: i64,
+    /// Whether any of them is still there.
+    has_events: bool,
+    last_seen_at: Timestamp,
+    hours: Hours,
+}
+
+/// The Issue that the Event belongs to. If there is none yet, it is created, with no Events.
+fn issue_of(
+    main: &Transaction<'_>,
+    event: &NewEvent,
+    rows: &mut NewRows,
+) -> Result<Counted, storage::Error> {
     let found = main
         .prepare_cached(
-            "SELECT issue_id FROM grouping_keys
-            WHERE project_id = ?1 AND version = ?2 AND hash = ?3",
+            "SELECT id, event_count, last_seen_at, hours,
+                EXISTS (SELECT 1 FROM events WHERE issue_id = issues.id)
+            FROM issues WHERE id = (
+                SELECT issue_id FROM grouping_keys
+                WHERE project_id = ?1 AND version = ?2 AND hash = ?3
+            )",
         )?
         .query_row((event.project_id, grouping::VERSION, event.key), |row| {
-            row.get(0)
+            Ok(Counted {
+                id: row.get(0)?,
+                event_count: row.get(1)?,
+                last_seen_at: timestamp(2, row.get(2)?)?,
+                hours: Hours::from(row.get::<_, hours::Stored>(3)?),
+                has_events: row.get(4)?,
+            })
         })
         .optional()?;
     if let Some(issue) = found {
@@ -152,5 +264,12 @@ fn issue_of(main: &Transaction<'_>, event: &NewEvent) -> Result<i64, storage::Er
         event.key,
         issue,
     ))?;
-    Ok(issue)
+    rows.add_title(event.owner(issue), &event.title);
+    Ok(Counted {
+        id: issue,
+        event_count: 0,
+        has_events: false,
+        last_seen_at: event.happened_at,
+        hours: Hours::default(),
+    })
 }

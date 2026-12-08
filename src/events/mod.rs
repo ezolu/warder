@@ -1,7 +1,11 @@
 //! Events, and the Issues they are grouped into.
 
 mod grouping;
+mod hours;
+mod index;
+mod list;
 mod payload;
+mod search;
 mod storing;
 mod tags;
 
@@ -9,8 +13,12 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::task::spawn_blocking;
 
+use self::storing::NameKind;
 pub use self::{
+    hours::Hours,
+    list::{Listed, Position, State, Wanted},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
+    search::Search,
     storing::{NewEvent, known, store},
 };
 use crate::{
@@ -19,16 +27,24 @@ use crate::{
     storage::{self, Storage, timestamp},
 };
 
-/// How many Issues the list of a Project shows.
-pub const LISTED: usize = 100;
-
 #[derive(Clone, Debug)]
 pub struct Issue {
     pub id: i64,
+    pub project_id: i64,
     pub title: String,
+    pub state: State,
     pub event_count: i64,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
+    /// The last of them is the one in which it was last seen.
+    pub hours: Hours,
+}
+
+/// The names that a filter offers, the newest first.
+#[derive(Clone, Debug)]
+pub struct Names {
+    pub environments: Vec<String>,
+    pub releases: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -75,16 +91,25 @@ impl Issues {
         Self(storage)
     }
 
-    /// The [`LISTED`] Issues of `project` that were seen last, the latest first.
-    pub async fn latest(&self, project: &Project) -> Result<Vec<Issue>, storage::Error> {
-        let project = project.id;
-        let find = move |transaction: &Transaction<'_>| {
-            let mut query = transaction.prepare_cached(
-                "SELECT id, title, event_count, first_seen_at, last_seen_at FROM issues
-                WHERE project_id = ?1 ORDER BY last_seen_at DESC, id DESC LIMIT ?2",
-            )?;
-            let issues = query.query_map((project, LISTED as i64), issue)?;
-            Ok(issues.collect::<Result<_, _>>()?)
+    /// The next page of the Issues of `projects`, which belong to one Organisation.
+    pub async fn list(
+        &self,
+        projects: &[Project],
+        wanted: Wanted,
+    ) -> Result<Listed, storage::Error> {
+        let projects = projects.to_vec();
+        let list = move |main: &Transaction<'_>| list::list(main, &projects, &wanted);
+        self.0.read(list).await
+    }
+
+    /// The Environments and Releases that Events of `projects` came with.
+    pub async fn names(&self, projects: &[Project]) -> Result<Names, storage::Error> {
+        let projects = projects.to_vec();
+        let find = move |main: &Transaction<'_>| {
+            Ok(Names {
+                environments: list::names(main, &projects, NameKind::Environment)?,
+                releases: list::names(main, &projects, NameKind::Release)?,
+            })
         };
         self.0.read(find).await
     }
@@ -99,11 +124,8 @@ impl Issues {
     ) -> Result<Option<(Issue, Option<OpenEvent>)>, storage::Error> {
         let project = project.id;
         let find = move |transaction: &Transaction<'_>| {
-            let mut query = transaction.prepare_cached(
-                "SELECT id, title, event_count, first_seen_at, last_seen_at FROM issues
-                WHERE project_id = ?1 AND id = ?2",
-            )?;
-            let Some(issue) = query.query_row((project, id), issue).optional()? else {
+            let issue = read_issue(transaction, id).optional()?;
+            let Some(issue) = issue.filter(|issue| issue.project_id == project) else {
                 return Ok(None);
             };
             let found = find_event(transaction, id, event)?;
@@ -128,13 +150,23 @@ impl Issues {
     }
 }
 
-fn issue(row: &Row<'_>) -> rusqlite::Result<Issue> {
-    Ok(Issue {
-        id: row.get(0)?,
-        title: row.get(1)?,
-        event_count: row.get(2)?,
-        first_seen_at: timestamp(3, row.get(3)?)?,
-        last_seen_at: timestamp(4, row.get(4)?)?,
+/// The Issue with the id `id`, whatever Project it belongs to.
+fn read_issue(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Issue> {
+    let mut query = main.prepare_cached(
+        "SELECT project_id, title, state, event_count, first_seen_at, last_seen_at, hours
+        FROM issues WHERE id = ?1",
+    )?;
+    query.query_row([id], |row| {
+        Ok(Issue {
+            id,
+            project_id: row.get(0)?,
+            title: row.get(1)?,
+            state: State::stored(2, &row.get::<_, String>(2)?)?,
+            event_count: row.get(3)?,
+            first_seen_at: timestamp(4, row.get(4)?)?,
+            last_seen_at: timestamp(5, row.get(5)?)?,
+            hours: Hours::from(row.get::<_, hours::Stored>(6)?),
+        })
     })
 }
 
@@ -227,3 +259,6 @@ pub fn hex_id<const N: usize>(text: &str) -> Option<[u8; N]> {
     }
     digits.next().is_none().then_some(id)
 }
+
+#[cfg(test)]
+mod tests;

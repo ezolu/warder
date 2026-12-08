@@ -17,6 +17,8 @@ pub enum Section<'a> {
     Dashboard,
     Projects,
     /// Those of all Projects.
+    Issues,
+    /// Those of all Projects.
     Logs,
     ProjectIssues(&'a OpenProject),
     ProjectLogs(&'a OpenProject),
@@ -27,7 +29,7 @@ impl<'a> Section<'a> {
     /// The Project that the page belongs to. The rail shows its links and the switcher.
     fn project(self) -> Option<&'a OpenProject> {
         match self {
-            Self::Dashboard | Self::Projects | Self::Logs => None,
+            Self::Dashboard | Self::Projects | Self::Issues | Self::Logs => None,
             Self::ProjectIssues(open) | Self::ProjectLogs(open) | Self::ProjectSettings(open) => {
                 Some(open)
             }
