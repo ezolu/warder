@@ -84,11 +84,7 @@ pub fn router(app: App) -> Router {
             runs_projects,
             projects::revoke_key,
         )
-        .post(
-            "/api/{project}/envelope/",
-            Access::OutsideCall,
-            ingest::take_envelope,
-        )
+        .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)
         .get("/sign-in", Access::Anyone, sign_in::page)

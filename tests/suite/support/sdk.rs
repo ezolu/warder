@@ -88,7 +88,15 @@ impl Sdk {
         address
     }
 
-    /// The same with the key in the query, as browsers send it.
+    /// Where older SDKs send an Event without an envelope.
+    pub fn store_address(&self) -> Url {
+        let mut address = self.address();
+        let path = address.path().replace("/envelope/", "/store/");
+        address.set_path(&path);
+        address
+    }
+
+    /// The address for envelopes with the key in the query, as browsers send it.
     pub fn address_with_key(&self) -> Url {
         let mut address = self.address();
         let key = self.dsn.username();
@@ -142,15 +150,55 @@ impl Sdk {
     }
 }
 
+/// Sends a request, and checks that its answer follows the rules for every answer (ADR 0005).
 pub async fn answer(request: reqwest::RequestBuilder) -> Answer {
     let response = request.send().await.unwrap();
     let headers = response.headers().iter();
-    Answer {
+    let answer = Answer {
         status: response.status().as_u16(),
         headers: headers
             .map(|(name, value)| (name.to_string(), value.to_str().unwrap().to_owned()))
             .collect(),
         body: response.text().await.unwrap(),
+    };
+    answer.follows_the_rules();
+    answer
+}
+
+impl Answer {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+
+    #[track_caller]
+    fn follows_the_rules(&self) {
+        let is_refusal = self.status != 200;
+        assert!(!is_refusal || self.status >= 400, "{self:?}");
+        let limits = self.header("x-sentry-rate-limits");
+        let retry_after = self.header("retry-after");
+        if is_refusal || retry_after.is_some() {
+            assert!(limits.is_some(), "{self:?}");
+        }
+        let is_whole = |text: &str| text.parse::<u32>().is_ok();
+        assert!(retry_after.is_none_or(is_whole), "{self:?}");
+        for limit in limits.iter().flat_map(|limits| limits.split(',')) {
+            let parts: Vec<_> = limit.trim().split(':').collect();
+            let [seconds, categories, scope, reason] = parts[..] else {
+                panic!("{self:?}");
+            };
+            assert!(is_whole(seconds), "{self:?}");
+            assert!(categories.split(';').all(|it| !it.is_empty()), "{self:?}");
+            let scopes = ["organization", "project", "key"];
+            assert!(scopes.contains(&scope), "{self:?}");
+            assert!(!reason.is_empty(), "{self:?}");
+        }
+        assert_eq!(self.headers.contains_key("x-sentry-error"), is_refusal);
+        // Scripts on any site may read the answer, and these headers in it.
+        assert_eq!(self.header("access-control-allow-origin"), Some("*"));
+        assert_eq!(
+            self.header("access-control-expose-headers"),
+            Some("x-sentry-rate-limits, retry-after, x-sentry-error")
+        );
     }
 }
 

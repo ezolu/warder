@@ -31,6 +31,10 @@ async fn serve(app: App) -> SocketAddr {
     let mut routes = Routes::new(app);
     for (address, access) in ADDRESSES {
         routes = match access {
+            // One address for any method, which is guarded in its own way.
+            Access::Member(Role::Owner) => {
+                routes.any(address, access, async |member: Member| member.role.name())
+            }
             Access::Member(_) => {
                 let handler = async |member: Member| member.role.name();
                 routes

@@ -17,7 +17,7 @@ pub(crate) struct Envelope {
     pub received_at: Timestamp,
     /// The id of the Event in it, if there is one.
     pub event_id: Option<[u8; 16]>,
-    /// The items to process, framed as they were sent.
+    /// The items to process, as `ingest::envelope` frames them.
     pub items: Vec<u8>,
 }
 

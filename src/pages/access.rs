@@ -57,7 +57,8 @@ impl Routes {
         access: Access,
         handler: impl Handler<T, App>,
     ) -> Self {
-        self.add(address, access, routing::get(handler))
+        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
+        self.add(address, routing::get(handler).route_layer(guard))
     }
 
     /// Adds what a form is sent to. The form must carry this browser's token and come from Warder,
@@ -68,16 +69,29 @@ impl Routes {
         access: Access,
         handler: impl Handler<T, App>,
     ) -> Self {
-        self.add(address, access, routing::post(handler))
+        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
+        self.add(address, routing::post(handler).route_layer(guard))
+    }
+
+    /// Adds an address whose handler answers every method itself, for programs that could not read
+    /// the page about a wrong one.
+    pub fn any<T: 'static>(
+        self,
+        address: &str,
+        access: Access,
+        handler: impl Handler<T, App>,
+    ) -> Self {
+        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
+        // A handler for any method is the fallback, which `route_layer` leaves out.
+        self.add(address, routing::any(handler).layer(guard))
     }
 
     #[expect(
         clippy::disallowed_methods,
-        reason = "this is the one place, and takes an Access"
+        reason = "this is the one place, and each caller puts a guard in front"
     )]
-    fn add(mut self, address: &str, access: Access, methods: MethodRouter<App>) -> Self {
-        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        self.router = self.router.route(address, methods.route_layer(guard));
+    fn add(mut self, address: &str, guarded: MethodRouter<App>) -> Self {
+        self.router = self.router.route(address, guarded);
         self
     }
 

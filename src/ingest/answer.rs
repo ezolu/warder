@@ -1,0 +1,160 @@
+//! What SDKs are answered. Every answer is made here, as ADR 0005 has rules for all of them.
+
+use axum::{
+    Json,
+    http::{HeaderName, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use serde_json::json;
+
+use super::envelope::Malformed;
+use crate::people::hex;
+
+/// Where SDKs look for what was wrong.
+const ERROR: HeaderName = HeaderName::from_static("x-sentry-error");
+
+/// Tells SDKs what to stop sending, as `<seconds>:<categories>:<scope>:<reason>`. The seconds must be
+/// whole, and some SDKs ignore a limit without a scope. No categories would mean all of them, as would
+/// a `429` or a `Retry-After` without this header.
+const RATE_LIMITS: HeaderName = HeaderName::from_static("x-sentry-rate-limits");
+
+/// What Warder does not store, for a day. It must never name `error`, `default`, `log_item`,
+/// `log_byte` or `monitor`. [`super::envelope::is_stopped`] knows the items that belong to it.
+const STOP_LIST: HeaderValue = HeaderValue::from_static(
+    "86400:transaction;span;replay;profile;profile_chunk;profile_chunk_ui;metric_bucket;metric;\
+    trace_metric;session;attachment;feedback:organization:unsupported",
+);
+
+/// A browser lets scripts on any site read every answer, and these headers in it.
+const FOR_SCRIPTS: [(HeaderName, HeaderValue); 2] = [
+    (
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("*"),
+    ),
+    (
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        HeaderValue::from_static("x-sentry-rate-limits, retry-after, x-sentry-error"),
+    ),
+];
+
+/// Why something was not taken.
+#[derive(Clone, Copy, Debug)]
+pub enum Refusal {
+    Address,
+    Method,
+    /// There is no key, or it is not the active one of the Project in the address.
+    Key,
+    /// Warder does not know it, or it would take too much memory.
+    Encoding,
+    RequestTooLarge,
+    /// The rest of the envelope was taken.
+    EventTooLarge,
+    /// The rest of the envelope was taken.
+    LogsTooLarge,
+    Malformed,
+    /// The disk failed. It was logged where it happened.
+    NotSaved,
+}
+
+impl Refusal {
+    /// The status, and what to tell whoever set up the SDK.
+    fn explained(self) -> (StatusCode, &'static str) {
+        match self {
+            Self::Address => (StatusCode::NOT_FOUND, "nothing is sent to this address"),
+            Self::Method => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "this address only takes POST",
+            ),
+            Self::Key => (
+                StatusCode::FORBIDDEN,
+                "the DSN is wrong, or its key was revoked",
+            ),
+            Self::Encoding => (
+                StatusCode::UNSUPPORTED_MEDIA_TYPE,
+                "the content encoding is not supported",
+            ),
+            Self::RequestTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the request is larger than 20 MB",
+            ),
+            Self::EventTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the Event is larger than 1 MB",
+            ),
+            Self::LogsTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the batch of Logs is larger than 2 MB",
+            ),
+            Self::Malformed => (StatusCode::BAD_REQUEST, "what was sent is malformed"),
+            Self::NotSaved => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "what was sent could not be saved",
+            ),
+        }
+    }
+}
+
+impl From<Malformed> for Refusal {
+    fn from(_: Malformed) -> Self {
+        Self::Malformed
+    }
+}
+
+/// What became of a request.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    /// The id of the Event that was taken.
+    pub event_id: Option<[u8; 16]>,
+    /// Why something in it was not taken. SDKs do not send it again, so the rest can be taken.
+    pub refusal: Option<Refusal>,
+    /// Whether it carried something that the Stop list names.
+    pub has_stopped: bool,
+}
+
+impl From<Refusal> for Outcome {
+    /// Nothing was taken.
+    fn from(refusal: Refusal) -> Self {
+        Self {
+            refusal: Some(refusal),
+            ..Self::default()
+        }
+    }
+}
+
+impl IntoResponse for Outcome {
+    fn into_response(self) -> Response {
+        let mut body = json!({});
+        if let Some(id) = self.event_id {
+            body["id"] = hex(&id).into();
+        }
+        // Some SDKs take nothing but exactly 200 for a success.
+        let mut status = StatusCode::OK;
+        let mut error = None;
+        if let Some(refusal) = self.refusal {
+            let (refused, why) = refusal.explained();
+            status = refused;
+            error = Some([(ERROR, why)]);
+            body["detail"] = why.into();
+        }
+        // Never on every answer: the .NET SDK sends less and less while it keeps seeing the header.
+        let is_told_to_stop = self.has_stopped || self.refusal.is_some();
+        let limits = is_told_to_stop.then_some([(RATE_LIMITS, STOP_LIST)]);
+        let allow = matches!(self.refusal, Some(Refusal::Method));
+        let allow = allow.then_some([(header::ALLOW, "POST, OPTIONS")]);
+        (status, FOR_SCRIPTS, limits, error, allow, Json(body)).into_response()
+    }
+}
+
+/// Answers a browser that asks whether a script may send here. It asks without a key.
+pub fn preflight() -> Response {
+    let allowed = [
+        (header::ACCESS_CONTROL_ALLOW_METHODS, "POST"),
+        (
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            // The star stands for all but `authorization`, and for nothing in older browsers.
+            "*, authorization, content-type, content-encoding, x-sentry-auth, sentry-trace, baggage",
+        ),
+        (header::ACCESS_CONTROL_MAX_AGE, "86400"),
+    ];
+    (FOR_SCRIPTS, allowed).into_response()
+}

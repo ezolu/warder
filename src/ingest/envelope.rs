@@ -2,9 +2,35 @@
 //! its own header, and a payload that ends after the length given there, or else with its line.
 
 use serde::Deserialize;
+use serde_json::json;
 
 /// The type of the item that holds an Event.
 pub const EVENT: &str = "event";
+/// The type of the item that holds a batch of Logs.
+pub const LOGS: &str = "log";
+
+/// Whether the Stop list tells SDKs to send no more items of the type `kind`. Others that Warder does
+/// not know are dropped without a word.
+pub fn is_stopped(kind: &str) -> bool {
+    matches!(
+        kind,
+        "transaction"
+            | "span"
+            | "replay_event"
+            | "replay_recording"
+            | "replay_video"
+            | "profile"
+            | "profile_chunk"
+            | "statsd"
+            | "metric_buckets"
+            | "metric"
+            | "trace_metric"
+            | "session"
+            | "sessions"
+            | "attachment"
+            | "feedback"
+    )
+}
 
 /// It does not follow the format, so what comes after cannot be read either.
 #[derive(Debug, PartialEq)]
@@ -16,22 +42,19 @@ pub struct Header {
     pub dsn: Option<String>,
 }
 
-/// Reads the header, and returns it with what follows.
-pub fn header(envelope: &[u8]) -> Result<(Header, &[u8]), Malformed> {
-    let (line, rest) = line(envelope);
-    let header = serde_json::from_slice(line).map_err(|_| Malformed)?;
-    Ok((header, rest))
+#[derive(Deserialize)]
+pub struct ItemHeader {
+    pub r#type: String,
+    pub length: Option<usize>,
 }
 
 #[derive(Debug)]
 pub struct Item<'a> {
     pub kind: String,
     pub payload: &'a [u8],
-    /// The header and the payload, as they were sent.
-    pub whole: &'a [u8],
 }
 
-/// The items in what follows the header. After an error there are no more.
+/// The items in the Backlog, one after the other. After an error there are no more.
 pub struct Items<'a>(&'a [u8]);
 
 impl<'a> Items<'a> {
@@ -40,14 +63,8 @@ impl<'a> Items<'a> {
     }
 
     fn read(&mut self) -> Result<Item<'a>, Malformed> {
-        #[derive(Deserialize)]
-        struct Header {
-            r#type: String,
-            length: Option<usize>,
-        }
-        let all = self.0;
-        let (header, rest) = line(all);
-        let header: Header = serde_json::from_slice(header).map_err(|_| Malformed)?;
+        let (header, rest) = line(self.0);
+        let header: ItemHeader = serde_json::from_slice(header).map_err(|_| Malformed)?;
         let (payload, rest) = match header.length {
             Some(length) => {
                 let (payload, rest) = rest.split_at_checked(length).ok_or(Malformed)?;
@@ -63,7 +80,6 @@ impl<'a> Items<'a> {
         Ok(Item {
             kind: header.r#type,
             payload,
-            whole: &all[..all.len() - rest.len()],
         })
     }
 }
@@ -85,6 +101,15 @@ impl<'a> Iterator for Items<'a> {
         }
         Some(item)
     }
+}
+
+/// Adds an Event to `items`, for [`Items`] to read.
+pub fn add_event(items: &mut Vec<u8>, payload: &[u8]) {
+    let header = json!({ "type": EVENT, "length": payload.len() });
+    items.extend_from_slice(header.to_string().as_bytes());
+    items.push(b'\n');
+    items.extend_from_slice(payload);
+    items.push(b'\n');
 }
 
 /// The first line, without its end, and what follows.

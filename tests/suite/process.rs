@@ -5,7 +5,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+use async_compression::{brotli::EncoderParams, tokio::write::BrotliEncoder};
 use serde_json::json;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
 
 use crate::support::{
     browser::Browser,
@@ -114,6 +119,63 @@ async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
     ] {
         let refused = WarderProcess::start_refused(data_dir.path(), &[("BASE_URL", wrong)]);
         assert_eq!(refused.status.code(), Some(2), "{wrong}");
+    }
+}
+
+/// ADR 0016 gives the whole process 100 MB. Only Linux says how much it used at most.
+#[tokio::test]
+async fn what_is_not_stored_takes_no_memory_however_much_arrives_at_once() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let warder = WarderProcess::start(data_dir.path());
+    let (mut browser, sdk) = set_up(&warder).await;
+    let key = sdk.dsn.username();
+    let attachment = "a".repeat(18 * 1024 * 1024);
+    let mut unfinished = Vec::new();
+    for number in 0..10 {
+        let start = "{}\n{\"type\":\"attachment\"}\n";
+        let event =
+            format!("\n{{\"type\":\"event\"}}\n{{\"message\":\"It broke {number} times\"}}");
+        let length = start.len() + attachment.len() + event.len();
+        let address = sdk.address();
+        let head = format!(
+            "POST {}?sentry_key={key} HTTP/1.1\r\nhost: localhost\r\nconnection: close\r\n\
+            content-length: {length}\r\n\r\n{start}",
+            address.path()
+        );
+        let mut connection = TcpStream::connect(warder.address()).await.unwrap();
+        connection.write_all(head.as_bytes()).await.unwrap();
+        // Returns once the server has taken nearly all of it.
+        connection.write_all(attachment.as_bytes()).await.unwrap();
+        unfinished.push((connection, event));
+    }
+    // Less than 100 bytes each, which ask for 16 MB to be decompressed in.
+    let mut body = Vec::new();
+    let window = EncoderParams::default().window_size(24);
+    let mut encoder = BrotliEncoder::with_params(&mut body, window);
+    encoder.write_all(attachment.as_bytes()).await.unwrap();
+    encoder.shutdown().await.unwrap();
+    let mut stalled = Vec::new();
+    for _ in 0..10 {
+        let head = format!(
+            "POST {}?sentry_key={key} HTTP/1.1\r\nhost: localhost\r\ncontent-encoding: br\r\n\
+            content-length: {}\r\n\r\n",
+            sdk.address().path(),
+            body.len() + 1
+        );
+        let mut connection = TcpStream::connect(warder.address()).await.unwrap();
+        connection.write_all(head.as_bytes()).await.unwrap();
+        connection.write_all(&body).await.unwrap();
+        stalled.push(connection);
+    }
+    for (mut connection, event) in unfinished {
+        connection.write_all(event.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        connection.read_to_string(&mut answer).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 "), "{answer}");
+    }
+    open_until_it_shows(&mut browser, "/projects/1/issues", "10 Events").await;
+    if let Some(used) = warder.most_memory() {
+        assert!(used < 100 * 1024, "{used} KB");
     }
 }
 

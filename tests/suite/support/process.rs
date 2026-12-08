@@ -91,6 +91,18 @@ impl WarderProcess {
         format!("http://{}{path}", self.address)
     }
 
+    pub fn address(&self) -> &str {
+        &self.address
+    }
+
+    /// The most memory the process has had so far, in KB. Only Linux says.
+    pub fn most_memory(&self) -> Option<usize> {
+        let status = format!("/proc/{}/status", self.child.id());
+        let status = fs::read_to_string(status).ok()?;
+        let line = status.lines().find_map(|line| line.strip_prefix("VmHWM:"));
+        line?.trim().strip_suffix(" kB")?.parse().ok()
+    }
+
     /// Asks the server to stop, as systemd and Docker do, and waits until it has.
     pub fn stop(self) -> Exited {
         self.signal(Signal::TERM);
