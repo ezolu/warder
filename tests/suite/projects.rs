@@ -220,6 +220,42 @@ async fn a_key_is_changed_only_through_its_own_project() {
 }
 
 #[tokio::test]
+async fn a_project_has_no_rate_limit_until_one_is_set_and_none_once_it_is_emptied() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    create(&mut browser, "Checkout").await;
+    let settings = create(&mut browser, "Storefront").await;
+    let limit = |page: &Page| page.field("rate_limit").attributes["value"].clone();
+    assert_eq!(limit(&settings), "");
+
+    for (typed, kept) in [(" 250 ", "250"), ("1", "1"), ("1000000", "1000000")] {
+        let fields = [("rate_limit", typed)];
+        let saved = browser.submit(&settings, "Save limit", &fields).await;
+        assert_eq!(saved.address, "/projects/2/settings");
+        assert_eq!(limit(&saved), kept);
+    }
+    for wrong in ["0", "-1", "1.5", "1000001", "many", "99999999999999999999"] {
+        let fields = [("rate_limit", wrong)];
+        let refused = browser.submit(&settings, "Save limit", &fields).await;
+        assert_eq!(refused.status, 422, "{wrong}");
+        let problem = "Enter a whole number from 1 to 1,000,000, or nothing for no limit.";
+        assert!(refused.html.contains(problem), "{wrong}");
+        assert_eq!(limit(&refused), wrong);
+        assert_eq!(refused.field("name").attributes["value"], "Storefront");
+    }
+
+    let server = server.stop().await.start().await;
+    let mut browser = browser.on(&server);
+    let settings = browser.open("/projects/2/settings").await;
+    assert_eq!(limit(&settings), "1000000");
+    let other = browser.open("/projects/1/settings").await;
+    assert_eq!(limit(&other), "");
+    let fields = [("rate_limit", " ")];
+    let without = browser.submit(&settings, "Save limit", &fields).await;
+    assert_eq!(limit(&without), "");
+}
+
+#[tokio::test]
 async fn only_owners_and_admins_create_and_change_projects() {
     // The DSN must outlive the restarts, which change the port.
     let mut server = TestServer::start_at("http://example.com").await;
@@ -232,6 +268,7 @@ async fn only_owners_and_admins_create_and_change_projects() {
     let actions = [
         (&dashboard, "Create Project"),
         (&settings, "Save name"),
+        (&settings, "Save limit"),
         (&settings, "Rotate key"),
         (&settings, "Revoke key"),
         (&without_key, "Create key"),
@@ -241,7 +278,7 @@ async fn only_owners_and_admins_create_and_change_projects() {
         server = server.stop().await.with_role(role).await.start().await;
         let mut browser = browser.on(&server);
         for (page, button) in actions {
-            let fields = [("name", "Changed")];
+            let fields = [("name", "Changed"), ("rate_limit", "5")];
             let refused = browser.submit(page, button, &fields).await;
             assert_eq!(refused.status, 403, "{role}: {button}");
         }
@@ -252,6 +289,7 @@ async fn only_owners_and_admins_create_and_change_projects() {
         let now = browser.open("/projects/1/settings").await;
         let shown = now.code();
         assert!(dsn(&settings).is_some_and(|dsn| shown.contains(&dsn)));
+        now.shows("<p><b>No limit</b></p>");
         let other = browser.open("/projects/2/settings").await;
         other.shows("No active key");
         for (_, button) in actions {

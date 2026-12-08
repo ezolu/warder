@@ -1,6 +1,8 @@
 <div class="field">
 <label for="{{ name }}">{{ label }}</label>
-<input id="{{ name }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}" required
+<input id="{{ name }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
+{%- if let Some(shown) = when_empty %} placeholder="{{ shown }}"{% else %} required{% endif %}
+{%- if is_number %} inputmode="numeric"{% endif %}
 {%- if let Some(shortest) = shortest %} minlength="{{ shortest }}"{% endif %}
 {%- if let Some(longest) = longest %} maxlength="{{ longest }}"{% endif %}
 {%- if problem.is_some() || !help.is_empty() %} aria-describedby="{{ name }}-note"{% endif %}

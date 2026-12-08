@@ -46,6 +46,25 @@
 </div>
 </section>
 {%- endif %}
+<section class="section-row" aria-labelledby="rate-limit">
+<div>
+<h2 id="rate-limit">Rate limit</h2>
+<p class="help">The most Events this Project may send in a minute. Warder refuses the rest. Logs and Check-ins are still taken.</p>
+</div>
+{%- if member.runs_projects() %}
+<form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("rate-limit")) }}">
+{{ visit.form_token() }}
+{%- for field in limit_fields %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save limit</button>
+</form>
+{%- else if let Some(limit) = project.rate_limit %}
+<p><b>{{ self::number(**limit) }} Events a minute</b></p>
+{%- else %}
+<p><b>No limit</b></p>
+{%- endif %}
+</section>
 {%- if member.runs_projects() %}
 <section class="section-row" aria-labelledby="keys">
 <div>

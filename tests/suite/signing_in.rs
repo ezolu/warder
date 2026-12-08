@@ -371,6 +371,8 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let fields = [("name", "Checkout")];
     let project = browser.submit(&dashboard, "Create Project", &fields).await;
     let unnamed = browser.submit(&project, "Save name", &[("name", "")]).await;
+    let fields = [("rate_limit", "none")];
+    let wrong_limit = browser.submit(&project, "Save limit", &fields).await;
     let projects = browser.open(&format!("{path}/projects")).await;
     let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
     let no_issues = browser.open(&format!("{path}/projects/1/issues")).await;
@@ -386,6 +388,7 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         no_projects,
         project,
         unnamed,
+        wrong_limit,
         projects,
         unnamed_too,
         without_key,

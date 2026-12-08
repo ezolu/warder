@@ -1,11 +1,16 @@
 //! Projects, and the public keys in their DSNs.
 
 mod active_keys;
+mod rate_limits;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 
-use self::active_keys::{ActiveKey, ActiveKeys};
+pub use self::rate_limits::OverLimit;
+use self::{
+    active_keys::{ActiveKey, ActiveKeys},
+    rate_limits::RateLimits,
+};
 use crate::{
     Clock,
     people::{Organisation, hex, name_problem},
@@ -17,6 +22,8 @@ pub struct Project {
     pub id: i64,
     pub organisation_id: i64,
     pub name: String,
+    /// The most Events it may send in a minute.
+    pub rate_limit: Option<u32>,
 }
 
 /// A public key of a Project. At most one at a time is active, and that one is in its DSN.
@@ -46,17 +53,24 @@ pub struct Projects {
     storage: Storage,
     clock: Clock,
     active_keys: ActiveKeys,
+    rate_limits: RateLimits,
 }
 
 impl Projects {
-    /// Reads the active keys into memory. There may be only one of these for a data directory,
-    /// because the keys in memory follow only the changes made through it.
+    /// Reads the active keys and the Rate limits into memory. There may be only one of these for a
+    /// data directory, because what is in memory follows only the changes made through it.
     pub async fn load(storage: Storage, clock: Clock) -> Result<Self, storage::Error> {
-        let active_keys = storage.read(active_keys::load).await?;
+        let of_limits = clock.clone();
+        let load = |transaction: &Transaction<'_>| {
+            let rate_limits = RateLimits::load(transaction, of_limits)?;
+            Ok::<_, storage::Error>((active_keys::load(transaction)?, rate_limits))
+        };
+        let (active_keys, rate_limits) = storage.read(load).await?;
         Ok(Self {
             storage,
             clock,
             active_keys,
+            rate_limits,
         })
     }
 
@@ -69,19 +83,30 @@ impl Projects {
         self.active_keys.organisation_of(project, public_key)
     }
 
+    /// Whether `project` may send another Event in this minute. It is answered from memory.
+    pub fn check_rate_limit(&self, project: i64) -> Result<(), OverLimit> {
+        self.rate_limits.take(project, 0)
+    }
+
+    /// The same, and if it may, the Event is counted.
+    pub fn count_event(&self, project: i64) -> Result<(), OverLimit> {
+        self.rate_limits.take(project, 1)
+    }
+
     /// Every Project of `organisation`, by name.
     pub async fn all(&self, organisation: &Organisation) -> Result<Vec<Project>, storage::Error> {
         let organisation = organisation.id;
         let find = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
-                "SELECT id, organisation_id, name FROM projects WHERE organisation_id = ?1
-                ORDER BY name COLLATE NOCASE, id",
+                "SELECT id, organisation_id, name, rate_limit FROM projects
+                WHERE organisation_id = ?1 ORDER BY name COLLATE NOCASE, id",
             )?;
             let projects = query.query_map([organisation], |row| {
                 Ok(Project {
                     id: row.get(0)?,
                     organisation_id: row.get(1)?,
                     name: row.get(2)?,
+                    rate_limit: row.get(3)?,
                 })
             })?;
             Ok(projects.collect::<Result<_, _>>()?)
@@ -103,6 +128,7 @@ impl Projects {
                 id: transaction.last_insert_rowid(),
                 organisation_id,
                 name,
+                rate_limit: None,
             };
             add_key(transaction, &project, now)?;
             let key = active_key(transaction, &project)?;
@@ -122,6 +148,23 @@ impl Projects {
             Ok::<_, storage::Error>(())
         };
         Ok(self.storage.write(rename).await?)
+    }
+
+    /// Sets the most Events that the Project may send in a minute, or lifts the limit.
+    pub async fn set_rate_limit(
+        &self,
+        project: &Project,
+        limit: Option<u32>,
+    ) -> Result<(), storage::Error> {
+        let id = project.id;
+        let set = move |transaction: &Transaction<'_>| {
+            let sql = "UPDATE projects SET rate_limit = ?1 WHERE id = ?2";
+            transaction.execute(sql, (limit, id))?;
+            Ok(())
+        };
+        let rate_limits = self.rate_limits.clone();
+        let hold = move |(): &()| rate_limits.set(id, limit);
+        self.storage.write_then(set, hold).await
     }
 
     /// Every key the Project has had, the newest first.

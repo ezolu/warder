@@ -16,14 +16,15 @@ use serde_json::Value;
 use url::{Url, form_urlencoded};
 
 use self::{
-    answer::{Outcome, Refusal},
+    answer::{Limit, Outcome, Refusal},
     body::{Body, End},
     envelope::{Header, ItemHeader, Malformed},
 };
 use crate::{
     Clock,
     events::{hex_id, parse_payload},
-    projects::Projects,
+    losses::{Kind, Reason},
+    projects::{OverLimit, Projects},
     storage::{Envelope, Storage},
 };
 
@@ -91,7 +92,8 @@ impl Ingest {
                 self.sender(project, dsn.ok_or(Refusal::Key)?.username())?
             }
         };
-        let (outcome, items) = what_to_keep(header?.event_id.as_deref(), &mut body).await?;
+        let id = header?.event_id;
+        let (outcome, items) = self.what_to_keep(sender, id.as_deref(), &mut body).await?;
         self.accept(sender, received_at, outcome.event_id, items)
             .await?;
         Ok(outcome)
@@ -107,12 +109,18 @@ impl Ingest {
         let received_at = self.clock.now();
         let key = key_of_request(parts).ok_or(Refusal::Key)?;
         let sender = self.sender(project, &key)?;
+        if let Err(over) = self.projects.check_rate_limit(sender.project_id) {
+            return Ok(over_rate_limit(over).into());
+        }
         let mut body = Body::new(&parts.headers, body).await?;
         let mut payload = Vec::new();
         if body.read(End::OfBody, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
             return Err(Refusal::EventTooLarge);
         }
         let event_id = Some(check_event(None, &payload)?);
+        if let Err(over) = self.projects.count_event(sender.project_id) {
+            return Ok(over_rate_limit(over).into());
+        }
         let mut items = Vec::new();
         envelope::add_event(&mut items, &payload);
         self.accept(sender, received_at, event_id, items).await?;
@@ -120,6 +128,66 @@ impl Ingest {
             event_id,
             ..Outcome::default()
         })
+    }
+
+    /// Reads the items of an envelope. Returns what became of them, and those that Warder stores,
+    /// framed for the Backlog. The others are dropped as they are read.
+    async fn what_to_keep(
+        &self,
+        sender: Sender,
+        id_in_header: Option<&str>,
+        body: &mut Body<'_>,
+    ) -> Result<(Outcome, Vec<u8>), Refusal> {
+        let mut outcome = Outcome::default();
+        let mut kept = Vec::new();
+        loop {
+            // Some SDKs end with more than one line break.
+            body.skip_line_breaks().await?;
+            if body.peek().await?.is_none() {
+                return Ok((outcome, kept));
+            }
+            let item: ItemHeader = read_header(body).await?;
+            let end = item.length.map_or(End::OfLine, End::After);
+            let mut payload = Vec::new();
+            match item.r#type.as_str() {
+                envelope::EVENT => {
+                    // Asked before it is read, so that a refusal costs almost nothing.
+                    let may_send = self.projects.check_rate_limit(sender.project_id);
+                    let limit = if may_send.is_ok() { LARGEST_EVENT } else { 0 };
+                    let size = body.read(end, limit, &mut payload).await?;
+                    if let Err(over) = may_send {
+                        outcome.add_limit(over_rate_limit(over));
+                    } else if size > LARGEST_EVENT {
+                        outcome.refusal.get_or_insert(Refusal::EventTooLarge);
+                    } else if outcome.event_id.is_some() {
+                        // The format allows one Event in an envelope.
+                        return Err(Refusal::Malformed);
+                    } else {
+                        let id = check_event(id_in_header, &payload)?;
+                        // Others may have been taken while this one was read.
+                        match self.projects.count_event(sender.project_id) {
+                            Ok(()) => {
+                                outcome.event_id = Some(id);
+                                envelope::add_event(&mut kept, &payload);
+                            }
+                            Err(over) => outcome.add_limit(over_rate_limit(over)),
+                        }
+                    }
+                }
+                envelope::LOGS => {
+                    if body.read(end, 0, &mut payload).await? > LARGEST_LOGS {
+                        outcome.refusal.get_or_insert(Refusal::LogsTooLarge);
+                    }
+                }
+                kind => {
+                    outcome.has_stopped |= envelope::is_stopped(kind);
+                    body.read(end, 0, &mut payload).await?;
+                }
+            }
+            if item.length.is_some() && !matches!(body.peek().await?, None | Some(b'\n')) {
+                return Err(Refusal::Malformed);
+            }
+        }
     }
 
     /// Returns once `items` are safely on disk.
@@ -160,10 +228,17 @@ pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
         }
         _ => Err(Refusal::Address),
     };
-    if taken.is_err() {
-        body::discard(&mut body).await;
-    }
+    // If it was refused, there may be more to come.
+    body::discard(&mut body).await;
     taken.unwrap_or_else(Outcome::from).into_response()
+}
+
+fn over_rate_limit(OverLimit { seconds }: OverLimit) -> Limit {
+    Limit {
+        kind: Kind::Events,
+        reason: Reason::RateLimit,
+        seconds,
+    }
 }
 
 /// The key in the headers or the query. Browsers use the query, as it needs no permission.
@@ -192,51 +267,6 @@ async fn read_header<T: DeserializeOwned>(body: &mut Body<'_>) -> Result<T, Refu
     // Nothing is kept of one that is too long, and that is not JSON either.
     body.read(End::OfLine, LONGEST_HEADER, &mut line).await?;
     serde_json::from_slice(&line).map_err(|_| Refusal::Malformed)
-}
-
-/// Reads the items of an envelope. Returns what became of them, and those that Warder stores, framed
-/// for the Backlog. The others are dropped as they are read.
-async fn what_to_keep(
-    id_in_header: Option<&str>,
-    body: &mut Body<'_>,
-) -> Result<(Outcome, Vec<u8>), Refusal> {
-    let mut outcome = Outcome::default();
-    let mut kept = Vec::new();
-    loop {
-        // Some SDKs end with more than one line break.
-        body.skip_line_breaks().await?;
-        if body.peek().await?.is_none() {
-            return Ok((outcome, kept));
-        }
-        let item: ItemHeader = read_header(body).await?;
-        let end = item.length.map_or(End::OfLine, End::After);
-        let mut payload = Vec::new();
-        match item.r#type.as_str() {
-            envelope::EVENT => {
-                if body.read(end, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
-                    outcome.refusal.get_or_insert(Refusal::EventTooLarge);
-                } else if outcome.event_id.is_some() {
-                    // The format allows one Event in an envelope.
-                    return Err(Refusal::Malformed);
-                } else {
-                    outcome.event_id = Some(check_event(id_in_header, &payload)?);
-                    envelope::add_event(&mut kept, &payload);
-                }
-            }
-            envelope::LOGS => {
-                if body.read(end, 0, &mut payload).await? > LARGEST_LOGS {
-                    outcome.refusal.get_or_insert(Refusal::LogsTooLarge);
-                }
-            }
-            kind => {
-                outcome.has_stopped |= envelope::is_stopped(kind);
-                body.read(end, 0, &mut payload).await?;
-            }
-        }
-        if item.length.is_some() && !matches!(body.peek().await?, None | Some(b'\n')) {
-            return Err(Refusal::Malformed);
-        }
-    }
 }
 
 /// Reads an Event in full, so that nothing is accepted that cannot be processed, and returns its id.

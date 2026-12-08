@@ -27,6 +27,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0002_people",
     "0003_projects",
     "0004_events",
+    "0005_rate_limits",
 ];
 
 /// The Backlog's.

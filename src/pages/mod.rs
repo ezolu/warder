@@ -70,6 +70,11 @@ pub fn router(app: App) -> Router {
             projects::rename,
         )
         .post(
+            "/projects/{project}/rate-limit",
+            runs_projects,
+            projects::set_rate_limit,
+        )
+        .post(
             "/projects/{project}/keys",
             runs_projects,
             projects::create_key,
@@ -120,6 +125,19 @@ async fn protect(mut response: Response) -> Response {
 /// A time, as pages show it.
 fn date(time: &Timestamp) -> String {
     time.strftime("%-d %b %Y, %H:%M UTC").to_string()
+}
+
+/// A number, as pages show it: `1,234,567`.
+fn number(number: impl Into<i64>) -> String {
+    let digits = number.into().to_string();
+    let mut shown = String::new();
+    for (position, digit) in digits.chars().enumerate() {
+        if position > 0 && (digits.len() - position).is_multiple_of(3) {
+            shown.push(',');
+        }
+        shown.push(digit);
+    }
+    shown
 }
 
 /// Sends the browser on to another page of Warder.

@@ -8,7 +8,10 @@ use axum::{
 use serde_json::json;
 
 use super::envelope::Malformed;
-use crate::people::hex;
+use crate::{
+    losses::{Kind, Reason},
+    people::hex,
+};
 
 /// Where SDKs look for what was wrong.
 const ERROR: HeaderName = HeaderName::from_static("x-sentry-error");
@@ -20,10 +23,8 @@ const RATE_LIMITS: HeaderName = HeaderName::from_static("x-sentry-rate-limits");
 
 /// What Warder does not store, for a day. It must never name `error`, `default`, `log_item`,
 /// `log_byte` or `monitor`. [`super::envelope::is_stopped`] knows the items that belong to it.
-const STOP_LIST: HeaderValue = HeaderValue::from_static(
-    "86400:transaction;span;replay;profile;profile_chunk;profile_chunk_ui;metric_bucket;metric;\
-    trace_metric;session;attachment;feedback:organization:unsupported",
-);
+const STOP_LIST: &str = "86400:transaction;span;replay;profile;profile_chunk;profile_chunk_ui;\
+    metric_bucket;metric;trace_metric;session;attachment;feedback:organization:unsupported";
 
 /// A browser lets scripts on any site read every answer, and these headers in it.
 const FOR_SCRIPTS: [(HeaderName, HeaderValue); 2] = [
@@ -37,7 +38,16 @@ const FOR_SCRIPTS: [(HeaderName, HeaderValue); 2] = [
     ),
 ];
 
-/// Why something was not taken.
+/// Something that the Project may not send for now. Everything else is still taken.
+#[derive(Clone, Copy, Debug)]
+pub struct Limit {
+    pub kind: Kind,
+    pub reason: Reason,
+    /// How long the SDK is to wait.
+    pub seconds: u32,
+}
+
+/// Why something was not taken, if sending it later would not help.
 #[derive(Clone, Copy, Debug)]
 pub enum Refusal {
     Address,
@@ -107,8 +117,45 @@ pub struct Outcome {
     pub event_id: Option<[u8; 16]>,
     /// Why something in it was not taken. SDKs do not send it again, so the rest can be taken.
     pub refusal: Option<Refusal>,
+    /// What was not taken because of a limit. The answer is then `429`, whatever else was refused,
+    /// because some SDKs look for limits in no other refusal. [`Outcome::add_limit`] adds one.
+    pub limits: Vec<Limit>,
     /// Whether it carried something that the Stop list names.
     pub has_stopped: bool,
+}
+
+impl Outcome {
+    /// Something was not taken because of `limit`. SDKs are told once, however much it was.
+    pub fn add_limit(&mut self, limit: Limit) {
+        let known = self.limits.iter_mut().find(|it| it.kind == limit.kind);
+        match known {
+            Some(known) if known.seconds >= limit.seconds => {}
+            Some(known) => *known = limit,
+            None => self.limits.push(limit),
+        }
+    }
+
+    /// The status of a refusal, and what to tell whoever set up the SDK.
+    fn refused(&self) -> Option<(StatusCode, String)> {
+        if self.limits.is_empty() {
+            let (status, why) = self.refusal?.explained();
+            return Some((status, why.to_owned()));
+        }
+        let limits = self.limits.iter();
+        let limits = limits.map(|it| format!("{} {}", it.kind.words(), it.reason.words()));
+        let why = format!("refused: {}", limits.collect::<Vec<_>>().join(", "));
+        Some((StatusCode::TOO_MANY_REQUESTS, why))
+    }
+}
+
+impl From<Limit> for Outcome {
+    /// Nothing was taken.
+    fn from(limit: Limit) -> Self {
+        Self {
+            limits: vec![limit],
+            ..Self::default()
+        }
+    }
 }
 
 impl From<Refusal> for Outcome {
@@ -130,18 +177,32 @@ impl IntoResponse for Outcome {
         // Some SDKs take nothing but exactly 200 for a success.
         let mut status = StatusCode::OK;
         let mut error = None;
-        if let Some(refusal) = self.refusal {
-            let (refused, why) = refusal.explained();
+        if let Some((refused, why)) = self.refused() {
             status = refused;
+            body["detail"] = why.as_str().into();
             error = Some([(ERROR, why)]);
-            body["detail"] = why.into();
+        }
+        let mut limits = Vec::new();
+        for Limit {
+            kind,
+            reason,
+            seconds,
+        } in &self.limits
+        {
+            let (category, reason) = (kind.category(), reason.name());
+            limits.push(format!("{seconds}:{category}:project:{reason}"));
         }
         // Never on every answer: the .NET SDK sends less and less while it keeps seeing the header.
-        let is_told_to_stop = self.has_stopped || self.refusal.is_some();
-        let limits = is_told_to_stop.then_some([(RATE_LIMITS, STOP_LIST)]);
+        if self.has_stopped || status != StatusCode::OK {
+            limits.push(STOP_LIST.to_owned());
+        }
+        let limits = (!limits.is_empty()).then(|| [(RATE_LIMITS, limits.join(","))]);
+        // For whatever does not know the header above. The Stop list is no reason to wait.
+        let wait = self.limits.iter().map(|limit| limit.seconds).max();
+        let wait = wait.map(|seconds| [(header::RETRY_AFTER, seconds.to_string())]);
         let allow = matches!(self.refusal, Some(Refusal::Method));
         let allow = allow.then_some([(header::ALLOW, "POST, OPTIONS")]);
-        (status, FOR_SCRIPTS, limits, error, allow, Json(body)).into_response()
+        (status, FOR_SCRIPTS, limits, wait, error, allow, Json(body)).into_response()
     }
 }
 

@@ -6,6 +6,7 @@ mod clock;
 mod events;
 mod ingest;
 mod links;
+mod losses;
 mod pages;
 mod people;
 mod projects;

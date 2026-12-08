@@ -15,6 +15,9 @@ pub struct Field<'a> {
     /// In characters.
     shortest: Option<usize>,
     longest: Option<usize>,
+    /// What an empty field shows, if it may be left empty.
+    when_empty: Option<&'a str>,
+    is_number: bool,
     help: &'a str,
     problem: Option<&'a str>,
     has_focus: bool,
@@ -32,6 +35,8 @@ impl<'a> Field<'a> {
             value: "",
             shortest: None,
             longest: None,
+            when_empty: None,
+            is_number: false,
             help: "",
             problem: None,
             has_focus: false,
@@ -51,6 +56,18 @@ impl<'a> Field<'a> {
     pub fn longest(self, characters: usize) -> Self {
         let longest = Some(characters);
         Self { longest, ..self }
+    }
+
+    /// Lets it be left empty, which means what `shown` says.
+    pub fn optional(self, shown: &'a str) -> Self {
+        let when_empty = Some(shown);
+        Self { when_empty, ..self }
+    }
+
+    /// Asks a phone for the keys with digits.
+    pub fn number(self) -> Self {
+        let is_number = true;
+        Self { is_number, ..self }
     }
 
     pub fn help(self, help: &'a str) -> Self {

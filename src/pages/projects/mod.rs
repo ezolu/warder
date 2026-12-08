@@ -18,7 +18,7 @@ use super::{
     failure::Failure,
     field::{Field, focus_on_problem},
     frames::{self, Section},
-    redirect,
+    number, redirect,
     visit::Visit,
 };
 use crate::{
@@ -98,6 +98,12 @@ pub struct Fields {
     name: String,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct LimitFields {
+    rate_limit: String,
+}
+
 #[derive(Template)]
 #[template(path = "projects/first.html")]
 pub struct FirstProject<'a> {
@@ -136,6 +142,7 @@ struct Settings<'a> {
     member: &'a Member,
     project: &'a Project,
     fields: [Field<'a>; 1],
+    limit_fields: [Field<'a>; 1],
     /// `None` without an active key.
     dsn: Option<&'a str>,
     snippets: Vec<Snippet>,
@@ -147,6 +154,20 @@ fn name_field<'a>(typed: &'a str, problem: Option<&'a str>) -> [Field<'a>; 1] {
         .value(typed)
         .longest(LONGEST_NAME)
         .problem(problem)])
+}
+
+fn limit_field<'a>(typed: &'a str, problem: Option<&'a str>) -> [Field<'a>; 1] {
+    focus_on_problem([Field::new("Events a minute", "rate_limit", "text", "off")
+        .value(typed)
+        .optional("No limit")
+        .number()
+        .problem(problem)])
+}
+
+/// What was typed into a form of the settings and not saved, with what is wrong with it.
+enum Refused<'a> {
+    Name(&'a str, &'a str),
+    RateLimit(&'a str, &'a str),
 }
 
 pub async fn list(
@@ -201,7 +222,7 @@ pub async fn settings(
     member: Member,
     open: OpenProject,
 ) -> Result<Response, Failure> {
-    draw_settings(&app, &visit, &member, &open, &open.project.name, None).await
+    draw_settings(&app, &visit, &member, &open, None).await
 }
 
 pub async fn rename(
@@ -214,11 +235,35 @@ pub async fn rename(
     match app.projects.rename(&open.project, &name).await {
         Ok(()) => Ok(back_to_settings(&app, &member, &open)),
         Err(NameError::Problem(problem)) => {
-            let page = draw_settings(&app, &visit, &member, &open, &name, Some(problem)).await?;
+            let refused = Some(Refused::Name(&name, problem));
+            let page = draw_settings(&app, &visit, &member, &open, refused).await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
         }
         Err(NameError::Storage(error)) => Err(error.into()),
     }
+}
+
+pub async fn set_rate_limit(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    open: OpenProject,
+    Form(LimitFields { rate_limit }): Form<LimitFields>,
+) -> Result<Response, Failure> {
+    let limit = match rate_limit.trim() {
+        "" => None,
+        typed => match typed.parse() {
+            Ok(limit @ 1..=1_000_000) => Some(limit),
+            _ => {
+                let problem = "Enter a whole number from 1 to 1,000,000, or nothing for no limit.";
+                let refused = Some(Refused::RateLimit(&rate_limit, problem));
+                let page = draw_settings(&app, &visit, &member, &open, refused).await?;
+                return Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response());
+            }
+        },
+    };
+    app.projects.set_rate_limit(&open.project, limit).await?;
+    Ok(back_to_settings(&app, &member, &open))
 }
 
 pub async fn create_key(
@@ -260,10 +305,19 @@ async fn draw_settings(
     visit: &Visit,
     member: &Member,
     open: &OpenProject,
-    typed: &str,
-    problem: Option<&str>,
+    refused: Option<Refused<'_>>,
 ) -> Result<Response, Failure> {
     let project = &open.project;
+    let limit = project.rate_limit.map(|limit| limit.to_string());
+    let mut fields = name_field(&project.name, None);
+    let mut limit_fields = limit_field(limit.as_deref().unwrap_or_default(), None);
+    match refused {
+        Some(Refused::Name(typed, problem)) => fields = name_field(typed, Some(problem)),
+        Some(Refused::RateLimit(typed, problem)) => {
+            limit_fields = limit_field(typed, Some(problem));
+        }
+        None => {}
+    }
     let keys = &app.projects.keys(project).await?;
     let active = keys.iter().find(|key| key.revoked_at.is_none());
     let dsn = active.map(|key| app.links.dsn(project.id, &key.public_key));
@@ -271,7 +325,8 @@ async fn draw_settings(
         visit,
         member,
         project,
-        fields: name_field(typed, problem),
+        fields,
+        limit_fields,
         dsn: dsn.as_deref(),
         snippets: dsn.as_deref().map(snippets::all).unwrap_or_default(),
         keys,
