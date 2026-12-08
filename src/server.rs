@@ -1,15 +1,23 @@
-use std::{io, net::SocketAddr, path::PathBuf, time::Duration};
+use std::{
+    fmt::Debug,
+    io::{self, ErrorKind},
+    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
+    path::PathBuf,
+    time::Duration,
+};
 
 use axum::{
+    Router,
     extract::{Request, State},
     http::{HeaderValue, header},
     middleware::{self, Next},
     response::Response,
+    serve::Listener,
 };
 use jiff::fmt::rfc2822;
 use tokio::{
     net::TcpListener,
-    sync::oneshot,
+    sync::watch,
     task::{JoinHandle, spawn_blocking},
 };
 
@@ -27,6 +35,7 @@ use crate::{
     processing::Processing,
     projects::Projects,
     storage::{self, Storage},
+    tls::{self, Challenge, Renewal, Serving, Tls, TlsListener},
 };
 
 /// How long requests under way may take to finish once the server is told to stop. Docker kills a
@@ -37,8 +46,11 @@ const TIME_TO_FINISH: Duration = Duration::from_secs(5);
 pub struct Config {
     /// The directory that holds everything Warder stores. Created if it is missing.
     pub data_dir: PathBuf,
-    /// The address to take HTTP requests on. Port 0 picks a free one.
+    /// The address to take requests on. Port 0 picks a free one.
     pub listen: SocketAddr,
+    /// With this, requests there come over TLS, and the base URL must say so. Without it, they are plain
+    /// HTTP, also if a proxy in front serves TLS.
+    pub tls: Option<Tls>,
     /// The address people open Warder at. If there is none, it is the one Warder listens on.
     pub base_url: Option<BaseUrl>,
     /// The mail server to send email through. Without one, Warder sends none.
@@ -52,6 +64,19 @@ pub enum StartError {
         address: SocketAddr,
         source: io::Error,
     },
+    #[error(
+        "cannot listen on {address}: {source}. Warder serves TLS itself, because the base URL is https. To \
+        have a proxy do that, set the address for plain HTTP with --listen or LISTEN_ADDR"
+    )]
+    ListenWithTls {
+        address: SocketAddr,
+        source: io::Error,
+    },
+    #[error(
+        "Warder can only serve TLS itself for an https base URL with a public domain name. To have a proxy \
+        do that, set the address for plain HTTP with --listen or LISTEN_ADDR"
+    )]
+    NoPublicHost,
     #[error("cannot take commands through a socket in {}: {source}", data_dir.display())]
     Socket {
         data_dir: PathBuf,
@@ -66,10 +91,13 @@ pub enum StartError {
 /// A running Warder: the same one in the binary and in a test.
 pub struct Server {
     address: SocketAddr,
+    redirects_from: Option<SocketAddr>,
     clock: Clock,
     storage: Storage,
-    stop: oneshot::Sender<()>,
+    stop: watch::Sender<()>,
     http: JoinHandle<io::Result<()>>,
+    redirects: Option<JoinHandle<io::Result<()>>>,
+    renewal: Option<Renewal>,
     commands: Socket,
     processing: Processing,
     saving_losses: Saving,
@@ -79,14 +107,28 @@ pub struct Server {
 impl Server {
     /// Starts the server. Once this returns, it takes requests.
     pub async fn start(config: Config, clock: Clock) -> Result<Self, StartError> {
-        let listen_error = |source| StartError::Listen {
-            address: config.listen,
-            source,
+        let with_tls = config.tls.is_some();
+        let listen_error = |address, source| {
+            if with_tls {
+                StartError::ListenWithTls { address, source }
+            } else {
+                StartError::Listen { address, source }
+            }
         };
-        let listener = TcpListener::bind(config.listen)
-            .await
-            .map_err(listen_error)?;
-        let address = listener.local_addr().map_err(listen_error)?;
+        let bind = async |address| {
+            let bound = bind(address).await;
+            bound.map_err(|source| listen_error(address, source))
+        };
+        let (listener, address) = bind(config.listen).await?;
+        let tls = match config.tls {
+            Some(tls) => {
+                let host = config.base_url.as_ref().and_then(tls::host);
+                let host = host.ok_or(StartError::NoPublicHost)?;
+                let plain = bind(tls.redirect_from).await?;
+                Some((tls, host, plain))
+            }
+            None => None,
+        };
 
         let opening = {
             let (data_dir, clock) = (config.data_dir.clone(), clock.clone());
@@ -95,7 +137,8 @@ impl Server {
         let storage = opening.await.expect("opening storage panicked")?;
 
         let base_url = config.base_url;
-        let links = Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(address)));
+        let base_url = base_url.unwrap_or_else(|| BaseUrl::of_listener(address));
+        let links = Links::new(base_url.clone());
         let people = People::new(storage.clone(), clock.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let losses = Losses::new(storage.clone(), clock.clone());
@@ -134,21 +177,31 @@ impl Server {
             mailer,
         };
         let processing = Processing::start(storage.clone(), clock.clone());
-        let router = pages::router(app).layer(middleware::from_fn_with_state(clock.clone(), date));
-        let (stop, stopping) = oneshot::channel();
-        let http = tokio::spawn(
-            axum::serve(listener, router)
-                .with_graceful_shutdown(async {
-                    let _ = stopping.await;
-                })
-                .into_future(),
-        );
+        let router = pages::router(app);
+        let (stop, stopping) = watch::channel(());
+        let (http, redirects, redirects_from, renewal) = match tls {
+            None => (serve(listener, router, &clock, stopping), None, None, None),
+            Some((tls, host, (plain, redirects_from))) => {
+                let (serving, challenge) = (Serving::default(), Challenge::default());
+                let redirects = challenge.clone().or_redirect(&base_url);
+                let redirects = serve(plain, redirects, &clock, stopping.clone());
+                let (storage, clock) = (storage.clone(), clock.clone());
+                let listener = TlsListener::new(listener, serving.clone(), clock.clone());
+                let renewal =
+                    Renewal::start(tls, host, serving, challenge, storage, clock.clone()).await?;
+                let http = serve(listener, router, &clock, stopping);
+                (http, Some(redirects), Some(redirects_from), Some(renewal))
+            }
+        };
         Ok(Self {
             address,
+            redirects_from,
             clock,
             storage,
             stop,
             http,
+            redirects,
+            renewal,
             commands,
             processing,
             saving_losses,
@@ -161,13 +214,26 @@ impl Server {
         self.address
     }
 
+    /// The address from which it sends plain HTTP requests to `https`, if it serves TLS.
+    pub fn redirects_from(&self) -> Option<SocketAddr> {
+        self.redirects_from
+    }
+
     /// Takes no more requests and commands, lets those under way and the emails that wait finish for up to
     /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
+        if let Some(renewal) = self.renewal {
+            renewal.stop().await;
+        }
         let _ = self.stop.send(());
         let finish = async {
-            let _ = tokio::join!(&mut self.http, self.commands.finish());
+            let redirects = async {
+                if let Some(redirects) = &mut self.redirects {
+                    let _ = redirects.await;
+                }
+            };
+            let _ = tokio::join!(&mut self.http, redirects, self.commands.finish());
             // Last, because a request can still have asked for an email.
             if let Some(sending) = &mut self.sending {
                 sending.finish().await;
@@ -178,6 +244,9 @@ impl Server {
             () = self.clock.sleep_until(give_up_at) => {
                 tracing::warn!("stopping with requests or emails unfinished");
                 self.http.abort();
+                if let Some(redirects) = &self.redirects {
+                    redirects.abort();
+                }
                 self.commands.abort();
                 if let Some(sending) = &self.sending {
                     sending.abort();
@@ -188,6 +257,42 @@ impl Server {
         self.saving_losses.stop().await;
         self.storage.close().await;
     }
+}
+
+async fn bind(address: SocketAddr) -> io::Result<(TcpListener, SocketAddr)> {
+    let listener = match TcpListener::bind(address).await {
+        // `[::]` takes IPv4 too, but cannot be used where the system has no IPv6.
+        Err(error)
+            if address.ip() == Ipv6Addr::UNSPECIFIED
+                && !matches!(
+                    error.kind(),
+                    ErrorKind::AddrInUse | ErrorKind::PermissionDenied
+                ) =>
+        {
+            TcpListener::bind((Ipv4Addr::UNSPECIFIED, address.port())).await
+        }
+        bound => bound,
+    }?;
+    let address = listener.local_addr()?;
+    Ok((listener, address))
+}
+
+/// Answers requests from `listener` until told to stop, and then those under way.
+fn serve<L>(
+    listener: L,
+    router: Router,
+    clock: &Clock,
+    mut stopping: watch::Receiver<()>,
+) -> JoinHandle<io::Result<()>>
+where
+    L: Listener,
+    L::Addr: Debug,
+{
+    let router = router.layer(middleware::from_fn_with_state(clock.clone(), date));
+    let serving = axum::serve(listener, router).with_graceful_shutdown(async move {
+        let _ = stopping.changed().await;
+    });
+    tokio::spawn(serving.into_future())
 }
 
 /// Dates every answer by the server's own clock. The HTTP library would read the system's.

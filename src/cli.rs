@@ -1,12 +1,17 @@
 //! The command line, shared by every binary built on the core.
 
-use std::{env, io, net::SocketAddr, path::PathBuf, process::ExitCode};
+use std::{
+    env, io,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::PathBuf,
+    process::ExitCode,
+};
 
 use clap::{CommandFactory, Parser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    BaseUrl, Clock, Config, Server, Smtp,
+    AcmeDirectory, BaseUrl, Clock, Config, Server, Smtp, Tls,
     commands::{self, Command},
 };
 
@@ -21,6 +26,9 @@ Settings for email, only from the environment. Without them, Warder sends none:
   SMTP_PASSWORD        The password for that
   MAILER_FROM_ADDRESS  The address to send from, such as warder@example.com";
 
+/// Where plain HTTP requests are taken if nothing else is set.
+const PLAIN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000);
+
 /// Error tracking for applications that use Sentry's SDKs. Without a command, it runs the server.
 #[derive(Parser)]
 #[command(name = "warder", version, after_help = EMAIL_SETTINGS)]
@@ -34,19 +42,45 @@ struct Arguments {
     #[arg(long, env = "DATA_DIR", global = true)]
     data_dir: Option<PathBuf>,
 
-    /// The address and port to take HTTP requests on.
-    #[arg(
-        long,
-        env = "LISTEN_ADDR",
-        default_value = "127.0.0.1:3000",
-        global = true
-    )]
-    listen: SocketAddr,
+    /// The address and port to take plain HTTP requests on, also behind a proxy that serves TLS
+    /// [default: 127.0.0.1:3000, unless Warder serves TLS itself]
+    #[arg(long, env = "LISTEN_ADDR", global = true)]
+    listen: Option<SocketAddr>,
 
     /// The address people open Warder at, such as https://example.com/warder. Set it when that is
-    /// not the address above, as behind a proxy. It may have a path.
+    /// not the address above. It may have a path. If it begins with https and --listen is not set,
+    /// Warder serves TLS itself: it gets a certificate and renews it. Ports 80 and 443 of the host
+    /// must then lead to this server.
     #[arg(long, env = "BASE_URL", global = true)]
     base_url: Option<BaseUrl>,
+
+    /// Where to take requests over TLS when Warder serves it itself.
+    #[arg(
+        long,
+        env = "TLS_LISTEN_ADDR",
+        default_value = "[::]:443",
+        global = true
+    )]
+    tls_listen: SocketAddr,
+
+    /// Where to take the plain HTTP requests that Warder then sends to https. Port 80 of the host
+    /// must lead here, because the certificate authority asks there.
+    #[arg(
+        long,
+        env = "REDIRECT_LISTEN_ADDR",
+        default_value = "[::]:80",
+        global = true
+    )]
+    redirect_listen: SocketAddr,
+
+    /// The ACME directory of the certificate authority to use then, whose terms you agree to.
+    #[arg(
+        long,
+        env = "ACME_DIRECTORY",
+        default_value = AcmeDirectory::LETS_ENCRYPT,
+        global = true
+    )]
+    acme_directory: AcmeDirectory,
 }
 
 /// Reads the arguments and the environment, and does the command that they name. If there is none, it
@@ -58,9 +92,23 @@ pub fn run() -> ExitCode {
         let error = Arguments::command().error(ErrorKind::MissingRequiredArgument, missing);
         error.exit();
     };
+    let is_https = arguments.base_url.as_ref().is_some_and(BaseUrl::is_https);
+    let (listen, tls) = match arguments.listen {
+        Some(listen) => (listen, None),
+        None if is_https => {
+            let tls = Tls {
+                redirect_from: arguments.redirect_listen,
+                directory: arguments.acme_directory,
+                trusted: None,
+            };
+            (arguments.tls_listen, Some(tls))
+        }
+        None => (PLAIN, None),
+    };
     let config = Config {
         data_dir,
-        listen: arguments.listen,
+        listen,
+        tls,
         base_url: arguments.base_url,
         // Only the server sends email, and reads the settings for it.
         smtp: None,
@@ -116,7 +164,8 @@ async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let mut interrupt = signal(SignalKind::interrupt())?;
 
     let server = Server::start(config, Clock::system()).await?;
-    tracing::info!(address = %server.address(), "listening");
+    let redirects_from = server.redirects_from().map(tracing::field::display);
+    tracing::info!(address = %server.address(), redirects_from, "listening");
     tokio::select! {
         _ = terminate.recv() => {}
         _ = interrupt.recv() => {}

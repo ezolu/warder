@@ -33,25 +33,32 @@ axum = { version = "0.8.9", default-features = false, features = ["form", "http1
 clap = { version = "4.6.10", features = ["derive", "env"] }
 flate2 = "1.1.11"
 getrandom = "0.4.4"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "time", "x509-parser"] }
 jiff = { version = "1.1.0", default-features = false, features = ["std"] }
 lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
 rusqlite = { version = "0.43.0", features = ["bundled"] }
+rustls-native-certs = "0.8.5"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
 url = "2.5.9"
+x509-parser = { version = "0.18.1", default-features = false }
 zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
 
 [dev-dependencies]
 mail-parser = { version = "1.0.4", default-features = false }
-rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+pem = "4.0.0"
 reqwest = { version = "0.13.5", default-features = false }
 rustix = { version = "1.1.6", features = ["process", "system"] }
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["process"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }

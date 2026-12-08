@@ -52,6 +52,8 @@ pub struct WarderProcess {
     child: Child,
     lines: mpsc::Receiver<String>,
     address: String,
+    /// Empty unless it serves TLS itself.
+    plain_address: String,
     log: Vec<Value>,
 }
 
@@ -79,7 +81,9 @@ impl WarderProcess {
             warder.record(&line);
             let last = warder.log.last().unwrap();
             if last["fields"]["message"] == "listening" {
-                warder.address = last["fields"]["address"].as_str().unwrap().to_owned();
+                let address = |name: &str| last["fields"][name].as_str().unwrap_or_default();
+                warder.plain_address = address("redirects_from").to_owned();
+                warder.address = address("address").to_owned();
             }
         }
         warder
@@ -91,11 +95,15 @@ impl WarderProcess {
     }
 
     fn spawn(data_dir: &Path, settings: &[(&str, &str)]) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_warder"))
-            // The developer's own settings must not reach the test.
-            .env_clear()
+        let mut command = Command::new(env!("CARGO_BIN_EXE_warder"));
+        // The developer's own settings must not reach the test.
+        command.env_clear();
+        // With it, Warder never serves TLS itself.
+        if !settings.iter().any(|(name, _)| *name == "TLS_LISTEN_ADDR") {
+            command.env("LISTEN_ADDR", "127.0.0.1:0");
+        }
+        let mut child = command
             .env("DATA_DIR", data_dir)
-            .env("LISTEN_ADDR", "127.0.0.1:0")
             .envs(settings.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -115,6 +123,7 @@ impl WarderProcess {
             child,
             lines,
             address: String::new(),
+            plain_address: String::new(),
             log: Vec::new(),
         }
     }
@@ -125,6 +134,11 @@ impl WarderProcess {
 
     pub fn address(&self) -> &str {
         &self.address
+    }
+
+    /// Where it takes plain HTTP requests when it serves TLS itself.
+    pub fn plain_address(&self) -> &str {
+        &self.plain_address
     }
 
     /// The most memory the process has had so far, in KB. Only Linux says.

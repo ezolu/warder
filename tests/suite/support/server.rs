@@ -4,7 +4,7 @@ use std::{net::SocketAddr, path::Path};
 
 use tempfile::TempDir;
 use warder::{
-    Config, ManualClock, Server, Smtp,
+    Config, ManualClock, Server, Smtp, Tls,
     storage::{Error, Storage},
 };
 
@@ -19,6 +19,7 @@ pub struct TestServer {
     origin: String,
     base_url: Option<&'static str>,
     smtp: Settings,
+    tls: Option<Tls>,
 }
 
 /// Those for email, by their names in the environment.
@@ -49,13 +50,20 @@ impl TestServer {
     pub async fn start_when(now: f64) -> Self {
         let now = jiff::SignedDuration::from_secs_f64(now);
         let clock = ManualClock::new(jiff::Timestamp::from_duration(now).unwrap());
-        Self::start_on(tempfile::tempdir().unwrap(), clock, None, Vec::new()).await
+        Self::start_on(tempfile::tempdir().unwrap(), clock, None, Vec::new(), None).await
+    }
+
+    /// The same, at the time that it really is, and with TLS that the server serves itself.
+    pub async fn start_with_tls(base_url: &'static str, tls: Tls) -> Self {
+        let data_dir = tempfile::tempdir().unwrap();
+        let clock = ManualClock::new(jiff::Timestamp::now());
+        Self::start_on(data_dir, clock, Some(base_url), Vec::new(), Some(tls)).await
     }
 
     async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, base_url, smtp).await
+        Self::start_on(data_dir, clock, base_url, smtp, None).await
     }
 
     async fn start_on(
@@ -63,6 +71,7 @@ impl TestServer {
         clock: ManualClock,
         base_url: Option<&'static str>,
         smtp: Settings,
+        tls: Option<Tls>,
     ) -> Self {
         let setting = |name: &str| {
             let mut settings = smtp.iter();
@@ -71,6 +80,7 @@ impl TestServer {
         let config = Config {
             data_dir: data_dir.path().to_owned(),
             listen: "127.0.0.1:0".parse().unwrap(),
+            tls: tls.clone(),
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
         };
@@ -86,6 +96,7 @@ impl TestServer {
             origin,
             base_url,
             smtp,
+            tls,
         }
     }
 
@@ -96,6 +107,11 @@ impl TestServer {
 
     pub fn address(&self) -> SocketAddr {
         self.server.address()
+    }
+
+    /// Where it takes plain HTTP requests when it serves TLS itself.
+    pub fn plain_address(&self) -> SocketAddr {
+        self.server.redirects_from().unwrap()
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -121,6 +137,7 @@ impl TestServer {
             data_dir: self.data_dir,
             base_url: self.base_url,
             smtp: self.smtp,
+            tls: self.tls,
         }
     }
 }
@@ -131,6 +148,7 @@ pub struct Stopped {
     data_dir: TempDir,
     base_url: Option<&'static str>,
     smtp: Settings,
+    tls: Option<Tls>,
 }
 
 impl Stopped {
@@ -174,6 +192,9 @@ impl Stopped {
 
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
-        TestServer::start_on(self.data_dir, self.clock, self.base_url, self.smtp).await
+        let Self {
+            clock, data_dir, ..
+        } = self;
+        TestServer::start_on(data_dir, clock, self.base_url, self.smtp, self.tls).await
     }
 }

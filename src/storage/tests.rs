@@ -336,6 +336,8 @@ async fn other_work_does_not_wait_until_all_envelopes_are_saved() {
 /// Tables that hold nothing of any one Organisation's. A User is a person's
 /// sign-in; their place in an Organisation is a Member.
 const OF_THE_INSTALLATION: &[&str] = &[
+    "acme_accounts",
+    "certificates",
     "migrations",
     "organisations",
     "password_links",

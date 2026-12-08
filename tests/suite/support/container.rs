@@ -34,7 +34,7 @@ pub struct Container {
 }
 
 /// Runs `docker`, and returns what it printed.
-fn docker(arguments: &[&str]) -> String {
+pub fn docker(arguments: &[&str]) -> String {
     let output = Command::new("docker")
         .args(arguments)
         .stderr(Stdio::inherit())

@@ -17,8 +17,10 @@ mod projects;
 mod room;
 mod server;
 pub mod storage;
+mod tls;
 
 pub use clock::{Clock, ManualClock};
 pub use links::{BaseUrl, InvalidBaseUrl};
 pub use mailer::{InvalidSmtp, Smtp};
 pub use server::{Config, Server, StartError};
+pub use tls::{AcmeDirectory, InvalidDirectory, Tls};
