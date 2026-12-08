@@ -466,6 +466,13 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
     let unfound_issues = browser.submit(&all_issues, "Search", &fields).await;
     let wrong_issues = browser.submit(&issues, "Search", &[("q", "a:")]).await;
     let resolved_issues = browser.open(&issues.link("Resolved").unwrap()).await;
+    let resolved_issue = browser.submit(&issue, "Resolve now", &[]).await;
+    resolved_issue.shows("will reopen it.");
+    let changed_issue = browser.submit(&issue, "Resolve now", &[]).await;
+    let changed_preview = browser.submit(&preview_of_stack, "Resolve now", &[]).await;
+    for page in [&changed_issue, &changed_preview] {
+        assert_eq!(page.status, 409);
+    }
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())
@@ -521,6 +528,9 @@ async fn all_pages(server: &TestServer) -> Vec<Page> {
         unfound_issues,
         wrong_issues,
         resolved_issues,
+        resolved_issue,
+        changed_issue,
+        changed_preview,
         refused,
         dropped,
         no_logs,

@@ -22,7 +22,7 @@ use super::{
     Issue,
     index::{self, Within},
     search::Search,
-    storing::NameKind,
+    storing::ENVIRONMENT,
 };
 use crate::{projects::Project, storage};
 
@@ -501,16 +501,15 @@ impl<'a> Matches<'a> {
 pub(super) const NAMES: &str = "SELECT id, name FROM event_names
     WHERE project_id = ?1 AND kind = ?2 ORDER BY id DESC LIMIT ?3";
 
-/// The names of this kind that Events of `projects` came with, the newest first.
-pub fn names(
+/// The Environments that Events of `projects` came with, the newest first.
+pub fn environments(
     main: &Transaction<'_>,
     projects: &[Project],
-    kind: NameKind,
 ) -> Result<Vec<String>, storage::Error> {
     let mut query = main.prepare_cached(NAMES)?;
     let mut all = Vec::<(i64, String)>::new();
     for project in projects {
-        let key = (project.id, kind.key(), OFFERED as i64);
+        let key = (project.id, ENVIRONMENT, OFFERED as i64);
         let names = query.query_map(key, |row| Ok((row.get(0)?, row.get(1)?)))?;
         for name in names {
             all.push(name?);

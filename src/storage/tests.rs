@@ -573,7 +573,8 @@ fn events_from_before_they_could_be_searched_are_kept() {
     let issues = "SELECT concat_ws('-', id, state, first_event, last_event) FROM issues";
     assert_eq!(read(issues), "4-open-7-9 5-open-8-8");
     let names = "SELECT name FROM event_names ORDER BY kind, id";
-    assert_eq!(read(names), "staging production 1.0 1.1");
+    assert_eq!(read(names), "staging production");
+    assert_eq!(read("SELECT name FROM releases ORDER BY id"), "1.0 1.1");
     let found = "SELECT concat(rowid >> 32) FROM event_index WHERE event_index MATCH 'words : paid AND tags : p1'";
     assert_eq!(read(found), "4");
     assert_eq!(read("SELECT \"table\" FROM pragma_foreign_key_check"), "");
@@ -581,6 +582,50 @@ fn events_from_before_they_could_be_searched_are_kept() {
         "INSERT INTO events (organisation_id, project_id, issue_id, number, event_id, happened_at,
         received_at, payload) VALUES (1, 1, 5, 2, x'06', 0, 0, 'd') RETURNING concat(id)";
     assert_eq!(read(next), "10");
+}
+
+#[test]
+fn releases_from_before_they_had_an_order_get_one_and_issues_a_history() {
+    let mut main = Connection::open_in_memory().unwrap();
+    let before = migrations::MAIN
+        .iter()
+        .position(|it| it.name == "0014_issue_lifecycle");
+    migrations::run(&mut main, &migrations::MAIN[..before.unwrap()], &clock()).unwrap();
+    let fill = "INSERT INTO organisations (id, name, created_at) VALUES (1, 'Acme', 0);
+        INSERT INTO projects (id, organisation_id, name, created_at)
+        VALUES (1, 1, 'Shop', 0), (2, 1, 'Till', 0);
+        INSERT INTO event_names (organisation_id, project_id, kind, name) VALUES
+            (1, 1, 'release', '1.10.0'), (1, 2, 'release', 'red'), (1, 1, 'release', '1.9.0'),
+            (1, 1, 'environment', 'test'), (1, 1, 'release', 'blue'), (1, 2, 'release', '3.0.0'),
+            (1, 1, 'release', 'amber'), (1, 1, 'release', '1.0.0'), (1, 1, 'release', '1.0.0-rc.1');
+        INSERT INTO issues (id, organisation_id, project_id, title, event_count, first_seen_at, last_seen_at,
+            first_event)
+        VALUES (4, 1, 1, 'Not paid', 1, 10, 20, 8), (5, 1, 1, 'Closed', 1, 30, 30, 7);
+        INSERT INTO events (id, organisation_id, project_id, issue_id, number, event_id, happened_at,
+            received_at, release, payload)
+        VALUES (8, 1, 1, 4, 1, x'01', 10, 10, 'blue', '');";
+    main.execute_batch(fill).unwrap();
+    migrations::run(&mut main, migrations::MAIN, &clock()).unwrap();
+
+    let read = |sql: &str| {
+        let mut query = main.prepare(sql).unwrap();
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        rows.collect::<Result<Vec<_>, _>>().unwrap().join(" ")
+    };
+    let releases = |project| {
+        let sql = "SELECT concat(epoch, ':', name) FROM releases WHERE project_id =";
+        read(&format!("{sql} {project} ORDER BY epoch, precedence, id"))
+    };
+    assert_eq!(
+        releases(1),
+        "0:1.9.0 0:1.10.0 1:blue 1:amber 2:1.0.0-rc.1 2:1.0.0"
+    );
+    assert_eq!(releases(2), "0:red 1:3.0.0");
+    assert_eq!(read("SELECT name FROM event_names"), "test");
+    // The Event that the second Issue started with is gone.
+    let history = "SELECT concat_ws('-', issue_id, kind, happened_at, event, releases.name)
+        FROM issue_history LEFT JOIN releases ON releases.id = release ORDER BY issue_history.id";
+    assert_eq!(read(history), "5-new-30-7 4-new-10-8-blue");
 }
 
 #[test]

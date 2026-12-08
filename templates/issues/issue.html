@@ -52,9 +52,10 @@
 <header class="page-header">
 <div>
 <h1>{{ issue.title }}</h1>
-<p class="muted"><b>{{ issue.events() }}</b> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %}{% if self.has_trace() %} · <a href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
+<p class="muted"><b>{{ issue.events() }}</b> · <span class="issue-state">{{ issue.status.state().shown() }}</span> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %} · <a href="#history">History</a>{% if self.has_trace() %} · <a href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
 </div>
 </header>
+{{ actions }}
 {%- if let Some(open) = open %}
 {%- let event = open.event %}
 <header class="event-header">
@@ -214,6 +215,27 @@
 {%- if let Some(breakdown) = breakdown %}
 {{ breakdown }}
 {%- endif %}
+<section id="history" aria-labelledby="history-title">
+<h2 id="history-title">History</h2>
+<ol class="rows">
+{%- for entry in history.entries %}
+<li>
+<p><b>{{ entry.what() }}</b>{% if let Some(member) = entry.member %} by {{ member.name }}{% if member.is_former %} (former Member){% endif %}{% endif %}</p>
+<p class="help">{{ self::date(entry.happened_at) }}{% if let Some(release) = entry.about_release() %} · {{ release }}{% endif %}{% if let Some(event) = entry.event %} · <a href="{{ self.event_link(event) }}">Its Event</a>{% endif %}</p>
+</li>
+{%- endfor %}
+</ol>
+{%- if !asked.before.is_empty() || history.rest.is_some() %}
+<nav class="key-actions" aria-label="History">
+{%- if !asked.before.is_empty() %}
+<a class="btn" data-variant="secondary" href="{{ self.history_link(None) }}">Latest history</a>
+{%- endif %}
+{%- if history.rest.is_some() %}
+<a class="btn" data-variant="secondary" href="{{ self.history_link(history.rest.as_ref()) }}">Older history</a>
+{%- endif %}
+</nav>
+{%- endif %}
+</section>
 {%- if open.is_some() %}
 <section class="stack" id="trace-logs" aria-labelledby="trace-logs-title">
 <h2 id="trace-logs-title">Logs of the same trace</h2>

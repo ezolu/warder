@@ -5,8 +5,10 @@ mod grouping;
 mod hours;
 mod in_trace;
 mod index;
+mod lifecycle;
 mod list;
 mod payload;
+mod releases;
 mod search;
 mod storing;
 mod tags;
@@ -15,18 +17,20 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::task::spawn_blocking;
 
-use self::storing::NameKind;
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
     hours::Hours,
     in_trace::InTrace,
+    lifecycle::{Action, Entry, Happening, History, Outcome, Status},
     list::{Listed, Position, State, Wanted},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},
+    releases::{OFFERED as RELEASES_OFFERED, Release, precedence},
     search::Search,
     storing::{NewEvent, known, store},
 };
 use crate::{
-    people::hex,
+    Clock,
+    people::{Member, hex},
     projects::Project,
     storage::{self, Storage, timestamp},
 };
@@ -36,7 +40,9 @@ pub struct Issue {
     pub id: i64,
     pub project_id: i64,
     pub title: String,
-    pub state: State,
+    pub status: Status,
+    /// Changes with the status. Whoever acts on the Issue says which one they saw.
+    pub revision: i64,
     pub event_count: i64,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -44,7 +50,7 @@ pub struct Issue {
     pub hours: Hours,
 }
 
-/// The names that a filter offers, the newest first.
+/// The names that a filter offers. Environments that are new and Releases that are high come first.
 #[derive(Clone, Debug)]
 pub struct Names {
     pub environments: Vec<String>,
@@ -85,13 +91,52 @@ pub struct Steps {
     pub latest: Option<String>,
 }
 
-/// Reads what processing has stored. Cloning it is cheap.
+/// Reads what processing has stored, and does what people want with it. Cloning it is cheap.
 #[derive(Clone)]
-pub struct Issues(Storage);
+pub struct Issues {
+    storage: Storage,
+    clock: Clock,
+}
 
 impl Issues {
-    pub fn new(storage: Storage) -> Self {
-        Self(storage)
+    pub fn new(storage: Storage, clock: Clock) -> Self {
+        Self { storage, clock }
+    }
+
+    /// Does `action` with the Issue of `project` with the id `issue`, unless it changed since it had `revision`.
+    pub async fn act(
+        &self,
+        project: &Project,
+        (issue, revision): (i64, i64),
+        action: Action,
+        member: &Member,
+    ) -> Result<Outcome, storage::Error> {
+        let target = lifecycle::Target {
+            project: project.id,
+            issue,
+            revision,
+        };
+        let (member, now) = (member.clone(), self.clock.now());
+        let act = move |main: &Transaction<'_>| lifecycle::act(main, target, action, &member, now);
+        self.storage.write(act).await
+    }
+
+    /// What happened to the Issue with the id `issue`, the last first. A long history has several parts, and
+    /// `before` is the `rest` of the one after.
+    pub async fn history(
+        &self,
+        issue: i64,
+        before: Option<i64>,
+    ) -> Result<History, storage::Error> {
+        let read = move |main: &Transaction<'_>| lifecycle::history(main, issue, before);
+        self.storage.read(read).await
+    }
+
+    /// The highest Releases of the Project with the id `project`, from the top, to choose one.
+    pub async fn releases(&self, project: i64) -> Result<Vec<Release>, storage::Error> {
+        let read =
+            move |main: &Transaction<'_>| Ok(releases::highest(main, project, releases::OFFERED)?);
+        self.storage.read(read).await
     }
 
     /// The next page of the Issues of `projects`, which belong to one Organisation.
@@ -102,7 +147,7 @@ impl Issues {
     ) -> Result<Listed, storage::Error> {
         let projects = projects.to_vec();
         let list = move |main: &Transaction<'_>| list::list(main, &projects, &wanted);
-        self.0.read(list).await
+        self.storage.read(list).await
     }
 
     /// The Environments and Releases that Events of `projects` came with.
@@ -110,17 +155,17 @@ impl Issues {
         let projects = projects.to_vec();
         let find = move |main: &Transaction<'_>| {
             Ok(Names {
-                environments: list::names(main, &projects, NameKind::Environment)?,
-                releases: list::names(main, &projects, NameKind::Release)?,
+                environments: list::environments(main, &projects)?,
+                releases: releases::names(main, &projects)?,
             })
         };
-        self.0.read(find).await
+        self.storage.read(find).await
     }
 
     /// How the Events of the Issue with the id `issue` divide over the values of each Tag.
     pub async fn breakdown(&self, issue: i64) -> Result<Option<Breakdown>, storage::Error> {
         let read = move |main: &Transaction<'_>| breakdown::read(main, issue);
-        self.0.read(read).await
+        self.storage.read(read).await
     }
 
     /// The Issues of `projects` with an Event in the trace with the id `trace`. Give it all those of one Organisation.
@@ -131,7 +176,7 @@ impl Issues {
     ) -> Result<InTrace, storage::Error> {
         let projects = projects.to_vec();
         let find = move |main: &Transaction<'_>| in_trace::find(main, &projects, trace);
-        self.0.read(find).await
+        self.storage.read(find).await
     }
 
     /// The Issue with the id `id`, if it belongs to one of `projects`, and its Event with the id
@@ -154,13 +199,13 @@ impl Issues {
             }
             Ok::<_, storage::Error>(Some((issue, found)))
         };
-        let Some((issue, found)) = self.0.read(find).await? else {
+        let Some((issue, found)) = self.storage.read(find).await? else {
             return Ok(None);
         };
         let Some((mut open, path)) = found else {
             return Ok(Some((issue, None)));
         };
-        let payloads = self.0.payloads().clone();
+        let payloads = self.storage.payloads().clone();
         let reading = spawn_blocking(move || payloads.read(&path));
         match reading.await.map_err(|_| storage::Error::Closed)? {
             Ok(payload) => open.event.payload = Some(payload),
@@ -173,19 +218,21 @@ impl Issues {
 /// The Issue with the id `id`, whatever Project it belongs to.
 fn read_issue(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Issue> {
     let mut query = main.prepare_cached(
-        "SELECT project_id, title, state, event_count, first_seen_at, last_seen_at, hours
-        FROM issues WHERE id = ?1",
+        "SELECT issues.project_id, title, event_count, first_seen_at, last_seen_at, hours, revision,
+            state, awaits_release, releases.id, releases.name
+        FROM issues LEFT JOIN releases ON releases.id = fixed_in WHERE issues.id = ?1",
     )?;
     query.query_row([id], |row| {
         Ok(Issue {
             id,
             project_id: row.get(0)?,
             title: row.get(1)?,
-            state: State::stored(2, &row.get::<_, String>(2)?)?,
-            event_count: row.get(3)?,
-            first_seen_at: timestamp(4, row.get(4)?)?,
-            last_seen_at: timestamp(5, row.get(5)?)?,
-            hours: Hours::from(row.get::<_, hours::Stored>(6)?),
+            event_count: row.get(2)?,
+            first_seen_at: timestamp(3, row.get(3)?)?,
+            last_seen_at: timestamp(4, row.get(4)?)?,
+            hours: Hours::from(row.get::<_, hours::Stored>(5)?),
+            revision: row.get(6)?,
+            status: lifecycle::status(row, 7)?,
         })
     })
 }

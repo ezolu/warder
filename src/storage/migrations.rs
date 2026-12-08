@@ -1,9 +1,9 @@
 //! Brings a database up to this version of Warder.
 
-use rusqlite::Connection;
+use rusqlite::{Connection, functions::FunctionFlags};
 
 use super::Error;
-use crate::Clock;
+use crate::{Clock, events};
 
 /// One step of a database's schema. A released one never changes; a change is a new one at the end.
 pub(super) struct Migration {
@@ -36,6 +36,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0011_finding_issues",
     "0012_tag_breakdowns",
     "0013_events_by_trace",
+    "0014_issue_lifecycle",
 ];
 
 /// The Backlog's.
@@ -80,7 +81,15 @@ pub(super) fn run(
             return Err(Error::UnknownMigration(name.clone()));
         }
     }
-    for migration in &migrations[applied.len()..] {
+    let missing = &migrations[applied.len()..];
+    if !missing.is_empty() {
+        // What SQL cannot work out by itself. Only migrations may use it.
+        let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+        database.create_scalar_function("semver_precedence", 1, flags, |context| {
+            Ok(events::precedence(context.get_raw(0).as_str()?))
+        })?;
+    }
+    for migration in missing {
         let transaction = database.transaction()?;
         transaction.execute_batch(migration.sql)?;
         transaction.execute(

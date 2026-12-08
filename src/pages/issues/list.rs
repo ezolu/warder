@@ -10,7 +10,10 @@ use axum::{
 use serde::Deserialize;
 use url::form_urlencoded;
 
-use super::preview::Preview;
+use super::{
+    acting::{Actions, LIST, OF_ALL, OF_PROJECT},
+    preview::Preview,
+};
 use crate::{
     events::{Hours, Issue, Listed, Position, Search, State, Wanted},
     links::Link,
@@ -70,7 +73,7 @@ impl Asked {
     }
 
     /// The same page of the same list with a preview of the Issue with the id `id`.
-    fn with_preview(&self, id: i64) -> Self {
+    pub fn with_preview(&self, id: i64) -> Self {
         Self {
             preview: id.to_string(),
             ..self.clone()
@@ -119,7 +122,17 @@ impl Asked {
     }
 
     /// The address of `page` with all this in it.
-    fn address(&self, page: &str) -> String {
+    pub fn address(&self, page: &str) -> String {
+        let mut query = form_urlencoded::Serializer::new(String::new());
+        query.extend_pairs(self.fields());
+        match query.finish().as_str() {
+            "" => page.to_owned(),
+            query => format!("{page}?{query}"),
+        }
+    }
+
+    /// Those that are not empty, by their names in the address.
+    fn fields(&self) -> impl Iterator<Item = (&'static str, &str)> {
         let fields = [
             ("q", self.q.trim()),
             ("state", &self.state),
@@ -128,12 +141,7 @@ impl Asked {
             ("after", &self.after),
             ("preview", &self.preview),
         ];
-        let mut query = form_urlencoded::Serializer::new(String::new());
-        query.extend_pairs(fields.into_iter().filter(|(_, value)| !value.is_empty()));
-        match query.finish().as_str() {
-            "" => page.to_owned(),
-            query => format!("{page}?{query}"),
-        }
+        fields.into_iter().filter(|(_, value)| !value.is_empty())
     }
 }
 
@@ -191,7 +199,11 @@ impl List<'_> {
 
 /// The id of the row of `issue` in the page.
 fn row_of(issue: &Issue) -> String {
-    format!("issue-{}", issue.id)
+    row_with(issue.id)
+}
+
+pub fn row_with(id: i64) -> String {
+    format!("issue-{id}")
 }
 
 fn project_of<'a>(projects: &'a [Project], issue: &Issue) -> Option<&'a Project> {
@@ -251,7 +263,7 @@ pub async fn of_project(
     open: OpenProject,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, Some(&open), &asked).await
+    draw(&app, &visit, &member, Some(&open), &asked, false).await
 }
 
 pub async fn all(
@@ -260,7 +272,7 @@ pub async fn all(
     member: Member,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    draw(&app, &visit, &member, None, &asked).await
+    draw(&app, &visit, &member, None, &asked, false).await
 }
 
 /// Puts what was typed into the address.
@@ -284,7 +296,7 @@ pub async fn search_all(
 }
 
 /// The address of the Issues of one Project or of all, without what is asked.
-fn page_of(open: Option<&OpenProject>) -> String {
+pub fn page_of(open: Option<&OpenProject>) -> String {
     let of_project = open.map(|open| open.project.address("issues"));
     of_project.unwrap_or_else(|| "/issues".to_owned())
 }
@@ -299,12 +311,14 @@ pub fn of_search(project: &Project, q: &str) -> String {
     asked.address(&project.address("issues"))
 }
 
-async fn draw(
+/// `is_stale` says that someone wanted to change the Issue in the preview, but something else had.
+pub async fn draw(
     app: &App,
     visit: &Visit,
     member: &Member,
     open: Option<&OpenProject>,
     asked: &Asked,
+    is_stale: bool,
 ) -> Result<Response, Failure> {
     let project = open.map(|open| &open.project);
     let projects = match project {
@@ -344,7 +358,16 @@ async fn draw(
     }
     let page = page_of(open);
     let preview = match asked.preview()?.filter(|_| listed.is_some()) {
-        Some(id) => Some(preview(app, member, &projects, id, (asked, &page)).await?),
+        Some(id) => {
+            let around = Around {
+                projects: &projects,
+                of: if open.is_some() { OF_PROJECT } else { OF_ALL },
+                asked,
+                page: &page,
+                is_stale,
+            };
+            Some(preview(app, visit, member, id, &around).await?)
+        }
         None => None,
     };
     let middle = List {
@@ -385,22 +408,53 @@ async fn draw(
     })
 }
 
-/// The preview of the Issue with the id `id`, beside the page of a list at the address in `list`.
+/// The list that a preview stands beside.
+struct Around<'a> {
+    projects: &'a [Project],
+    /// [`OF_PROJECT`] or [`OF_ALL`].
+    of: &'static str,
+    asked: &'a Asked,
+    /// Its address without what is asked.
+    page: &'a str,
+    is_stale: bool,
+}
+
+/// The preview of the Issue with the id `id`.
 async fn preview(
     app: &App,
+    visit: &Visit,
     member: &Member,
-    projects: &[Project],
     id: i64,
-    list: (&Asked, &str),
+    around: &Around<'_>,
 ) -> Result<Preview, Failure> {
+    let &Around {
+        projects,
+        asked,
+        page,
+        ..
+    } = around;
     let found = app.issues.find(projects, id, None).await?;
     let found = found.ok_or(Failure::NotFound)?;
     let (issue, _) = &found;
     let project = project_of(projects, issue).ok_or(Failure::NotFound)?;
-    let (asked, page) = list;
+    // With these, whoever acts on it comes back to the same list.
+    let fields = [(LIST, around.of)].into_iter().chain(asked.fields());
+    let fields = fields.map(|(name, value)| (name, value.to_owned()));
+    let is_stale = around.is_stale;
+    let actions = Actions::new(
+        app,
+        visit,
+        member,
+        project,
+        issue,
+        fields.collect(),
+        is_stale,
+    );
+    let actions = actions.await?;
     let list = asked.without_preview().address(page);
     let to = |address: &str| app.links.in_organisation(&member.organisation, address);
     let close = to(&format!("{list}#{}", row_of(issue)));
     let page = to(&project.address(&format!("issues/{id}")));
-    Ok(Preview::new(found, project.name.clone(), page, close))
+    let project = project.name.clone();
+    Ok(Preview::new(found, project, actions, page, close))
 }

@@ -1,5 +1,6 @@
-//! The lists of Issues, and one Issue with one of its Events.
+//! The lists of Issues, and one Issue with one of its Events and its history.
 
+pub mod acting;
 mod breakdown;
 mod carried;
 pub mod list;
@@ -15,7 +16,7 @@ use axum::{
 };
 use serde::Deserialize;
 
-use self::{breakdown::Beside, carried::Carried};
+use self::{acting::Actions, breakdown::Beside, carried::Carried};
 
 use super::{
     App, date,
@@ -27,7 +28,7 @@ use super::{
     visit::Visit,
 };
 use crate::{
-    events::{EventId, Issue, OpenEvent, Steps},
+    events::{Entry, EventId, Happening, History, Issue, OpenEvent, Status, Steps},
     links::Link,
     people::{Member, hex},
     projects::Project,
@@ -40,6 +41,8 @@ struct OneIssue<'a> {
     member: &'a Member,
     project: &'a Project,
     issue: &'a Issue,
+    actions: &'a Actions,
+    history: &'a History,
     open: Option<&'a OpenEvent>,
     /// `None` if the payload of the Event cannot be read.
     carried: Option<&'a Carried>,
@@ -50,11 +53,14 @@ struct OneIssue<'a> {
     is_latest: bool,
 }
 
-/// Which frames of the stack traces to show: empty for all, or [`OWN`].
-#[derive(Default, Deserialize)]
+/// What can be asked of the page of an Issue.
+#[derive(Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct Asked {
+    /// Which frames of the stack traces to show: empty for all, or [`OWN`].
     frames: String,
+    /// Where the part of the history ended that comes after the one to show. Empty for the last.
+    before: String,
 }
 
 /// Closes what the template leaves open for the Logs of an Event with a trace.
@@ -70,6 +76,12 @@ impl Asked {
             OWN => Ok(true),
             _ => Err(Failure::NotFound),
         }
+    }
+
+    fn before(&self) -> Result<Option<i64>, Failure> {
+        let before = Some(&self.before).filter(|it| !it.is_empty());
+        let before = before.map(|id| id.parse()).transpose();
+        before.map_err(|_| Failure::NotFound)
     }
 }
 
@@ -96,6 +108,12 @@ impl OneIssue<'_> {
             false => format!("/events/{event}"),
         };
         self.link(&format!("{event}{}#stack", query(frames)))
+    }
+
+    /// The page of the Issue with the part of its history that comes before `rest`, or else the last one.
+    fn history_link(&self, rest: Option<&i64>) -> Link {
+        let before = rest.map_or(String::new(), |rest| format!("?before={rest}"));
+        self.link(&format!("{before}#history"))
     }
 
     fn payload_link(&self, event: &str) -> Link {
@@ -130,8 +148,46 @@ impl Steps {
     }
 }
 
+/// How much of the name of a Release is shown where there can be many, in characters.
+const LONGEST_RELEASE: usize = 200;
+
+/// The name of a Release, cut if it is long.
+fn short(name: &str) -> String {
+    match name.char_indices().nth(LONGEST_RELEASE) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_owned(),
+    }
+}
+
+/// What the template uses.
+impl Entry {
+    fn what(&self) -> &'static str {
+        match self.happening {
+            Happening::New => "New Issue",
+            Happening::Regression => "Regression",
+            Happening::Resolved => "Resolved",
+            Happening::AwaitsRelease => "Set to be resolved in the next Release",
+            Happening::Opened => "Opened again",
+        }
+    }
+
+    /// What the Release has to do with it.
+    fn about_release(&self) -> Option<String> {
+        let name = short(self.release.as_ref()?);
+        Some(match (self.happening, &self.member) {
+            (Happening::Resolved, None) => format!("Release {name} was the next one"),
+            (Happening::Resolved, Some(_)) => format!("Fixed in Release {name}"),
+            _ => format!("From Release {name}"),
+        })
+    }
+}
+
 /// What templates use.
 impl Issue {
+    fn awaits_release(&self) -> bool {
+        self.status == Status::AwaitsRelease
+    }
+
     fn events(&self) -> String {
         match self.event_count {
             1 => "1 Event".to_owned(),
@@ -148,7 +204,7 @@ pub async fn issue(
     IssueId(id): IssueId,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    show(&app, &visit, &member, &open, (id, None), &asked).await
+    show(&app, &visit, &member, &open, (id, None), &asked, false).await
 }
 
 pub async fn event(
@@ -160,10 +216,20 @@ pub async fn event(
     OpenEventId(event): OpenEventId,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
-    show(&app, &visit, &member, &open, (id, Some(event)), &asked).await
+    show(
+        &app,
+        &visit,
+        &member,
+        &open,
+        (id, Some(event)),
+        &asked,
+        false,
+    )
+    .await
 }
 
-/// The page of an Issue, with its Event `event` or else the latest.
+/// The page of an Issue, with its Event `event` or else the latest. `is_stale` says that someone wanted to change the
+/// Issue, but something else had.
 async fn show(
     app: &App,
     visit: &Visit,
@@ -171,8 +237,9 @@ async fn show(
     open: &OpenProject,
     (id, event): (i64, Option<EventId>),
     asked: &Asked,
+    is_stale: bool,
 ) -> Result<Response, Failure> {
-    let only_own = asked.only_own()?;
+    let (only_own, before) = (asked.only_own()?, asked.before()?);
     let found = app
         .issues
         .find(slice::from_ref(&open.project), id, event)
@@ -181,6 +248,12 @@ async fn show(
     let carried = found.as_ref().and_then(|OpenEvent { event, .. }| {
         Carried::read(event.payload.as_ref()?, event.happened_at, only_own)
     });
+    let mut fields = vec![("frames", asked.frames.clone())];
+    if let Some(event) = event {
+        fields.push(("event", hex(&event)));
+    }
+    let actions = Actions::new(app, visit, member, &open.project, &issue, fields, is_stale).await?;
+    let history = app.issues.history(id, before).await?;
     let breakdown = app.issues.breakdown(id).await?;
     let breakdown = breakdown.and_then(|breakdown| {
         Beside::new(visit, &breakdown, |search| {
@@ -193,6 +266,8 @@ async fn show(
         member,
         project: &open.project,
         issue: &issue,
+        actions: &actions,
+        history: &history,
         open: found.as_ref(),
         carried: carried.as_ref(),
         asked,

@@ -183,6 +183,7 @@ impl Rounds {
             self.live.clone(),
             self.dictionaries.clone(),
             readable,
+            self.clock.now(),
         );
         caught(processing).await
     }
@@ -253,6 +254,7 @@ async fn process(
     live: Live,
     dictionaries: Arc<Mutex<Dictionaries>>,
     waiting: Vec<(i64, Arc<Envelope>)>,
+    now: Timestamp,
 ) -> Result<(), Error> {
     let ids = waiting.iter().map(|(id, _)| *id).collect();
     let find_known = move |main: &Transaction<'_>| {
@@ -273,7 +275,7 @@ async fn process(
         Err(_) => return Err(storage::Error::Closed.into()),
     };
     logs.store(&storage, &live).await?;
-    let store = move |main: &Transaction<'_>| events::store(main, &events);
+    let store = move |main: &Transaction<'_>| events::store(main, &events, now);
     Ok(storage.write_processed(ids, store).await?)
 }
 

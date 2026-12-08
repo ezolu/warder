@@ -7,9 +7,10 @@
 </div>
 <div>
 <h2 id="preview-title">{{ issue.title }}</h2>
-<p class="muted"><b>{{ issue.events() }}</b> · {{ project }} · {{ issue.state.shown() }}</p>
+<p class="muted"><b>{{ issue.events() }}</b> · {{ project }} · {{ issue.status.state().shown() }}</p>
 <p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
+{{ actions }}
 {%- if let Some(event) = event %}
 <section class="stack" aria-labelledby="latest">
 <h3 id="latest">Latest Event</h3>

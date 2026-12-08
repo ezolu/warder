@@ -126,7 +126,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         clock: clock.clone(),
         links: Links::new(base),
         people: people.clone(),
-        issues: Issues::new(storage.clone()),
+        issues: Issues::new(storage.clone(), clock.clone()),
         logs: Logs::new(storage.clone(), Live::default(), clock.clone()),
         ingest: Ingest::new(projects.clone(), losses.clone(), storage.clone(), clock),
         losses,

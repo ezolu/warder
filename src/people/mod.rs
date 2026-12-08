@@ -82,6 +82,8 @@ pub struct User {
 /// A User's place in an Organisation.
 #[derive(Clone, Debug)]
 pub struct Member {
+    /// Never given to anyone else, also when they have left.
+    pub id: i64,
     pub user: User,
     pub organisation: Organisation,
     pub role: Role,
@@ -284,7 +286,7 @@ impl People {
             // With several Organisations, this would be the one they joined first.
             let mut query = transaction.prepare_cached(
                 "SELECT users.name, users.email, members.role,
-                    organisations.id, organisations.name, sessions.expires_at
+                    organisations.id, organisations.name, sessions.expires_at, members.id
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 LEFT JOIN members ON members.user_id = users.id
@@ -296,6 +298,7 @@ impl People {
                 let member = match role(row, 2)? {
                     None => None,
                     Some(role) => Some(Member {
+                        id: row.get(6)?,
                         user: User {
                             name: row.get(0)?,
                             email: row.get(1)?,

@@ -9,7 +9,7 @@ use std::{
 };
 
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::task::{JoinSet, spawn_blocking};
 
 use crate::support::{
@@ -153,6 +153,70 @@ async fn send_until_killed(sdk: Sdk, round: usize, sender: usize) -> Sent {
     sent
 }
 
+/// The Issue of each Project that is resolved in every round, and then comes back.
+const RESOLVED: &str = "Comes back";
+
+fn reopening(id: &str) -> Value {
+    json!({ "message": RESOLVED, "fingerprint": [RESOLVED], "tags": { "id": id } })
+}
+
+/// Resolves that Issue in the Project with the id `project`, if it is there and open. What was in the Backlog when the
+/// server was killed is processed meanwhile, such as the Event that reopened it. In every second round, all of it was
+/// processed before, so that the server is killed while it processes the one that comes next.
+async fn resolve(browser: &mut Browser, sdk: &Sdk, project: usize, round: usize) {
+    let list = format!("/projects/{project}/issues?q=\"{RESOLVED}\"");
+    let mut page = browser.open(&list).await;
+    if round % 2 == 1 {
+        let id = event_id((round * 100 + 98) * 1_000_000);
+        sdk.capture(&id, &reopening(&id)).await;
+        let found = format!("{list}+id:{id}");
+        page = open_until_it_shows(browser, &found, "class=\"rows issues\"").await;
+    }
+    if let Some(listed) = page.issues().first() {
+        let preview = browser.open(&listed.link).await;
+        let resolved = browser.submit(&preview, "Resolve now", &[]).await;
+        // One from the Backlog may have reopened it by now.
+        assert_eq!(resolved.status, 200);
+    }
+}
+
+/// Sends Events that reopen it until the server is gone, and returns the last, which got no answer.
+async fn reopen_until_killed(sdk: Sdk, round: usize) -> String {
+    for number in 0.. {
+        let id = event_id((round * 100 + 99) * 1_000_000 + number);
+        let body = envelope(&id, &reopening(&id));
+        match sdk.post().body(body.clone()).send().await {
+            Ok(answer) => assert_eq!(answer.status(), 200),
+            Err(_) => return body,
+        }
+        tokio::time::sleep(Duration::from_millis(40)).await;
+    }
+    unreachable!()
+}
+
+/// What happened to that Issue, the last first, each with the link to its Event if it has one.
+async fn history(browser: &mut Browser, list: &str) -> Vec<(String, Option<String>)> {
+    let listed = browser.open(&format!("{list}&q=\"{RESOLVED}\"")).await;
+    let preview = browser.open(&listed.issues()[0].link).await;
+    let mut page = browser.open(&preview.link("Open Issue").unwrap()).await;
+    let mut entries = Vec::new();
+    loop {
+        let (_, history) = page.html.split_once(">History</h2>").unwrap();
+        let history = history.split("</section>").next().unwrap();
+        for row in history.split("<li>").skip(1) {
+            let (_, what) = row.split_once("<b>").unwrap();
+            let what = what.split('<').next().unwrap().to_owned();
+            let event = row.split_once("<a href=\"").map(|(_, link)| link);
+            let event = event.map(|link| link.split('"').next().unwrap().to_owned());
+            entries.push((what, event));
+        }
+        let Some(older) = page.link("Older history") else {
+            return entries;
+        };
+        page = browser.open(&older).await;
+    }
+}
+
 fn issue(round: usize, sender: usize) -> String {
     format!("Round {round} of sender {sender}")
 }
@@ -196,8 +260,14 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
     let mut issues = vec![BTreeMap::new(); PROJECTS];
     let mut unanswered: Vec<(usize, String)> = Vec::new();
     for (round, moment) in moments().into_iter().enumerate() {
-        let (warder, _, sdks) = start(data_dir, &browser).await;
+        let (warder, mut browser, sdks) = start(data_dir, &browser).await;
         let mut sending = JoinSet::new();
+        let mut reopening = JoinSet::new();
+        for (project, sdk) in sdks.iter().enumerate() {
+            resolve(&mut browser, sdk, project + 1, round).await;
+            let sdk = sdk.clone();
+            reopening.spawn(async move { (project, reopen_until_killed(sdk, round).await) });
+        }
         for sender in 0..PROJECTS * SENDERS {
             let project = sender % PROJECTS;
             let sdk = sdks[project].clone();
@@ -242,6 +312,7 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             }
             unanswered.extend(sent.unanswered.map(|body| (project, body)));
         }
+        unanswered.extend(reopening.join_all().await);
     }
 
     let (warder, mut browser, sdks) = start(data_dir, &browser).await;
@@ -267,6 +338,20 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             .collect();
         assert_eq!(found.len(), count);
         assert_eq!(found.remove("The end").unwrap().events, "1 Event");
+        // It was reopened once each time that it had been resolved, and each time by another Event.
+        let history = history(&mut browser, &format!("{address}/issues?state=all")).await;
+        let is_open = found.remove(RESOLVED).is_some();
+        assert_eq!(is_open, history[0].0 != "Resolved");
+        let mut happened = history.iter().rev().map(|(what, _)| what.as_str());
+        assert_eq!(happened.next(), Some("New Issue"));
+        for (number, what) in happened.enumerate() {
+            let expected = ["Resolved", "Regression"][number % 2];
+            assert_eq!(what, expected, "{history:?}");
+        }
+        assert!(history.len() >= moments().len(), "{history:?}");
+        let caused = history.iter().filter_map(|(_, event)| event.as_ref());
+        let events: BTreeSet<_> = caused.clone().collect();
+        assert_eq!(events.len(), caused.count(), "{history:?}");
         let titles: Vec<_> = found.keys().collect();
         assert_eq!(titles, issues[project].keys().collect::<Vec<_>>());
         for (title, issue) in &found {

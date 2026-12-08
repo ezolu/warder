@@ -52,7 +52,7 @@ impl OfTrace {
             Some(LinkedIssue {
                 title: issue.title,
                 project: project.name.clone(),
-                state: issue.state.shown(),
+                state: issue.status.state().shown(),
                 event: links.in_organisation(&member.organisation, &address),
             })
         });

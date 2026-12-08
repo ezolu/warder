@@ -2,7 +2,10 @@
 
 use askama::{Template, filters::HtmlSafe};
 
-use super::carried::{Carried, Exception, Frame};
+use super::{
+    acting::Actions,
+    carried::{Carried, Exception, Frame},
+};
 use crate::{
     events::{Event, Issue, OpenEvent},
     links::Link,
@@ -17,6 +20,7 @@ const FRAMES: usize = 5;
 pub struct Preview {
     pub issue: Issue,
     project: String,
+    actions: Actions,
     /// The latest, or `None` if all are deleted.
     event: Option<Event>,
     /// `None` if the payload of the Event cannot be read.
@@ -34,6 +38,7 @@ impl Preview {
     pub fn new(
         (issue, latest): (Issue, Option<OpenEvent>),
         project: String,
+        actions: Actions,
         page: Link,
         close: Link,
     ) -> Self {
@@ -44,6 +49,7 @@ impl Preview {
         Self {
             issue,
             project,
+            actions,
             event,
             carried,
             page,

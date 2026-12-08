@@ -172,7 +172,7 @@ impl Server {
             links,
             clock: clock.clone(),
             people,
-            issues: Issues::new(storage.clone()),
+            issues: Issues::new(storage.clone(), clock.clone()),
             logs: Logs::new(storage.clone(), live.clone(), clock.clone()),
             ingest,
             losses,

@@ -10,7 +10,8 @@ use super::{
     breakdown, grouping,
     hours::{self, Hours},
     index::{self, NewRows, Owner},
-    payload,
+    lifecycle::{self, Stored},
+    payload, releases,
     tags::tags,
 };
 use crate::{
@@ -95,11 +96,16 @@ impl NewEvent {
 }
 
 /// Stores `events`, in this order. Whatever is counted of an Event changes in the same transaction that adds its
-/// row, so one that is processed again and is [`known`] by then is not counted twice.
-pub fn store(main: &Transaction<'_>, events: &[NewEvent]) -> Result<(), storage::Error> {
+/// row, so one that is processed again and is [`known`] by then is not counted twice. So does what has become of its
+/// Issue, which the history says happened at `now`.
+pub fn store(
+    main: &Transaction<'_>,
+    events: &[NewEvent],
+    now: Timestamp,
+) -> Result<(), storage::Error> {
     let mut rows = NewRows::default();
     for event in events {
-        store_one(main, event, &mut rows)?;
+        store_one(main, event, &mut rows, now)?;
     }
     rows.store(main)
 }
@@ -108,6 +114,7 @@ fn store_one(
     main: &Transaction<'_>,
     event: &NewEvent,
     rows: &mut NewRows,
+    now: Timestamp,
 ) -> Result<(), storage::Error> {
     let mut issue = issue_of(main, event, rows)?;
     let number = issue.event_count + 1;
@@ -154,51 +161,45 @@ fn store_one(
         add_tag.execute((row, key, value, event.organisation_id))?;
     }
     breakdown::count(main, event, issue.id)?;
-    for (kind, name) in [
-        (NameKind::Environment, &event.environment),
-        (NameKind::Release, &event.release),
-    ] {
-        if let Some(name) = name {
-            add_name(main, event, kind, name)?;
-        }
+    if let Some(environment) = &event.environment {
+        add_environment(main, event, environment)?;
     }
+    let project = (event.organisation_id, event.project_id);
+    let seen = event.release.as_ref();
+    let seen = seen
+        .map(|name| releases::see(main, project, name))
+        .transpose()?;
+    let stored = Stored {
+        project: event.project_id,
+        issue: issue.id,
+        row,
+        is_first: number == 1,
+        seen: seen.as_ref(),
+    };
+    lifecycle::follow(main, &stored, now)?;
     rows.add(event.owner(issue.id), number, &event.words, &event.tags);
     Ok(())
 }
 
-/// What a filter offers the names of, as the column `kind` has it.
-#[derive(Clone, Copy)]
-pub enum NameKind {
-    Environment,
-    Release,
-}
+/// The `kind` of the names of Environments in `event_names`.
+pub const ENVIRONMENT: &str = "environment";
 
-impl NameKind {
-    /// This is also the key of the Tag that Events with such a name have.
-    pub fn key(self) -> &'static str {
-        match self {
-            Self::Environment => "environment",
-            Self::Release => "release",
-        }
-    }
-}
-
-/// Keeps `name`, if the Project did not have it before. Nothing is written for one that it had.
-fn add_name(
+/// Keeps the name of an Environment for the filters, if the Project did not have it before. Nothing is written for one
+/// that it had.
+fn add_environment(
     main: &Transaction<'_>,
     event: &NewEvent,
-    kind: NameKind,
     name: &str,
 ) -> Result<(), storage::Error> {
     let mut find = main.prepare_cached(
         "SELECT 1 FROM event_names WHERE project_id = ?1 AND kind = ?2 AND name = ?3",
     )?;
-    if !find.exists((event.project_id, kind.key(), name))? {
+    if !find.exists((event.project_id, ENVIRONMENT, name))? {
         main.prepare_cached(
             "INSERT INTO event_names (organisation_id, project_id, kind, name)
             VALUES (?1, ?2, ?3, ?4)",
         )?
-        .execute((event.organisation_id, event.project_id, kind.key(), name))?;
+        .execute((event.organisation_id, event.project_id, ENVIRONMENT, name))?;
     }
     Ok(())
 }

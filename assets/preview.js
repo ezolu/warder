@@ -5,6 +5,10 @@ const results = document.querySelector(".issue-results");
 // As in app.css, where the preview stands beside the list.
 const isBeside = matchMedia("(min-width: 1152px)");
 
+// If what someone did with an Issue was refused, the address is that of the form. Nobody could come back to it.
+const here = new URL(results.dataset.address, location.href);
+if (here.pathname !== location.pathname) history.replaceState(null, "", here);
+
 const chosenIn = (address) => new URL(address).searchParams.get("preview");
 let shown = chosenIn(location.href);
 // Ends the request for a preview when another one is chosen.

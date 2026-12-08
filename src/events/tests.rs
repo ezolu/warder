@@ -9,7 +9,9 @@ use tempfile::TempDir;
 
 use super::{
     Issues, Listed, NewEvent, Search, State, Wanted,
+    lifecycle::AWAITING_RELEASE,
     list::{BELOW, LAST_BEFORE, MOVED, NAMES},
+    releases::HIGHEST,
     store,
 };
 use crate::{
@@ -46,11 +48,21 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
     let (_data_dir, storage, _) = open().await;
     let check = |main: &Transaction<'_>| {
         let place = params![1, "open", 5, 5, 50];
-        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 4] = [
+        let queries: [(&str, &[&dyn rusqlite::ToSql], &str); 6] = [
             (BELOW, place, "COVERING INDEX issues_by_last_seen"),
             (MOVED, place, "COVERING INDEX issues_by_last_seen"),
             (LAST_BEFORE, params![1, 5], "COVERING INDEX events_of_issue"),
-            (NAMES, params![1, "release", 5], "INDEX event_names_by_age"),
+            (
+                NAMES,
+                params![1, "environment", 5],
+                "INDEX event_names_by_age",
+            ),
+            (HIGHEST, params![1, 5], "INDEX releases_in_order"),
+            (
+                AWAITING_RELEASE,
+                params![1],
+                "INDEX issues_awaiting_release",
+            ),
         ];
         for (sql, values, index) in queries {
             let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
@@ -155,7 +167,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
             })
             .collect();
         number += batch.len() as u64;
-        let storing = storage.write(move |main| store(main, &batch));
+        let storing = storage.write(move |main| store(main, &batch, end));
         storing.await.unwrap();
     }
     let size = data_dir.path().join("warder.sqlite3").metadata().unwrap();
@@ -164,7 +176,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
         size.len() / 1024 / 1024
     );
 
-    let lists = Issues::new(storage.clone());
+    let lists = Issues::new(storage.clone(), ManualClock::new(end).clock());
     let mut longest = Duration::ZERO;
     for (name, text) in [
         ("no search", ""),
@@ -229,7 +241,7 @@ async fn lists_stay_quick_with_many_issues_and_events() {
         new_event(number, issue, end)
     });
     let more: Vec<_> = more.collect();
-    let storing = storage.write(move |main| store(main, &more));
+    let storing = storage.write(move |main| store(main, &more, end));
     storing.await.unwrap();
     #[expect(clippy::disallowed_methods, reason = "it measures real time")]
     let started = std::time::Instant::now();
