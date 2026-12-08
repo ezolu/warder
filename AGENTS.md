@@ -11,7 +11,7 @@ cargo run -- --data-dir data      # run it, and open http://127.0.0.1:3000; Ctrl
 cargo build --release             # build target/release/warder
 ```
 
-`cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable, and those for email are only the latter. Behind a proxy, set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused.
+`cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable, and those for email are only the latter. Set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused. Behind a proxy that serves TLS, set `LISTEN_ADDR` too, such as `127.0.0.1:3000`. With an `https` address and no `LISTEN_ADDR`, Warder serves TLS itself on ports 80 and 443, and asks Let's Encrypt for a certificate. To try that out, set `ACME_DIRECTORY` to an authority for tests.
 
 CI runs these on every pull request. Run them before you commit:
 
@@ -26,6 +26,8 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, as `docs/budget.md` says. It needs Docker and about 12 minutes, and CI does not run it.
 
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
+
+After a change to TLS or certificates, also run `cargo test --locked certificates:: -- --ignored`. It needs Docker, and CI runs it too.
 
 `cargo test server::` runs only the tests over HTTP, and `cargo test process::` only those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes.
 
@@ -45,6 +47,7 @@ After a change to what SDKs are answered, also run `cargo test --locked live::ch
 - `src/processing.rs` takes what waits in the Backlog, has it stored, and tries again after a failure. Logs are stored first, then Events.
 - `src/events/` groups Events into Issues and stores them, with each payload in a file (ADR 0007). It also reads them for the pages. The keys that `grouping.rs` makes are in people's databases, so a change to any of them needs a new version of Grouping. Read a payload with `parse_payload`, never with `serde_json` alone: SDKs send text that was cut in the middle of a character.
 - `src/logs/` stores Logs and reads them for the pages (ADR 0020). A row's id is its time, so read them by id and never sort. A batch is known by its hash, so it is stored once however often it comes. Messages and Attributes are compressed with the dictionary in their file. A new file gets one made from the Project's last day or, if that had few Logs, a copy of its dictionary. `first.dictionary` is for a Project without any; `dictionary/first.rs` makes it and says how.
+- `src/tls/` serves TLS without a proxy (ADR 0003). One task, in `renewal.rs`, gets the certificate and sleeps until the next thing is due: to renew it, or to ask the authority again when it wants that, as RFC 9773 requires. The certificate and the account with the authority are in the main database, with their private keys. Nothing there uses the waiting or the HTTP client of `instant-acme`, which would go around the `Clock`.
 - `src/pages/` holds the pages, with their templates in `templates/` and their files in `assets/`. All of it is compiled in, and there is no front-end build.
 - `src/clock.rs` is the only place that reads the time or sleeps. Pass the `Clock` in, and wait with `Clock::sleep_until`. Clippy refuses the usual ways around it; in SQL, never use `CURRENT_TIMESTAMP` or `'now'`.
 - Nothing polls (ADR 0016). Work waits for a message or for a time when something is due.
@@ -82,6 +85,7 @@ Test what an SDK, a browser or a person would see, not tables or private functio
 - `Sdk` in `tests/suite/support/sdk.rs` sends Events with the DSN from a Project's settings. They are grouped after the answer, so open the page with `open_until_it_shows`. Those of one Project are processed in order: once a later one shows, the earlier ones were processed too.
 - `Sdk::log` sends Logs, which `log` makes for a time in seconds after the server's start. `Page::logs` reads a list of them, and `tests/suite/support/generated.rs` makes many that look real.
 - `tests/sdks/` holds one folder for each Sentry SDK, with a small application and the `captures` of what its SDK sent with its own transport. `tests/suite/captures.rs` sends them to Warder again, without Docker or the network. `tests/suite/live.rs` runs the applications in Docker: `live::check` sees whether the SDKs do what Warder answers, and whether the snippets in a Project's settings work.
+- `tests/suite/certificates.rs` tests TLS. `Authority` in `tests/suite/support/authority.rs` is a certificate authority in Docker, with keys made for each test, and stands for the way to Warder's host. `TestServer::start_with_tls` uses it with a clock that the test moves. No test asks a real authority.
 - `tests/suite/process.rs`: only what cannot be seen from inside one process. `WarderProcess::start(...)` runs the built binary, `stop()` ends it with SIGTERM and `kill()` with SIGKILL.
 - `tests/suite/budget.rs` runs the release build in a container with hard limits, under load. `application_event` in `tests/suite/support/generated/events.rs` makes its Events. To load Warder with something new, add it to `Load`.
 - A request without room waits for a second of the test's clock, so it waits until the test moves that. `tests/suite/room.rs` shows how, and `Sdk::stall` holds room.
