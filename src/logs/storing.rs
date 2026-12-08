@@ -14,6 +14,7 @@ use sha2::{Digest, Sha256};
 use super::{
     IDS_A_MICROSECOND, Log,
     dictionary::{Dictionary, Writer},
+    hourly::{self, MOST_PATTERNS, NewCounts},
     sent,
 };
 use crate::{
@@ -69,6 +70,7 @@ impl Dictionaries {
 pub struct NewLogs(BTreeMap<LogFile, NewInFile>);
 
 struct NewInFile {
+    organisation_id: i64,
     dictionary: Arc<[u8]>,
     batches: Vec<Batch>,
 }
@@ -102,6 +104,7 @@ impl NewLogs {
         batch: &[u8],
     ) -> Result<Result<(), Malformed>, Error> {
         let &Envelope {
+            organisation_id,
             project_id,
             received_at,
             ..
@@ -137,6 +140,7 @@ impl NewLogs {
             result?;
             debug_assert!(read.is_ok());
             let of_file = self.0.entry(file).or_insert_with(|| NewInFile {
+                organisation_id,
                 dictionary: dictionary.bytes.clone(),
                 batches: Vec::new(),
             });
@@ -145,22 +149,33 @@ impl NewLogs {
         Ok(Ok(()))
     }
 
-    /// Stores them, one file after the other. What is there already, from an earlier try or because the
-    /// SDK sent it twice, is not stored again.
+    /// Stores them, one file after the other, and then counts them. What is there already, from an earlier
+    /// try or because the SDK sent it twice, is not stored again, and only counted if it was not yet.
+    ///
+    /// Only processing may call this, for one group of envelopes after the other. The batches of a Project
+    /// have to come in the order in which they were accepted, also when they come again.
     pub async fn store(self, storage: &Storage) -> Result<(), Error> {
-        for (
-            file,
-            NewInFile {
-                dictionary,
-                batches,
-            },
-        ) in self.0
-        {
-            // Each is work of its own for the writer, so that others get their turn.
-            let store = move |file: &Transaction<'_>| store(file, batches);
-            storage.write_logs(file, dictionary, store).await?;
+        if self.0.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let files: Vec<_> = self.0.keys().copied().collect();
+        let counted = storage.read(move |main| hourly::counted(main, &files));
+        let mut uncounted = Vec::new();
+        for ((file, new), counted) in self.0.into_iter().zip(counted.await?) {
+            // Each is work of its own for the writer, so that others get their turn.
+            let batches = new.batches;
+            let store = move |file: &Transaction<'_>| store(file, batches, counted);
+            let counts = storage.write_logs(file, new.dictionary, store).await?;
+            if counts.up_to > counted {
+                uncounted.push((new.organisation_id, file, counts));
+            }
+        }
+        if uncounted.is_empty() {
+            return Ok(());
+        }
+        storage
+            .write(move |main| hourly::add(main, &uncounted))
+            .await
     }
 }
 
@@ -234,13 +249,35 @@ pub fn indexed_value(value: &Value) -> Option<Column> {
     }
 }
 
-fn store(file: &Transaction<'_>, batches: Vec<Batch>) -> Result<(), Error> {
+/// Stores the batches that are new. Returns the counts of those after the one with the number `counted`.
+///
+/// Those were stored before Warder stopped or failed, and could not be counted any more. They are still in
+/// the Backlog, so they come again before any new one, and in the same order. That is why the number after
+/// the last that is counted is always free for a new one.
+fn store(file: &Transaction<'_>, batches: Vec<Batch>, counted: i64) -> Result<NewCounts, Error> {
+    let mut templates = Ids::new(
+        file.prepare_cached("SELECT id FROM templates WHERE template = ?1")?,
+        file.prepare_cached("INSERT INTO templates (template) VALUES (?1)")?,
+    );
+    let mut counts = NewCounts::after(counted);
     let mut new = Vec::new();
     {
+        let mut find_batch = file.prepare_cached("SELECT number FROM batches WHERE hash = ?1")?;
         let mut add_batch =
-            file.prepare_cached("INSERT INTO batches (hash) VALUES (?1) ON CONFLICT DO NOTHING")?;
+            file.prepare_cached("INSERT INTO batches (hash, number) VALUES (?1, ?2)")?;
         for Batch { hash, logs } in batches {
-            if add_batch.execute([hash])? > 0 {
+            let known = find_batch.query_row([hash], |row| row.get(0)).optional()?;
+            let number = known.unwrap_or(counts.up_to + 1);
+            if number > counts.up_to {
+                for NewLog { log, .. } in &logs {
+                    let template = log.template.as_deref();
+                    let id = template.map(|it| templates.of(it)).transpose()?;
+                    counts.add(log, id.is_some_and(|id| id <= MOST_PATTERNS));
+                }
+                counts.up_to = number;
+            }
+            if known.is_none() {
+                add_batch.execute((hash, number))?;
                 new.extend(logs);
             }
         }
@@ -249,10 +286,6 @@ fn store(file: &Transaction<'_>, batches: Vec<Batch>) -> Result<(), Error> {
     // time stay in the order in which they came.
     new.sort_by_key(|log| log.first_id);
 
-    let mut templates = Ids::new(
-        file.prepare_cached("SELECT id FROM templates WHERE template = ?1")?,
-        file.prepare_cached("INSERT INTO templates (template) VALUES (?1)")?,
-    );
     let mut names = Ids::new(
         file.prepare_cached("SELECT id FROM names WHERE name = ?1")?,
         file.prepare_cached("INSERT INTO names (name) VALUES (?1)")?,
@@ -275,9 +308,9 @@ fn store(file: &Transaction<'_>, batches: Vec<Batch>) -> Result<(), Error> {
     for new in new {
         let id = free_id(file, new.first_id)?;
         let log = new.log;
-        let template = log.template.map(|it| templates.of(it)).transpose()?;
-        let environment = log.environment.map(|it| names.of(it)).transpose()?;
-        let release = log.release.map(|it| names.of(it)).transpose()?;
+        let template = log.template.map(|it| templates.of(&it)).transpose()?;
+        let environment = log.environment.map(|it| names.of(&it)).transpose()?;
+        let release = log.release.map(|it| names.of(&it)).transpose()?;
         add_words.execute((id, &log.message))?;
         let message = new.message.map_or(Column::Text(log.message), Column::Blob);
         add_log.execute((
@@ -292,10 +325,10 @@ fn store(file: &Transaction<'_>, batches: Vec<Batch>) -> Result<(), Error> {
             new.attributes,
         ))?;
         for (key, value) in new.values {
-            add_value.execute((keys.of(key)?, value, id))?;
+            add_value.execute((keys.of(&key)?, value, id))?;
         }
     }
-    Ok(())
+    Ok(counts)
 }
 
 /// The id after that of the last Log of the same microsecond. If that has no more, the next one has.
@@ -324,16 +357,16 @@ impl<'a> Ids<'a> {
         Self { find, add, known }
     }
 
-    fn of(&mut self, text: String) -> rusqlite::Result<i64> {
-        if let Some(id) = self.known.get(&text) {
+    fn of(&mut self, text: &str) -> rusqlite::Result<i64> {
+        if let Some(id) = self.known.get(text) {
             return Ok(*id);
         }
-        let found = self.find.query_row([&text], |row| row.get(0)).optional()?;
+        let found = self.find.query_row([text], |row| row.get(0)).optional()?;
         let id = match found {
             Some(id) => id,
-            None => self.add.insert([&text])?,
+            None => self.add.insert([text])?,
         };
-        self.known.insert(text, id);
+        self.known.insert(text.to_owned(), id);
         Ok(id)
     }
 }

@@ -17,7 +17,7 @@ use std::{
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
 use rusqlite::{Connection, ErrorCode, Transaction};
 
-use super::{Error, file_error, migrations, open_read_only, open_writable};
+use super::{Error, MAIN, file_error, migrations, open_read_only, open_writable};
 use crate::Clock;
 
 /// How many files the writer keeps open, each with up to [`WRITER_CACHE`] in memory. Opening one and
@@ -88,12 +88,16 @@ impl LogFiles {
         Self(data_dir.join("logs").into())
     }
 
+    fn data_dir(&self) -> &Path {
+        self.0.parent().expect("it is in the data directory")
+    }
+
     /// Creates the directory that they are in, if it is missing.
     fn create_directory(&self) -> Result<(), Error> {
         if self.0.is_dir() {
             return Ok(());
         }
-        let data_dir = self.0.parent().expect("it is in the data directory");
+        let data_dir = self.data_dir();
         let create = || {
             DirBuilder::new().mode(0o700).create(&self.0)?;
             File::open(data_dir)?.sync_all()
@@ -131,11 +135,19 @@ impl LogFiles {
         let Some(mut connection) = self.connect(file)? else {
             return Ok(None);
         };
-        let is_up = time.is_up.clone();
-        let is_up = move || is_up.load(Ordering::Relaxed);
-        connection.progress_handler(STEPS_BETWEEN_CHECKS, Some(is_up))?;
+        time.limit(&mut connection)?;
         let dictionary = dictionary(&connection)?;
         Ok(Some((connection, dictionary)))
+    }
+
+    /// A read-only connection to the main database, for the counts that are kept there. Like
+    /// [`LogFiles::open`], it ends with `time`. It is none of those that the pages and processing share, as
+    /// many counts can take long.
+    pub fn open_main(&self, time: &TimeLimit) -> Result<Connection, Error> {
+        let mut connection = open_read_only(&self.data_dir().join(MAIN))?;
+        connection.pragma_update(None, "cache_size", -READER_CACHE)?;
+        time.limit(&mut connection)?;
+        Ok(connection)
     }
 
     fn connect(&self, file: LogFile) -> Result<Option<Connection>, Error> {
@@ -171,6 +183,13 @@ impl TimeLimit {
 
     pub(super) fn end(&self) {
         self.is_up.store(true, Ordering::Relaxed);
+    }
+
+    /// Makes every query on `connection` fail once the time is up.
+    fn limit(&self, connection: &mut Connection) -> rusqlite::Result<()> {
+        let is_up = self.is_up.clone();
+        let is_up = move || is_up.load(Ordering::Relaxed);
+        connection.progress_handler(STEPS_BETWEEN_CHECKS, Some(is_up))
     }
 
     pub(super) async fn passed(&self) {

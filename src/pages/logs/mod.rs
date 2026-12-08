@@ -1,6 +1,7 @@
 //! The Logs of one Project or of all, the search for them, and one Log.
 
 mod asked;
+mod counts;
 
 use std::collections::BTreeMap;
 
@@ -15,7 +16,10 @@ use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 use serde_json::Value;
 
-use self::asked::{Asked, NoPeriod, RANGES};
+use self::{
+    asked::{Asked, NoPeriod, RANGES},
+    counts::Beside,
+};
 use super::{
     App, date,
     failure::Failure,
@@ -65,6 +69,8 @@ struct Shown {
     older: Option<Asked>,
     /// If there was no time to search everything: how far back it went.
     searched_to: Option<Timestamp>,
+    /// `None` if there is nothing to count.
+    counts: Option<Beside>,
 }
 
 #[derive(Template)]
@@ -262,6 +268,14 @@ async fn draw_list(
         Some(project) => vec![project.clone()],
         None => app.projects.all(&member.organisation).await?,
     };
+    let (title, section, page) = match open {
+        Some(open) => (
+            format!("{} Logs", open.project.name),
+            Section::ProjectLogs(open),
+            open.project.address("logs"),
+        ),
+        None => ("All Logs".to_owned(), Section::Logs, "/logs".to_owned()),
+    };
     let (mut of_search, mut of_from, mut of_until) = (None, None, None);
     let search = Search::parse(&asked.q);
     let search = search.map_err(|mistake| of_search = Some(mistake.0)).ok();
@@ -277,7 +291,23 @@ async fn draw_list(
     let before = asked.before()?;
     let result = match (search, period) {
         (Some(search), Some(period)) => {
-            let Found { logs, rest } = app.logs.search(&projects, search, period, before).await?;
+            let found = app
+                .logs
+                .search(&projects, search, period, before, now)
+                .await?;
+            let add = |term: Option<String>| {
+                let q = logs::add(&asked.q, &term?)?;
+                let is_added = q == asked.q.trim();
+                let address = Asked { q, ..asked.first() }.address(&page);
+                let link = visit.links.in_organisation(&member.organisation, &address);
+                Some((link, is_added))
+            };
+            let Found {
+                logs,
+                rest,
+                counts,
+                attributes,
+            } = found;
             let (older, searched_to) = match rest {
                 Rest::Nothing => (None, None),
                 Rest::More(last) => (Some(last), None),
@@ -291,17 +321,10 @@ async fn draw_list(
                 is_first_page: before.is_none(),
                 older: older.map(|position| asked.older(position, now)),
                 searched_to,
+                counts: Beside::new(&counts, &attributes, add),
             })
         }
         _ => None,
-    };
-    let (title, section, page) = match open {
-        Some(open) => (
-            format!("{} Logs", open.project.name),
-            Section::ProjectLogs(open),
-            open.project.address("logs"),
-        ),
-        None => ("All Logs".to_owned(), Section::Logs, "/logs".to_owned()),
     };
     let [from, until] = [&asked.from, &asked.until].map(|typed| asked::shown(typed));
     let middle = List {

@@ -187,6 +187,24 @@ button, .btn {
 .log-ranges > .segmented { flex-wrap: wrap; }
 .log-ranges > [open] { flex-basis: 100%; }
 
+/* The Logs that were found and, beside them, how many have which values. On a small screen these come after
+   the list, and a link leads there. */
+.log-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+.log-results > .stack { grid-template-columns: minmax(0, 1fr); }
+.to-counts { justify-self: start; }
+.counts { min-width: 0; overflow-wrap: anywhere; }
+.counts > * + :is(h2, h3) { margin-top: 1rem; }
+.counts ul { padding: 0; list-style: none; }
+.counts li > * { display: flex; align-items: center; justify-content: space-between; gap: .75rem; min-height: calc(var(--target) - .25rem); margin-inline: -.5rem; padding-inline: .5rem; border-radius: var(--radius-md); color: var(--foreground); font-size: var(--small); text-decoration: none; }
+.counts li > a:hover, .counts li > [aria-current] { background: var(--muted); }
+.counts li > [aria-current] { font-weight: 600; }
+.counts li > div { color: var(--muted-foreground); }
+.counts li span + span { flex: none; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+@media (min-width: 768px) {
+  .log-results:has(> .counts) { grid-template-columns: minmax(0, 1fr) 14rem; }
+  .to-counts { display: none; }
+}
+
 /* Text to copy. One click selects all of it. */
 .snippet { margin: 0; padding: .625rem .75rem; overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--muted); }
 .snippet.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }

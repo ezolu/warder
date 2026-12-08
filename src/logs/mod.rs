@@ -3,28 +3,38 @@
 
 mod candidates;
 mod dictionary;
+mod hourly;
 mod reading;
 mod search;
 mod sent;
 mod storing;
+mod tally;
 
-use std::{collections::BTreeMap, fmt, str::FromStr};
+use std::{cmp::Reverse, collections::BTreeMap, fmt, str::FromStr};
 
 use jiff::Timestamp;
 use rusqlite::{Row, Transaction, types::ValueRef};
 use serde_json::Value;
 
-use self::dictionary::Reader;
+use self::{
+    dictionary::Reader,
+    reading::Scope,
+    tally::{COUNTED, Matches, by_file},
+};
 pub use self::{
-    reading::{Found, Period, Rest},
-    search::{Search, Terms, add},
+    reading::{Period, Rest},
+    search::{
+        Search, Terms, add, attribute_term, environment_term, pattern_term, release_term,
+        severity_term,
+    },
     sent::check,
     storing::{Dictionaries, NewLogs},
+    tally::{AttributeCounts, Counts, Most, Reach},
 };
 use crate::{
     Clock,
     projects::Project,
-    storage::{self, Day, LogFile, Storage},
+    storage::{self, Day, LogFile, LogFiles, Storage, TimeLimit},
 };
 
 /// How many Logs one page of a list shows.
@@ -37,7 +47,7 @@ const LONGEST_LISTED: usize = 500;
 const IDS_A_MICROSECOND: i64 = 1 << 16;
 
 /// How bad it is, as OpenTelemetry numbers it from 1 to 24. 0 is for one that nobody knows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct Severity(u8);
 
 impl Severity {
@@ -55,6 +65,14 @@ impl Severity {
             "error" => 17,
             "fatal" | "critical" => 21,
             _ => 0,
+        })
+    }
+
+    /// The lowest one with the same name.
+    fn family(self) -> Self {
+        Self(match self.0 {
+            0 => 0,
+            number => (number - 1) / 4 * 4 + 1,
         })
     }
 
@@ -142,6 +160,17 @@ pub struct Listed {
     pub message: String,
 }
 
+/// What a page of a search shows.
+#[derive(Debug)]
+pub struct Found {
+    /// The newest first, at most [`LISTED`].
+    pub logs: Vec<Listed>,
+    pub rest: Rest,
+    /// Of everything that the search finds, whichever page it is.
+    pub counts: Counts,
+    pub attributes: AttributeCounts,
+}
+
 /// Reads what processing has stored. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Logs {
@@ -159,22 +188,46 @@ impl Logs {
         self.clock.now()
     }
 
-    /// The latest Logs of `projects` in `period` that `search` finds, from those before `before` on. It
-    /// reads for one second at most, and stops when the caller goes away.
+    /// The latest Logs of `projects` in `period` that `search` finds, from those before `before` on, and how
+    /// many have which values. It reads for one second at most, and stops when the caller goes away.
+    ///
+    /// The newest matches are counted as they are found. If the search is only for severities, the main
+    /// database knows more than that, except about Attributes. That is read at the same time, so that neither
+    /// has to wait if the other takes long.
+    ///
+    /// `now` is the time from which `period` was made, and not a moment later: that tells whether it goes on
+    /// until now.
     pub async fn search(
         &self,
         projects: &[Project],
         search: Search,
         period: Period,
         before: Option<Position>,
+        now: Timestamp,
     ) -> Result<Found, storage::Error> {
         let projects: Vec<_> = projects.iter().map(|project| project.id).collect();
-        let find = move |files: &storage::LogFiles, time: &storage::TimeLimit| {
-            let condition = search.condition.as_ref();
-            reading::search(files, time, &projects, condition, period, before)
+        let severities = search.severities();
+        let of_hours = projects.clone();
+        let find = move |files: &LogFiles, time: &TimeLimit| {
+            let scope = Scope {
+                projects: &projects,
+                condition: search.condition.as_ref(),
+                period,
+            };
+            find(files, time, scope, before)
         };
-        let reading = self.storage.read_logs_for(reading::TIME, &self.clock, find);
-        reading.await
+        let finding = self.storage.read_logs_for(reading::TIME, &self.clock, find);
+        let Some(severities) = severities else {
+            return finding.await;
+        };
+        let count = move |files: &LogFiles, time: &TimeLimit| {
+            hourly::count(files, time, &of_hours, severities, period, now)
+        };
+        let counting = self
+            .storage
+            .read_logs_for(reading::TIME, &self.clock, count);
+        let (found, counts) = tokio::try_join!(finding, counting)?;
+        Ok(Found { counts, ..found })
     }
 
     /// The Log of `project` on `day` whose row has the id `id`.
@@ -190,13 +243,95 @@ impl Logs {
             id,
             project_id,
         };
-        let find = move |files: &storage::LogFiles| {
+        let find = move |files: &LogFiles| {
             let file = LogFile { project_id, day };
             let found = files.read(file, |logs, dictionary| one(logs, dictionary, position))?;
             Ok(found.flatten())
         };
         self.storage.read_logs(find).await
     }
+}
+
+/// Finds one page of Logs, and counts the newest [`COUNTED`] that there are.
+fn find(
+    files: &LogFiles,
+    time: &TimeLimit,
+    scope: Scope<'_>,
+    before: Option<Position>,
+) -> Result<Found, storage::Error> {
+    let mut page = Vec::new();
+    let mut matches = Matches::default();
+    let of_page = match before {
+        None => None,
+        // The page comes first, and what is counted starts again from the newest if there is time left.
+        Some(_) => {
+            let add = |found: &[Position]| {
+                page.extend_from_slice(found);
+                Ok(())
+            };
+            Some(reading::search(files, time, scope, before, LISTED, add)?)
+        }
+    };
+    let counted = reading::search(files, time, scope, None, COUNTED, |found| {
+        if of_page.is_none() {
+            let missing = (LISTED + 1).saturating_sub(page.len());
+            page.extend(found.iter().take(missing));
+        }
+        matches.add(files, found)
+    })?;
+    let rest = match of_page {
+        Some(rest) => rest,
+        None if page.len() > LISTED => {
+            page.truncate(LISTED);
+            Rest::More(page[LISTED - 1])
+        }
+        None => counted,
+    };
+    let reach = match counted {
+        Rest::Nothing => Reach::Everything,
+        Rest::More(_) => Reach::Newest,
+        Rest::NotSearched(position) => Reach::BackTo(position.happened_at()?),
+    };
+    let (counts, attributes) = matches.finish(reach);
+    Ok(Found {
+        logs: listed(files, &page)?,
+        rest,
+        counts,
+        attributes,
+    })
+}
+
+/// What a list shows of the Logs at `positions`, the newest first.
+fn listed(files: &LogFiles, positions: &[Position]) -> Result<Vec<Listed>, storage::Error> {
+    let mut listed = Vec::with_capacity(positions.len());
+    for (file, ids) in by_file(positions) {
+        files.read(file, |logs, dictionary| {
+            let mut reader = Reader::new(dictionary)?;
+            let mut query = logs.prepare("SELECT severity, message FROM logs WHERE id = ?1")?;
+            for id in ids {
+                let mut rows = query.query([id])?;
+                let Some(row) = rows.next()? else {
+                    continue;
+                };
+                let LogFile { project_id, day } = file;
+                let position = Position {
+                    day,
+                    id,
+                    project_id,
+                };
+                let message = reader.text(row.get_ref(1)?)?;
+                listed.push(Listed {
+                    position,
+                    happened_at: position.happened_at()?,
+                    severity: Severity(row.get(0)?),
+                    message: message.chars().take(LONGEST_LISTED).collect(),
+                });
+            }
+            Ok(())
+        })?;
+    }
+    listed.sort_by_key(|log| Reverse(log.position));
+    Ok(listed)
 }
 
 /// The lowest id that a Log written at `time` or later can have on `day`.

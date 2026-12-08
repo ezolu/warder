@@ -123,9 +123,14 @@ async fn send_until_killed(sdk: Sdk, round: usize, sender: usize) -> Sent {
             let messages = [0, 1].map(|log| format!("Paid {round}-{sender}-{number}-{log}"));
             let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
             let now = now.unwrap().as_secs_f64();
-            let logs = messages
-                .clone()
-                .map(|message| json!({ "timestamp": now, "level": "info", "body": message }));
+            let attributes = json!({
+                "sentry.environment": "production",
+                "sentry.release": "1",
+                "sentry.message.template": "Paid {order}",
+            });
+            let logs = messages.clone().map(|message| {
+                json!({ "timestamp": now, "level": "info", "body": message, "attributes": attributes })
+            });
             let logs = logs_envelope(&logs);
             if body.is_empty() {
                 body = logs;
@@ -277,6 +282,18 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         found.sort();
         let expected: Vec<_> = logs[project].iter().cloned().collect();
         assert_eq!(found, expected);
+
+        // This hour and those before it come from the counts that are kept.
+        let page = browser.open(&format!("{address}/logs?range=24h")).await;
+        for (group, value) in [
+            ("Severity", "info"),
+            ("Environment", "production"),
+            ("Release", "1"),
+            ("Log pattern", "Paid {order}"),
+        ] {
+            let counts = page.counts(group).join(" ").replace(',', "");
+            assert_eq!(counts, format!("{value} {}", expected.len()), "{group}");
+        }
     }
     // The bad ones were tried in each round, and are kept apart once each.
     let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();

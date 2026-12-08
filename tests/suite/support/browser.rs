@@ -218,6 +218,34 @@ impl Page {
         .collect()
     }
 
+    /// The values in one group of the counts beside a list of Logs, as "production 3".
+    pub fn counts(&self, group: &str) -> Vec<String> {
+        let rows = self.group(group).split("<li>").skip(1);
+        rows.map(|row| {
+            let mut texts = row
+                .split("</span>")
+                .map(|it| it.rsplit_once('>').unwrap().1);
+            let text = format!("{} {}", texts.next().unwrap(), texts.next().unwrap());
+            unescape(&text)
+        })
+        .collect()
+    }
+
+    /// Where those that can be added to the search lead.
+    pub fn count_links(&self, group: &str) -> Vec<String> {
+        let links = tags(self.group(group));
+        let links = links.into_iter().filter(|tag| tag.name == "a");
+        links.map(|tag| tag.attributes["href"].clone()).collect()
+    }
+
+    /// The list below the heading `group` in the counts.
+    fn group(&self, group: &str) -> &str {
+        let counts = self.html.split_once("<aside").map_or("", |it| it.1);
+        let heading = format!(">{group}</h3>");
+        let list = counts.split_once(&heading).map_or("", |it| it.1);
+        list.split("</ul>").next().unwrap()
+    }
+
     /// The address and the fields of the form with `button`, as they are before anyone types.
     #[track_caller]
     pub fn form(&self, button: &str) -> (String, BTreeMap<String, String>) {

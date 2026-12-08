@@ -20,10 +20,16 @@ struct Shop {
 }
 
 impl Shop {
-    fn open() -> Self {
+    async fn open() -> Self {
         let data_dir = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(NOW.parse().unwrap()).clock();
         let storage = Storage::open(data_dir.path(), &clock).unwrap();
+        let add_project = |main: &Transaction<'_>| {
+            let sql = "INSERT INTO organisations (id, name, created_at) VALUES (1, 'Acme', 0);
+                INSERT INTO projects (id, organisation_id, name, created_at) VALUES (1, 1, 'Shop', 0)";
+            Ok::<_, Error>(main.execute_batch(sql)?)
+        };
+        storage.write(add_project).await.unwrap();
         Self {
             _data_dir: data_dir,
             dictionaries: Dictionaries::new(&storage),
@@ -93,7 +99,7 @@ fn log(second: u32, message: &str, attributes: &Value) -> Value {
 
 #[tokio::test]
 async fn words_attributes_traces_and_templates_have_an_index_in_the_order_of_time() {
-    let mut shop = Shop::open();
+    let mut shop = Shop::open().await;
     let long = "é".repeat(LONGEST_INDEXED);
     let start = "é".repeat(LONGEST_INDEXED / 2);
     let template = json!({ "value": "Paid {order}" });
@@ -178,7 +184,7 @@ async fn words_attributes_traces_and_templates_have_an_index_in_the_order_of_tim
 
 #[tokio::test]
 async fn logs_that_find_no_id_in_their_microsecond_get_one_in_the_next() {
-    let mut shop = Shop::open();
+    let mut shop = Shop::open().await;
     shop.store(&[log(1, "First", &json!({}))]).await;
     let first = 1_000_000 * IDS_A_MICROSECOND;
     let fill = move |file: &Transaction<'_>| {

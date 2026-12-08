@@ -53,7 +53,7 @@ use crate::{
     room::{Room, Sender, Sharing},
 };
 
-/// How many people's reads of Logs run at the same time. Each has one file open at a time.
+/// How many reads of Logs run at the same time. The page of a search can need two.
 const LOG_READS: usize = 4;
 
 #[derive(Debug, thiserror::Error)]
@@ -333,17 +333,18 @@ impl Storage {
     ///
     /// This comes before [`Storage::write_processed`], and does not commit together with it, so it must
     /// be safe to repeat.
-    pub(crate) async fn write_logs(
+    pub(crate) async fn write_logs<T: Send + 'static>(
         &self,
         file: LogFile,
         dictionary: Arc<[u8]>,
-        work: impl FnOnce(&Transaction<'_>) -> Result<(), Error> + Send + 'static,
-    ) -> Result<(), Error> {
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, Error> + Send + 'static,
+    ) -> Result<T, Error> {
         let in_transaction = move |writable: &mut Writable| {
             let file = writable.logs.connect(file, &dictionary)?;
             let transaction = file.transaction()?;
-            work(&transaction)?;
-            Ok(transaction.commit()?)
+            let value = work(&transaction)?;
+            transaction.commit()?;
+            Ok(value)
         };
         self.0.writer.run(in_transaction).await?
     }

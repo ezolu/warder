@@ -31,6 +31,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0006_losses",
     "0007_password_links",
     "0008_certificates",
+    "0009_log_counts",
 ];
 
 /// The Backlog's.
@@ -45,6 +46,7 @@ pub(super) const BACKLOG: &[Migration] = migrations![
 pub(super) const LOGS: &[Migration] = migrations![
     "migrations/logs/":
     "0001_logs",
+    "0002_batch_numbers",
 ];
 
 /// Runs the migrations the database does not have yet, each in a transaction of its own.

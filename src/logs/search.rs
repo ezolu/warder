@@ -130,6 +130,47 @@ impl Search {
     }
 }
 
+/// Some of the numbers of severities, each as a bit.
+#[derive(Clone, Copy, Debug)]
+pub struct Severities(u32);
+
+impl Severities {
+    pub fn contain(self, number: u8) -> bool {
+        self.0 >> number & 1 == 1
+    }
+}
+
+impl Search {
+    /// The severities that it finds, if it looks at nothing else.
+    pub fn severities(&self) -> Option<Severities> {
+        let mut severities = 0;
+        for number in 0..=24 {
+            let is_found = match &self.condition {
+                Some(condition) => condition.holds_for(number)?,
+                None => true,
+            };
+            severities |= u32::from(is_found) << number;
+        }
+        Some(Severities(severities))
+    }
+}
+
+impl Condition {
+    /// Whether it is true of a Log with this severity, if nothing else matters.
+    fn holds_for(&self, number: u8) -> Option<bool> {
+        let each = |all: &[Self]| -> Option<Vec<bool>> {
+            all.iter().map(|it| it.holds_for(number)).collect()
+        };
+        match self {
+            Self::All(all) => each(all).map(|all| all.into_iter().all(|it| it)),
+            Self::Any(any) => each(any).map(|any| any.into_iter().any(|it| it)),
+            Self::Not(condition) => condition.holds_for(number).map(|holds| !holds),
+            Self::Severity { lowest, highest } => Some((*lowest..=*highest).contains(&number)),
+            _ => None,
+        }
+    }
+}
+
 /// `search` with `term` added to it, so that both have to be true. `None` if that is too long.
 pub fn add(search: &str, term: &str) -> Option<String> {
     let search = search.trim();
@@ -154,22 +195,19 @@ pub struct Terms<'a>(pub &'a Log);
 
 impl Terms<'_> {
     pub fn severity(&self) -> Option<String> {
-        Some(format!("severity:{}", self.0.severity.name()))
+        Some(severity_term(self.0.severity))
     }
 
     pub fn environment(&self) -> Option<String> {
-        valid(format!(
-            "environment:{}",
-            quoted(self.0.environment.as_deref()?)
-        ))
+        environment_term(self.0.environment.as_deref()?)
     }
 
     pub fn release(&self) -> Option<String> {
-        valid(format!("release:{}", quoted(self.0.release.as_deref()?)))
+        release_term(self.0.release.as_deref()?)
     }
 
     pub fn pattern(&self) -> Option<String> {
-        valid(format!("pattern:{}", quoted(self.0.template.as_deref()?)))
+        pattern_term(self.0.template.as_deref()?)
     }
 
     pub fn trace(&self) -> Option<String> {
@@ -193,21 +231,41 @@ impl Terms<'_> {
     }
 
     pub fn attribute(&self, key: &str) -> Option<String> {
-        let value = self.0.attributes.get(key)?;
-        let is_plain = !key.starts_with('-')
-            && !["AND", "OR", "NOT"].contains(&key)
-            && key.chars().all(|it| !it.is_whitespace() && !ends_word(it));
-        let is_taken = key.is_empty() || RESERVED.contains(&key) || key.starts_with(ATTRIBUTE);
-        let mut key = format!("{}{key}", if is_taken { ATTRIBUTE } else { "" });
-        if !is_plain {
-            key = quoted(&key);
-        }
-        let value = match value {
-            Value::Null | Value::Object(_) => format!("json:{}", quoted(&value.to_string())),
-            other => other.to_string(),
-        };
-        valid(format!("{key}:{value}"))
+        attribute_term(key, self.0.attributes.get(key)?)
     }
+}
+
+/// What to search for to find the Logs with this value. Those that can be too long are `None` then.
+pub fn severity_term(severity: Severity) -> String {
+    format!("severity:{}", severity.name())
+}
+
+pub fn environment_term(name: &str) -> Option<String> {
+    valid(format!("environment:{}", quoted(name)))
+}
+
+pub fn release_term(name: &str) -> Option<String> {
+    valid(format!("release:{}", quoted(name)))
+}
+
+pub fn pattern_term(template: &str) -> Option<String> {
+    valid(format!("pattern:{}", quoted(template)))
+}
+
+pub fn attribute_term(key: &str, value: &Value) -> Option<String> {
+    let is_plain = !key.starts_with('-')
+        && !["AND", "OR", "NOT"].contains(&key)
+        && key.chars().all(|it| !it.is_whitespace() && !ends_word(it));
+    let is_taken = key.is_empty() || RESERVED.contains(&key) || key.starts_with(ATTRIBUTE);
+    let mut key = format!("{}{key}", if is_taken { ATTRIBUTE } else { "" });
+    if !is_plain {
+        key = quoted(&key);
+    }
+    let value = match value {
+        Value::Null | Value::Object(_) => format!("json:{}", quoted(&value.to_string())),
+        other => other.to_string(),
+    };
+    valid(format!("{key}:{value}"))
 }
 
 fn quoted(text: &str) -> String {

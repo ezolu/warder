@@ -9,7 +9,7 @@ use rusqlite::{
 use serde_json::Value;
 
 use super::{
-    LONGEST_LISTED, Listed, Position, Severity, attributes,
+    Position, attributes,
     dictionary::Reader,
     search::{Comparison, Condition},
     storing::{indexed_value, is_indexed},
@@ -37,7 +37,7 @@ pub struct Searched {
 /// What came of searching a part of a file.
 pub struct Scanned {
     /// The newest first.
-    pub found: Vec<Listed>,
+    pub found: Vec<Position>,
     /// Every Log with this id or a higher one was searched.
     pub back_to: i64,
     pub is_time_up: bool,
@@ -94,12 +94,18 @@ impl Searched {
                 break;
             };
             let checked = self.check(id, lowest);
-            let Some(checked) = time.unless_up(checked)? else {
+            let Some(is_found) = time.unless_up(checked)? else {
                 highest = id;
                 break;
             };
             highest = id - 1;
-            found.extend(checked);
+            if is_found {
+                found.push(Position {
+                    day: self.file.day,
+                    id,
+                    project_id: self.file.project_id,
+                });
+            }
             if found.len() >= most {
                 break;
             }
@@ -111,15 +117,15 @@ impl Searched {
         })
     }
 
-    /// The Log with the id `id`, if the search finds it.
-    fn check(&mut self, id: i64, lowest: i64) -> Result<Option<Listed>, Error> {
+    /// Whether the search finds the Log with the id `id`.
+    fn check(&mut self, id: i64, lowest: i64) -> Result<bool, Error> {
         let mut query = self.connection.prepare_cached(
-            "SELECT severity, environment, release, template, trace_id, span_id, message, attributes
+            "SELECT severity, environment, release, template, trace_id, span_id, attributes
             FROM logs WHERE id = ?1",
         )?;
         let mut rows = query.query([id])?;
         let Some(row) = rows.next()? else {
-            return Ok(None);
+            return Ok(false);
         };
         let mut candidate = Candidate {
             file: &self.connection,
@@ -129,21 +135,7 @@ impl Searched {
             reader: &mut self.reader,
             attributes: None,
         };
-        if !self.test.holds(&mut candidate)? {
-            return Ok(None);
-        }
-        let position = Position {
-            day: self.file.day,
-            id,
-            project_id: self.file.project_id,
-        };
-        let message = self.reader.text(row.get_ref(6)?)?;
-        Ok(Some(Listed {
-            position,
-            happened_at: position.happened_at()?,
-            severity: Severity(row.get(0)?),
-            message: message.chars().take(LONGEST_LISTED).collect(),
-        }))
+        self.test.holds(&mut candidate)
     }
 }
 
@@ -352,7 +344,7 @@ impl Test {
             Self::Words(cursor) => Ok(cursor.next(log.file, log.lowest, log.id)? == Some(log.id)),
             Self::Attribute(key, comparison, wanted) => {
                 if log.attributes.is_none() {
-                    log.attributes = Some(attributes(log.reader, log.row.get_ref(7)?)?);
+                    log.attributes = Some(attributes(log.reader, log.row.get_ref(6)?)?);
                 }
                 let found = log.attributes.as_ref().and_then(|all| all.get(key));
                 Ok(found.is_some_and(|found| comparison.holds(found, wanted)))

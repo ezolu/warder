@@ -48,6 +48,11 @@
 </details>
 </div>
 {%- if let Some(result) = result %}
+<div class="log-results">
+<div class="stack">
+{%- if result.counts.is_some() %}
+<a class="btn to-counts" data-variant="secondary" href="#counts">Counts</a>
+{%- endif %}
 {%- if result.logs.is_empty() %}
 <section class="empty" aria-labelledby="empty">
 {%- if result.searched_to.is_some() %}
@@ -89,4 +94,9 @@
 {%- endif %}
 </nav>
 {%- endif %}
+</div>
+{%- if let Some(counts) = result.counts %}
+{{ counts }}
+{%- endif %}
+</div>
 {%- endif %}

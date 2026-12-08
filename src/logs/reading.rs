@@ -5,7 +5,7 @@ use std::{cmp::Reverse, mem};
 use jiff::{SignedDuration, Timestamp};
 
 use super::{
-    IDS_A_MICROSECOND, LISTED, Listed, Position,
+    IDS_A_MICROSECOND, Position,
     candidates::{Scanned, Searched},
     first_id,
     search::Condition,
@@ -31,24 +31,28 @@ pub struct Period {
     pub until: Timestamp,
 }
 
-#[derive(Debug)]
-pub struct Found {
-    /// The newest first, at most [`LISTED`].
-    pub logs: Vec<Listed>,
-    pub rest: Rest,
+/// What to search for, and where.
+#[derive(Clone, Copy)]
+pub struct Scope<'a> {
+    pub projects: &'a [i64],
+    /// `None` finds every Log.
+    pub condition: Option<&'a Condition>,
+    pub period: Period,
 }
 
 /// What a search has left. It goes on with the Logs before the position.
 #[derive(Clone, Copy, Debug)]
 pub enum Rest {
     Nothing,
-    /// There are more Logs than a page shows.
+    /// There are more Logs than were asked for.
     More(Position),
     /// The time was up. Everything after the position was searched.
     NotSearched(Position),
 }
 
-/// Searches a slice of time in every Project, and then the one before it. So whenever the time is up, it is
+/// Finds the newest Logs, at most `most`, and calls `found` with some after the other, the newest first.
+///
+/// It searches a slice of time in every Project, and then the one before it. So whenever the time is up, it is
 /// known how far back all of them were searched.
 ///
 /// The slices are also why one step never takes long: SQLite cannot be stopped while it looks for words,
@@ -56,12 +60,17 @@ pub enum Rest {
 pub fn search(
     files: &LogFiles,
     time: &TimeLimit,
-    projects: &[i64],
-    condition: Option<&Condition>,
-    period: Period,
+    Scope {
+        projects,
+        condition,
+        period,
+    }: Scope<'_>,
     before: Option<Position>,
-) -> Result<Found, Error> {
-    let mut logs = Vec::new();
+    most: usize,
+    mut found: impl FnMut(&[Position]) -> Result<(), Error>,
+) -> Result<Rest, Error> {
+    let mut wanted = most;
+    let mut last = None;
     let mut slice = SECOND;
     let first = Day::of(period.since);
     let mut day = Day::of(period.until);
@@ -94,15 +103,17 @@ pub fn search(
         while end > lowest {
             let left = time.left();
             let start = end.saturating_sub(slice).max(lowest);
-            let wanted = LISTED + 1 - logs.len();
-            let scanned = of_day.scan(start, end, wanted)?;
-            logs.extend(scanned.found);
-            if logs.len() > LISTED {
-                logs.truncate(LISTED);
-                let last = logs[LISTED - 1].position;
-                let rest = Rest::More(last);
-                return Ok(Found { logs, rest });
+            // With one more, it is known whether there are more.
+            let scanned = of_day.scan(start, end, wanted + 1)?;
+            let of_slice = &scanned.found[..scanned.found.len().min(wanted)];
+            found(of_slice)?;
+            last = of_slice.last().copied().or(last);
+            if let Some(last) = last
+                && scanned.found.len() > wanted
+            {
+                return Ok(Rest::More(last));
             }
+            wanted -= of_slice.len();
             if scanned.is_time_up {
                 let back_to = Position {
                     day,
@@ -112,28 +123,26 @@ pub fn search(
                 };
                 // If it got nowhere, it starts from the same Log again, and not from the one after it.
                 let back_to = before.map_or(back_to, |before| back_to.min(before));
-                let rest = Rest::NotSearched(back_to);
-                return Ok(Found { logs, rest });
+                return Ok(Rest::NotSearched(back_to));
             }
             if of_day.is_empty() {
                 break;
             }
             // It can be shorter than planned, at the start of the day.
-            slice = next_slice(end - start, left, time.left());
+            let next = (end - start) as f64 * growth(left, time.left());
+            slice = (next as i64).clamp(SECOND / 1000, A_DAY);
             end = start;
         }
         day = day.before(1);
     }
-    let rest = Rest::Nothing;
-    Ok(Found { logs, rest })
+    Ok(Rest::Nothing)
 }
 
-/// A slice that should take half of the time that is left, if the last one tells. What is done of a slice
-/// when the time is up may have to be done again.
-fn next_slice(last: i64, left_before: SignedDuration, left: SignedDuration) -> i64 {
+/// How many times as long as the last slice the next one can be to take half of the time that is left, if the
+/// last one tells. What is done of a slice when the time is up may have to be done again.
+pub fn growth(left_before: SignedDuration, left: SignedDuration) -> f64 {
     let spent = (left_before - left).as_secs_f64().max(1e-6);
-    let times = (left.as_secs_f64() / 2.0 / spent).clamp(0.125, 8.0);
-    ((last as f64 * times) as i64).clamp(SECOND / 1000, A_DAY)
+    (left.as_secs_f64() / 2.0 / spent).clamp(0.125, 8.0)
 }
 
 /// The files of one day.
@@ -172,11 +181,11 @@ impl OfDay<'_> {
         for number in 0..self.projects.len() {
             // Once there are enough, those of the next Projects have to be at least as new.
             let full = all.found.get(most - 1);
-            let lowest = full.map_or(start, |last: &Listed| last.position.id);
+            let lowest = full.map_or(start, |last: &Position| last.id);
             let scanned = self.scan_project(number, (lowest, end - 1), most)?;
             all.back_to = all.back_to.max(scanned.back_to);
             all.found.extend(scanned.found);
-            all.found.sort_by_key(|log| Reverse(log.position));
+            all.found.sort_by_key(|log| Reverse(*log));
             all.found.truncate(most);
             if scanned.is_time_up {
                 all.is_time_up = true;
@@ -184,7 +193,7 @@ impl OfDay<'_> {
                     all.back_to = end;
                 }
                 // The others come again when the search goes on.
-                all.found.retain(|log| log.position.id >= all.back_to);
+                all.found.retain(|log| log.id >= all.back_to);
                 break;
             }
         }
