@@ -51,6 +51,7 @@ impl Shop {
             received_at: NOW.parse().unwrap(),
             event_id: None,
             items: Vec::new(),
+            log_bytes: 0,
         };
         let added = new.add(&mut self.dictionaries, 1, &envelope, batch.as_bytes());
         added.unwrap().unwrap();

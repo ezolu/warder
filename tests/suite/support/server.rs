@@ -12,7 +12,8 @@ use std::{
 
 use tempfile::TempDir;
 use warder::{
-    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, Tls,
+    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, Tls, Usage,
+    extension::{Extension, NoExtension},
     storage::{Error, Storage},
 };
 
@@ -32,6 +33,7 @@ pub struct TestServer {
     tls: Option<Tls>,
     outbound: Outbound,
     daily_backups: bool,
+    extension: Arc<dyn Extension>,
 }
 
 /// Those for email, by their names in the environment.
@@ -61,9 +63,35 @@ impl TestServer {
     /// The same, on `data_dir`, which may hold what another left.
     pub async fn start_in(data_dir: TempDir) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        Self::start_on(
+            data_dir,
+            clock,
+            None,
+            Vec::new(),
+            None,
+            nowhere(),
+            Host::plain(),
+        )
+        .await
+    }
+
+    /// The same as [`TestServer::start`], built on the core with `extension`.
+    pub async fn start_with_extension(extension: Arc<dyn Extension>) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
         let host = Host {
-            disk: TestDisk::plenty(),
-            daily_backups: false,
+            extension,
+            ..Host::plain()
+        };
+        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
+    }
+
+    /// The same, on `data_dir`, which may hold what another left, with a clock that starts at the time that it really is.
+    pub async fn start_in_with_extension(data_dir: TempDir, extension: Arc<dyn Extension>) -> Self {
+        let clock = ManualClock::new(jiff::Timestamp::now());
+        let host = Host {
+            extension,
+            ..Host::plain()
         };
         Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
     }
@@ -73,8 +101,8 @@ impl TestServer {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
         let host = Host {
-            disk: TestDisk::plenty(),
             daily_backups: true,
+            ..Host::plain()
         };
         Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
     }
@@ -172,6 +200,7 @@ impl TestServer {
         let Host {
             disk,
             daily_backups,
+            extension,
         } = host;
         let setting = |name: &str| {
             let mut settings = smtp.iter();
@@ -190,6 +219,7 @@ impl TestServer {
                 daily: daily_backups,
                 speed: None,
             },
+            extension: extension.clone(),
         };
         let server = Server::start(config, clock.clock()).await.unwrap();
         let origin = match base_url {
@@ -207,7 +237,13 @@ impl TestServer {
             tls,
             outbound,
             daily_backups,
+            extension,
         }
+    }
+
+    /// What was answered `200` for, as an Extension reads it.
+    pub fn usage(&self) -> Usage {
+        self.server.usage()
     }
 
     /// The scheme, host and port that people see.
@@ -276,6 +312,7 @@ impl TestServer {
             tls: self.tls,
             outbound: self.outbound,
             daily_backups: self.daily_backups,
+            extension: self.extension,
         }
     }
 }
@@ -308,6 +345,7 @@ pub struct Stopped {
     tls: Option<Tls>,
     outbound: Outbound,
     daily_backups: bool,
+    extension: Arc<dyn Extension>,
 }
 
 impl Stopped {
@@ -344,6 +382,7 @@ impl Stopped {
         let host = Host {
             disk,
             daily_backups: self.daily_backups,
+            extension: self.extension,
         };
         TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound, host).await
     }
@@ -353,6 +392,7 @@ impl Stopped {
 struct Host {
     disk: Arc<TestDisk>,
     daily_backups: bool,
+    extension: Arc<dyn Extension>,
 }
 
 impl Host {
@@ -360,6 +400,7 @@ impl Host {
         Self {
             disk: TestDisk::plenty(),
             daily_backups: false,
+            extension: Arc::new(NoExtension),
         }
     }
 }

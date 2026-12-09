@@ -10,6 +10,7 @@ use serde_json::json;
 use super::envelope::Malformed;
 use crate::{
     cron_monitors::Mistake,
+    extension::Scope,
     losses::{Kind, Reason},
     people::hex,
     projects::Closed,
@@ -60,6 +61,8 @@ pub struct Limit {
     pub reason: Reason,
     /// How long the SDK is to wait.
     pub seconds: u32,
+    /// For whom: the Project, unless an Extension says the whole Organisation.
+    pub scope: Scope,
 }
 
 /// Why something was not taken, if sending it later would not help.
@@ -200,6 +203,9 @@ pub struct Outcome {
     /// What was not taken because of a limit. The answer is then `429`, whatever else was refused,
     /// because some SDKs look for limits in no other refusal. [`Outcome::add_limit`] adds one.
     pub limits: Vec<Limit>,
+    /// What the SDK is to wait with although nothing in the request was refused for it, as an Extension said. It goes
+    /// into the header, and is no refusal.
+    pub told: Vec<Limit>,
     /// Whether it carried something that the Stop list names.
     pub has_stopped: bool,
 }
@@ -220,6 +226,7 @@ impl Outcome {
         for limit in refused.limits {
             self.add_limit(limit);
         }
+        self.told.extend(refused.told);
         self.refusal = self.refusal.or(refused.refusal);
     }
 
@@ -300,9 +307,23 @@ impl IntoResponse for Outcome {
             limits.push(format!("{ARCHIVED_FOR}:{EVERY_CATEGORY}:project:{reason}"));
             wait = Some(ARCHIVED_FOR);
         }
-        for limit in &self.limits {
+        let refused = |kind| self.limits.iter().any(|limit| limit.kind == kind);
+        let mut told: Vec<&Limit> = Vec::new();
+        for limit in self.told.iter().filter(|limit| !refused(limit.kind)) {
+            match told.iter_mut().find(|known| known.kind == limit.kind) {
+                Some(known) if known.seconds >= limit.seconds => {}
+                Some(known) => *known = limit,
+                None => told.push(limit),
+            }
+        }
+        for limit in self.limits.iter().chain(told) {
             let (seconds, reason) = (limit.seconds, limit.reason.name());
-            limits.push(format!("{seconds}:{}:project:{reason}", limit.categories()));
+            let scope = match limit.scope {
+                Scope::Project => "project",
+                // Sentry's word, which SDKs know.
+                Scope::Organisation => "organization",
+            };
+            limits.push(format!("{seconds}:{}:{scope}:{reason}", limit.categories()));
         }
         // Never on every answer: the .NET SDK sends less and less while it keeps seeing the header.
         if self.has_stopped || status != StatusCode::OK {

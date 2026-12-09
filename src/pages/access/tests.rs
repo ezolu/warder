@@ -13,7 +13,7 @@ use crate::{
     cron_monitors::CronMonitors,
     events::Issues,
     health::{Health, Taken},
-    ingest::Ingest,
+    ingest::{Extended, Ingest},
     keeping::{Keeping, SystemDisk},
     links::{BaseUrl, Links},
     logs::{Live, Logs},
@@ -141,7 +141,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         settings,
     );
     let backups = backups.await.unwrap();
-    let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
+    let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone(), &[]);
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let links = Links::new(base);
     let outbound = Outbound::default();
@@ -178,6 +178,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
             keeping.clone(),
             clock,
             taken,
+            Extended::none(),
         ),
         losses,
         keeping,

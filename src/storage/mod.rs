@@ -69,6 +69,7 @@ use crate::{
     Clock,
     listening::Listening,
     room::{Room, Sender, Sharing},
+    usage::{self, Counts},
 };
 
 /// How long a write waits while another connection writes.
@@ -172,6 +173,8 @@ struct Inner {
     /// Read for each round of processing, from what it reads in the Backlog to what it stores.
     rounds: Arc<RwLock<()>>,
     progress: Progress,
+    /// What was answered `200` for, which follows the Backlog.
+    counts: Counts,
     /// What a backup under way still has to see of the files of Logs as they were.
     pins: Pins,
     /// Read while files are deleted, and written while a backup reads them.
@@ -218,6 +221,7 @@ impl Storage {
         let listening = Listening::new(clock.clone());
         backlog::count(&backlog, &backlog_rooms, &listening)?;
         let progress = Progress::new(&backlog, clock)?;
+        let counts = Counts::load(&main, &backlog, clock.now())?;
         let updating = Updating::open(data_dir, &backlog)?;
         let pins = Pins::default();
         let writable = Writable {
@@ -228,7 +232,7 @@ impl Storage {
             _lock: lock,
         };
         let arrived = Arc::new(Notify::new());
-        let writer = Writer::start(writable, arrived.clone(), progress.clone())
+        let writer = Writer::start(writable, arrived.clone(), progress.clone(), counts.clone())
             .map_err(file_error(data_dir))?;
         Ok(Self(Arc::new(Inner {
             writer,
@@ -246,6 +250,7 @@ impl Storage {
             turns: Arc::default(),
             rounds: Arc::default(),
             progress,
+            counts,
             pins,
             deleting: Arc::default(),
             data_dir: data_dir.to_owned(),
@@ -387,8 +392,18 @@ impl Storage {
         E: From<Error> + Send + 'static,
     {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
-        let progress = self.0.progress.clone();
+        let (progress, counts) = (self.0.progress.clone(), self.0.counts.clone());
         let in_transactions = move |writable: &mut Writable| {
+            let leaving = usage::leaving_of(&writable.backlog, &processed).map_err(Error::from)?;
+            // Counted in the same transaction, so that it is counted once however often it is processed.
+            let work = move |main: &Transaction<'_>| {
+                let counted = usage::count(main, &leaving).map_err(Error::from)?;
+                Ok::<_, E>((work(main)?, counted))
+            };
+            let then = move |(value, counted): &(T, Vec<usage::Leaving>)| {
+                counts.counted(counted);
+                then(value);
+            };
             change(&mut writable.main, work, then)?;
             let backlog = &mut writable.backlog;
             let updating = &mut writable.updating;
@@ -455,8 +470,17 @@ impl Storage {
     /// and gives back their room. Returns how many there were: fewer than `most` once none are left.
     pub(crate) async fn purge_backlog(&self, sender: Sender, most: usize) -> Result<usize, Error> {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
-        let progress = self.0.progress.clone();
+        let (progress, counts) = (self.0.progress.clone(), self.0.counts.clone());
         let purge = move |writable: &mut Writable| {
+            // What was answered still counts for the Organisation.
+            let backlog = &writable.backlog;
+            let count = |main: &Transaction<'_>| usage::count_all_of(main, backlog, sender);
+            change(
+                &mut writable.main,
+                |main| Ok::<_, Error>(count(main)?),
+                |()| {},
+            )?;
+            counts.forget(sender.project_id);
             let (backlog, updating) = (&mut writable.backlog, &mut writable.updating);
             let purged = backlog::purge(backlog, sender, most, (&rooms, &listening), updating)?;
             progress.some_left(&writable.backlog);
@@ -518,11 +542,20 @@ impl Storage {
         now: Timestamp,
     ) -> Result<Failed, Error> {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
-        let progress = self.0.progress.clone();
+        let (progress, counts) = (self.0.progress.clone(), self.0.counts.clone());
         let count = move |writable: &mut Writable| {
-            let backlog = &mut writable.backlog;
+            let (main, backlog) = (&mut writable.main, &mut writable.backlog);
+            // What was answered still counts once it is set aside. It is counted first, so that a crash in between
+            // leaves it counted and waiting, which is processed later without being counted again.
+            let count_it = |backlog: &Transaction<'_>| {
+                let leaving = usage::leaving_of(backlog, &[envelope])?;
+                let count = |main: &Transaction<'_>| Ok::<_, Error>(usage::count(main, &leaving)?);
+                change(main, count, |counted| counts.counted(counted))?;
+                Ok(())
+            };
             let failed = (envelope, sender);
             let (rooms, updating) = ((&rooms, &listening), &mut writable.updating);
+            let failed = (failed, count_it);
             let failed = backlog::count_failure(backlog, failed, (&reason, now), rooms, updating)?;
             if let Failed::SetAside(_) = failed {
                 progress.left(backlog, &[envelope]);
@@ -628,6 +661,11 @@ impl Storage {
             _count: Some(count),
             ..self.log_turn().await?
         })
+    }
+
+    /// What was answered `200` for, in memory.
+    pub(crate) fn counts(&self) -> &Counts {
+        &self.0.counts
     }
 
     /// For processing, which reads the dictionaries.

@@ -1,12 +1,23 @@
 //! Takes what SDKs send, and answers once it is safe in the Backlog. It is grouped and stored after
 //! that, by [`crate::processing`].
+//!
+//! Whether something is taken is decided from memory, before the writer (ADR 0014), in this order:
+//!
+//! 1. An unknown DSN: [`Ingest::sender`].
+//! 2. A Project that takes nothing at all, as it is archived or pending deletion: [`Projects::closed`], which says why
+//!    in a [`Closed`]. That is where a closed Organisation goes too (ADR 0018).
+//! 3. For each Event and batch of Logs, in [`Ingest::may_take`]: the Rate limit, the Extension's answer (ADR 0017), and
+//!    the free-space floor.
+//! 4. Room, which may be waited for.
+//!
+//! Check-ins go through the first two and room only, with their own limit.
 
 mod answer;
 mod body;
 mod check_in_limit;
 pub mod envelope;
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use axum::{
     extract::{Request, State},
@@ -16,6 +27,7 @@ use axum::{
 use jiff::Timestamp;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
+use tokio::sync::watch;
 use url::{Url, form_urlencoded};
 
 use self::{
@@ -28,6 +40,7 @@ use crate::{
     Clock,
     cron_monitors::CheckIn,
     events::{hex_id, parse_payload},
+    extension::{self, Answer, Asked, Carried, Category, Extension, Scope},
     health::Taken,
     keeping::Keeping,
     listening::Period,
@@ -83,6 +96,27 @@ pub struct Ingest {
     check_in_limit: CheckInLimit,
     /// What was answered `200` lately, for the Operator.
     taken: Taken,
+    extension: Arc<dyn Extension>,
+    /// Whether the Extension is ready. Until then, nothing is taken.
+    open: watch::Receiver<bool>,
+}
+
+/// What ingest needs of the Extension.
+pub struct Extended {
+    pub extension: Arc<dyn Extension>,
+    /// Becomes true once it is ready.
+    pub open: watch::Receiver<bool>,
+}
+
+impl Extended {
+    /// Without an Extension, ingest is open at once.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            extension: Arc::new(extension::NoExtension),
+            open: watch::channel(true).1,
+        }
+    }
 }
 
 impl ItemHeader {
@@ -108,6 +142,8 @@ struct Kept {
     /// How many Logs or Check-ins are in the items, and how many bytes were sent of them.
     count: i64,
     bytes: usize,
+    /// How many bytes the Logs have, as ADR 0017 counts them.
+    log_bytes: i64,
     room: EnvelopeRoom,
     patience: Patience,
 }
@@ -205,9 +241,12 @@ impl Ingest {
         keeping: Keeping,
         clock: Clock,
         taken: Taken,
+        extended: Extended,
     ) -> Self {
         Self {
             taken,
+            extension: extended.extension,
+            open: extended.open,
             check_in_memory: Room::new(CHECK_IN_MEMORY, Sharing::Projects),
             check_in_windows: Room::new(CHECK_IN_WINDOWS, Sharing::Projects),
             check_in_limit: CheckInLimit::new(clock.clone()),
@@ -322,32 +361,38 @@ impl Ingest {
             self.count_refused(sender, Kind::Events, closed.reason(), 1);
             return Err(Refusal::Closed(closed));
         }
-        if let Err(over) = self.projects.check_rate_limit(sender.project_id) {
-            return Ok(self.over_rate_limit(sender, over).into());
+        let mut answers = Answers::default();
+        let event = Carried {
+            category: Category::Events,
+            quantity: 1,
+        };
+        if let Err(refused) = self.may_take(sender, event, &mut answers) {
+            return Ok(answers.told(refused));
         }
         let mut body = Body::new(&parts.headers, body, deadline).await?;
         let mut kept = self.nothing_kept(sender, Queue::EventsAndLogs, LARGEST_EVENT);
         if let Err(NoRoom) = kept.wait_for_window(body.window()).await {
-            return Ok(self.without_room(sender, Kind::Events, 1).into());
+            let limit = self.without_room(sender, Kind::Events, 1);
+            return Ok(answers.told(limit.into()));
         }
         let payload = self
-            .read_event(sender, &mut body, End::OfBody, &mut kept)
+            .read_event(sender, &mut body, End::OfBody, (&mut kept, &mut answers))
             .await?;
         drop(body);
         let payload = match payload {
             Ok(payload) => payload,
-            Err(outcome) => return Ok(outcome),
+            Err(outcome) => return Ok(answers.told(outcome)),
         };
         let event_id = Some(check_event(None, &payload)?);
         if let Err(limit) = self.keep_event(sender, payload, &mut kept).await {
-            return Ok(limit.into());
+            return Ok(answers.told(limit.into()));
         }
         kept.finish();
         self.accept(sender, received_at, event_id, kept).await?;
-        Ok(Outcome {
+        Ok(answers.told(Outcome {
             event_id,
             ..Outcome::default()
-        })
+        }))
     }
 
     fn nothing_kept(&self, sender: Sender, queue: Queue, most: usize) -> Kept {
@@ -365,6 +410,7 @@ impl Ingest {
             items: Vec::new(),
             count: 0,
             bytes: 0,
+            log_bytes: 0,
             room: EnvelopeRoom {
                 memory: memory.hold(sender),
                 backlog: self.storage.backlog_room(queue).hold(sender),
@@ -397,24 +443,32 @@ impl Ingest {
         sender: Sender,
         body: &mut Body<'_>,
         end: End,
-        kept: &mut Kept,
+        (kept, answers): (&mut Kept, &mut Answers),
     ) -> Result<Result<Vec<u8>, Outcome>, Refusal> {
         let mut payload = Vec::new();
-        // Asked before it is read, so that a refusal costs almost nothing.
-        let refused = match self.projects.check_rate_limit(sender.project_id) {
-            Err(over) => Some(self.over_rate_limit(sender, over)),
-            // It will be dropped.
-            Ok(()) if matches!(end, End::After(length) if length > LARGEST_EVENT) => None,
-            Ok(()) if self.keeping.is_disk_low() => Some(self.on_low_disk(sender, Kind::Events, 1)),
-            Ok(()) => {
-                let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
-                room.err()
-                    .map(|NoRoom| self.without_room(sender, Kind::Events, 1))
-            }
+        let event = Carried {
+            category: Category::Events,
+            quantity: 1,
         };
-        if let Some(limit) = refused {
+        // Asked before it is read, so that a refusal costs almost nothing.
+        let refused = match end {
+            // It will be dropped as too large, unless it is over the Rate limit, which comes first.
+            End::After(length) if length > LARGEST_EVENT => {
+                let over = self.projects.check_rate_limit(sender.project_id).err();
+                over.map(|over| self.over_rate_limit(sender, over).into())
+            }
+            _ => match self.may_take(sender, event, answers) {
+                Err(refused) => Some(refused),
+                Ok(()) => {
+                    let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
+                    let without_room = |NoRoom| self.without_room(sender, Kind::Events, 1).into();
+                    room.err().map(without_room)
+                }
+            },
+        };
+        if let Some(refused) = refused {
             body.read(end, 0, &mut payload).await?;
-            return Ok(Err(limit.into()));
+            return Ok(Err(refused));
         }
         if body.read(end, LARGEST_EVENT, &mut payload).await? > LARGEST_EVENT {
             self.count_refused(sender, Kind::Events, Reason::TooLarge, 1);
@@ -449,18 +503,20 @@ impl Ingest {
         sender: Sender,
         body: &mut Body<'_>,
         item: &ItemHeader,
-        kept: &mut Kept,
+        (kept, answers): (&mut Kept, &mut Answers),
     ) -> Result<Result<(), Outcome>, Refusal> {
         let mut payload = Vec::new();
         let end = item.end();
         let largest = LARGEST_LOGS - kept.bytes;
         // Otherwise it will be dropped.
         let can_fit = !matches!(end, End::After(length) if length > largest);
-        if can_fit && self.keeping.is_disk_low() {
+        let logs = Carried {
+            category: Category::Logs,
+            quantity: item.logs(),
+        };
+        if can_fit && let Err(refused) = self.may_take(sender, logs, answers) {
             body.read(end, 0, &mut payload).await?;
-            return Ok(Err(self
-                .on_low_disk(sender, Kind::Logs, item.logs())
-                .into()));
+            return Ok(Err(refused));
         }
         if can_fit && let Err(NoRoom) = kept.wait_for_room(body.at_most(End::OfBody)).await {
             body.read(end, 0, &mut payload).await?;
@@ -473,7 +529,7 @@ impl Ingest {
             return Ok(Err(Refusal::LogsTooLarge.into()));
         }
         // Read in full, so that nothing is accepted that cannot be processed.
-        let Ok((logs, _)) = logs::check(&payload) else {
+        let Ok((logs, log_bytes, _)) = logs::check(&payload) else {
             self.count_refused(sender, Kind::Logs, Reason::Malformed, item.logs());
             return Ok(Err(Refusal::LogsMalformed.into()));
         };
@@ -485,6 +541,7 @@ impl Ingest {
         }
         kept.count += logs;
         kept.bytes += size;
+        kept.log_bytes = kept.log_bytes.saturating_add(log_bytes);
         Ok(Ok(()))
     }
 
@@ -542,6 +599,7 @@ impl Ingest {
                 kind,
                 reason,
                 seconds,
+                scope: Scope::Project,
             }
         })
     }
@@ -628,17 +686,21 @@ impl Ingest {
             ..
         } = kept;
         let mut outcome = Outcome::default();
+        let mut answers = Answers::default();
         loop {
             // Some SDKs end with more than one line break.
             body.skip_line_breaks().await?;
             if body.peek().await?.is_none() {
-                return Ok(outcome);
+                return Ok(answers.told(outcome));
             }
             let item: ItemHeader = read_header(body).await?;
             let end = item.end();
             let mut payload = Vec::new();
             match item.r#type.as_str() {
-                envelope::EVENT => match self.read_event(sender, body, end, kept).await? {
+                envelope::EVENT => match self
+                    .read_event(sender, body, end, (kept, &mut answers))
+                    .await?
+                {
                     Err(refused) => outcome.add_refused(refused),
                     // The format allows one Event in an envelope.
                     Ok(_) if outcome.event_id.is_some() => return Err(Refusal::Malformed),
@@ -651,6 +713,7 @@ impl Ingest {
                     }
                 },
                 envelope::LOGS => {
+                    let kept = (&mut *kept, &mut answers);
                     let is_kept = self.keep_logs(sender, body, &item, kept).await?;
                     if let Err(refused) = is_kept {
                         outcome.add_refused(refused);
@@ -717,6 +780,7 @@ impl Ingest {
             queue,
             items,
             count,
+            log_bytes,
             room,
             ..
         } = kept;
@@ -730,6 +794,7 @@ impl Ingest {
             received_at,
             event_id,
             items,
+            log_bytes,
         };
         let saved = self.storage.accept(envelope, room).await;
         if saved.is_ok() {
@@ -755,6 +820,72 @@ impl Ingest {
         })
     }
 
+    /// Returns once the Extension is ready (ADR 0017). With none, it is at once.
+    async fn until_open(&self) {
+        let mut open = self.open.clone();
+        if open.wait_for(|open| *open).await.is_err() {
+            // The server stops before it was ready, and ends this request.
+            std::future::pending::<()>().await;
+        }
+    }
+
+    /// Whether an Event or a batch of Logs may be taken, before it waits for room: the Rate limit, the Extension's
+    /// answer, and the free-space floor, in that order (ADRs 0014, 0017). What is refused is counted.
+    fn may_take(
+        &self,
+        sender: Sender,
+        carried: Carried,
+        answers: &mut Answers,
+    ) -> Result<(), Outcome> {
+        let kind = match carried.category {
+            Category::Events => Kind::Events,
+            Category::Logs => Kind::Logs,
+        };
+        if kind == Kind::Events
+            && let Err(over) = self.projects.check_rate_limit(sender.project_id)
+        {
+            return Err(self.over_rate_limit(sender, over).into());
+        }
+        let answer = match answers.of(carried.category) {
+            Some(answer) => answer,
+            None => {
+                let answer = self.ask(sender, carried);
+                answers.given.push((carried.category, answer));
+                if let Answer::Refuse(refusal) = answer {
+                    // The SDK is told of all of them, also of what this was not.
+                    for category in refusal.categories {
+                        answers.told.push(limit_of(*category, refusal));
+                    }
+                }
+                answer
+            }
+        };
+        if let Answer::Refuse(refusal) = answer
+            && refusal.categories.contains(&carried.category)
+        {
+            let limit = limit_of(carried.category, refusal);
+            self.count_refused(sender, kind, limit.reason, carried.quantity);
+            return Err(limit.into());
+        }
+        if self.keeping.is_disk_low() {
+            return Err(self.on_low_disk(sender, kind, carried.quantity).into());
+        }
+        Ok(())
+    }
+
+    /// Asks the Extension, with what was counted (ADR 0017). This is an ordinary call, answered from memory.
+    fn ask(&self, sender: Sender, carried: Carried) -> Answer {
+        let counts = self.storage.counts();
+        let asked = Asked {
+            organisation_id: sender.organisation_id,
+            project_id: sender.project_id,
+            carries: carried,
+            organisation: counts.totals(sender.organisation_id),
+            this_hour: counts.this_hour(sender.project_id, self.clock.now()),
+        };
+        self.extension.take(&asked)
+    }
+
     /// Refuses one Event.
     fn over_rate_limit(&self, sender: Sender, over: OverLimit) -> Limit {
         let (kind, reason) = (Kind::Events, Reason::RateLimit);
@@ -763,6 +894,7 @@ impl Ingest {
             kind,
             reason,
             seconds: over.seconds,
+            scope: Scope::Project,
         }
     }
 
@@ -793,6 +925,7 @@ impl Ingest {
             kind,
             reason,
             seconds: LOW_DISK_PAUSE,
+            scope: Scope::Project,
         }
     }
 
@@ -817,6 +950,7 @@ impl Ingest {
 
 /// Answers everything below `/api/`. `200` means that what Warder stores of it is safely on disk.
 pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
+    ingest.until_open().await;
     let (parts, mut body) = request.into_parts();
     let deadline = Deadline::new(ingest.clock.clone());
     let address: Vec<_> = parts.uri.path().split('/').collect();
@@ -849,6 +983,45 @@ pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
     taken.unwrap_or_else(Outcome::from).into_response()
 }
 
+/// What the Extension answered about one request. It is asked once for each category, and a refusal also stands for
+/// the other categories that it names.
+#[derive(Default)]
+struct Answers {
+    given: Vec<(Category, Answer)>,
+    /// What the SDK is told to wait with, whatever was taken.
+    told: Vec<Limit>,
+}
+
+impl Answers {
+    fn of(&self, category: Category) -> Option<Answer> {
+        let found = self.given.iter().find(|(asked, answer)| {
+            *asked == category
+                || matches!(answer, Answer::Refuse(refusal) if refusal.categories.contains(&category))
+        });
+        found.map(|(_, answer)| *answer)
+    }
+
+    /// `outcome`, and what the SDK is to wait with.
+    fn told(self, mut outcome: Outcome) -> Outcome {
+        outcome.told.extend(self.told);
+        outcome
+    }
+}
+
+/// What the SDK is told of a refusal by the Extension.
+fn limit_of(category: Category, refusal: extension::Refusal) -> Limit {
+    Limit {
+        kind: match category {
+            Category::Events => Kind::Events,
+            Category::Logs => Kind::Logs,
+        },
+        reason: Reason::Extension(refusal.reason),
+        // SDKs take whole seconds, and none would be no wait.
+        seconds: refusal.seconds.max(1),
+        scope: refusal.scope,
+    }
+}
+
 /// Asks for a pause that is not the same for all, so that they do not all come back at once.
 fn no_room(kind: Kind) -> Limit {
     let random = getrandom::u32().expect("the system has random bytes");
@@ -856,6 +1029,7 @@ fn no_room(kind: Kind) -> Limit {
         kind,
         reason: Reason::NoRoom,
         seconds: 5 + random % 11,
+        scope: Scope::Project,
     }
 }
 

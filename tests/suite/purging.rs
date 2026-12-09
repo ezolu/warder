@@ -23,11 +23,12 @@ const PENDING: &str = "/projects?show=pending";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What `fill` puts into the tables of a Project, and its files.
-pub const FILLED: [&str; 35] = [
+pub const FILLED: [&str; 37] = [
     "alert_rule_channels",
     "alert_rules",
     "alerted_issues",
     "channels",
+    "counted_envelopes",
     "counted_logs",
     "cron_environments",
     "cron_issues",
@@ -57,6 +58,7 @@ pub const FILLED: [&str; 35] = [
     "releases",
     "runs",
     "saved_searches",
+    "taken_hours",
     "events/p",
     "logs/p",
 ];

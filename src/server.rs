@@ -28,8 +28,9 @@ use crate::{
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
+    extension::Extension,
     health::{Health, Taken},
-    ingest::Ingest,
+    ingest::{Extended, Ingest},
     keeping::{Disk, Expiring, Keeping},
     links::Links,
     logs::{Live, Logs},
@@ -43,6 +44,7 @@ use crate::{
     projects::{Projects, Purging},
     storage::{self, Storage},
     tls::{self, Challenge, Renewal, Serving, Tls, TlsListener},
+    usage::Usage,
 };
 
 /// How long requests under way may take to finish once the server is told to stop. Docker kills a
@@ -68,6 +70,8 @@ pub struct Config {
     pub disk: Arc<dyn Disk>,
     /// Whether the server takes a backup every day, and how fast backups may write.
     pub backups: backups::Settings,
+    /// What a binary built on the core changes (ADR 0017). Warder's own passes [`crate::extension::NoExtension`].
+    pub extension: Arc<dyn Extension>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -126,6 +130,8 @@ pub struct Server {
     backups: Backups,
     daily_backups: Option<Daily>,
     handing_over: watch::Receiver<bool>,
+    /// Waits until the Extension is ready, and then opens ingest.
+    opening: Option<JoinHandle<()>>,
 }
 
 impl Server {
@@ -176,8 +182,26 @@ impl Server {
             config.backups,
         )
         .await?;
-        let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
+        let extension = config.extension;
+        let losses = Losses::new(
+            storage.clone(),
+            clock.clone(),
+            keeping.clone(),
+            extension.reasons(),
+        );
         let taken = Taken::default();
+        let (open, opened) = watch::channel(false);
+        let opening = match extension.ready().into_future() {
+            None => {
+                open.send_replace(true);
+                None
+            }
+            Some(ready) => Some(tokio::spawn(async move {
+                ready.await;
+                tracing::info!("the Extension is ready, and ingest is open");
+                open.send_replace(true);
+            })),
+        };
         let ingest = Ingest::new(
             projects.clone(),
             losses.clone(),
@@ -185,6 +209,10 @@ impl Server {
             keeping.clone(),
             clock.clone(),
             taken.clone(),
+            Extended {
+                extension,
+                open: opened,
+            },
         );
         let (mailer, sending) = match config.smtp {
             Some(smtp) => {
@@ -295,7 +323,13 @@ impl Server {
             backups,
             daily_backups,
             handing_over,
+            opening,
         })
+    }
+
+    /// What was answered `200` for, for an Extension (ADR 0017).
+    pub fn usage(&self) -> Usage {
+        Usage::new(self.storage.clone())
     }
 
     /// Returns once another server has asked this one to hand the data directory over (see `warder::cli`). It still
@@ -330,6 +364,9 @@ impl Server {
     /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
+        if let Some(opening) = self.opening.take() {
+            opening.abort();
+        }
         // A backup under way ends at once and leaves nothing behind. Another can be taken after the start.
         self.backups.stop().await;
         if let Some(daily) = self.daily_backups.take() {

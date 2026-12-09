@@ -3,6 +3,7 @@ pub mod authority;
 pub mod browser;
 pub mod captures;
 pub mod container;
+pub mod extension;
 pub mod generated;
 pub mod internet;
 pub mod jobs;

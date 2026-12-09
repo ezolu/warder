@@ -18,6 +18,7 @@ use crate::{
     AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, InvalidSmtp, Outbound,
     Server, Smtp, StartError, SystemDisk, Tls,
     commands::{self, Command},
+    extension::{Extension, NoExtension},
     storage::{self, Turn},
 };
 
@@ -143,6 +144,11 @@ struct Arguments {
 /// Reads the arguments and the environment, and does the command that they name. If there is none, it
 /// runs the server until it is told to stop.
 pub fn run() -> ExitCode {
+    run_with(Arc::new(NoExtension))
+}
+
+/// The same, for a binary built on the core that passes `extension` (ADR 0017).
+pub fn run_with(extension: Arc<dyn Extension>) -> ExitCode {
     let mut arguments = Arguments::parse();
     let Some(data_dir) = arguments.data_dir.clone() else {
         let missing = "set the data directory with --data-dir or DATA_DIR";
@@ -183,6 +189,7 @@ pub fn run() -> ExitCode {
                 speed: (arguments.backup_speed > 0.0)
                     .then_some((arguments.backup_speed * 1e6) as u64),
             },
+            extension: extension.clone(),
         }
     };
     match command {

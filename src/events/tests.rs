@@ -207,6 +207,7 @@ fn new_event(number: u64, issue: u64, at: Timestamp) -> NewEvent {
         received_at: at,
         event_id: None,
         items: Vec::new(),
+        log_bytes: 0,
     };
     let id = u128::from(number).to_be_bytes();
     NewEvent::new(0, &envelope, id, &event(number, issue))

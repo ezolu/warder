@@ -15,6 +15,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use crate::support::{
     PATIENCE,
     browser::Browser,
+    extension::TestExtension,
     internet::{Internet, Received},
     leftovers::{dangling, left_of},
     people::{PASSWORD, set_up_in},
@@ -23,8 +24,10 @@ use crate::support::{
         Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
         open_until_it_shows, open_until_it_shows_within,
     },
+    server::TestServer,
     soon,
 };
+use warder::extension::Totals;
 
 /// Those whose Events, Logs and Check-ins are fine. One more sends what cannot be processed.
 const PROJECTS: usize = 3;
@@ -697,6 +700,180 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
     assert_eq!(count("SELECT count(DISTINCT event_id) FROM set_aside"), BAD);
     assert_eq!(count("SELECT count(*) FROM tries"), 0);
     assert!(warder.stop().status.success());
+}
+
+/// One envelope with an Event and a Log, and how many bytes the Log has as ADR 0017 counts them.
+struct Counted {
+    message: String,
+    bytes: i64,
+    is_answered: bool,
+}
+
+/// Sends envelopes with an Event and a Log until the server is gone. None is sent again.
+async fn send_counted_until_killed(sdk: Sdk, round: usize, sender: usize) -> Vec<Counted> {
+    let mut sent = Vec::new();
+    for number in 0.. {
+        let message = format!("Counted {round}-{sender}-{number}");
+        let id = event_id((round * 100 + sender) * 1_000_000 + number);
+        let event = json!({ "message": "Counted", "extra": "a".repeat(100 + number % 7 * 9000) });
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        let attributes = json!({
+            "sentry.environment": "production",
+            "number": { "value": number, "type": "integer" },
+            "late": { "value": number % 2 == 0, "type": "boolean" },
+        });
+        let log = json!({
+            "timestamp": now.unwrap().as_secs_f64(),
+            "level": "info",
+            "body": message,
+            "attributes": attributes,
+        });
+        // The message, and each name with its value, where a number is 8 bytes and true or false 1.
+        let bytes = message.len() + "sentry.environment".len() + "production".len() + 6 + 8 + 4 + 1;
+        let logs = logs_envelope(&[log]);
+        let body = envelope(&id, &event) + logs.split_once('\n').unwrap().1;
+        let is_answered = match sdk.post().body(body).send().await {
+            Ok(answer) => {
+                assert_eq!(answer.status(), 200);
+                true
+            }
+            Err(_) => false,
+        };
+        sent.push(Counted {
+            message,
+            bytes: bytes as i64,
+            is_answered,
+        });
+        if !is_answered {
+            return sent;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    sent
+}
+
+/// The messages of all Logs of the Project at `address`, which were all sent within the last hour.
+async fn all_logs(browser: &mut Browser, address: &str) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut page = browser.open(&format!("{address}/logs")).await;
+    loop {
+        found.extend(page.logs().into_iter().map(|log| log.message));
+        let older = page.link("Older Logs");
+        let Some(older) = older.or_else(|| page.link("Search older Logs")) else {
+            return found;
+        };
+        page = browser.open(&older).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_was_answered_is_counted_once_for_an_extension_whenever_the_server_is_killed() {
+    let directory = tempfile::tempdir().unwrap();
+    let data_dir = directory.path().to_owned();
+    let warder = WarderProcess::start(&data_dir);
+    let browser = Browser::at(warder.url(""), warder.url(""));
+    let (mut browser, _) = set_up_in(browser, "").await;
+    for _ in 0..PROJECTS {
+        create_project(&mut browser, "Checkout").await;
+    }
+    // Those are set aside once they have failed three times, also over restarts.
+    let bad = Sdk::new(&create_project(&mut browser, "Bad").await);
+    let main = Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON issues WHEN new.title = 'Bad'
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    main.execute_batch(refuse).unwrap();
+    drop(main);
+    for number in 0..BAD {
+        bad.capture(&event_id(number as usize), &json!({ "message": "Bad" }))
+            .await;
+    }
+    warder.kill();
+
+    // Fewer than for the rest, as what is counted changes in the same transactions. No Check-ins are sent.
+    let moments = moments().into_iter().take(18);
+    let moments = moments.filter(|moment| !matches!(moment, Moment::Recorded(_)));
+    let mut sent: Vec<Vec<Counted>> = (0..PROJECTS).map(|_| Vec::new()).collect();
+    for (round, moment) in moments.enumerate() {
+        let (warder, _, sdks) = start(&data_dir, &browser).await;
+        let mut sending = JoinSet::new();
+        for sender in 0..PROJECTS * SENDERS {
+            let project = sender % PROJECTS;
+            let sdk = sdks[project].clone();
+            sending.spawn(
+                async move { (project, send_counted_until_killed(sdk, round, sender).await) },
+            );
+        }
+        let killed = {
+            let data_dir = data_dir.clone();
+            spawn_blocking(move || {
+                wait_for(moment, &data_dir);
+                warder.kill()
+            })
+        };
+        let killed = killed.await.unwrap();
+        for entry in &killed.log {
+            let is_fine = entry["level"] == "INFO" || entry["fields"]["project"] == PROJECTS + 1;
+            assert!(is_fine, "{moment:?}: {entry}");
+        }
+        for (project, counted) in sending.join_all().await {
+            sent[project].extend(counted);
+        }
+    }
+
+    // What got no answer may have been taken. It was, if its Log is there.
+    let (warder, mut browser, sdks) = start(&data_dir, &browser).await;
+    let mut expected = Vec::new();
+    for (project, sdk) in sdks.iter().enumerate() {
+        let address = format!("/projects/{}", project + 1);
+        sdk.capture(&event_id(1), &json!({ "message": "The end" }))
+            .await;
+        open_until_it_shows(&mut browser, &format!("{address}/issues"), "The end").await;
+        let found = all_logs(&mut browser, &address).await;
+        let mut taken = (1, 0);
+        for counted in &sent[project] {
+            let is_there = found.contains(&counted.message);
+            assert!(is_there || !counted.is_answered, "{}", counted.message);
+            if is_there {
+                taken.0 += 1;
+                taken.1 += counted.bytes;
+            }
+        }
+        expected.push(taken);
+    }
+    let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();
+    let count = |sql| {
+        backlog
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    soon(async {
+        while count("SELECT count(*) FROM envelopes") > 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    assert_eq!(count("SELECT count(*) FROM set_aside"), BAD);
+    drop(backlog);
+    assert!(warder.stop().status.success());
+
+    // As a binary built on the core reads them.
+    let server = TestServer::start_in_with_extension(directory, TestExtension::new()).await;
+    let usage = server.usage();
+    let (events, log_bytes) = expected.iter().fold((BAD, 0), |(events, bytes), it| {
+        (events + it.0, bytes + it.1)
+    });
+    assert_eq!(usage.totals(1), Totals { events, log_bytes });
+    let now = jiff::Timestamp::now();
+    let hour = jiff::SignedDuration::from_hours(1);
+    for (project, (events, log_bytes)) in expected.into_iter().enumerate() {
+        let hours = usage.hours(project as i64 + 1, now - 2 * hour, now + hour);
+        let hours = hours.await.unwrap().into_iter().map(|hour| hour.taken);
+        let sum = hours.fold((0, 0), |(events, bytes), it| {
+            (events + it.events, bytes + it.log_bytes)
+        });
+        assert_eq!(sum, (events, log_bytes), "{project}");
+    }
+    server.stop().await;
 }
 
 /// How many rounds the server is killed in while it sends Notifications, and how many new Issues each round has.

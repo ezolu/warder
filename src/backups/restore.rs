@@ -182,7 +182,19 @@ fn take_over(staging: &Path, data_dir: &Path) -> Result<usize, Error> {
         transaction.query_row(&sql, [], |row| row.get::<_, i64>(0))
     };
     let (since, last) = (last_id("main")?, last_id("replaced")?);
-    let columns = "id, organisation_id, project_id, received_at, event_id, items, is_check_in";
+    // A version before them has no count of the bytes of Logs, and one that does not know it leaves it out.
+    let has_log_bytes = |database: &str| {
+        let sql = format!(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info('envelopes', '{database}') WHERE name = 'log_bytes')"
+        );
+        transaction.query_row(&sql, [], |row| row.get::<_, bool>(0))
+    };
+    let columns = match has_log_bytes("main")? && has_log_bytes("replaced")? {
+        true => {
+            "id, organisation_id, project_id, received_at, event_id, items, is_check_in, log_bytes"
+        }
+        false => "id, organisation_id, project_id, received_at, event_id, items, is_check_in",
+    };
     let mut sql = format!(
         "INSERT OR IGNORE INTO main.envelopes ({columns})
         SELECT {columns} FROM replaced.envelopes WHERE id > ?1"

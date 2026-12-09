@@ -280,6 +280,11 @@ impl Rounds {
             }
             Ok(Failed::SetAside(until)) => {
                 tracing::error!(project, %error, "an envelope failed too often, and was set aside");
+                // It was counted as taken in its hour.
+                if let Ok(envelope) = &envelope.envelope {
+                    self.keeping
+                        .stored(Stored::Taken, Day::of(envelope.received_at));
+                }
                 self.expires_at = Some(self.expires_at.map_or(until, |first| first.min(until)));
             }
             Err(not_counted) => {
@@ -351,6 +356,8 @@ async fn process(
     now: Timestamp,
 ) -> Result<(), Error> {
     let ids = waiting.iter().map(|(id, _)| *id).collect();
+    // What was taken is counted by the hour as the envelopes leave the Backlog.
+    let first_received = waiting.iter().map(|(_, it)| it.received_at).min();
     let find_known = move |main: &Transaction<'_>| {
         let known = events::known(main, &waiting)?;
         Ok::<_, storage::Error>((waiting, known))
@@ -378,6 +385,9 @@ async fn process(
     storage.write_processed(ids, store, |_| {}).await?;
     if let Some(arrival) = first_arrival {
         keeping.stored(Stored::Events, Day::of(arrival));
+    }
+    if let Some(received_at) = first_received {
+        keeping.stored(Stored::Taken, Day::of(received_at));
     }
     Ok(())
 }

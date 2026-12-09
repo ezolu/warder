@@ -21,6 +21,7 @@ use crate::{
     logs::hourly,
     losses,
     storage::{self, Day, LogFile},
+    usage,
 };
 
 /// How many rows each transaction deletes at most, so that the writer is never held for long.
@@ -29,9 +30,10 @@ const BATCH: usize = 500;
 /// How long to wait after expiry failed before it is tried again.
 const RETRY: Duration = Duration::from_secs(60);
 
-/// The tables of what a Project owns whose rows expire: with Events, runs, Logs, or the counts of what SDKs dropped.
+/// The tables of what a Project owns whose rows expire: with Events, runs, Logs, or the counts of what SDKs dropped, and
+/// what was taken by the hour after 35 days.
 #[cfg(test)]
-pub(super) const EXPIRES: [&str; 10] = [
+pub(super) const EXPIRES: [&str; 11] = [
     "events",
     "event_tags",
     "event_index",
@@ -42,11 +44,12 @@ pub(super) const EXPIRES: [&str; 10] = [
     "log_counts",
     "log_names",
     "counted_logs",
+    "taken_hours",
 ];
 
 /// Those whose rows stay, whatever expires. An Issue keeps all that was counted of its Events, and its history.
 #[cfg(test)]
-pub(super) const STAYS: [&str; 24] = [
+pub(super) const STAYS: [&str; 25] = [
     "projects",
     "project_keys",
     "issues",
@@ -72,6 +75,8 @@ pub(super) const STAYS: [&str; 24] = [
     "alerted_issues",
     "notifications",
     "notified_issues",
+    // One row for each Project, with the last envelope that was counted of it.
+    "counted_envelopes",
 ];
 
 /// The one task that expires data.
@@ -153,12 +158,18 @@ impl Keeping {
             let found = query.query_map([now.as_millisecond()], |row| row.get(0))?;
             Ok::<_, storage::Error>(found.collect::<Result<Vec<i64>, _>>()?)
         };
+        let before_hours = today.before(usage::DAYS_OF_HOURS.into());
+        let before_hours = before_hours.start_in_milliseconds();
         for project in storage.read(find).await? {
             in_batches(self, move |main| {
                 events::expire(main, project, before, BATCH)
             })
             .await?;
             storage.expire_payloads(project, first_kept).await?;
+            in_batches(self, move |main| {
+                usage::expire(main, project, before_hours, BATCH)
+            })
+            .await?;
         }
         in_batches(self, move |main| events::forget_names(main, before, BATCH)).await?;
         in_batches(self, move |main| {
@@ -169,6 +180,7 @@ impl Keeping {
             losses::expire_dropped(main, before, BATCH)
         })
         .await?;
+
         let files = self.expire_logs(today, settings).await?;
 
         let first_log_day = files.iter().map(|(file, _)| file.day).min();
@@ -180,13 +192,16 @@ impl Keeping {
             let counted = hourly::first_counted(main)?;
             let oldest = [events, runs, dropped].into_iter().flatten().min();
             let oldest = oldest.map(|at| storage::timestamp(0, at)).transpose()?;
-            Ok::<_, storage::Error>((oldest.map(Day::of), counted))
+            let taken = usage::oldest(main)?;
+            let taken = taken.map(|at| storage::timestamp(0, at)).transpose()?;
+            Ok::<_, storage::Error>((oldest.map(Day::of), counted, taken.map(Day::of)))
         };
-        let (oldest, counted) = storage.read(find).await?;
+        let (oldest, counted, taken) = storage.read(find).await?;
         let of_events = oldest.map(|day| expires(day, settings.event_days));
         let first_log_day = first_log_day.into_iter().chain(counted).min();
         let of_logs = first_log_day.map(|day| expires(day, settings.log_days));
-        Ok(of_events.into_iter().chain(of_logs).min())
+        let of_taken = taken.map(|day| expires(day, usage::DAYS_OF_HOURS));
+        Ok(of_events.into_iter().chain(of_logs).chain(of_taken).min())
     }
 
     /// Deletes the days of Logs that are older than their Retention period, and then the oldest days before today while

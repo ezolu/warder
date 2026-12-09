@@ -20,7 +20,7 @@ use tokio::{
 
 pub use self::names::{Kind, Reason, SdkReason};
 use crate::{
-    Clock,
+    Clock, extension,
     keeping::{Keeping, Stored},
     projects::Project,
     storage::{self, Day, Storage},
@@ -44,6 +44,8 @@ pub struct Losses {
     clock: Clock,
     keeping: Keeping,
     unsaved: Arc<Unsaved>,
+    /// Those of the Extension, by which what it refused is read again.
+    reasons: &'static [extension::Reason],
 }
 
 #[derive(Default)]
@@ -101,12 +103,18 @@ pub struct Loss<R> {
 }
 
 impl Losses {
-    pub fn new(storage: Storage, clock: Clock, keeping: Keeping) -> Self {
+    pub fn new(
+        storage: Storage,
+        clock: Clock,
+        keeping: Keeping,
+        reasons: &'static [extension::Reason],
+    ) -> Self {
         Self {
             storage,
             clock,
             keeping,
             unsaved: Arc::default(),
+            reasons,
         }
     }
 
@@ -148,8 +156,9 @@ impl Losses {
         project: &Project,
     ) -> Result<Vec<Loss<Reason>>, storage::Error> {
         let since = self.clock.now() - DAY;
-        self.read(LostBy::Warder, project, since, Reason::named)
-            .await
+        let reasons = self.reasons;
+        let named = move |name: &str| Reason::named_among(name, reasons);
+        self.read(LostBy::Warder, project, since, named).await
     }
 
     /// What Warder refused of every Project in the last 24 hours, by the Projects' names and then the most first, each with
@@ -158,6 +167,7 @@ impl Losses {
         &self,
     ) -> Result<Vec<(i64, String, Loss<Reason>)>, storage::Error> {
         let since = LostBy::Warder.period_at(self.clock.now() - DAY);
+        let reasons = self.reasons;
         let find = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
                 "SELECT losses.project_id, projects.name, category, reason, sum(quantity) AS total
@@ -170,7 +180,7 @@ impl Losses {
             let mut losses = Vec::new();
             while let Some(row) = rows.next()? {
                 let kind = Kind::named(&row.get::<_, String>(2)?);
-                let reason = Reason::named(&row.get::<_, String>(3)?);
+                let reason = Reason::named_among(&row.get::<_, String>(3)?, reasons);
                 if let (Some(kind), Some(reason)) = (kind, reason) {
                     let loss = Loss {
                         quantity: row.get(4)?,
@@ -221,7 +231,7 @@ impl Losses {
         lost_by: LostBy,
         project: &Project,
         since: Timestamp,
-        reason: fn(&str) -> Option<R>,
+        reason: impl Fn(&str) -> Option<R> + Send + 'static,
     ) -> Result<Vec<Loss<R>>, storage::Error> {
         let project = project.id;
         let find = move |transaction: &Transaction<'_>| {

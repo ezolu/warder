@@ -93,6 +93,8 @@ pub(crate) struct Envelope {
     pub event_id: Option<[u8; 16]>,
     /// The items to process, as `ingest::envelope` frames them.
     pub items: Vec<u8>,
+    /// How many bytes of Logs the items have, as ADR 0017 counts them.
+    pub log_bytes: i64,
 }
 
 impl Envelope {
@@ -125,8 +127,9 @@ pub(super) fn save<'a>(
     let transaction = backlog.transaction()?;
     {
         let mut insert = transaction.prepare_cached(
-            "INSERT INTO envelopes (organisation_id, project_id, received_at, event_id, items, is_check_in)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO envelopes
+                (organisation_id, project_id, received_at, event_id, items, is_check_in, log_bytes)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?;
         for envelope in envelopes {
             insert.execute((
@@ -136,6 +139,7 @@ pub(super) fn save<'a>(
                 envelope.event_id,
                 &envelope.items,
                 envelope.queue.is_check_in(),
+                envelope.log_bytes,
             ))?;
         }
     }
@@ -344,8 +348,9 @@ fn read(
     sender: Sender,
 ) -> Result<Envelope, Error> {
     let read = || {
-        let mut find = backlog
-            .prepare_cached("SELECT received_at, event_id, items FROM envelopes WHERE id = ?1")?;
+        let mut find = backlog.prepare_cached(
+            "SELECT received_at, event_id, items, log_bytes FROM envelopes WHERE id = ?1",
+        )?;
         find.query_row([id], |row| {
             Ok(Envelope {
                 queue,
@@ -354,6 +359,7 @@ fn read(
                 received_at: timestamp(0, row.get(0)?)?,
                 event_id: row.get(1)?,
                 items: row.get(2)?,
+                log_bytes: row.get(3)?,
             })
         })
     };
@@ -427,8 +433,8 @@ fn delete(backlog: &Transaction<'_>, id: i64, keep: bool) -> rusqlite::Result<Op
     if keep {
         let mut copy = backlog.prepare_cached(
             "INSERT OR IGNORE INTO kept_while_updating
-                (id, organisation_id, project_id, received_at, event_id, items, is_check_in)
-            SELECT id, organisation_id, project_id, received_at, event_id, items, is_check_in
+                (id, organisation_id, project_id, received_at, event_id, items, is_check_in, log_bytes)
+            SELECT id, organisation_id, project_id, received_at, event_id, items, is_check_in, log_bytes
             FROM envelopes WHERE id = ?1",
         )?;
         copy.execute([id])?;
@@ -526,10 +532,13 @@ pub(crate) enum Failed {
 }
 
 /// Counts a try of the envelope `id` that failed at `now`. After the last one it is set aside, which gives
-/// back its room. For that, those that were set aside first may have to go.
+/// back its room, and `count` is called first. For that, those that were set aside first may have to go.
 pub(super) fn count_failure(
     backlog: &mut Connection,
-    (id, sender): (i64, Sender),
+    ((id, sender), count): (
+        (i64, Sender),
+        impl FnOnce(&Transaction<'_>) -> Result<(), Error>,
+    ),
     (reason, now): (&str, Timestamp),
     (rooms, listening): (&Rooms, &Listening),
     updating: &mut Updating,
@@ -545,6 +554,7 @@ pub(super) fn count_failure(
         transaction.commit()?;
         return Ok(Failed::TryAgain);
     }
+    count(&transaction)?;
     let reason: String = reason.chars().take(LONGEST_REASON).collect();
     transaction.execute(
         "INSERT INTO set_aside

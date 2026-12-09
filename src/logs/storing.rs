@@ -114,7 +114,7 @@ impl NewLogs {
             received_at,
             ..
         } = envelope;
-        let Ok((_, readable)) = sent::check(batch) else {
+        let Ok((_, _, readable)) = sent::check(batch) else {
             return Ok(Err(Malformed));
         };
         let mut days = BTreeMap::new();

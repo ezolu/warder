@@ -194,6 +194,7 @@ fn envelope(project_id: i64) -> Envelope {
         received_at: "2030-01-01T00:00:00Z".parse().unwrap(),
         event_id: None,
         items: b"{\"type\":\"event\"}\n{}\n".to_vec(),
+        log_bytes: 0,
     }
 }
 

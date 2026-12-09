@@ -26,6 +26,7 @@ pub use self::{
 use crate::{
     Clock,
     storage::{self, Day, Storage},
+    usage,
 };
 
 const MIB: u64 = 1024 * 1024;
@@ -80,6 +81,8 @@ pub enum Stored {
     /// Events, runs or the counts of what SDKs dropped.
     Events,
     Logs,
+    /// What was taken of a Project in an hour, for an Extension. It is kept for 35 days, whatever the Retention periods.
+    Taken,
 }
 
 /// Cloning it is cheap, and gives the same one.
@@ -229,6 +232,7 @@ impl Keeping {
         let days = match what {
             Stored::Events => settings.event_days,
             Stored::Logs => settings.log_days,
+            Stored::Taken => usage::DAYS_OF_HOURS,
         };
         let mut due = expires(day, days);
         if let (Stored::Logs, Some(_)) = (what, settings.log_disk_cap) {

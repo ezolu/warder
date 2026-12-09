@@ -15,7 +15,7 @@ use super::{
     log_files::OpenLogFiles,
     progress::Progress,
 };
-use crate::{listening::Arrival, room::Held};
+use crate::{listening::Arrival, room::Held, usage::Counts};
 
 /// How many bytes of envelopes are saved together, before other work gets its turn.
 const SAVED_TOGETHER: usize = 4 * 1024 * 1024;
@@ -52,7 +52,8 @@ struct Accepted {
 
 enum Message {
     Work(Work),
-    Accepted(Accepted),
+    /// Boxed, as it is much larger than the others.
+    Accepted(Box<Accepted>),
     Close(oneshot::Sender<()>),
 }
 
@@ -65,12 +66,14 @@ impl Writer {
         mut writable: Writable,
         arrived: Arc<Notify>,
         progress: Progress,
+        counts: Counts,
     ) -> io::Result<Self> {
         let (sender, messages) = mpsc::unbounded_channel();
         thread::Builder::new()
             .name("writer".to_owned())
             .spawn(move || {
-                let closing = write_until_closed(&mut writable, messages, &arrived, &progress);
+                let closing =
+                    write_until_closed(&mut writable, messages, (&arrived, &progress, &counts));
                 drop(writable);
                 for closed in closing {
                     let _ = closed.send(());
@@ -89,7 +92,7 @@ impl Writer {
             saved: sender,
         };
         self.0
-            .send(Message::Accepted(accepted))
+            .send(Message::Accepted(Box::new(accepted)))
             .map_err(|_| Error::Closed)?;
         is_saved.await.map_err(|_| Error::Closed)?
     }
@@ -128,8 +131,7 @@ impl Writer {
 fn write_until_closed(
     writable: &mut Writable,
     mut messages: mpsc::UnboundedReceiver<Message>,
-    arrived: &Notify,
-    progress: &Progress,
+    told: (&Notify, &Progress, &Counts),
 ) -> Vec<oneshot::Sender<()>> {
     let mut work = VecDeque::new();
     let mut accepted = VecDeque::new();
@@ -148,7 +150,7 @@ fn write_until_closed(
         while let Some(message) = next {
             match message {
                 Message::Work(one) => work.push_back(one),
-                Message::Accepted(one) => accepted.push_back(one),
+                Message::Accepted(one) => accepted.push_back(*one),
                 Message::Close(closed) => {
                     // What is already queued still comes.
                     messages.close();
@@ -158,7 +160,7 @@ fn write_until_closed(
             next = messages.try_recv().ok();
         }
         if !accepted.is_empty() {
-            save(writable, &mut accepted, arrived, progress);
+            save(writable, &mut accepted, told);
         }
         if let Some(work) = work.pop_front() {
             work(writable);
@@ -166,12 +168,11 @@ fn write_until_closed(
     }
 }
 
-/// Saves the first of the envelopes that wait, up to [`SAVED_TOGETHER`].
+/// Saves the first of the envelopes that wait, up to [`SAVED_TOGETHER`]. Those that are saved count as answered.
 fn save(
     writable: &mut Writable,
     waiting: &mut VecDeque<Accepted>,
-    arrived: &Notify,
-    progress: &Progress,
+    (arrived, progress, counts): (&Notify, &Progress, &Counts),
 ) {
     let mut bytes = 0;
     let before = waiting.iter().take_while(|one| {
@@ -197,6 +198,9 @@ fn save(
     } in accepted
     {
         debug_assert_eq!(room.backlog.bytes(), envelope.size());
+        if result.is_ok() {
+            counts.answered(&envelope);
+        }
         drop(envelope);
         drop(room.memory);
         let answer = match result {

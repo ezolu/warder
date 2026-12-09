@@ -42,18 +42,23 @@ pub fn read(batch: &[u8], mut each: impl FnMut(Sent)) -> Result<(), Malformed> {
     read.and_then(|()| json.end()).map_err(|_| Malformed)
 }
 
-/// How many Logs there are in a batch, and the batch as [`read`] can read it: like an Event, it can have
-/// text that was cut within a character.
-pub fn check(batch: &[u8]) -> Result<(i64, Cow<'_, [u8]>), Malformed> {
+/// How many Logs there are in a batch, how many bytes they have as ADR 0017 counts them ([`Sent::size`]), and the batch
+/// as [`read`] can read it: like an Event, it can have text that was cut within a character.
+pub fn check(batch: &[u8]) -> Result<(i64, i64, Cow<'_, [u8]>), Malformed> {
     let count = |batch: &[u8]| {
-        let mut logs = 0;
-        read(batch, |_| logs += 1).map(|()| logs)
+        let (mut logs, mut bytes) = (0, 0_i64);
+        let counted = read(batch, |log| {
+            logs += 1;
+            bytes = bytes.saturating_add(log.size());
+        });
+        counted.map(|()| (logs, bytes))
     };
-    if let Ok(logs) = count(batch) {
-        return Ok((logs, Cow::Borrowed(batch)));
+    if let Ok((logs, bytes)) = count(batch) {
+        return Ok((logs, bytes, Cow::Borrowed(batch)));
     }
     let batch = without_half_characters(batch);
-    Ok((count(&batch)?, Cow::Owned(batch)))
+    let (logs, bytes) = count(&batch)?;
+    Ok((logs, bytes, Cow::Owned(batch)))
 }
 
 struct Batch<'a, F>(&'a mut F);
@@ -179,6 +184,21 @@ impl Attribute {
 }
 
 impl Sent {
+    /// How many bytes it has, as ADR 0017 counts them for an Extension: those of its message, and of its Attributes'
+    /// names and values, where a number counts as 8 bytes and true or false as 1. A list or an object counts as its JSON,
+    /// and so does a message that is not text.
+    pub fn size(&self) -> i64 {
+        let attributes = self.attributes.0.iter();
+        let attributes = attributes.map(|(name, value)| name.len() as i64 + size_of_value(value));
+        let message = match &self.body {
+            Value::Null => 0,
+            Value::String(text) => text.len() as i64,
+            // As the message is shown.
+            other => other.to_string().len() as i64,
+        };
+        message.saturating_add(attributes.sum())
+    }
+
     /// Whether it says when it was written.
     pub fn has_time(&self) -> bool {
         time(&self.timestamp).is_some()
@@ -235,5 +255,15 @@ fn message(mut body: Value) -> String {
         Value::Null => String::new(),
         Value::String(text) => mem::take(text),
         other => other.to_string(),
+    }
+}
+
+fn size_of_value(value: &Value) -> i64 {
+    match value {
+        Value::Null => 0,
+        Value::Bool(_) => 1,
+        Value::Number(_) => 8,
+        Value::String(text) => text.len() as i64,
+        other => other.to_string().len() as i64,
     }
 }

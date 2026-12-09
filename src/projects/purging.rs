@@ -74,6 +74,16 @@ const PARTS: &[(&str, &str)] = &[
             SELECT project_id, day_at FROM counted_logs WHERE project_id = ?1 LIMIT ?2)",
     ),
     (
+        "taken_hours",
+        "DELETE FROM taken_hours WHERE (project_id, hour_at) IN (
+            SELECT project_id, hour_at FROM taken_hours WHERE project_id = ?1 LIMIT ?2)",
+    ),
+    (
+        "counted_envelopes",
+        "DELETE FROM counted_envelopes WHERE project_id IN (
+            SELECT project_id FROM counted_envelopes WHERE project_id = ?1 LIMIT ?2)",
+    ),
+    (
         "losses",
         "DELETE FROM losses WHERE (project_id, lost_by, period_at, category, reason) IN (
             SELECT project_id, lost_by, period_at, category, reason FROM losses WHERE project_id = ?1 LIMIT ?2)",

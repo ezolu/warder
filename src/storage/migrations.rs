@@ -58,6 +58,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0033_keeping_data",
     "0034_self_health",
     "0035_backups",
+    "0036_taken",
 ];
 
 /// The Backlog's.
@@ -68,6 +69,7 @@ pub(super) const BACKLOG: &[Migration] = migrations![
     "0003_set_aside",
     "0004_check_ins",
     "0005_kept_while_updating",
+    "0006_log_bytes",
 ];
 
 /// Those of each day of Logs, which [`super::log_files`] runs.

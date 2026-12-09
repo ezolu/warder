@@ -9,6 +9,7 @@ use crate::{
     ManualClock, cron_monitors, events, losses,
     projects::of_a_project,
     storage::{self, Storage},
+    usage,
 };
 
 #[tokio::test]
@@ -36,10 +37,11 @@ async fn what_expires_is_found_by_an_index() {
     let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock();
     let storage = Storage::open(data_dir.path(), &clock).unwrap();
     let check = |main: &Transaction<'_>| {
-        let queries: [(&str, &str); 3] = [
+        let queries: [(&str, &str); 4] = [
             (events::expiry::EXPIRED, "INDEX events_by_arrival"),
             (cron_monitors::expiry::EXPIRED, "INDEX runs_by_start"),
             (losses::EXPIRED_DROPPED, "INDEX losses_by_period"),
+            (usage::EXPIRED, "PRIMARY KEY"),
         ];
         for (sql, index) in queries {
             let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))?;
