@@ -12,6 +12,7 @@ use crate::support::{
     people::set_up,
     sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
+    soon,
 };
 
 const FIRST: &str = "/projects/1/cron-monitors/1";
@@ -525,6 +526,15 @@ async fn check_ins_are_processed_ahead_of_events_that_came_before_them() {
     }
     let sent = check_in("ok", &json!({ "monitor_config": crontab(DAILY) }));
     sdk.check_in(&sent).await;
+    // Processing sleeps only once it has tried all of them, until it tries the Check-in again. Before that, the disk would
+    // be mended under a round that stores Events.
+    let again = server.clock.now() + Duration::from_secs(1);
+    soon(async {
+        while !server.clock.deadlines().contains(&again) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await;
     server.mend_disk();
     let stopped = server.stop().await;
     let watch = "DROP TRIGGER refuse;
