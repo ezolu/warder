@@ -198,7 +198,9 @@ impl Chat {
                 })
             }
             Kind::Teams => card(&message),
-            Kind::Webhook | Kind::Telegram => unreachable!("they are not sent as a chat"),
+            Kind::Webhook | Kind::Telegram | Kind::Email => {
+                unreachable!("they are not sent as a chat")
+            }
         };
         send(kind, connector, &address, &body).await
     }
@@ -285,35 +287,35 @@ fn judge(kind: Kind, answer: &Answer) -> Attempt {
 /// The body of a webhook, version 1, as far as a chat message needs it.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Message {
-    kind: String,
-    project: Project,
-    count: usize,
-    issues: Vec<Issue>,
+pub(super) struct Message {
+    pub kind: String,
+    pub project: Project,
+    pub count: usize,
+    pub issues: Vec<Issue>,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Project {
-    name: String,
-    url: String,
+pub(super) struct Project {
+    pub name: String,
+    pub url: String,
 }
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct Issue {
-    title: String,
-    happening: String,
-    url: String,
+pub(super) struct Issue {
+    pub title: String,
+    pub happening: String,
+    pub url: String,
 }
 
-fn read(notification: &Notification) -> Message {
+pub(super) fn read(notification: &Notification) -> Message {
     // Warder wrote it, so it can be read.
     serde_json::from_str(&notification.body).unwrap_or_default()
 }
 
 /// What happened to an Issue, as a person says it.
-fn happening(happening: &str) -> &'static str {
+pub(super) fn happening(happening: &str) -> &'static str {
     match happening {
         "regression" => "Regression",
         "ended_mute" => "Mute ended",
@@ -321,7 +323,7 @@ fn happening(happening: &str) -> &'static str {
     }
 }
 
-fn issues(count: usize) -> String {
+pub(super) fn issues(count: usize) -> String {
     match count {
         1 => "1 Issue".to_owned(),
         count => format!("{count} Issues"),
@@ -329,7 +331,7 @@ fn issues(count: usize) -> String {
 }
 
 /// The text of a stranger, on one line and at most [`LONGEST_TITLE`] characters long, before it is made inert.
-fn one_line(text: &str) -> String {
+pub(super) fn one_line(text: &str) -> String {
     let text = text.chars().map(|it| match it {
         // Controls, and the marks that turn the direction of what follows.
         it if it.is_control() || matches!(it, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => ' ',

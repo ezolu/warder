@@ -270,8 +270,13 @@ impl Found {
     }
 
     /// Deletes the Member and their User, and with that their sessions and their links to set a password. What they did
-    /// keeps their id and the name that they had, so it needs no change.
+    /// keeps their id and the name that they had, so it needs no change. The Channels that email them send nothing from
+    /// now on, what waits for them neither, and they say that they need a new recipient (ADR 0023).
     fn delete(&self, transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+        transaction.execute(
+            "DELETE FROM notifications WHERE channel_id IN (SELECT id FROM channels WHERE recipient_member = ?1)",
+            [self.member],
+        )?;
         transaction.execute("DELETE FROM members WHERE id = ?1", [self.member])?;
         transaction.execute("DELETE FROM users WHERE id = ?1", [self.user])?;
         Ok(())

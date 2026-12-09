@@ -7,6 +7,7 @@
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
 
+use super::HAS_RECIPIENT;
 use crate::events::{End, Happening, State};
 
 /// How many entries of the history are read together.
@@ -139,11 +140,11 @@ fn alert(
         "INSERT INTO alerted_issues (rule_id, issue_id, organisation_id, alerted_at) VALUES (?1, ?2, ?3, ?4)
         ON CONFLICT DO UPDATE SET alerted_at = max(alerted_at, excluded.alerted_at)",
     )?;
-    let mut channels = main.prepare_cached(
+    let mut channels = main.prepare_cached(&format!(
         "SELECT channels.id FROM alert_rule_channels AS chosen
         JOIN channels ON channels.id = chosen.channel_id
-        WHERE chosen.rule_id = ?1 AND channels.is_on ORDER BY channels.id",
-    )?;
+        WHERE chosen.rule_id = ?1 AND channels.is_on AND {HAS_RECIPIENT} ORDER BY channels.id"
+    ))?;
     let now_ms = now.as_millisecond();
     for rule in rules {
         let last: Option<i64> = last_alerted

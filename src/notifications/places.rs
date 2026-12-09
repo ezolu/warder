@@ -5,6 +5,9 @@
 //! still free, and each of its Projects only while it holds fewer than are still free to the Organisation. So one alone
 //! holds at most 8. Free places go to each Organisation in turn, then to each of its Projects, and there to what has
 //! been due longest.
+//!
+//! Emails through the installation's mail server share it with everyone, so they hold at most 4 of the places, shared among
+//! them by the same rule.
 
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -19,6 +22,9 @@ use crate::room::{Sender, Sharing};
 /// How many Notifications and tests are sent at the same time.
 const MOST_AT_ONCE: usize = 16;
 
+/// How many of them may be emails through the installation's mail server.
+const MOST_EMAILS: usize = 4;
+
 /// Cloning it gives the same places.
 #[derive(Clone)]
 pub(super) struct Places(Arc<Shared>);
@@ -32,14 +38,59 @@ struct Shared {
 
 #[derive(Default)]
 struct State {
-    held: usize,
-    /// What each holds, if it is anything.
-    by_organisation: HashMap<i64, usize>,
-    by_project: HashMap<Sender, usize>,
+    all: Held,
+    /// Those that are emails through the installation's mail server.
+    emails: Held,
     /// The Channels that something is sent to now.
     busy: HashSet<i64>,
     /// Those for which a test waits. No Notification starts there meanwhile, as the test is the next thing sent.
     tests_waiting: HashMap<i64, usize>,
+}
+
+/// How many places are held, and by whom.
+#[derive(Default)]
+struct Held {
+    held: usize,
+    /// What each holds, if it is anything.
+    by_organisation: HashMap<i64, usize>,
+    by_project: HashMap<Sender, usize>,
+}
+
+impl Held {
+    fn take(&mut self, sender: Sender) {
+        self.held += 1;
+        *self
+            .by_organisation
+            .entry(sender.organisation_id)
+            .or_default() += 1;
+        *self.by_project.entry(sender).or_default() += 1;
+    }
+
+    fn give_back(&mut self, sender: Sender) {
+        self.held -= 1;
+        if is_nothing_left(self.by_organisation.get_mut(&sender.organisation_id)) {
+            self.by_organisation.remove(&sender.organisation_id);
+        }
+        if is_nothing_left(self.by_project.get_mut(&sender)) {
+            self.by_project.remove(&sender);
+        }
+    }
+
+    /// Whether `sender` may start another send, of the `most` there are, by the `sharing` rule.
+    fn may_start(&self, sharing: Sharing, most: usize, sender: Sender) -> bool {
+        let free = most - self.held;
+        let project = self.by_project.get(&sender).copied().unwrap_or_default();
+        match sharing {
+            Sharing::Projects => project < free,
+            Sharing::Organisations => {
+                let organisation = self.by_organisation.get(&sender.organisation_id);
+                let organisation = organisation.copied().unwrap_or_default();
+                // What it starts is no longer free either, so it can start half of the difference, rounded up.
+                let free_to_organisation = free.saturating_sub(organisation).div_ceil(2);
+                organisation < free && project < free_to_organisation
+            }
+        }
+    }
 }
 
 /// One place, which is given back when this is dropped.
@@ -47,18 +98,15 @@ pub(super) struct Place {
     places: Places,
     sender: Sender,
     channel: i64,
+    is_email: bool,
 }
 
 impl Drop for Place {
     fn drop(&mut self) {
         let mut state = self.places.state();
-        state.held -= 1;
-        let sender = self.sender;
-        if is_nothing_left(state.by_organisation.get_mut(&sender.organisation_id)) {
-            state.by_organisation.remove(&sender.organisation_id);
-        }
-        if is_nothing_left(state.by_project.get_mut(&sender)) {
-            state.by_project.remove(&sender);
+        state.all.give_back(self.sender);
+        if self.is_email {
+            state.emails.give_back(self.sender);
         }
         state.busy.remove(&self.channel);
         drop(state);
@@ -99,6 +147,8 @@ pub(super) struct Ready {
     pub sender: Sender,
     /// Since when its first Notification is due.
     pub due_at: Timestamp,
+    /// Whether it goes through the installation's mail server.
+    pub is_email: bool,
 }
 
 impl Places {
@@ -137,10 +187,10 @@ impl Places {
     }
 
     /// A place for a test of `channel`, once there is one. The test has to be marked with [`Places::test_waits`].
-    pub async fn for_test(&self, sender: Sender, channel: i64) -> Place {
+    pub async fn for_test(&self, sender: Sender, channel: i64, is_email: bool) -> Place {
         loop {
             let mut freed = self.freed();
-            if let Some(place) = self.take(sender, channel, true) {
+            if let Some(place) = self.take(sender, channel, is_email, true) {
                 return place;
             }
             // Cannot fail: `self` holds the sender.
@@ -176,7 +226,7 @@ impl Places {
                 for project in in_turn(projects.keys(), last) {
                     let ready = projects.get_mut(&project).expect("it is one of the keys");
                     let Some(next) = ready.pop() else { continue };
-                    match self.take(next.sender, next.channel, false) {
+                    match self.take(next.sender, next.channel, next.is_email, false) {
                         Some(place) => {
                             started.push((next, place));
                             turns.organisation = Some(organisation);
@@ -197,40 +247,26 @@ impl Places {
     }
 
     /// A place for `sender` to send to `channel`, if it may have one now. Only a test goes ahead of a test that waits.
-    fn take(&self, sender: Sender, channel: i64, is_test: bool) -> Option<Place> {
+    fn take(&self, sender: Sender, channel: i64, is_email: bool, is_test: bool) -> Option<Place> {
         let mut state = self.state();
         let is_waited_for = !is_test && state.tests_waiting.contains_key(&channel);
-        if state.busy.contains(&channel) || is_waited_for || !self.may_start(&state, sender) {
+        let sharing = self.0.sharing;
+        let may_start = state.all.may_start(sharing, MOST_AT_ONCE, sender)
+            && (!is_email || state.emails.may_start(sharing, MOST_EMAILS, sender));
+        if state.busy.contains(&channel) || is_waited_for || !may_start {
             return None;
         }
-        state.held += 1;
-        *state
-            .by_organisation
-            .entry(sender.organisation_id)
-            .or_default() += 1;
-        *state.by_project.entry(sender).or_default() += 1;
+        state.all.take(sender);
+        if is_email {
+            state.emails.take(sender);
+        }
         state.busy.insert(channel);
         Some(Place {
             places: self.clone(),
             sender,
             channel,
+            is_email,
         })
-    }
-
-    /// Whether `sender` may start another send.
-    fn may_start(&self, state: &State, sender: Sender) -> bool {
-        let free = MOST_AT_ONCE - state.held;
-        let project = state.by_project.get(&sender).copied().unwrap_or_default();
-        match self.0.sharing {
-            Sharing::Projects => project < free,
-            Sharing::Organisations => {
-                let organisation = state.by_organisation.get(&sender.organisation_id);
-                let organisation = organisation.copied().unwrap_or_default();
-                // What it starts is no longer free either, so it can start half of the difference, rounded up.
-                let free_to_organisation = free.saturating_sub(organisation).div_ceil(2);
-                organisation < free && project < free_to_organisation
-            }
-        }
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -265,7 +301,18 @@ mod tests {
                 project_id,
             },
             due_at: Timestamp::from_second(due).unwrap(),
+            is_email: false,
         }
+    }
+
+    /// The same, as emails through the installation's mail server.
+    fn emails(organisation: i64, project: i64, first_channel: i64, count: i64) -> Vec<Ready> {
+        let many = many(organisation, project, first_channel, count).into_iter();
+        many.map(|ready| Ready {
+            is_email: true,
+            ..ready
+        })
+        .collect()
     }
 
     /// One Channel for each of `count`, all due at once.
@@ -337,8 +384,26 @@ mod tests {
         assert!(places.share(&mut turns, vec![ready(1, 1, 5, 0)]).is_empty());
         drop(started);
         assert!(places.is_free(5));
-        assert_eq!(places.state().held, 0);
-        assert!(places.state().by_project.is_empty());
+        assert_eq!(places.state().all.held, 0);
+        assert!(places.state().all.by_project.is_empty());
+    }
+
+    #[test]
+    fn emails_through_the_installation_hold_at_most_4_places_shared_by_the_same_rule() {
+        let places = Places::new(Sharing::Projects);
+        let mut turns = Turns::default();
+        let noisy = places.share(&mut turns, emails(1, 1, 1, 10));
+        assert_eq!(channels(&noisy), [1, 2]);
+        let others = [emails(1, 2, 100, 10), emails(1, 3, 200, 10)].concat();
+        let others = places.share(&mut turns, others);
+        assert_eq!(channels(&others), [100, 200]);
+        // The rest go to everything else.
+        let webhooks = places.share(&mut turns, many(1, 4, 300, 20));
+        assert_eq!(webhooks.len(), 6);
+        assert!(places.share(&mut turns, emails(1, 5, 400, 1)).is_empty());
+        drop((noisy, others, webhooks));
+        assert_eq!(places.state().emails.held, 0);
+        assert!(places.state().emails.by_organisation.is_empty());
     }
 
     #[tokio::test]
@@ -351,7 +416,7 @@ mod tests {
         };
         let busy = places.share(&mut turns, vec![ready(1, 1, 5, 0)]);
         let waits = places.test_waits(5);
-        let test = places.for_test(sender, 5);
+        let test = places.for_test(sender, 5, false);
         tokio::pin!(test);
         assert!(futures_poll(&mut test).is_none());
         // While it waits, nothing else starts there.

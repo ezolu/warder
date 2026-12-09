@@ -26,7 +26,7 @@
 <section class="section-row" aria-labelledby="channels">
 <div>
 <h2 id="channels">Channels</h2>
-<p class="help">Where this Project’s Notifications go: a chat in Slack, Mattermost, Discord, Telegram or Teams, or a webhook. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
+<p class="help">Where this Project’s Notifications go: an email to a Member or another address, a chat in Slack, Mattermost, Discord, Telegram or Teams, or a webhook. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
 </div>
 <div class="stack">
 {%- if channels.is_empty() %}
@@ -35,7 +35,10 @@
 <ul class="rows">
 {%- for channel in channels %}
 <li>
-<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) | Some(HeldBack::MailServer { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when Some(HeldBack::NeedsRecipient) %}<span class="badge" data-variant="destructive">Not sending</span>{% when Some(HeldBack::TurnedOff) %}<span class="badge" data-variant="info">Not sending</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+{%- if channel.recipient.is_some() %}
+<p class="help">To {{ self.recipient_of(channel) }}{% if channel.has_own_smtp %}, through its own SMTP server{% endif %}</p>
+{%- endif %}
 {%- match channel.held_back %}
 {%- when Some(HeldBack::Stopped { at, stop }) %}
 <p class="banner" data-variant="destructive"><b>Stopped {{ self::date(at) }}.</b> {{ stop.explained() }} Nothing is sent to it until it is resumed. What waits for it is kept for a day.</p>
@@ -45,6 +48,12 @@
 <p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}, as every {{ channel.kind.name() }} Channel on this server does.</b> {{ channel.kind.name() }} limits what this server sends, to all of its Channels. Then one Notification tests it. Nothing is wrong with this Channel, and this does not count as a failure.</p>
 {%- when Some(HeldBack::Asked { until }) %}
 <p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}</b>, as the receiver asked.</p>
+{%- when Some(HeldBack::MailServer { until, after }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}, as every email through this server’s mail server does.</b> The mail server failed: {{ after.explained() }} Then one email tests it. Nothing is wrong with this Channel, and this does not count as a failure.</p>
+{%- when Some(HeldBack::NeedsRecipient) %}
+<p class="banner" data-variant="destructive"><b>Needs a new recipient.</b> {{ Self::member_of(channel) }} is no longer a Member of {{ member.organisation.name }}, so this Channel sends nothing. Choose who gets its emails instead.</p>
+{%- when Some(HeldBack::TurnedOff) %}
+<p class="banner" data-variant="info"><b>Turned off by the Member.</b> {{ Self::member_of(channel) }} turned off this Organisation’s Notification emails on their Account page, so this Channel sends nothing. Only they can turn them on.</p>
 {%- when Some(HeldBack::Spaced { until }) %}
 <p class="help">It sent 5 Notifications in a short time, so the next waits until {{ self::date(until) }}. After 5, a Channel gets one every 10 seconds.</p>
 {%- when None %}
@@ -72,7 +81,7 @@
 <p class="help">{{ waiting.notifications }} Notification{% if waiting.notifications != 1 %}s{% endif %} with {{ waiting.issues }} Issue{% if waiting.issues != 1 %}s{% endif %} wait{% if waiting.notifications == 1 %}s{% endif %}. The next is due {{ self::date(waiting.next_at) }}.</p>
 {%- endif %}
 <div class="key-actions">
-{%- if channel.is_on && muted_since.is_none() %}
+{%- if channel.is_on && muted_since.is_none() && !self.lacks_recipient(channel) %}
 <form method="post" action="{{ self.manage(channel, "test") }}">
 {{ visit.form_token() }}
 <button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
@@ -91,7 +100,7 @@
 <button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}"{% if channel.is_on %} title="The Notifications that wait for it are deleted."{% endif %}>{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
 </form>
 <details class="inline"{% if self.is_changing(channel) %} open{% endif %}>
-<summary class="btn" data-variant="secondary" aria-label="Change {{ channel.name }}">Change</summary>
+<summary class="btn" data-variant="{% if self.needs_recipient(channel) %}primary{% else %}secondary{% endif %}" aria-label="Change {{ channel.name }}">{% if self.needs_recipient(channel) %}Choose a recipient{% else %}Change{% endif %}</summary>
 <form method="post" action="{{ self.manage(channel, "settings") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="kind" value="{{ channel.kind.key() }}">
@@ -130,7 +139,7 @@
 {{ visit.form_token() }}
 <input type="hidden" name="kind" value="{{ kind.key() }}">
 {{ self.fields_to_add(kind)|safe }}
-<div><button>Add {% if kind == Kind::Webhook %}webhook{% else %}{{ kind.name() }}{% endif %} Channel</button></div>
+<div><button>Add {% if kind == Kind::Webhook %}webhook{% else if kind == Kind::Email %}email{% else %}{{ kind.name() }}{% endif %} Channel</button></div>
 </form>
 </details>
 {%- endfor %}

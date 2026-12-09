@@ -10,6 +10,10 @@
 <p class="banner" data-variant="success" role="status"><b>Your password was changed.</b> You are signed in here, and signed out everywhere else.</p>
 {%- else if news.changed == "email" %}
 <p class="banner" data-variant="success" role="status"><b>Your address is now {{ member.user.email }}.</b> Sign in with it from now on.</p>
+{%- else if news.changed == "emails-off" && !wants_emails %}
+<p class="banner" data-variant="success" role="status"><b>You no longer get the Notifications of {{ member.organisation.name }} by email.</b> Emails about your sign-in and the Organisation still arrive.</p>
+{%- else if news.changed == "emails-on" && wants_emails %}
+<p class="banner" data-variant="success" role="status"><b>You get the Notifications of {{ member.organisation.name }} by email again.</b></p>
 {%- else if news.changed == "2fa" && two_factor.is_none() %}
 <p class="banner" data-variant="success" role="status"><b>2FA is off.</b> You sign in with only your password, and your recovery codes no longer work.</p>
 {%- endif %}
@@ -63,6 +67,18 @@
 <p>It cannot be changed, because this server cannot send email, and only a link sent to the new address can prove that it is yours. Whoever runs the server can set a mail server.</p>
 {%- endif %}
 </div>
+</section>
+<section class="section-row" aria-labelledby="notification-emails">
+<div>
+<h2 id="notification-emails">Notification emails</h2>
+<p class="help">Whether the email Channels of {{ member.organisation.name }} send to you. Not emails about your sign-in or the Organisation itself.</p>
+</div>
+<form class="stack" method="post" action="{{ visit.links.of_installation(NOTIFICATIONS) }}">
+{{ visit.form_token() }}
+<div class="checks"><label><input type="checkbox" name="emails" value="on"{% if wants_emails %} checked{% endif %}>Email me the Notifications of {{ member.organisation.name }}</label></div>
+<p class="help">{% if emailing.is_empty() %}No Channel emails you.{% else %}Channels that email you: {{ self.emailing_them() }}{% endif %}</p>
+<div><button data-variant="secondary">Save choice</button></div>
+</form>
 </section>
 <section class="section-row" aria-labelledby="password">
 <div>
@@ -129,7 +145,7 @@
 <summary class="btn" data-variant="secondary">{{ visit.icon("log-out") }}Leave</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
-<p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.</p>
+<p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.{% if !emailing.is_empty() %} The Channels that email you stop.{% endif %}</p>
 {%- for field in self.proof(Asking::Leaving) %}
 {{ field }}
 {%- endfor %}

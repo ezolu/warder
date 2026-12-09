@@ -9,7 +9,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 use tokio::{sync::watch, task::AbortHandle};
 
-use super::{Channels, Connection, Notification, from_json, pausing, to_json};
+use super::{Channels, Connection, Notification, email, from_json, pausing, to_json};
 use crate::{people::Member, projects::Project, room::Sender, storage};
 
 /// The tests under way, at most one for each Channel. A clone has the same.
@@ -146,7 +146,16 @@ impl Channels {
                     Ok(from_json::<Connection>(row, 0)?.map(|it| (it, sender)))
                 },
             );
-            Ok::<_, storage::Error>(started.optional()?.flatten())
+            let Some((mut connection, sender)) = started.optional()?.flatten() else {
+                return Ok(None);
+            };
+            // An email Channel without a recipient sends nothing, tests neither.
+            if !email::address(transaction, channel, &mut connection)? {
+                let sql = "UPDATE channels SET test_id = NULL, tested_at = NULL WHERE id = ?1";
+                transaction.execute(sql, [channel])?;
+                return Ok(None);
+            }
+            Ok::<_, storage::Error>(Some((connection, sender)))
         };
         // It may just have been turned off or deleted.
         let Some((connection, sender)) = self.storage.write(start).await? else {
@@ -157,8 +166,9 @@ impl Channels {
         // follows.
         let _waits = self.places.test_waits(channel);
         let kind = connection.kind();
+        let is_email = email::is_through_installation(&connection.destination());
         let place = loop {
-            let place = self.places.for_test(sender, channel).await;
+            let place = self.places.for_test(sender, channel, is_email).await;
             let now = self.clock.now();
             let take_turn = move |transaction: &Transaction<'_>| {
                 if let Some(until) = pausing::destination_waits(transaction, channel, now)? {
@@ -177,7 +187,7 @@ impl Channels {
             }
         };
         let now = self.clock.now();
-        let attempt = connection.send(&self.connector, notification, now).await;
+        let attempt = connection.send(self, notification, now).await;
         let outcome = attempt.outcome;
         tracing::info!(channel, ?outcome, "tested a Channel");
         let (id, now) = (notification.id.clone(), self.clock.now());

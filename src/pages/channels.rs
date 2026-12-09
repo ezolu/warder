@@ -25,11 +25,12 @@ use super::{
 use crate::{
     links::Link,
     notifications::{
-        AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Reconnect,
-        Saved, Settings, TestState,
+        AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Recipient,
+        Reconnect, Saved, Settings, TestState, To,
+        email::{LONGEST_SMTP, OwnSmtp},
         webhook::{Address, LONGEST_ADDRESS, Secret},
     },
-    people::{LONGEST_NAME, Member, name_problem},
+    people::{LONGEST_NAME, Member, email_problem, name_problem, normal_email},
     projects::Project,
 };
 
@@ -59,6 +60,11 @@ pub struct Typed {
     address: String,
     token: String,
     chat: String,
+    /// For an email Channel: `member` or `address`.
+    to: String,
+    member: String,
+    email: String,
+    smtp: String,
 }
 
 #[derive(Deserialize)]
@@ -73,6 +79,101 @@ struct Problems {
     address: Option<&'static str>,
     token: Option<&'static str>,
     chat: Option<&'static str>,
+    member: Option<&'static str>,
+    email: Option<&'static str>,
+    smtp: Option<&'static str>,
+}
+
+/// What was read from a form for an email Channel.
+struct ReadEmail {
+    name: String,
+    to: To,
+    smtp: Option<OwnSmtp>,
+}
+
+const MEMBER_GONE: &str = "This Member is no longer one. Choose another.";
+
+/// The fields of an email Channel.
+#[derive(Template)]
+#[template(path = "projects/email_fields.html")]
+struct EmailFields<'a> {
+    suffix: String,
+    ids: [String; 3],
+    name: &'a str,
+    name_problem: Option<&'static str>,
+    is_address: bool,
+    chosen: Option<i64>,
+    members: &'a [Member],
+    member_problem: Option<&'static str>,
+    email: &'a str,
+    email_problem: Option<&'static str>,
+    smtp_problem: Option<&'static str>,
+    /// Whether the installation can send email.
+    can_email: bool,
+    /// Whether it is about a Channel that has its own SMTP server.
+    has_own_smtp: bool,
+    /// Whether the first field with a problem is one of those three, and which.
+    focus: Option<usize>,
+}
+
+impl HtmlSafe for EmailFields<'_> {}
+
+impl EmailFields<'_> {
+    fn name(&self) -> Field<'_> {
+        let field = Field::new("Name", "name", "text", "off")
+            .id(&self.ids[0])
+            .value(self.name)
+            .longest(LONGEST_NAME)
+            .problem(self.name_problem);
+        self.focused(field, 0)
+    }
+
+    fn address(&self) -> Field<'_> {
+        let field = Field::new("Address", "email", "email", "off")
+            .id(&self.ids[1])
+            .value(self.email)
+            .optional("oncall@example.com")
+            .help("Such as a shared mailbox. If it is a Member’s, they are chosen.")
+            .problem(self.email_problem);
+        self.focused(field, 1)
+    }
+
+    fn smtp(&self) -> Field<'_> {
+        let help = match (self.can_email, self.has_own_smtp) {
+            (_, true) => {
+                "Its own SMTP server is kept if this is left empty. It is not shown again."
+            }
+            (true, false) => {
+                "Mail leaves from that server, such as smtps://name:password@smtp.example.com:465/?from=warder@example.com. \
+                It is not shown again."
+            }
+            (false, false) => {
+                "This server cannot send email itself, so enter an SMTP server for this Channel, such as \
+                smtps://name:password@smtp.example.com:465/?from=warder@example.com. It is not shown again."
+            }
+        };
+        let field = Field::new("SMTP server", "smtp", "password", "off")
+            .id(&self.ids[2])
+            .longest(LONGEST_SMTP)
+            .help(help)
+            .problem(self.smtp_problem);
+        let field = match self.can_email || self.has_own_smtp {
+            true => field.optional("smtps://…"),
+            false => field,
+        };
+        self.focused(field, 2)
+    }
+
+    fn is_chosen(&self, member: &Member) -> bool {
+        self.chosen == Some(member.id)
+    }
+
+    fn focused<'a>(&self, field: Field<'a>, which: usize) -> Field<'a> {
+        match self.focus == Some(which) {
+            true => field.focused(),
+            false => field,
+        }
+    }
 }
 
 /// What was read from a form for a Channel. What may be left out is `None`.
@@ -205,7 +306,7 @@ impl RuleFields<'_> {
 enum News {
     None,
     Done(Done),
-    Refused(Refused),
+    Refused(Box<Refused>),
     RefusedRule(RefusedRule),
     /// A secret that was just made, and whether it takes the place of another.
     Secret(Secret, bool),
@@ -220,6 +321,10 @@ struct Notifications<'a> {
     tabs: Tabs<'a>,
     channels: Vec<Channel>,
     rules: Vec<AlertRule>,
+    /// Whom an email Channel can send to.
+    members: Vec<Member>,
+    /// Whether the installation can send email.
+    can_email: bool,
     /// Since when the Operator has muted all Notifications, if they have.
     muted_since: Option<jiff::Timestamp>,
     /// What a new rule starts with.
@@ -251,7 +356,7 @@ impl Notifications<'_> {
         self.refused(None).is_some_and(|it| it.kind == *kind)
     }
 
-    fn kinds() -> [Kind; 6] {
+    fn kinds() -> [Kind; 7] {
         Kind::ALL
     }
 
@@ -325,6 +430,9 @@ impl Notifications<'_> {
     fn fields_to_add(&self, kind: &Kind) -> String {
         let refused = self.refused(None).filter(|it| it.kind == *kind);
         let name = refused.map_or("", |it| &it.typed.name);
+        if *kind == Kind::Email {
+            return self.email_fields(None, refused, "-email", name).to_string();
+        }
         draw_fields(*kind, refused, &format!("-{}", kind.key()), name, false)
     }
 
@@ -332,7 +440,89 @@ impl Notifications<'_> {
         let refused = self.refused(Some(channel.id));
         let name = refused.map_or(&channel.name, |it| &it.typed.name);
         let of_channel = format!("-{}", channel.id);
+        if channel.kind == Kind::Email {
+            return self
+                .email_fields(Some(channel), refused, &of_channel, name)
+                .to_string();
+        }
         draw_fields(channel.kind, refused, &of_channel, name, true)
+    }
+
+    /// The fields of a new email Channel, or of `channel`, with what was typed if it was `refused`.
+    fn email_fields<'a>(
+        &'a self,
+        channel: Option<&'a Channel>,
+        refused: Option<&'a Refused>,
+        suffix: &str,
+        name: &'a str,
+    ) -> EmailFields<'a> {
+        let problems = refused.map(|it| &it.problems);
+        let problem = |of: fn(&Problems) -> Option<&'static str>| problems.and_then(of);
+        let (is_address, chosen, email) =
+            match (refused, channel.and_then(|it| it.recipient.as_ref())) {
+                (Some(refused), _) => {
+                    let typed = &refused.typed;
+                    (
+                        typed.to == "address",
+                        typed.member.parse().ok(),
+                        typed.email.as_str(),
+                    )
+                }
+                (None, Some(Recipient::Address(address))) => (true, None, address.as_str()),
+                (None, Some(Recipient::Member { id, .. })) => (false, Some(*id), ""),
+                (None, _) => (false, None, ""),
+            };
+        let all = [
+            problem(|it| it.name),
+            problem(|it| it.email).filter(|_| is_address),
+            problem(|it| it.smtp),
+        ];
+        EmailFields {
+            ids: ["name", "email", "smtp"].map(|field| format!("{field}{suffix}")),
+            suffix: suffix.to_owned(),
+            name,
+            name_problem: problem(|it| it.name),
+            is_address,
+            chosen,
+            members: &self.members,
+            member_problem: problem(|it| it.member),
+            email,
+            email_problem: problem(|it| it.email),
+            smtp_problem: problem(|it| it.smtp),
+            can_email: self.can_email,
+            has_own_smtp: channel.is_some_and(|it| it.has_own_smtp),
+            focus: all.iter().position(Option::is_some),
+        }
+    }
+
+    /// Whether `channel` sends nothing because of its recipient.
+    fn lacks_recipient(&self, channel: &Channel) -> bool {
+        matches!(
+            channel.held_back,
+            Some(HeldBack::NeedsRecipient | HeldBack::TurnedOff)
+        )
+    }
+
+    fn needs_recipient(&self, channel: &Channel) -> bool {
+        matches!(channel.held_back, Some(HeldBack::NeedsRecipient))
+    }
+
+    /// Who an email Channel sends to, as its row says it.
+    fn recipient_of(&self, channel: &Channel) -> String {
+        match &channel.recipient {
+            Some(Recipient::Member { name, email, .. }) => format!("{name}, {email}"),
+            Some(Recipient::Former { name }) => format!("{name}, former Member"),
+            Some(Recipient::Address(address)) => address.clone(),
+            None => String::new(),
+        }
+    }
+
+    /// The name of the Member who was or is the recipient of `channel`.
+    fn member_of(channel: &Channel) -> &str {
+        match &channel.recipient {
+            Some(Recipient::Member { name, .. } | Recipient::Former { name }) => name,
+            _ => "",
+        }
     }
 }
 
@@ -353,7 +543,7 @@ fn address_help(kind: Kind) -> &'static str {
             "The address of a workflow in Teams that posts to a chat or channel when a webhook request is received, \
             and that anyone may start. It is not shown again."
         }
-        Kind::Webhook | Kind::Telegram => {
+        Kind::Webhook | Kind::Telegram | Kind::Email => {
             "Where requests are sent, such as https://example.com/hooks/1. It is not shown again."
         }
     }
@@ -455,7 +645,49 @@ impl Typed {
                 address: address.err(),
                 token: token.err(),
                 chat: chat.err(),
+                ..Problems::default()
             }),
+        }
+    }
+
+    /// The name, recipient and SMTP server of an email Channel. The server may only be left out if it `may_lack_smtp`.
+    fn read_email(&self, may_lack_smtp: bool) -> Result<ReadEmail, Problems> {
+        let name = self.name.trim();
+        let mut problems = Problems {
+            name: name_problem(name),
+            ..Problems::default()
+        };
+        let to = match self.to.as_str() {
+            "address" => {
+                let email = normal_email(&self.email);
+                problems.email = email_problem(&email);
+                Some(To::Address(email))
+            }
+            _ => match self.member.parse() {
+                Ok(member) => Some(To::Member(member)),
+                Err(_) => {
+                    problems.member = Some("Choose a Member.");
+                    None
+                }
+            },
+        };
+        let smtp = match self.smtp.trim() {
+            "" if may_lack_smtp => Ok(None),
+            "" => {
+                Err("This server cannot send email itself. Enter an SMTP server for this Channel.")
+            }
+            typed => typed.parse().map(Some),
+        };
+        let smtp = smtp.map_err(|problem| problems.smtp = Some(problem)).ok();
+        match (to, smtp) {
+            (Some(to), Some(smtp)) if problems.name.is_none() && problems.email.is_none() => {
+                Ok(ReadEmail {
+                    name: name.to_owned(),
+                    to,
+                    smtp,
+                })
+            }
+            _ => Err(problems),
         }
     }
 }
@@ -513,6 +745,8 @@ async fn draw(
         },
         channels,
         rules: app.channels.rules(project).await?,
+        members: app.people.members(&member.organisation).await?,
+        can_email: app.mailer.is_some(),
         muted_since: app.channels.muted_since(),
         new_rule,
         news,
@@ -535,6 +769,33 @@ pub async fn add(
 ) -> Result<Response, Failure> {
     let kind = typed.kind().ok_or(Failure::NotFound)?;
     let (channels, project) = (&app.channels, &open.project);
+    if kind == Kind::Email {
+        let mut problems = match typed.read_email(app.mailer.is_some()) {
+            Ok(read) => {
+                let adding = channels.add_email(&member, project, read.name, read.to, read.smtp);
+                if adding.await? {
+                    return Ok(back(&app, &member, &open, "?done=added"));
+                }
+                Problems::default()
+            }
+            Err(problems) => problems,
+        };
+        if problems.member.is_none()
+            && problems.email.is_none()
+            && problems.name.is_none()
+            && problems.smtp.is_none()
+        {
+            problems.member = Some(MEMBER_GONE);
+        }
+        let refused = Refused {
+            channel: None,
+            kind,
+            typed,
+            problems,
+        };
+        let news = News::Refused(Box::new(refused));
+        return draw(&app, &visit, &member, &open, news).await;
+    }
     let news = match typed.read(kind, false) {
         Ok(read) => {
             let connect = match (kind, read.address, read.token, read.chat) {
@@ -553,12 +814,12 @@ pub async fn add(
                 .await?;
             return Ok(back(&app, &member, &open, "?done=added"));
         }
-        Err(problems) => News::Refused(Refused {
+        Err(problems) => News::Refused(Box::new(Refused {
             channel: None,
             kind,
             typed,
             problems,
-        }),
+        })),
     };
     draw(&app, &visit, &member, &open, news).await
 }
@@ -572,6 +833,37 @@ pub async fn change(
     Form(typed): Form<Typed>,
 ) -> Result<Response, Failure> {
     let kind = typed.kind().ok_or(Failure::NotFound)?;
+    if kind == Kind::Email {
+        let problems = match typed.read_email(true) {
+            Ok(read) => {
+                let changing = app.channels.change_email(
+                    &member,
+                    &open.project,
+                    channel,
+                    read.name,
+                    read.to,
+                    read.smtp,
+                );
+                match changing.await? {
+                    None => return Err(Failure::NotFound),
+                    Some(true) => return Ok(back(&app, &member, &open, "?done=saved")),
+                    Some(false) => Problems {
+                        member: Some(MEMBER_GONE),
+                        ..Problems::default()
+                    },
+                }
+            }
+            Err(problems) => problems,
+        };
+        let refused = Refused {
+            channel: Some(channel),
+            kind,
+            typed,
+            problems,
+        };
+        let news = News::Refused(Box::new(refused));
+        return draw(&app, &visit, &member, &open, news).await;
+    }
     match typed.read(kind, true) {
         Ok(read) => {
             let project = &open.project;
@@ -593,7 +885,8 @@ pub async fn change(
                 typed,
                 problems,
             };
-            draw(&app, &visit, &member, &open, News::Refused(refused)).await
+            let news = News::Refused(Box::new(refused));
+            draw(&app, &visit, &member, &open, news).await
         }
     }
 }

@@ -4,6 +4,7 @@
 //! which the pages show, has nothing of it.
 
 mod chat;
+pub mod email;
 mod gathering;
 mod pausing;
 mod places;
@@ -28,6 +29,7 @@ pub use self::{
 };
 use self::{
     chat::{Chat, Telegram},
+    email::Mail,
     places::Places,
     testing::Tests,
     webhook::{Address, Secret, Webhook},
@@ -35,7 +37,7 @@ use self::{
 use crate::{
     Clock,
     links::Links,
-    mailer::Mailer,
+    mailer::{Mailer, Step},
     outbound::{Connector, Outbound, Problem},
     people::{Member, hex},
     projects::Project,
@@ -57,7 +59,50 @@ pub struct Channel {
     pub held_back: Option<HeldBack>,
     /// How many Notifications waited a day for it and were dropped, since it was last turned on.
     pub dropped: i64,
+    /// Who an email Channel sends to.
+    pub recipient: Option<Recipient>,
+    /// Whether an email Channel sends through an SMTP server of its own.
+    pub has_own_smtp: bool,
 }
+
+/// Who an email Channel sends to.
+pub enum Recipient {
+    Member {
+        /// Of their membership.
+        id: i64,
+        name: String,
+        email: String,
+        /// Whether they want this Organisation's Notifications by email.
+        wants_emails: bool,
+    },
+    /// A Member who has left or was removed, with the name that they had.
+    Former {
+        name: String,
+    },
+    Address(String),
+}
+
+/// Who an email Channel is to send to, as it was chosen.
+pub enum To {
+    /// By the id of their membership.
+    Member(i64),
+    /// Another address. If it is a Member's, they are chosen.
+    Address(String),
+}
+
+/// A Channel that emails a Member, for the pages about them.
+pub struct EmailsMember {
+    /// The id of their membership.
+    pub member: i64,
+    pub channel_name: String,
+    pub project: i64,
+    pub project_name: String,
+}
+
+/// In SQL, whether the Channel `channels` may send now as far as its recipient goes: it has one, and if it is a Member,
+/// they want the emails. A Channel that may not gathers nothing.
+const HAS_RECIPIENT: &str = "(channels.recipient_member IS NULL OR EXISTS (SELECT 1 FROM members
+    WHERE members.id = channels.recipient_member AND members.notification_emails))";
 
 /// Why a Channel that is on does not send.
 pub enum HeldBack {
@@ -82,6 +127,15 @@ pub enum HeldBack {
     Spaced {
         until: Timestamp,
     },
+    /// Every email through the installation's mail server waits, after it failed.
+    MailServer {
+        until: Timestamp,
+        after: Outcome,
+    },
+    /// Its recipient was a Member, who is no longer.
+    NeedsRecipient,
+    /// Its recipient, a Member, turned off this Organisation's Notification emails.
+    TurnedOff,
 }
 
 pub struct Waiting {
@@ -114,12 +168,26 @@ pub enum Outcome {
     Failed(Problem),
     /// The provider said that it limits this server's own address, and so all of its Channels.
     Limited,
+    /// The mail server took the email.
+    Mailed,
+    /// The mail server refused at `step`, with its code if it gave one. Without one, it offers nothing there that Warder
+    /// can use, such as a way to sign in.
+    MailRefused {
+        step: Step,
+        code: Option<u16>,
+    },
+    /// The mail server's answer at `step` was missing, or could not be read.
+    MailFailed {
+        step: Step,
+    },
+    /// An email was to go through the installation's mail server, and there is none.
+    NoMailServer,
 }
 
 impl Outcome {
     /// Whether the receiver took it.
     pub fn is_delivered(self) -> bool {
-        matches!(self, Self::Answered(200..=299))
+        matches!(self, Self::Answered(200..=299) | Self::Mailed)
     }
 
     /// What to know about one that was not delivered, and what to do, for a page or an email.
@@ -133,6 +201,32 @@ impl Outcome {
             }
             Self::Answered(status) => {
                 return format!("The receiver refused it with the status {status}.");
+            }
+            Self::MailRefused {
+                step,
+                code: Some(code),
+            } => {
+                return format!(
+                    "The mail server refused {} with the code {code}.",
+                    what_of(step)
+                );
+            }
+            Self::MailRefused { step, code: None } => {
+                return format!(
+                    "The mail server offers nothing that Warder can use for {}.",
+                    what_of(step)
+                );
+            }
+            Self::MailFailed { step } => {
+                return format!(
+                    "The mail server gave no answer that Warder could read, at {}.",
+                    what_of(step)
+                );
+            }
+            Self::Mailed => "The mail server took it.",
+            Self::NoMailServer => {
+                "This server has no mail server to send email through. The Operator can set one, or the Channel can \
+                have an SMTP server of its own."
             }
             Self::Limited => {
                 "The provider limits what this server sends, to every one of its Channels, so they all wait. \
@@ -166,6 +260,18 @@ impl Outcome {
     }
 }
 
+/// What a mail server was asked at `step`, as in "refused {}".
+fn what_of(step: Step) -> &'static str {
+    match step {
+        Step::Connection => "the connection",
+        Step::Encryption => "to encrypt the connection",
+        Step::SignIn => "the sign-in",
+        Step::Sender => "the sender",
+        Step::Recipient => "the recipient",
+        Step::Message => "the email",
+    }
+}
+
 /// What came of one attempt, with what the receiver asked for.
 #[derive(Clone, Copy, Debug)]
 struct Attempt {
@@ -183,10 +289,12 @@ pub enum Kind {
     Discord,
     Telegram,
     Teams,
+    Email,
 }
 
 impl Kind {
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
+        Self::Email,
         Self::Slack,
         Self::Mattermost,
         Self::Discord,
@@ -204,6 +312,7 @@ impl Kind {
             Self::Discord => "discord",
             Self::Telegram => "telegram",
             Self::Teams => "teams",
+            Self::Email => "email",
         }
     }
 
@@ -220,13 +329,14 @@ impl Kind {
             Self::Discord => "Discord",
             Self::Telegram => "Telegram",
             Self::Teams => "Teams",
+            Self::Email => "Email",
         }
     }
 
     /// The least time between two messages to the same destination (ADR 0024).
     fn gap(self) -> SignedDuration {
         match self {
-            Self::Webhook => SignedDuration::ZERO,
+            Self::Webhook | Self::Email => SignedDuration::ZERO,
             Self::Slack | Self::Mattermost => SignedDuration::from_secs(1),
             Self::Discord => SignedDuration::from_secs(2),
             Self::Telegram => SignedDuration::from_secs(4),
@@ -256,6 +366,7 @@ enum Connection {
     Discord(Chat),
     Telegram(Telegram),
     Teams(Chat),
+    Email(Mail),
 }
 
 impl Connection {
@@ -267,17 +378,20 @@ impl Connection {
             Self::Discord(_) => Kind::Discord,
             Self::Telegram(_) => Kind::Telegram,
             Self::Teams(_) => Kind::Teams,
+            Self::Email(_) => Kind::Email,
         }
     }
 
     /// Sends `notification` in one attempt.
     async fn send(
         &self,
-        connector: &Connector,
+        channels: &Channels,
         notification: &Notification,
         now: Timestamp,
     ) -> Attempt {
+        let connector = &channels.connector;
         match self {
+            Self::Email(mail) => mail.send(channels, notification, now).await,
             Self::Webhook(webhook) => webhook.send(connector, notification, now).await,
             Self::Telegram(telegram) => telegram.send(connector, notification).await,
             Self::Slack(chat)
@@ -292,6 +406,7 @@ impl Connection {
     fn destination(&self) -> String {
         match self {
             Self::Webhook(webhook) => webhook.destination(),
+            Self::Email(mail) => mail.destination(),
             Self::Telegram(telegram) => telegram.destination(),
             Self::Slack(chat)
             | Self::Mattermost(chat)
@@ -416,7 +531,13 @@ impl Channels {
                     (SELECT asked_until FROM destinations WHERE key = destination),
                     (SELECT max(coalesce(asked_until, 0), coalesce(next_at, 0)) FROM destinations
                         WHERE key = {LIMITED}),
-                    dropped, (SELECT key FROM json_each(connection))
+                    dropped, (SELECT key FROM json_each(connection)),
+                    recipient_member, recipient_name, recipient_address,
+                    (SELECT json_array(users.name, users.email,
+                        CASE WHEN members.notification_emails THEN json('true') ELSE json('false') END) FROM members
+                        JOIN users ON users.id = members.user_id WHERE members.id = recipient_member),
+                    json_extract(connection, '$.email.smtp') IS NOT NULL,
+                    (SELECT failed_with FROM destinations WHERE key = {LIMITED})
                 FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id"
             );
             let mut query = transaction.prepare_cached(&sql)?;
@@ -437,10 +558,29 @@ impl Channels {
                     None => None,
                 };
                 let is_on = row.get(2)?;
-                let held_back = match is_on {
+                let recipient = recipient(row, 17)?;
+                let mut held_back = match is_on {
                     true => pausing::held_back(row, 8, now, waiting.is_some())?,
                     false => None,
                 };
+                if let (Some(HeldBack::Limited { until }), Some(after)) =
+                    (&held_back, from_json(row, 22)?)
+                {
+                    held_back = Some(HeldBack::MailServer {
+                        until: *until,
+                        after,
+                    });
+                }
+                match &recipient {
+                    Some(Recipient::Former { .. }) if is_on => {
+                        held_back = Some(HeldBack::NeedsRecipient);
+                    }
+                    Some(Recipient::Member {
+                        wants_emails: false,
+                        ..
+                    }) if is_on => held_back = Some(HeldBack::TurnedOff),
+                    _ => {}
+                }
                 let kind: String = row.get(16)?;
                 let kind = Kind::from_key(&kind).ok_or_else(|| {
                     rusqlite::Error::InvalidColumnType(16, "kind".to_owned(), Type::Text)
@@ -454,6 +594,8 @@ impl Channels {
                     waiting,
                     held_back,
                     dropped: row.get(15)?,
+                    recipient,
+                    has_own_smtp: row.get(21)?,
                 })
             })?;
             Ok::<_, storage::Error>(channels.collect::<Result<Vec<_>, _>>()?)
@@ -501,7 +643,7 @@ impl Channels {
             Connect::Chat(Kind::Mattermost, address) => Connection::Mattermost(Chat { address }),
             Connect::Chat(Kind::Discord, address) => Connection::Discord(Chat { address }),
             Connect::Chat(Kind::Teams, address) => Connection::Teams(Chat { address }),
-            Connect::Chat(Kind::Webhook | Kind::Telegram, _) => {
+            Connect::Chat(Kind::Webhook | Kind::Telegram | Kind::Email, _) => {
                 unreachable!("they are not added with an address of a chat")
             }
             Connect::Telegram { token, chat } => Connection::Telegram(Telegram { token, chat }),
@@ -648,6 +790,26 @@ impl Channels {
         }
         Ok(deleted)
     }
+}
+
+/// Who an email Channel sends to, from the columns from `first` on: `recipient_member`, `recipient_name`,
+/// `recipient_address`, and the Member's name, address and choice about emails as JSON, if they are one.
+fn recipient(row: &Row<'_>, first: usize) -> rusqlite::Result<Option<Recipient>> {
+    let member: Option<i64> = row.get(first)?;
+    let address: Option<String> = row.get(first + 2)?;
+    let found: Option<(String, String, bool)> = from_json(row, first + 3)?;
+    Ok(match (member, found, address) {
+        (Some(id), Some((name, email, wants_emails)), _) => Some(Recipient::Member {
+            id,
+            name,
+            email,
+            wants_emails,
+        }),
+        (Some(_), None, _) => Some(Recipient::Former {
+            name: row.get::<_, Option<String>>(first + 1)?.unwrap_or_default(),
+        }),
+        (None, _, address) => address.map(Recipient::Address),
+    })
 }
 
 /// Changes what a Channel connects to, and forgets its last test, which was about something else. Returns whether there

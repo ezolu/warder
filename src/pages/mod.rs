@@ -323,6 +323,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .get(account::PAGE, reads, account::page)
         .post(account::NAME, reads, account::rename)
         .post(account::PASSWORD, reads, account::change_password)
+        .post(account::NOTIFICATIONS, reads, account::choose_emails)
         .post(account::EMAIL, reads, address::ask)
         .get("/account/email/{link}", reads, address::page)
         .post("/account/email/{link}", reads, address::submit)

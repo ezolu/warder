@@ -7,15 +7,25 @@
 //! and what the receiver asked for. A provider that says it limits the server's own address pauses every Channel of it,
 //! in every Organisation; that is no failure of theirs, and then one Notification tests it.
 //!
+//! The installation's mail server is shared in the same way: through it, only a permanent refusal of the recipient is a
+//! Channel's failure (ADR 0023). Whatever else fails is the server's, so every email through it pauses, behind the row
+//! `limited:email`, from 2 seconds doubling up to an hour; then one email tests it.
+//!
 //! Everything here is stored, with the Channel or its destination, so a restart forgets no pause.
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::{Attempt, HeldBack, Kind, LIMITED, Outcome, from_json, to_json};
+use super::{
+    Attempt, HeldBack, Kind, LIMITED, Outcome, email::is_through_installation, from_json, to_json,
+};
 use crate::{
-    links::Links, mailer::Email, outbound::Problem, people::Organisation, storage::timestamp,
+    links::Links,
+    mailer::{Email, Step},
+    outbound::Problem,
+    people::Organisation,
+    storage::timestamp,
 };
 
 /// The first pause, which doubles with each failure in a row.
@@ -67,7 +77,16 @@ enum Verdict {
 
 fn verdict(outcome: Outcome) -> Verdict {
     match outcome {
-        Outcome::Answered(200..=299) => Verdict::Delivered,
+        Outcome::Answered(200..=299) | Outcome::Mailed => Verdict::Delivered,
+        // A mail server says "not now" with a code that starts with 4.
+        Outcome::MailRefused {
+            code: Some(400..=499),
+            ..
+        }
+        | Outcome::MailFailed { .. } => Verdict::Temporary,
+        Outcome::MailRefused { .. } => Verdict::Permanent,
+        // Not the Channel's fault, and only the Operator can change it.
+        Outcome::NoMailServer => Verdict::Temporary,
         // Too early, too many, or not now.
         Outcome::Answered(408 | 425 | 429) => Verdict::Temporary,
         // Gone, refused, or sent elsewhere.
@@ -168,6 +187,15 @@ pub(super) fn settle(
         return Ok(None);
     };
     let now_ms = now.as_millisecond();
+    if is_through_installation(&destination) {
+        if is_the_servers(attempt.outcome) {
+            pause_mail_server(main, &limited, attempt.outcome, now)?;
+            return Ok(None);
+        }
+        // It works.
+        let sql = "DELETE FROM destinations WHERE key = ?1";
+        main.prepare_cached(sql)?.execute([&limited])?;
+    }
     match attempt.outcome {
         // Every Channel of the provider waits, and none of them failed.
         Outcome::Limited => {
@@ -186,7 +214,11 @@ pub(super) fn settle(
             main.prepare_cached(sql)?.execute([&limited])?;
         }
         // Another may test it.
-        Outcome::Failed(_) => {
+        Outcome::Failed(_)
+        | Outcome::Mailed
+        | Outcome::MailRefused { .. }
+        | Outcome::MailFailed { .. }
+        | Outcome::NoMailServer => {
             let sql = "UPDATE destinations SET next_at = NULL WHERE key = ?1";
             main.prepare_cached(sql)?.execute([&limited])?;
         }
@@ -239,6 +271,48 @@ pub(super) fn settle(
         }
         (Verdict::Permanent, false) => stop(main, channel, Stop::Refused(outcome), now),
     }
+}
+
+/// Whether what came of an email through the installation's mail server is the server's failure, and not the Channel's:
+/// all but a delivery and a refusal of the recipient. One that says "not now" for this recipient only is the Channel's.
+fn is_the_servers(outcome: Outcome) -> bool {
+    !matches!(
+        outcome,
+        Outcome::Mailed
+            | Outcome::MailRefused {
+                step: Step::Recipient,
+                ..
+            }
+    )
+}
+
+/// Pauses every email through the installation's mail server, behind the row `limited`, for longer with each failure in a
+/// row, and keeps what came of this one for the pages.
+fn pause_mail_server(
+    main: &Transaction<'_>,
+    limited: &str,
+    outcome: Outcome,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    let sql = "SELECT failures FROM destinations WHERE key = ?1";
+    let failures: Option<i64> = main
+        .prepare_cached(sql)?
+        .query_row([limited], |row| row.get(0))
+        .optional()?;
+    let failures = failures.unwrap_or_default() + 1;
+    let until = now + pause_after(failures);
+    main.prepare_cached(
+        "INSERT INTO destinations (key, asked_until, failures, failed_with) VALUES (?1, ?2, ?3, ?4)
+        ON CONFLICT DO UPDATE SET asked_until = excluded.asked_until, next_at = NULL, failures = excluded.failures,
+            failed_with = excluded.failed_with",
+    )?
+    .execute((limited, until.as_millisecond(), failures, to_json(&outcome)))?;
+    tracing::warn!(
+        failures,
+        ?outcome,
+        "the mail server failed, so every Notification email waits"
+    );
+    Ok(())
 }
 
 /// Stops `channel`, unless it was already, and finds whom to tell.

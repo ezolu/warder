@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
+    notifications::EmailsMember,
     people::{
         AccountError, AwaitedChange, Delivery, LONGEST_NAME, LeaveError, Member, RECOVERY_CODES,
         SHORTEST_PASSWORD, TwoFactor, Typed, Unproved,
@@ -48,6 +49,9 @@ pub const TURN_OFF_2FA: &str = "/account/2fa/off";
 
 /// Where the form with the email address is sent to.
 pub const EMAIL: &str = "/account/email";
+
+/// Where the choice about Notification emails is sent to.
+pub const NOTIFICATIONS: &str = "/account/notifications";
 
 impl Unproved {
     /// What to say beside the field.
@@ -82,6 +86,13 @@ pub struct NewPassword {
     current_password: String,
     new_password: String,
     code: String,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Choice {
+    /// `on` if the box is ticked.
+    emails: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -124,11 +135,22 @@ struct Account<'a> {
     can_email: bool,
     awaited: Option<AwaitedChange>,
     two_factor: Option<TwoFactor>,
+    /// Whether they get the Organisation's Notifications by email.
+    wants_emails: bool,
+    /// The Channels that email them.
+    emailing: Vec<EmailsMember>,
     news: News<'a>,
 }
 
 /// What the template uses.
 impl Account<'_> {
+    /// The Channels that email them, as in "On call (Shop), Nightly (Jobs)".
+    fn emailing_them(&self) -> String {
+        let all = self.emailing.iter();
+        let named = all.map(|it| format!("{} ({})", it.channel_name, it.project_name));
+        named.collect::<Vec<_>>().join(", ")
+    }
+
     fn name(&self) -> [Field<'_>; 1] {
         let (value, problem) = match self.news.name {
             Some((typed, problem)) => (typed, Some(problem)),
@@ -226,6 +248,21 @@ pub async fn rename(
         ..News::default()
     };
     refuse(&app, &visit, &member, news).await
+}
+
+pub async fn choose_emails(
+    State(app): State<App>,
+    member: Member,
+    Form(Choice { emails }): Form<Choice>,
+) -> Result<Response, Failure> {
+    let wanted = emails == "on";
+    match app.people.choose_notification_emails(&member, wanted).await {
+        Ok(()) => {
+            let what = if wanted { "emails-on" } else { "emails-off" };
+            Ok(redirect(&after(&app.links, what)))
+        }
+        Err(error) => otherwise(&app, error),
+    }
 }
 
 pub async fn change_password(
@@ -372,6 +409,13 @@ async fn draw(
         can_email,
         awaited,
         two_factor: app.people.two_factor(member).await?,
+        wants_emails: app.people.wants_notification_emails(member).await?,
+        emailing: {
+            let all = app.channels.emailing_members(&member.organisation).await?;
+            all.into_iter()
+                .filter(|it| it.member == member.id)
+                .collect()
+        },
         news,
     };
     frames::signed_in(visit, member, None, "Account", &middle)

@@ -26,18 +26,23 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
+use std::task::{Context, Poll};
+
 use tokio::{
-    io::{AsyncRead, AsyncWrite},
+    io::{AsyncRead, AsyncWrite, ReadBuf},
     net::{TcpStream, lookup_host},
 };
-use tokio_rustls::rustls::{self, pki_types::ServerName};
+use tokio_rustls::{
+    client::TlsStream,
+    rustls::{self, pki_types::ServerName},
+};
 use url::{Host, Url};
 
 pub use self::hosts::{ChannelHosts, InvalidChannelHosts};
 use crate::Clock;
 
 /// How long one attempt may take, from looking the name up to the answer (ADR 0024).
-const TIME_TO_SEND: Duration = Duration::from_secs(10);
+pub const TIME_TO_SEND: Duration = Duration::from_secs(10);
 
 /// To how many of the addresses of a name a connection is tried. A name can have hundreds.
 const MOST_TRIED: usize = 4;
@@ -156,8 +161,67 @@ pub struct Connector {
     clock: Clock,
 }
 
-trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
-impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
+/// A connection that a Channel may use, encrypted or not.
+pub enum Connected {
+    Plain(TcpStream),
+    Encrypted(Box<TlsStream<TcpStream>>),
+}
+
+impl Connected {
+    /// The address that it leads to.
+    pub fn peer_addr(&self) -> io::Result<SocketAddr> {
+        match self {
+            Self::Plain(stream) => stream.peer_addr(),
+            Self::Encrypted(stream) => stream.get_ref().0.peer_addr(),
+        }
+    }
+}
+
+impl std::fmt::Debug for Connected {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Connected")
+    }
+}
+
+impl AsyncRead for Connected {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_read(context, buffer),
+            Self::Encrypted(stream) => Pin::new(stream).poll_read(context, buffer),
+        }
+    }
+}
+
+impl AsyncWrite for Connected {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_write(context, buffer),
+            Self::Encrypted(stream) => Pin::new(stream).poll_write(context, buffer),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_flush(context),
+            Self::Encrypted(stream) => Pin::new(stream).poll_flush(context),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        match self.get_mut() {
+            Self::Plain(stream) => Pin::new(stream).poll_shutdown(context),
+            Self::Encrypted(stream) => Pin::new(stream).poll_shutdown(context),
+        }
+    }
+}
 
 impl Connector {
     pub fn new(outbound: Outbound, clock: Clock) -> Self {
@@ -209,12 +273,22 @@ impl Connector {
     }
 
     /// Connects to the host and port of `address`, encrypted if it is `https`.
-    async fn connect(&self, address: &Url) -> Result<Box<dyn Stream>, Problem> {
+    async fn connect(&self, address: &Url) -> Result<Connected, Problem> {
         let (Some(host), Some(port)) = (address.host(), address.port_or_known_default()) else {
             return Err(Problem::NoAddress);
         };
-        let host = host.to_owned();
-        let is_encrypted = address.scheme() == "https";
+        self.connect_to(host.to_owned(), port, address.scheme() == "https")
+            .await
+    }
+
+    /// Connects to `port` of `host`, and encrypts the connection with TLS from the start if `is_encrypted`, checking
+    /// that the certificate is for `host`. This has no time limit, so the caller needs one, such as [`TIME_TO_SEND`].
+    pub async fn connect_to(
+        &self,
+        host: Host,
+        port: u16,
+        is_encrypted: bool,
+    ) -> Result<Connected, Problem> {
         let found = self.allowed(&host, port, is_encrypted).await?;
 
         let mut connected = Err(Problem::NoConnection);
@@ -227,7 +301,7 @@ impl Connector {
         }
         let stream = connected?;
         if !is_encrypted {
-            return Ok(Box::new(stream));
+            return Ok(Connected::Plain(stream));
         }
 
         let name = match host {
@@ -242,7 +316,7 @@ impl Connector {
             Problem::NoEncryption
         })?;
         match tls.connect(name, stream).await {
-            Ok(stream) => Ok(Box::new(stream)),
+            Ok(stream) => Ok(Connected::Encrypted(Box::new(stream))),
             Err(error) if is_about_certificate(&error) => Err(Problem::Certificate),
             Err(_) => Err(Problem::NoEncryption),
         }

@@ -3,18 +3,23 @@
 //! Emails that are not Notifications have one sending place (ADR 0024), so they go out one after the
 //! other. They wait in memory, because they can hold links that let someone in, and those are never
 //! stored. An email that fails is logged and not sent again: whoever waits for it can ask for another.
+//!
+//! Notifications are sent in places of their own, each through a connection of its own, with
+//! [`Mailer::send_notification`], so that they never make the others wait.
 
 mod smtp;
 
-use std::{pin::Pin, time::Duration};
+use std::{pin::Pin, sync::Arc, time::Duration};
 
 use tokio::{
     sync::{mpsc, oneshot},
     task::JoinHandle,
 };
 
+use jiff::Timestamp;
+
 use self::smtp::Sender;
-pub use self::smtp::{InvalidSmtp, Smtp};
+pub use self::smtp::{Failure, InvalidSmtp, Smtp, Step, hand_over, message};
 use crate::{BaseUrl, Clock};
 
 /// How long sending one email may take.
@@ -38,7 +43,10 @@ type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 /// Takes emails to send. Cloning it is cheap.
 #[derive(Clone)]
-pub struct Mailer(mpsc::Sender<(Writing, Option<Then>)>);
+pub struct Mailer {
+    waiting: mpsc::Sender<(Writing, Option<Then>)>,
+    sender: Arc<Sender>,
+}
 
 /// The task that sends them.
 pub struct Sending {
@@ -53,12 +61,16 @@ impl Mailer {
         base_url: &BaseUrl,
         clock: Clock,
     ) -> Result<(Self, Sending), InvalidSmtp> {
-        let sender = Sender::new(smtp, base_url).await?;
+        let sender = Arc::new(Sender::new(smtp, base_url).await?);
         let (mailer, waiting) = mpsc::channel(MOST_WAITING);
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(send_until_stopped(sender, clock, waiting, stopping));
+        let task = tokio::spawn(send_until_stopped(sender.clone(), clock, waiting, stopping));
         let stop = Some(stop);
-        Ok((Self(mailer), Sending { stop, task }))
+        let mailer = Self {
+            waiting: mailer,
+            sender,
+        };
+        Ok((mailer, Sending { stop, task }))
     }
 
     /// Sends the email that `writing` returns, if it returns one. This does not wait for any of it, so it
@@ -84,9 +96,20 @@ impl Mailer {
     }
 
     fn queue(&self, writing: Writing, then: Option<Then>) {
-        if self.0.try_send((writing, then)).is_err() {
+        if self.waiting.try_send((writing, then)).is_err() {
             tracing::warn!("an email was dropped, because too many wait or the server is stopping");
         }
+    }
+}
+
+impl Mailer {
+    /// Hands `email`, a Notification, to the mail server at once, in the caller's place. It has no time limit, so the
+    /// caller needs one. Says at which step it failed, if it did.
+    pub async fn send_notification(&self, email: &Email, now: Timestamp) -> Result<(), Failure> {
+        let mut connection = self.sender.send_notification(email, now).await?;
+        // Only to be polite, and the caller's time limit covers it.
+        let _ = connection.quit().await;
+        Ok(())
     }
 }
 
@@ -106,7 +129,7 @@ impl Sending {
 }
 
 async fn send_until_stopped(
-    sender: Sender,
+    sender: Arc<Sender>,
     clock: Clock,
     mut waiting: mpsc::Receiver<(Writing, Option<Then>)>,
     mut stopping: oneshot::Receiver<()>,

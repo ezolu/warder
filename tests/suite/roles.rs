@@ -41,6 +41,7 @@ const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
 const TURN_OFF_2FA: Who = Who::Those("See open Invitations and which Members use 2FA");
 const CHANGE_ORGANISATION: Who = Who::Those("Delete a Project, make or remove Owners, change");
 const RUN_INSTALLATION: Who = Who::Those("Run the installation");
+const OWN_NOTIFICATIONS: Who = Who::Those("Set their own notification preferences");
 
 impl Who {
     fn may(self, role: &str) -> bool {
@@ -111,6 +112,7 @@ const STEPS: &[Step] = &[
     ("POST /members/{member}/role", MANAGE_MEMBERS, "/members", "Save Role", &[("role", "viewer")]),
     ("POST /members/{member}/remove", MANAGE_MEMBERS, "/members", "Remove Member", &[]),
     ("POST /account/name", Who::EveryMember, "/account", "Save name", &[("name", "Zoe")]),
+    ("POST /account/notifications", OWN_NOTIFICATIONS, "/account", "Save choice", &[]),
     ("POST /account/password", Who::EveryMember, "/account", "Change password",
         &[("current_password", PASSWORD), ("new_password", PASSWORD)]),
     ("POST /sign-out", Who::EveryMember, "/", "Sign out", &[]),

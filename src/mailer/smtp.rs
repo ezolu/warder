@@ -17,9 +17,12 @@ use lettre::{
         self,
         authentication::{Credentials, DEFAULT_MECHANISMS},
         client::{AsyncSmtpConnection, TlsParameters},
-        extension::ClientId,
+        commands::{Data, Mail, Rcpt},
+        extension::{ClientId, Extension, MailBodyParameter, MailParameter},
+        response::Severity,
     },
 };
+use serde::{Deserialize, Serialize};
 use tokio::task::spawn_blocking;
 use url::Host;
 
@@ -200,6 +203,36 @@ impl Sender {
     /// Returns once the server has accepted the email, with the connection that is still open.
     pub async fn send(&self, email: &Email, now: Timestamp) -> Result<AsyncSmtpConnection, Error> {
         let message = self.write(email, now)?;
+        let mut connection = self
+            .connect()
+            .await
+            .map_err(|(step, error)| Error::new(step.during(), &error))?;
+        let sent = connection
+            .send(message.envelope(), &message.formatted())
+            .await;
+        sent.map_err(|error| Error::new("the email", &error))?;
+        Ok(connection)
+    }
+
+    /// Hands `email`, a Notification, to the server through a connection of its own, and says at which step that
+    /// failed if it did. Returns the connection that is still open.
+    pub async fn send_notification(
+        &self,
+        email: &Email,
+        now: Timestamp,
+    ) -> Result<AsyncSmtpConnection, Failure> {
+        let message = message(&self.smtp.from, email, now);
+        let message = message.map_err(|_| Failure::unusable(Step::Recipient))?;
+        let mut connection = self
+            .connect()
+            .await
+            .map_err(|(step, error)| Failure::new(step, &error))?;
+        hand_over(&mut connection, &message).await?;
+        Ok(connection)
+    }
+
+    /// Connects, encrypts and signs in.
+    async fn connect(&self) -> Result<AsyncSmtpConnection, (Step, smtp::Error)> {
         let Smtp {
             host,
             port,
@@ -217,45 +250,156 @@ impl Sender {
             AsyncSmtpConnection::connect_tokio1(server, None, &self.name, at_start, None);
         let mut connection = connecting
             .await
-            .map_err(|error| Error::new("the connection", &error))?;
+            .map_err(|error| (Step::Connection, error))?;
         if let Some(tls) = later {
             let encrypted = connection.starttls(tls, &self.name).await;
-            encrypted.map_err(|error| Error::new("encryption", &error))?;
+            encrypted.map_err(|error| (Step::Encryption, error))?;
         }
         if let Some(credentials) = credentials {
             let signed_in = connection.auth(DEFAULT_MECHANISMS, credentials).await;
-            signed_in.map_err(|error| Error::new("the sign-in", &error))?;
+            signed_in.map_err(|error| (Step::SignIn, error))?;
         }
-        let sent = connection
-            .send(message.envelope(), &message.formatted())
-            .await;
-        sent.map_err(|error| Error::new("the email", &error))?;
         Ok(connection)
     }
 
     fn write(&self, email: &Email, now: Timestamp) -> Result<Message, Error> {
-        let to = email
-            .to
-            .parse()
-            .map_err(|_| Error::Unwritable("its recipient is not an email address".to_owned()))?;
-        let mut id = [0; 16];
-        getrandom::fill(&mut id).expect("the system has random bytes");
-        let from = &self.smtp.from;
-        let since_1970 = now.as_second().try_into().unwrap_or_default();
-        let date = SystemTime::UNIX_EPOCH + Duration::from_secs(since_1970);
-        let message = Message::builder()
-            .from(from.clone())
-            .to(Mailbox::new(None, to))
-            .subject(&email.subject)
-            .date(date)
-            .message_id(Some(format!("<{}@{}>", hex(&id), from.email.domain())))
-            // So that nobody's "I am away" comes back (RFC 3834).
-            .raw_header(HeaderValue::new(
-                HeaderName::new_from_ascii_str("Auto-Submitted"),
-                "auto-generated".to_owned(),
-            ))
-            .header(ContentType::TEXT_PLAIN)
-            .body(email.text.clone());
-        message.map_err(|error| Error::Unwritable(error.to_string()))
+        message(&self.smtp.from, email, now).map_err(Error::Unwritable)
     }
+}
+
+/// `email`, from `from`, as it is sent. Why it cannot be written, if it cannot.
+pub fn message(from: &Mailbox, email: &Email, now: Timestamp) -> Result<Message, String> {
+    let to = email
+        .to
+        .parse()
+        .map_err(|_| "its recipient is not an email address".to_owned())?;
+    let mut id = [0; 16];
+    getrandom::fill(&mut id).expect("the system has random bytes");
+    let since_1970 = now.as_second().try_into().unwrap_or_default();
+    let date = SystemTime::UNIX_EPOCH + Duration::from_secs(since_1970);
+    let message = Message::builder()
+        .from(from.clone())
+        .to(Mailbox::new(None, to))
+        .subject(&email.subject)
+        .date(date)
+        .message_id(Some(format!("<{}@{}>", hex(&id), from.email.domain())))
+        // So that nobody's "I am away" comes back (RFC 3834).
+        .raw_header(HeaderValue::new(
+            HeaderName::new_from_ascii_str("Auto-Submitted"),
+            "auto-generated".to_owned(),
+        ))
+        .header(ContentType::TEXT_PLAIN)
+        .body(email.text.clone());
+    message.map_err(|error| error.to_string())
+}
+
+/// The steps of handing an email to a mail server. They are stored, so never rename one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Step {
+    /// Up to the server's greeting and its answer to Warder's.
+    Connection,
+    Encryption,
+    SignIn,
+    Sender,
+    Recipient,
+    /// The email itself, up to the server's answer that it took it.
+    Message,
+}
+
+impl Step {
+    fn during(self) -> &'static str {
+        match self {
+            Self::Connection => "the connection",
+            Self::Encryption => "encryption",
+            Self::SignIn => "the sign-in",
+            Self::Sender | Self::Recipient | Self::Message => "the email",
+        }
+    }
+}
+
+/// Why an email was not handed over: at which step, and the server's code if it gave one. Nothing else of its answer,
+/// as servers repeat what they were sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Failure {
+    pub step: Step,
+    /// `None` if the server did not answer, gave no answer that could be read, or offers nothing that Warder can use.
+    pub code: Option<u16>,
+    /// Whether the server refused, with a code or by offering nothing that Warder can use. Otherwise its answer was
+    /// missing or could not be read.
+    pub refused: bool,
+}
+
+impl Failure {
+    pub fn new(step: Step, error: &smtp::Error) -> Self {
+        let code = error
+            .status()
+            .and_then(|code| code.to_string().parse().ok());
+        let refused = code.is_some() || error.is_client();
+        Self {
+            step,
+            code,
+            refused,
+        }
+    }
+
+    /// The server offers nothing that Warder can use at `step`.
+    pub fn unusable(step: Step) -> Self {
+        Self {
+            step,
+            code: None,
+            refused: true,
+        }
+    }
+}
+
+/// Hands `message` over through `connection`, step by step, so that a refusal of its recipient can be told apart from
+/// any other.
+pub async fn hand_over(
+    connection: &mut AsyncSmtpConnection,
+    message: &Message,
+) -> Result<(), Failure> {
+    let envelope = message.envelope();
+    let formatted = message.formatted();
+    let info = connection.server_info();
+    let mut options = Vec::new();
+    let addresses = envelope.from().into_iter().chain(envelope.to());
+    if !addresses
+        .into_iter()
+        .all(|it| AsRef::<str>::as_ref(it).is_ascii())
+    {
+        if !info.supports_feature(Extension::SmtpUtfEight) {
+            return Err(Failure::unusable(Step::Recipient));
+        }
+        options.push(MailParameter::SmtpUtfEight);
+    }
+    if !formatted.is_ascii() {
+        if !info.supports_feature(Extension::EightBitMime) {
+            return Err(Failure::unusable(Step::Message));
+        }
+        options.push(MailParameter::Body(MailBodyParameter::EightBitMime));
+    }
+    let sender = Mail::new(envelope.from().cloned(), options);
+    let said = connection.command(sender).await;
+    said.map_err(|error| Failure::new(Step::Sender, &error))?;
+    for to in envelope.to() {
+        let said = connection.command(Rcpt::new(to.clone(), Vec::new())).await;
+        said.map_err(|error| Failure::new(Step::Recipient, &error))?;
+    }
+    let said = connection.command(Data).await;
+    let said = said.map_err(|error| Failure::new(Step::Message, &error))?;
+    let unexpected = Failure {
+        step: Step::Message,
+        code: None,
+        refused: false,
+    };
+    if said.code().severity != Severity::PositiveIntermediate {
+        return Err(unexpected);
+    }
+    let said = connection.message(&formatted).await;
+    let said = said.map_err(|error| Failure::new(Step::Message, &error))?;
+    if said.code().severity != Severity::PositiveCompletion {
+        return Err(unexpected);
+    }
+    Ok(())
 }

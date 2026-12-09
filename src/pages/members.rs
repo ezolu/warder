@@ -26,6 +26,7 @@ use super::{
 use crate::{
     links::{Link, Links},
     mailer::{Email, Mailer},
+    notifications::EmailsMember,
     people::{
         Delivery, Invitation, InviteError, Invited, ManageError, Member, Offer, People, Role,
         Token, Way,
@@ -79,6 +80,8 @@ struct Members<'a> {
     just_without_2fa: Option<i64>,
     /// The only Owner was to be one no longer.
     needs_owner: bool,
+    /// The Channels that email a Member, or one who was.
+    emailing: Vec<EmailsMember>,
 }
 
 struct Inviting<'a> {
@@ -185,6 +188,27 @@ impl Members<'_> {
     /// Whether the Member may see who uses 2FA.
     fn sees_2fa(&self) -> bool {
         self.member.role >= Role::Admin
+    }
+
+    /// The Channels that email the Member with the id `member`.
+    fn emailing(&self, member: &Member) -> Vec<&EmailsMember> {
+        self.emailing_id(member.id)
+    }
+
+    fn emailing_id(&self, member: i64) -> Vec<&EmailsMember> {
+        let all = self.emailing.iter();
+        all.filter(|it| it.member == member).collect()
+    }
+
+    /// The Notifications tab of the Project of `channel`.
+    fn channels_of(&self, channel: &EmailsMember) -> Link {
+        self.to(&format!("/projects/{}/notifications", channel.project))
+    }
+
+    /// The Channels that emailed the Member who was just removed.
+    fn without_recipient(&self) -> Vec<&EmailsMember> {
+        self.just_removed
+            .map_or_else(Vec::new, |id| self.emailing_id(id))
     }
 
     /// Whether the one who was just removed is really not there.
@@ -520,6 +544,10 @@ async fn draw(
         just_removed,
         just_without_2fa,
         needs_owner,
+        emailing: match member.role >= Role::Admin {
+            true => app.channels.emailing_members(&member.organisation).await?,
+            false => Vec::new(),
+        },
     };
     let section = Some(Section::Organisation);
     frames::signed_in(visit, member, section, "Members", &middle)

@@ -16,7 +16,13 @@
 <p class="banner" data-variant="success" role="status"><b>{{ listed.user.name }} now signs in with only their password.</b> {% if listed.must_set_up_2fa() %}They have to set up 2FA again before anything else.{% else %}They can set up 2FA again on their Account.{% endif %}</p>
 {%- endif %}
 {%- if self.was_removed() %}
-<p class="banner" data-variant="success" role="status"><b>The Member was removed.</b> They were signed out everywhere, and their sign-in was deleted.</p>
+<div class="banner stack" data-variant="success" role="status">
+<p><b>The Member was removed.</b> They were signed out everywhere, and their sign-in was deleted.</p>
+{%- let orphans = self.without_recipient() %}
+{%- if !orphans.is_empty() %}
+<p>{% if orphans.len() == 1 %}1 Channel needs{% else %}{{ orphans.len() }} Channels need{% endif %} a new recipient: {% for channel in orphans %}{% if !loop.first %}, {% endif %}<a href="{{ self.channels_of(channel) }}">{{ channel.channel_name }} ({{ channel.project_name }})</a>{% endfor %}.</p>
+{%- endif %}
+</div>
 {%- endif %}
 {%- if let Some((email, link)) = new_link %}
 <div class="banner stack" data-variant="success" role="status">
@@ -131,6 +137,18 @@
 <form method="post" action="{{ self.manage(listed, "remove") }}">
 {{ visit.form_token() }}
 <p><b>{{ listed.user.name }} is signed out everywhere at once, and their sign-in is deleted.</b> Their name stays on what they did, marked as a former Member. To come back, they need a new Invitation.</p>
+{%- let emailing = self.emailing(listed) %}
+{%- if !emailing.is_empty() %}
+<table class="listing">
+<caption>{% if emailing.len() == 1 %}1 Channel sends{% else %}{{ emailing.len() }} Channels send{% endif %} to {{ listed.user.name }}. {% if emailing.len() == 1 %}It stops{% else %}They stop{% endif %} at once.</caption>
+<thead><tr><th scope="col">Channel</th><th scope="col">Project</th></tr></thead>
+<tbody>
+{%- for channel in emailing %}
+<tr><td>{{ channel.channel_name }}</td><td>{{ channel.project_name }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- endif %}
 <div><button data-variant="destructive">Remove Member</button></div>
 </form>
 </details>

@@ -242,6 +242,11 @@ button, .btn {
 .events-chart > .help { display: flex; justify-content: space-between; margin-top: .25rem; }
 .attention { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(22rem, 100%), 1fr)); gap: 1.5rem 2.5rem; }
 .app-main > main > :is(.attention, .events-chart, .attention + section) { margin-top: 2rem; }
+/* A short table in a confirmation, such as of the Channels that email a Member. */
+.listing { width: 100%; border-collapse: collapse; }
+.listing caption { padding-bottom: .25rem; font-weight: 500; text-align: start; }
+.listing :is(th, td) { padding: .375rem .75rem .375rem 0; border-bottom: 1px solid var(--border); text-align: start; overflow-wrap: anywhere; }
+.listing th { color: var(--muted-foreground); font-size: var(--small); font-weight: 500; }
 .projects { width: 100%; border-collapse: collapse; text-align: start; }
 .projects th { font-weight: 500; text-align: start; overflow-wrap: anywhere; }
 .projects td > a { display: inline-flex; align-items: center; gap: .375rem; min-height: var(--target); }

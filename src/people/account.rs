@@ -1,7 +1,7 @@
 //! What a User changes about themselves: their name and their password. Also how they prove that it is them, for whatever
 //! asks for that: with their password, and with a code if they use 2FA.
 
-use rusqlite::Transaction;
+use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
     LONGEST_PASSWORD, Member, People, Token,
@@ -125,6 +125,49 @@ impl People {
             Ok(())
         };
         self.storage.write(change).await
+    }
+
+    /// Whether `member` wants their Organisation's Notifications by email.
+    pub async fn wants_notification_emails(&self, member: &Member) -> Result<bool, storage::Error> {
+        let member = member.id;
+        let read = move |transaction: &Transaction<'_>| {
+            let sql = "SELECT notification_emails FROM members WHERE id = ?1";
+            let found = transaction.query_row(sql, [member], |row| row.get(0));
+            Ok(found.optional()?.unwrap_or_default())
+        };
+        self.storage.read(read).await
+    }
+
+    /// Lets `member` choose whether they get their Organisation's Notifications by email (ADR 0023). What waits for the
+    /// Channels that email them is dropped when they turn them off. Emails about security are not Notifications.
+    pub async fn choose_notification_emails(
+        &self,
+        member: &Member,
+        wanted: bool,
+    ) -> Result<(), AccountError> {
+        let asker = member.clone();
+        let change = move |transaction: &Transaction<'_>| {
+            let found = find(transaction, &asker.organisation, asker.id)?;
+            found.ok_or(AccountError::Gone)?;
+            let sql = "UPDATE members SET notification_emails = ?2 WHERE id = ?1";
+            transaction.execute(sql, (asker.id, wanted))?;
+            if !wanted {
+                transaction.execute(
+                    "DELETE FROM notifications
+                    WHERE channel_id IN (SELECT id FROM channels WHERE recipient_member = ?1)",
+                    [asker.id],
+                )?;
+            }
+            Ok::<_, AccountError>(())
+        };
+        self.write(change).await?;
+        let email = &member.user.email;
+        tracing::info!(
+            email,
+            wanted,
+            "a Member chose whether to get Notifications by email"
+        );
+        Ok(())
     }
 
     /// Gives `member` the password `new`, if `current` is right. It ends all their sessions and links, and signs them in

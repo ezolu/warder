@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    Channels, Connection, LIMITED, Notification, from_json, gathering,
+    Channels, Connection, LIMITED, Notification, email, from_json, gathering,
     pausing::{self, Stopped},
     places::{Places, Ready, Turns},
 };
@@ -110,9 +110,7 @@ impl Channels {
         if self.muted_since().is_some() {
             return Ok(());
         }
-        let attempt = connection
-            .send(&self.connector, &message, self.clock.now())
-            .await;
+        let attempt = connection.send(self, &message, self.clock.now()).await;
         let (id, outcome) = (&message.id, attempt.outcome);
         tracing::info!(
             channel,
@@ -156,7 +154,8 @@ fn plan(
     let mut query = main.prepare_cached(&format!(
         "SELECT channels.id, channels.organisation_id, channels.project_id, min(notifications.due_at),
             channels.stopped_at IS NOT NULL, channels.paused_until, channels.spaced_until,
-            destinations.asked_until, destinations.next_at, limited.asked_until, limited.next_at
+            destinations.asked_until, destinations.next_at, limited.asked_until, limited.next_at,
+            channels.destination
         FROM notifications
         JOIN channels ON channels.id = notifications.channel_id
         LEFT JOIN destinations ON destinations.key = channels.destination
@@ -181,12 +180,13 @@ fn plan(
             row.get(10)?,
         ];
         let ready_at = waits.into_iter().flatten().fold(due, i64::max);
-        Ok((channel, sender, due, is_stopped, ready_at))
+        let is_email = email::is_through_installation(&row.get::<_, String>(11)?);
+        Ok((channel, sender, due, is_stopped, ready_at, is_email))
     })?;
     let (now_ms, day) = (now.as_millisecond(), pausing::DAY.as_millis() as i64);
     let (mut ready, mut next, mut is_old) = (Vec::new(), None::<i64>, false);
     for row in rows {
-        let (channel, sender, due, is_stopped, ready_at) = row?;
+        let (channel, sender, due, is_stopped, ready_at, is_email) = row?;
         let dropped_at = due + day;
         if dropped_at <= now_ms {
             is_old = true;
@@ -202,6 +202,7 @@ fn plan(
                     channel,
                     sender,
                     due_at,
+                    is_email,
                 });
                 continue;
             }
@@ -248,7 +249,11 @@ fn start(
     let Some((true, digest_next, Some(connection))) = found else {
         return Ok(None);
     };
-    let connection: Connection = connection;
+    let mut connection: Connection = connection;
+    // Its Member may have left, or turned the emails off.
+    if !email::address(main, channel, &mut connection)? {
+        return Ok(None);
+    }
     if digest_next {
         put_together(main, channel, now)?;
         let sql = "UPDATE channels SET digest_next = 0 WHERE id = ?1";

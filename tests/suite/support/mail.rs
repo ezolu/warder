@@ -47,6 +47,7 @@ pub struct MailServer {
     pub certificate: String,
     replies: Replies,
     told: Told,
+    recipients: Recipients,
     emails: mpsc::UnboundedReceiver<Email>,
     /// Dropping it stops the server.
     _stop: oneshot::Sender<()>,
@@ -57,6 +58,14 @@ type Replies = Arc<Mutex<HashMap<&'static str, Option<String>>>>;
 
 /// The commands that the server was sent, without what follows them.
 type Told = Arc<Mutex<Vec<String>>>;
+
+/// What the server says when it is told a recipient, in place of the usual, or `None` if it says nothing. And the
+/// recipients that it was told, in order.
+#[derive(Clone, Default)]
+struct Recipients {
+    replies: Arc<Mutex<HashMap<String, Option<String>>>>,
+    told: Arc<Mutex<Vec<String>>>,
+}
 
 /// An email that the server accepted.
 #[derive(Debug)]
@@ -83,9 +92,6 @@ impl MailServer {
     }
 
     pub fn start_with(encryption: Encryption) -> Self {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = listener.local_addr().unwrap();
         let made = rcgen::generate_simple_self_signed(["127.0.0.1".to_owned()]).unwrap();
         let key = PrivatePkcs8KeyDer::from(made.signing_key.serialize_der());
         let tls = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
@@ -94,13 +100,28 @@ impl MailServer {
             .with_no_client_auth()
             .with_single_cert(vec![made.cert.der().clone()], key.into())
             .unwrap();
+        let tls = TlsAcceptor::from(Arc::new(tls));
+        Self::start_encrypted_by(encryption, tls, made.cert.pem())
+    }
+
+    /// The same, with `tls`, whose certificate is `certificate`, such as one from an [`Internet`](super::internet::Internet).
+    pub fn start_encrypted_by(
+        encryption: Encryption,
+        tls: TlsAcceptor,
+        certificate: String,
+    ) -> Self {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let address = listener.local_addr().unwrap();
         let (replies, told) = (Replies::default(), Told::default());
+        let recipients = Recipients::default();
         let (keep, emails) = mpsc::unbounded_channel();
         let connection = Connection {
             encryption,
-            tls: TlsAcceptor::from(Arc::new(tls)),
+            tls,
             replies: replies.clone(),
             told: told.clone(),
+            recipients: recipients.clone(),
             keep,
         };
         let (stop, stopping) = oneshot::channel::<()>();
@@ -124,12 +145,18 @@ impl MailServer {
         Self {
             address,
             encryption,
-            certificate: made.cert.pem(),
+            certificate,
             replies,
             told,
+            recipients,
             emails,
             _stop: stop,
         }
+    }
+
+    /// Where it really listens.
+    pub fn address(&self) -> SocketAddr {
+        self.address
     }
 
     /// The settings with which Warder sends through this server, by their names in the environment.
@@ -182,6 +209,19 @@ impl MailServer {
     /// Answers new commands as usual again.
     pub fn recover(&self) {
         self.replies.lock().unwrap().clear();
+        self.recipients.replies.lock().unwrap().clear();
+    }
+
+    /// From now on says `reply` when it is told the recipient `recipient`, or nothing at all if it is `None`.
+    pub fn reply_to(&self, recipient: &str, reply: Option<&str>) {
+        let mut replies = self.recipients.replies.lock().unwrap();
+        replies.insert(recipient.to_owned(), reply.map(ToOwned::to_owned));
+    }
+
+    /// How often it was told the recipient `recipient`.
+    pub fn told_recipient(&self, recipient: &str) -> usize {
+        let told = self.recipients.told.lock().unwrap();
+        told.iter().filter(|it| *it == recipient).count()
     }
 }
 
@@ -205,6 +245,7 @@ struct Connection {
     tls: TlsAcceptor,
     replies: Replies,
     told: Told,
+    recipients: Recipients,
     keep: mpsc::UnboundedSender<Email>,
 }
 
@@ -262,7 +303,26 @@ impl Connection {
                 }
                 "RCPT" if is_signed_in => {
                     recipient = address(rest);
-                    self.say(&mut stream, "RCPT", "250 Fine").await?;
+                    self.recipients.told.lock().unwrap().push(recipient.clone());
+                    let reply = self
+                        .recipients
+                        .replies
+                        .lock()
+                        .unwrap()
+                        .get(&recipient)
+                        .cloned();
+                    match reply {
+                        Some(Some(reply)) => {
+                            stream.write_all(format!("{reply}\r\n").as_bytes()).await?;
+                            stream.flush().await?;
+                        }
+                        // Until the client gives up.
+                        Some(None) => {
+                            while stream.read_line(&mut String::new()).await? > 0 {}
+                            return Ok(());
+                        }
+                        None => self.say(&mut stream, "RCPT", "250 Fine").await?,
+                    }
                 }
                 "DATA" if is_signed_in => {
                     self.say(&mut stream, "DATA", "354 Go ahead").await?;

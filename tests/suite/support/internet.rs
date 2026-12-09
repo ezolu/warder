@@ -114,11 +114,17 @@ impl Internet {
 
     /// Puts `receiver`, which may be from another network, at `address`.
     pub fn place(&self, address: &str, receiver: &Receiver) {
-        let address = address.parse().unwrap();
-        self.state(|state| state.there.insert(address, receiver.address));
+        self.place_at(address, receiver.address);
     }
 
-    fn certificate(&self, name: &str) -> TlsAcceptor {
+    /// Puts whoever really listens at `there` at `address`.
+    pub fn place_at(&self, address: &str, there: SocketAddr) {
+        let address = address.parse().unwrap();
+        self.state(|state| state.there.insert(address, there));
+    }
+
+    /// What encrypts the connections of someone with a certificate for `name`, which everyone there trusts.
+    pub fn certificate(&self, name: &str) -> TlsAcceptor {
         let key = KeyPair::generate().unwrap();
         let params = CertificateParams::new([name.to_owned()]).unwrap();
         let certificate = params.signed_by(&key, &self.0.authority).unwrap();
