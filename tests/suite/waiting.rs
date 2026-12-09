@@ -300,6 +300,8 @@ async fn a_pause_survives_a_restart_and_a_test_goes_ahead_of_it() {
         }
     };
     soon(waits).await;
+    // The page waits to see what came of it, and the test may not have started yet.
+    open_until_it_shows(&mut team.browser, PAGE, "The test is being sent.").await;
     team.server.clock.advance(Duration::from_secs(3));
     soon(pressed)
         .await
