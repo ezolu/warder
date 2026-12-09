@@ -171,6 +171,8 @@ async fn an_operator_sees_how_processing_gets_on_and_what_was_taken_and_refused(
         .await;
     assert_eq!(refused.status, 429);
     sdk.log(&[log(0.0, "Paid"), log(0.0, "Shipped")]).await;
+    // Once storing has failed, and waits to be tried again.
+    until_it_sleeps_until(&server, server.clock.now() + 10 * SECOND).await;
     let health = open_self_health(&mut owner).await;
     let processing = section(&health, "Processing");
     assert!(
@@ -294,9 +296,10 @@ async fn an_operator_sees_that_all_notifications_are_muted_and_how_much_memory_w
     );
     let memory = section(&health, "Memory");
     if cfg!(target_os = "linux") {
+        // The tests' own process, which runs many servers at once.
         let (size, unit) = memory.split_once(' ').unwrap();
         assert!(size.parse::<f64>().unwrap() > 0.0, "{memory}");
-        assert_eq!(unit, "MB.", "{memory}");
+        assert!(["KB.", "MB.", "GB."].contains(&unit), "{memory}");
     } else {
         assert_eq!(
             memory,
