@@ -870,7 +870,7 @@ impl Delivered {
 }
 
 /// What the Project to purge sends: so many Events, each of its own Issue and with Tags, and so many batches of Logs.
-const PURGED_EVENTS: usize = 600;
+const PURGED_EVENTS: usize = 2000;
 const PURGED_LOGS: usize = 20;
 
 /// Whether the server logged `message`.
@@ -966,22 +966,35 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
     let mut interrupted = 0;
     for path in watched {
         let path = data_dir.join(path);
-        let before = state(&path);
-        let running = match warder.take() {
+        let rows = data_dir.join("warder.sqlite3-wal");
+        // Its files may be gone already, and then the first transaction that deletes rows is the moment.
+        let (running, before, rows) = match warder.take() {
             Some(running) => {
+                let before = state(&path);
                 let pending = browser.open("/projects?show=pending").await;
                 let typed = [("name", "Checkout"), ("password", PASSWORD)];
                 browser.submit(&pending, "Delete permanently", &typed).await;
-                running
+                (running, before, None)
             }
-            None => WarderProcess::start(data_dir),
+            // It ended just before it was killed.
+            None if is_purged() => break,
+            None => {
+                let mut running = WarderProcess::start(data_dir);
+                // What it writes as it starts is no part of the Purge.
+                running.until_logged("purging a Project");
+                let rows = (state(&rows), rows);
+                (running, state(&path), Some(rows))
+            }
         };
         let is_purged_now = is_purged.clone();
         let watching = spawn_blocking(move || {
             let started = Instant::now();
             // What follows a change comes soon, so it never sleeps.
             for tried in 0_u64.. {
-                if state(&path) != before {
+                let rows_changed = rows
+                    .as_ref()
+                    .is_some_and(|(before, rows)| state(rows) != *before);
+                if state(&path) != before || rows_changed {
                     return;
                 }
                 if tried % 1000 == 0 && is_purged_now() {

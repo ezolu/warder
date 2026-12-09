@@ -128,6 +128,22 @@ impl WarderProcess {
         }
     }
 
+    /// Waits until it logs `message`, also if it has logged it already.
+    pub fn until_logged(&mut self, message: &str) {
+        let started = Instant::now();
+        while !self
+            .log
+            .iter()
+            .any(|entry| entry["fields"]["message"] == message)
+        {
+            let left = PATIENCE.saturating_sub(started.elapsed());
+            let line = self.lines.recv_timeout(left);
+            let line =
+                line.unwrap_or_else(|error| panic!("no {message:?} ({error}): {:#?}", self.log));
+            self.record(&line);
+        }
+    }
+
     pub fn url(&self, path: &str) -> String {
         format!("http://{}{path}", self.address)
     }
