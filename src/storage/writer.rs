@@ -14,7 +14,7 @@ use super::{
     backlog::{self, Envelope},
     log_files::OpenLogFiles,
 };
-use crate::room::Held;
+use crate::{listening::Arrival, room::Held};
 
 /// How many bytes of envelopes are saved together, before other work gets its turn.
 const SAVED_TOGETHER: usize = 4 * 1024 * 1024;
@@ -37,6 +37,8 @@ pub(crate) struct EnvelopeRoom {
     /// As much as [`Envelope::size`]. Once the envelope is saved, it stays taken until that leaves the
     /// Backlog.
     pub backlog: Held,
+    /// The request, if the envelope has its Check-ins.
+    pub arrival: Option<Arrival>,
 }
 
 /// An envelope to save in the Backlog, and whom to tell once it is safe.
@@ -185,10 +187,16 @@ fn save(writable: &mut Writable, waiting: &mut VecDeque<Accepted>, arrived: &Not
         let answer = match result {
             Ok(()) => {
                 room.backlog.keep();
+                if let Some(arrival) = room.arrival {
+                    arrival.saved();
+                }
                 Ok(())
             }
             Err(_) => {
                 drop(room.backlog);
+                if let Some(arrival) = room.arrival {
+                    arrival.refuse(0);
+                }
                 Err(Error::NotSaved)
             }
         };

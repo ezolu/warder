@@ -10,7 +10,10 @@ use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction};
 
 use super::{Error, timestamp};
-use crate::room::{Room, Sender, Sharing};
+use crate::{
+    listening::Listening,
+    room::{Room, Sender, Sharing},
+};
 
 /// How much the Backlog holds at most, in bytes, without Check-ins.
 pub(super) const SIZE: usize = 256 * 1024 * 1024;
@@ -154,8 +157,12 @@ pub(super) fn last(backlog: &Connection) -> Result<i64, Error> {
     Ok(find.query_row([], |row| row.get(0))?)
 }
 
-/// Counts what waits already in `rooms`.
-pub(super) fn count(backlog: &Connection, rooms: &Rooms) -> Result<(), Error> {
+/// Counts what waits already in `rooms`, and its Check-ins in `listening`.
+pub(super) fn count(
+    backlog: &Connection,
+    rooms: &Rooms,
+    listening: &Listening,
+) -> Result<(), Error> {
     let mut query = backlog.prepare(
         "SELECT organisation_id, project_id, sum(length(items) + ?1), is_check_in FROM envelopes
         GROUP BY is_check_in, organisation_id, project_id",
@@ -168,6 +175,15 @@ pub(super) fn count(backlog: &Connection, rooms: &Rooms) -> Result<(), Error> {
         };
         let room = rooms.of(Queue::stored(row.get(3)?));
         room.count(sender, bytes(row.get(2)?));
+    }
+    let sql = "SELECT project_id, received_at FROM envelopes WHERE is_check_in = 1";
+    let mut query = backlog.prepare(sql)?;
+    let mut rows = query.query([])?;
+    while let Some(row) = rows.next()? {
+        // If the time is damaged, it will be set aside.
+        if let Ok(received_at) = timestamp(1, row.get(1)?) {
+            listening.count(row.get(0)?, received_at);
+        }
     }
     Ok(())
 }
@@ -370,6 +386,7 @@ pub(super) fn remove(
     backlog: &mut Connection,
     envelopes: &[i64],
     rooms: &Rooms,
+    listening: &Listening,
 ) -> Result<(), Error> {
     let transaction = backlog.transaction()?;
     let mut removed = Vec::new();
@@ -377,13 +394,11 @@ pub(super) fn remove(
         removed.extend(delete(&transaction, *id)?);
     }
     transaction.commit()?;
-    for Deleted {
-        queue,
-        sender,
-        bytes,
-    } in removed
-    {
-        rooms.of(queue).give_back(sender, bytes);
+    for deleted in removed {
+        deleted.give_back(rooms);
+        if let Some(at) = deleted.check_ins_at {
+            listening.recorded(deleted.sender.project_id, at);
+        }
     }
     Ok(())
 }
@@ -393,6 +408,14 @@ struct Deleted {
     queue: Queue,
     sender: Sender,
     bytes: usize,
+    /// When it arrived, if it has Check-ins.
+    check_ins_at: Option<Timestamp>,
+}
+
+impl Deleted {
+    fn give_back(&self, rooms: &Rooms) {
+        rooms.of(self.queue).give_back(self.sender, self.bytes);
+    }
 }
 
 /// Deletes an envelope and the count of its tries. Returns the room to give back once that is
@@ -403,17 +426,20 @@ fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Deleted
         .execute([id])?;
     let mut delete = backlog.prepare_cached(
         "DELETE FROM envelopes WHERE id = ?1
-        RETURNING organisation_id, project_id, length(items), is_check_in",
+        RETURNING organisation_id, project_id, length(items), is_check_in, received_at",
     )?;
     let deleted = delete.query_row([id], |row| {
         let sender = Sender {
             organisation_id: row.get(0)?,
             project_id: row.get(1)?,
         };
+        let queue = Queue::stored(row.get(3)?);
+        let received_at = timestamp(4, row.get(4)?).ok();
         Ok(Deleted {
-            queue: Queue::stored(row.get(3)?),
+            queue,
             sender,
             bytes: Envelope::size_with(bytes(row.get(2)?)),
+            check_ins_at: received_at.filter(|_| queue.is_check_in()),
         })
     });
     deleted.optional()
@@ -432,11 +458,11 @@ pub(crate) enum Failed {
 /// back its room. For that, those that were set aside first may have to go.
 pub(super) fn count_failure(
     backlog: &mut Connection,
-    id: i64,
-    sender: Sender,
+    (id, sender): (i64, Sender),
     reason: &str,
     now: Timestamp,
     rooms: &Rooms,
+    listening: &Listening,
 ) -> Result<Failed, Error> {
     let transaction = backlog.transaction()?;
     let failed: i64 = transaction.query_row(
@@ -469,8 +495,10 @@ pub(super) fn count_failure(
     let deleted = delete(&transaction, id)?;
     transaction.commit()?;
     if let Some(deleted) = deleted {
-        let room = rooms.of(deleted.queue);
-        room.give_back(deleted.sender, deleted.bytes);
+        deleted.give_back(rooms);
+        if let Some(at) = deleted.check_ins_at {
+            listening.lost(deleted.sender.project_id, at);
+        }
     }
     Ok(Failed::SetAside(now + KEPT_ASIDE))
 }

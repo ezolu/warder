@@ -18,7 +18,10 @@ use super::{
     visit::Visit,
 };
 use crate::{
-    cron_monitors::{CronMonitor, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode},
+    cron_monitors::{
+        CronMonitor, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode,
+        State as RunState,
+    },
     links::Link,
     people::Member,
     projects::Project,
@@ -189,30 +192,49 @@ impl CronMonitor {
 
 impl Run {
     fn result(&self) -> &'static str {
-        match self.outcome {
-            None => "In progress",
-            Some(Outcome::Succeeded) => "Succeeded",
-            Some(Outcome::Failed) => "Failed",
+        match self.state {
+            RunState::InProgress => "In progress",
+            RunState::NoResult => "No result",
+            RunState::Missed => "Missed",
+            RunState::TooLong => "Took too long",
+            RunState::Ended(Outcome::Succeeded) => "Succeeded",
+            RunState::Ended(Outcome::Failed) => "Failed",
         }
     }
 
     /// The colours of its badge.
     fn variant(&self) -> &'static str {
-        match self.outcome {
-            None => "info",
-            Some(Outcome::Succeeded) => "success",
-            Some(Outcome::Failed) => "destructive",
+        match self.state {
+            RunState::InProgress => "info",
+            RunState::NoResult => "warning",
+            RunState::Ended(Outcome::Succeeded) => "success",
+            RunState::Missed | RunState::TooLong | RunState::Ended(Outcome::Failed) => {
+                "destructive"
+            }
+        }
+    }
+
+    fn expected(&self) -> String {
+        self.due_at
+            .map_or_else(|| "Extra".to_owned(), |due| date(&due))
+    }
+
+    fn started(&self) -> String {
+        match self.state {
+            RunState::Missed => "Not started".to_owned(),
+            _ => date(&self.started_at),
         }
     }
 
     fn took(&self, now: &Timestamp) -> String {
-        match (self.outcome, self.took) {
-            (None, _) => {
+        match (self.state, self.took) {
+            (RunState::Missed, _) => "–".to_owned(),
+            (RunState::InProgress | RunState::TooLong, _) if !self.has_ended => {
                 let so_far = now.as_millisecond() - self.started_at.as_millisecond();
                 format!("{} so far", duration(so_far / 1000 * 1000))
             }
-            (Some(_), Some(took)) => duration(took),
-            (Some(_), None) => "Not reported".to_owned(),
+            (_, Some(took)) => duration(took),
+            (_, None) => "Not reported".to_owned(),
         }
     }
 }

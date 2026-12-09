@@ -2,6 +2,9 @@
 //! 0001 and 0022).
 
 mod check_in;
+mod crontab;
+mod judging;
+mod periods;
 mod schedule;
 mod storing;
 
@@ -9,13 +12,17 @@ use std::{fmt, str::FromStr};
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
+use tokio::sync::watch;
 
 pub use self::{
     check_in::{CheckIn, Outcome, Settings},
+    judging::Judging,
     schedule::Schedule,
-    storing::{NewCheckIn, store},
+    storing::NewCheckIn,
 };
 use crate::{
+    Clock,
+    listening::Period,
     projects::Project,
     storage::{self, Storage, timestamp},
 };
@@ -89,16 +96,36 @@ pub struct Environment {
     pub name: String,
     /// `None` once all its runs have expired.
     pub last_run: Option<Run>,
+    /// When the next one is expected, if any is. It can be late already, as long as it is not missed.
+    pub next_at: Option<Timestamp>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Run {
     id: i64,
+    /// When it was expected. `None` for an extra run.
+    pub due_at: Option<Timestamp>,
+    /// When it was expected, if it did not start.
     pub started_at: Timestamp,
-    /// `None` while it is in progress.
-    pub outcome: Option<Outcome>,
-    /// In milliseconds. `None` while it is in progress, or if the job never said when it started.
+    pub state: State,
+    /// Whether it was missed before it started.
+    pub is_late: bool,
+    /// Whether it has ended, as far as Warder knows.
+    pub has_ended: bool,
+    /// In milliseconds. `None` if it has not ended, or if the job never said when it started.
     pub took: Option<i64>,
+}
+
+/// What has become of a run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum State {
+    InProgress,
+    /// It passed its limit while Warder may not have heard its end, so nobody can tell.
+    NoResult,
+    Missed,
+    /// It may still be in progress.
+    TooLong,
+    Ended(Outcome),
 }
 
 /// Some Cron Monitors of a Project, by slug, each with the first of its Environments by name.
@@ -142,15 +169,96 @@ impl FromStr for Position {
     }
 }
 
-/// Reads them for the pages. Cloning it is cheap.
+/// Records and judges the runs, and reads them for the pages. Cloning it is cheap, and gives the same one.
 #[derive(Clone)]
 pub struct CronMonitors {
     storage: Storage,
+    clock: Clock,
+    /// When something can be judged next, as [`judging::next_due`] says. It follows each commit.
+    next_due: watch::Sender<Option<Timestamp>>,
+}
+
+/// What is to be done once something was judged or recorded.
+struct Changed {
+    stored: Vec<(i64, Period)>,
+    next_due: Option<Timestamp>,
 }
 
 impl CronMonitors {
-    pub fn new(storage: Storage) -> Self {
-        Self { storage }
+    pub fn new(storage: Storage, clock: Clock) -> Self {
+        Self {
+            storage,
+            clock,
+            next_due: watch::Sender::default(),
+        }
+    }
+
+    /// Notes for how long Warder did not run. This comes before the first request is taken, and before anything is
+    /// recorded or judged.
+    pub async fn start_listening(&self) -> Result<(), storage::Error> {
+        let now = self.clock.now();
+        let start = move |main: &Transaction<'_>| periods::start(main, now);
+        self.storage.write(start).await
+    }
+
+    /// Records `check_ins`, which come in the order of the Backlog, and takes the envelopes with the ids `envelopes` out
+    /// of it. Whatever became due before they arrived is judged first.
+    pub async fn record(
+        &self,
+        envelopes: Vec<i64>,
+        check_ins: Vec<NewCheckIn>,
+    ) -> Result<(), storage::Error> {
+        let this = self.clone();
+        let record = move |main: &Transaction<'_>| {
+            this.change(main, |main| {
+                storing::store(main, &check_ins, this.storage.listening())
+            })
+        };
+        let this = self.clone();
+        let then = move |changed: &Changed| this.changed(changed);
+        self.storage.write_processed(envelopes, record, then).await
+    }
+
+    /// Judges the first of what is due now.
+    async fn judge_due(&self) -> Result<(), storage::Error> {
+        let this = self.clone();
+        let judge = move |main: &Transaction<'_>| {
+            let (listening, now) = (this.storage.listening(), this.clock.now());
+            // Otherwise nothing has to be written.
+            if judging::has_due(main, listening, now)? {
+                return this.change(main, |main| judging::judge_due(main, listening, now));
+            }
+            Ok(Changed {
+                stored: Vec::new(),
+                next_due: judging::next_due(main, listening, now)?,
+            })
+        };
+        let this = self.clone();
+        let then = move |changed: &Changed| this.changed(changed);
+        self.storage.write_then(judge, then).await.map(drop)
+    }
+
+    /// Does `work`, after what Warder could not hear is stored, as that decides what can be judged.
+    fn change(
+        &self,
+        main: &Transaction<'_>,
+        work: impl FnOnce(&Transaction<'_>) -> Result<(), storage::Error>,
+    ) -> Result<Changed, storage::Error> {
+        let listening = self.storage.listening();
+        let stored = periods::store(main, listening)?;
+        work(main)?;
+        Ok(Changed {
+            stored,
+            next_due: judging::next_due(main, listening, self.clock.now())?,
+        })
+    }
+
+    /// This runs after the commit.
+    fn changed(&self, changed: &Changed) {
+        self.storage.listening().forget_refused(&changed.stored);
+        let next = changed.next_due;
+        self.next_due
+            .send_if_modified(|due| std::mem::replace(due, next) != next);
     }
 
     /// Those of `project` with a slug after `after`.
@@ -228,20 +336,26 @@ fn environments(
     monitor: i64,
     most: i64,
 ) -> Result<Vec<Environment>, storage::Error> {
-    let sql =
-        "SELECT id, name FROM cron_environments WHERE cron_monitor_id = ?1 ORDER BY name LIMIT ?2";
-    let mut query = main.prepare_cached(sql)?;
-    let found = query.query_map([monitor, most], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let mut query = main.prepare_cached(
+        "SELECT id, name, next_at FROM cron_environments WHERE cron_monitor_id = ?1
+        ORDER BY name LIMIT ?2",
+    )?;
+    let found = query.query_map([monitor, most], |row| {
+        let next_at: Option<i64> = row.get(2)?;
+        let next_at = next_at.map(|next| timestamp(2, next)).transpose()?;
+        Ok((row.get(0)?, row.get(1)?, next_at))
+    })?;
     let last = Position {
         started_at: i64::MAX,
         id: i64::MAX,
     };
     let environments = found.map(|found| {
-        let (id, name) = found?;
+        let (id, name, next_at) = found?;
         Ok(Environment {
             id,
             name,
             last_run: runs_after(main, id, last, 1)?.pop(),
+            next_at,
         })
     });
     environments.collect()
@@ -254,17 +368,30 @@ fn runs_after(
     most: usize,
 ) -> Result<Vec<Run>, storage::Error> {
     let mut query = main.prepare_cached(
-        "SELECT id, started_at, result, took FROM runs
+        "SELECT id, started_at, result, took, due_at, timing, is_too_long, limit_at IS NULL FROM runs
         WHERE cron_environment_id = ?1 AND (started_at, id) < (?2, ?3)
         ORDER BY started_at DESC, id DESC LIMIT ?4",
     )?;
     let values = [environment, after.started_at, after.id, most as i64];
     let runs = query.query_map(values, |row| {
         let result: Option<String> = row.get(2)?;
+        let outcome = result.and_then(|result| Outcome::named(&result));
+        let due_at: Option<i64> = row.get(4)?;
+        let timing: String = row.get(5)?;
+        let state = match outcome {
+            _ if row.get(6)? => State::TooLong,
+            Some(outcome) => State::Ended(outcome),
+            None if timing == "missed" => State::Missed,
+            None if row.get(7)? => State::NoResult,
+            None => State::InProgress,
+        };
         Ok(Run {
             id: row.get(0)?,
+            due_at: due_at.map(|due| timestamp(4, due)).transpose()?,
             started_at: timestamp(1, row.get(1)?)?,
-            outcome: result.and_then(|result| Outcome::named(&result)),
+            state,
+            is_late: timing == "late",
+            has_ended: outcome.is_some(),
             took: row.get(3)?,
         })
     })?;

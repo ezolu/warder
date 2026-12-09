@@ -1,7 +1,13 @@
-//! When a scheduled job is to run.
+//! When a scheduled job is to run. [`super::crontab`] finds the times of a crontab.
 
+use jiff::{
+    Timestamp, ToSpan,
+    tz::{Offset, TimeZone},
+};
 use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ValueRef};
 use serde::{Deserialize, Serialize};
+
+use super::crontab::Crontab;
 
 /// The longest crontab, in bytes. One that lists every minute and hour by itself is shorter.
 const LONGEST_CRONTAB: usize = 1000;
@@ -77,25 +83,8 @@ impl Schedule {
             return None;
         }
         let fields: Vec<_> = text.split_whitespace().collect();
-        let is_valid = match fields[..] {
-            [name] => matches!(
-                name,
-                "@yearly"
-                    | "@annually"
-                    | "@monthly"
-                    | "@weekly"
-                    | "@daily"
-                    | "@midnight"
-                    | "@hourly"
-            ),
-            [minutes, hours, days, months, weekdays] => {
-                MINUTES.read(minutes).is_some()
-                    && HOURS.read(hours).is_some()
-                    && is_some_day(days, months, weekdays)
-            }
-            _ => false,
-        };
-        is_valid.then(|| Self::Crontab(fields.join(" ")))
+        let text = fields.join(" ");
+        Crontab::read(&text).map(|_| Self::Crontab(text))
     }
 
     /// `None` if it is too short or too long.
@@ -105,116 +94,49 @@ impl Schedule {
     }
 }
 
-/// Whether the three fields that choose days can be read, and there is such a day.
-fn is_some_day(days: &str, months: &str, weekdays: &str) -> bool {
-    let any = |field| if field == "?" { "*" } else { field };
-    let fields = (
-        DAYS.read(any(days)),
-        MONTHS.read(months),
-        WEEKDAYS.read(any(weekdays)),
-    );
-    let (Some(chosen), Some(months), Some(_)) = fields else {
-        return false;
-    };
-    // If both are chosen, either is enough.
-    if !any(weekdays).starts_with('*') {
-        return true;
-    }
-    let longest = (1..).zip([31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]);
-    let mut longest = longest.filter(|(month, _)| months & 1 << month != 0);
-    longest.any(|(_, days)| chosen.trailing_zeros() <= days)
-}
-
-/// What one field of a crontab can have.
-struct Field {
-    first: u32,
-    last: u32,
-    /// What its numbers are called, from the first on.
-    names: &'static [&'static str],
-}
-
-const MINUTES: Field = Field {
-    first: 0,
-    last: 59,
-    names: &[],
-};
-const HOURS: Field = Field {
-    first: 0,
-    last: 23,
-    names: &[],
-};
-const DAYS: Field = Field {
-    first: 1,
-    last: 31,
-    names: &[],
-};
-const MONTHS: Field = Field {
-    first: 1,
-    last: 12,
-    names: &[
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-    ],
-};
-/// Sunday is both the first and the last.
-const WEEKDAYS: Field = Field {
-    first: 0,
-    last: 7,
-    names: &["sun", "mon", "tue", "wed", "thu", "fri", "sat", "sun"],
-};
-
-impl Field {
-    /// The numbers that `text` chooses, each as a bit.
-    fn read(&self, text: &str) -> Option<u64> {
-        text.split(',').try_fold(0, |chosen, part| {
-            let (range, step) = match part.split_once('/') {
-                Some((range, step)) => (range, Some(number(step).filter(|step| *step > 0)?)),
-                None => (part, None),
-            };
-            let (from, to) = match range.split_once('-') {
-                _ if range == "*" => (self.first, self.last),
-                Some((from, to)) => (self.number(from)?, self.last_number(to)?),
-                None => {
-                    let from = self.number(range)?;
-                    (from, step.map_or(from, |_| self.last))
-                }
-            };
-            let numbers = (from..=to).step_by(step.unwrap_or(1) as usize);
-            (from <= to).then(|| numbers.fold(chosen, |chosen, number| chosen | 1 << number))
-        })
-    }
-
-    fn number(&self, text: &str) -> Option<u32> {
-        let mut names = self.names.iter();
-        let named = names.position(|name| name.eq_ignore_ascii_case(text));
-        let number = match named {
-            Some(place) => self.first + u32::try_from(place).ok()?,
-            None => number(text)?,
-        };
-        (self.first..=self.last).contains(&number).then_some(number)
-    }
-
-    /// The same for the end of a range, where a name that two numbers have means the last.
-    fn last_number(&self, text: &str) -> Option<u32> {
-        let is_last = self
-            .names
-            .last()
-            .is_some_and(|name| name.eq_ignore_ascii_case(text));
-        if is_last {
-            Some(self.last)
-        } else {
-            self.number(text)
-        }
-    }
-}
-
-/// Digits only: Rust would also read `+5`.
-fn number(text: &str) -> Option<u32> {
-    let is_number = text.bytes().all(|byte| byte.is_ascii_digit());
-    text.parse().ok().filter(|_| is_number)
-}
-
 impl FromSql for Unit {
     fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
         Self::named(value.as_str()?).ok_or(FromSqlError::InvalidType)
+    }
+}
+
+/// A [`Schedule`], ready to find its times.
+pub enum Times {
+    Crontab(Crontab, TimeZone),
+    Interval { every: i64, unit: Unit },
+}
+
+impl Schedule {
+    /// `None` if this version of Warder cannot read it any more.
+    pub fn times(&self, time_zone: &str) -> Option<Times> {
+        Some(match self {
+            Self::Crontab(text) => {
+                let zone = TimeZone::get(time_zone).unwrap_or(TimeZone::UTC);
+                Times::Crontab(Crontab::read(text)?, zone)
+            }
+            &Self::Interval { every, unit } => Times::Interval { every, unit },
+        })
+    }
+}
+
+impl Times {
+    /// The first time after `after`, at which a run started if this is an interval.
+    pub fn next(&self, after: Timestamp) -> Option<Timestamp> {
+        match self {
+            Self::Crontab(crontab, zone) => crontab.next(after, zone),
+            Self::Interval { every, unit } => {
+                let every = *every;
+                let span = match unit {
+                    Unit::Minute => every.minutes(),
+                    Unit::Hour => every.hours(),
+                    Unit::Day => every.days(),
+                    Unit::Week => every.weeks(),
+                    Unit::Month => every.months(),
+                    Unit::Year => every.years(),
+                };
+                let next = Offset::UTC.to_datetime(after).checked_add(span).ok()?;
+                Offset::UTC.to_timestamp(next).ok()
+            }
+        }
     }
 }

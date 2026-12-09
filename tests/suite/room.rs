@@ -12,6 +12,7 @@ use tokio::{
 };
 
 use crate::support::{
+    jobs::{Job, crontab},
     people::set_up,
     sdk::{
         Answer, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
@@ -274,6 +275,35 @@ async fn a_project_that_fills_its_share_of_the_memory_can_still_check_in() {
     let list = browser.open("/projects/1/cron-monitors").await;
     let mixed = list.link("<b>mixed</b>").unwrap();
     open_until_it_shows(&mut browser, &mixed, "</tr>\n<tr>").await;
+}
+
+/// It may have held the Check-in of the job, whether it was refused or the sender gave up.
+#[tokio::test]
+async fn no_run_is_missed_while_there_is_no_room_to_read_what_a_project_sends() {
+    for is_refused in [true, false] {
+        let mut job = Job::with(crontab("0 * * * *")).await;
+        job.send("ok", json!({})).await;
+        job.until_recorded().await;
+        job.pass(3600);
+        let body = brotli(small(1).as_bytes()).await;
+        let mut stalled = Vec::new();
+        for _ in 0..6 {
+            stalled.push(job.sdk.stall("br", &body[..10]).await);
+        }
+        until(|| waiting(&job.server) == 3).await;
+        job.pass(1);
+        // Two of them get other room, and one does not.
+        until(|| waiting_for(&job.server, 10) == 1).await;
+        if is_refused {
+            job.pass(10);
+            let is_counted = || waiting_for(&job.server, 10) == 1;
+            until(is_counted).await;
+        }
+        drop(stalled);
+        job.pass(60);
+        let first = "00:00 | Succeeded | 00:00 | Not reported";
+        job.until("production", "02:00", &[first]).await;
+    }
 }
 
 #[tokio::test]

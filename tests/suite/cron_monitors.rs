@@ -3,19 +3,17 @@
 use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::support::{
     PATIENCE,
-    browser::{Browser, Page},
     captures::{Step, apps},
+    jobs::{DAILY, Job, LIST, check_in, crontab, runs},
     people::set_up,
     sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
-    soon,
 };
 
-const LIST: &str = "/projects/1/cron-monitors";
 const FIRST: &str = "/projects/1/cron-monitors/1";
 
 #[tokio::test]
@@ -37,7 +35,8 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
                 "Succeeded" => "1.5 s",
                 _ => "0 s so far",
             };
-            let runs = format!("Started Result Took 1 Jan 2030, 00:00 UTC {result} {took}");
+            let at = "1 Jan 2030, 00:00 UTC";
+            let runs = format!("Expected Result Started Took {at} {result} {at} {took}");
             assert_eq!(
                 page.section("Runs in staging").unwrap(),
                 runs,
@@ -60,85 +59,6 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
         count += 1;
     }
     assert_eq!(count, 6);
-}
-
-const DAILY: &str = "@daily";
-
-/// A Check-in of the job `backup`, with `more` in it.
-fn check_in(status: &str, more: &Value) -> Value {
-    let mut check_in = json!({ "monitor_slug": "backup", "status": status });
-    let more = more.as_object().unwrap().clone();
-    check_in.as_object_mut().unwrap().extend(more);
-    check_in
-}
-
-fn crontab(value: &str) -> Value {
-    json!({ "schedule": { "type": "crontab", "value": value } })
-}
-
-/// A Project with a job that runs daily, which has no run yet.
-struct Job {
-    server: TestServer,
-    browser: Browser,
-    sdk: Sdk,
-    markers: usize,
-}
-
-impl Job {
-    async fn new() -> Self {
-        let server = TestServer::start().await;
-        let (mut browser, _) = set_up(&server).await;
-        let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
-        Self {
-            server,
-            browser,
-            sdk,
-            markers: 0,
-        }
-    }
-
-    /// Sends a Check-in of the job, which also has its schedule.
-    async fn send(&self, status: &str, more: Value) {
-        let mut check_in = check_in(status, &more);
-        check_in["monitor_config"] = crontab(DAILY);
-        self.sdk.check_in(&check_in).await;
-    }
-
-    fn pass(&self, seconds: u64) {
-        self.server.clock.advance(Duration::from_secs(seconds));
-    }
-
-    /// Returns once all Check-ins that were sent before are recorded, as those of one Project keep their order.
-    async fn until_recorded(&mut self) {
-        self.markers += 1;
-        let slug = format!("marker-{}", self.markers);
-        let marker = json!({
-            "monitor_slug": slug, "status": "ok", "monitor_config": crontab(DAILY),
-        });
-        self.sdk.check_in(&marker).await;
-        let name = format!("<b>{slug}</b>");
-        open_until_it_shows(&mut self.browser, LIST, &name).await;
-    }
-
-    /// The page of the job, once all is recorded.
-    async fn page(&mut self) -> Page {
-        self.until_recorded().await;
-        let list = self.browser.open(LIST).await;
-        let link = list.link("<b>backup</b>").expect("it is in the list");
-        self.browser.open(&link).await
-    }
-
-    /// Its runs in `production`, the last first, each with its time of day, its result and how long it took.
-    async fn runs(&mut self) -> Vec<String> {
-        runs(&self.page().await, "production")
-    }
-}
-
-fn runs(page: &Page, environment: &str) -> Vec<String> {
-    let runs = page.section(&format!("Runs in {environment}")).unwrap();
-    let runs = runs.strip_prefix("Started Result Took ").unwrap();
-    let runs = runs.split("1 Jan 2030, ").skip(1);
-    runs.map(|run| run.trim().replace(" UTC", "")).collect()
 }
 
 #[tokio::test]
@@ -568,13 +488,7 @@ async fn events_that_cannot_be_processed_do_not_hold_up_check_ins() {
         job.send("ok", json!({})).await;
         assert_eq!(job.runs().await.len(), number);
     }
-    let again = async |job: &Job| {
-        let again = job.server.clock.now() + Duration::from_secs(1);
-        while !job.server.clock.deadlines().contains(&again) {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
-    };
-    soon(again(&job)).await;
+    job.until_processing_failed().await;
     main.execute_batch("DROP TRIGGER refuse").unwrap();
 
     // The other way round, too.
@@ -584,7 +498,7 @@ async fn events_that_cannot_be_processed_do_not_hold_up_check_ins() {
     job.send("ok", json!({})).await;
     job.pass(1);
     open_until_it_shows(&mut job.browser, "/projects/1/issues", "3 Events").await;
-    soon(again(&job)).await;
+    job.until_processing_failed().await;
     main.execute_batch("DROP TRIGGER refuse").unwrap();
     job.pass(1);
     assert_eq!(job.runs().await.len(), 4);
@@ -647,7 +561,7 @@ async fn a_check_in_that_is_processed_again_is_recorded_once() {
         assert!(started.elapsed() < PATIENCE);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    soon(job.server.clock.next_deadline()).await;
+    job.until_processing_failed().await;
     backlog.execute_batch("DROP TRIGGER keep").unwrap();
     job.pass(1);
     let runs = job.runs().await;

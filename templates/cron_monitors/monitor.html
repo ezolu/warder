@@ -3,6 +3,9 @@
 <div>
 <h1>{{ monitor.name }}</h1>
 <p class="muted">{{ monitor.when() }}</p>
+{%- if let Some(next) = environment.next_at %}
+<p class="muted">Next run expected {{ self::date(next) }}</p>
+{%- endif %}
 </div>
 </header>
 {%- if environments.len() > 1 %}
@@ -19,10 +22,10 @@
 <p class="help">No runs are kept from this time.</p>
 {%- else %}
 <table class="runs">
-<thead><tr><th scope="col">Started</th><th scope="col">Result</th><th scope="col">Took</th></tr></thead>
+<thead><tr><th scope="col">Expected</th><th scope="col">Result</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead>
 <tbody>
 {%- for run in runs.runs %}
-<tr><td>{{ self::date(run.started_at) }}</td><td><span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span></td><td>{{ run.took(now) }}</td></tr>
+<tr><td>{{ run.expected() }}</td><td><span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span>{% if run.is_late %} <span class="badge">Late</span>{% endif %}</td><td>{{ run.started() }}</td><td>{{ run.took(now) }}</td></tr>
 {%- endfor %}
 </tbody>
 </table>

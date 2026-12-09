@@ -24,7 +24,7 @@ use tokio::{
 use crate::{
     BaseUrl, Clock,
     commands::{self, Socket},
-    cron_monitors::CronMonitors,
+    cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
     ingest::Ingest,
     links::Links,
@@ -103,6 +103,7 @@ pub struct Server {
     commands: Socket,
     live: Live,
     processing: Processing,
+    judging: Judging,
     ending_mutes: EndingMutes,
     saving_losses: Saving,
     sending: Option<Sending>,
@@ -172,19 +173,27 @@ impl Server {
         let saving_losses = Saving::start(losses.clone());
         let live = Live::default();
         let issues = Issues::new(storage.clone(), clock.clone());
+        let cron_monitors = CronMonitors::new(storage.clone(), clock.clone());
+        cron_monitors.start_listening().await?;
         let app = App {
             links,
             clock: clock.clone(),
             people,
             issues: issues.clone(),
             logs: Logs::new(storage.clone(), live.clone(), clock.clone()),
-            cron_monitors: CronMonitors::new(storage.clone()),
+            cron_monitors: cron_monitors.clone(),
             ingest,
             losses,
             projects,
             mailer,
         };
-        let processing = Processing::start(storage.clone(), live.clone(), clock.clone());
+        let processing = Processing::start(
+            storage.clone(),
+            cron_monitors.clone(),
+            live.clone(),
+            clock.clone(),
+        );
+        let judging = Judging::start(cron_monitors);
         let ending_mutes = EndingMutes::start(issues);
         let (router, routes) = pages::router(app);
         let (stop, stopping) = watch::channel(());
@@ -215,6 +224,7 @@ impl Server {
             commands,
             live,
             processing,
+            judging,
             ending_mutes,
             saving_losses,
             sending,
@@ -241,6 +251,9 @@ impl Server {
     /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
+        // Before it takes no more Check-ins, so that nothing is missed because of that.
+        self.storage.listening().stop();
+        self.judging.stop().await;
         if let Some(renewal) = self.renewal {
             renewal.stop().await;
         }

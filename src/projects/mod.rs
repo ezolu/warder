@@ -89,6 +89,11 @@ impl Projects {
         self.active_keys.organisation_of(project, public_key)
     }
 
+    /// Whether there is a Project with the id `project` and an active key. It is answered from memory.
+    pub fn has_key(&self, project: i64) -> bool {
+        self.active_keys.has(project)
+    }
+
     /// Whether `project` may send another Event in this minute. It is answered from memory.
     pub fn check_rate_limit(&self, project: i64) -> Result<(), OverLimit> {
         self.rate_limits.take(project, 0)

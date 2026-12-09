@@ -310,7 +310,7 @@ impl Jobs {
         check_in["monitor_slug"] = slug.into();
         check_in["status"] = status.into();
         check_in["monitor_config"] =
-            json!({ "schedule": { "type": "crontab", "value": "* * * * *" } });
+            json!({ "schedule": { "type": "crontab", "value": "@yearly" } });
         let request = sdk.post().body(check_in_envelope(&check_in));
         let answer = request.send().await;
         assert!(answer.as_ref().is_ok_and(|it| it.status() == 200) || answer.is_err());
@@ -660,6 +660,12 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             assert_eq!(counts, format!("{value} {}", expected.len()), "{group}");
         }
     }
+    // Each run has ended, and was judged once.
+    let main = Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    let sql = "SELECT count(*), total((SELECT count(*) FROM judgements WHERE run_id = runs.id) <> 1) FROM runs";
+    let judged = main.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)));
+    let (runs, not_once): (i64, f64) = judged.unwrap();
+    assert!(runs > 0 && not_once == 0.0, "{not_once} of {runs}");
     // The bad ones were tried in each round, and are kept apart once each.
     let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();
     let count = |sql| {

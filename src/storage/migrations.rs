@@ -44,6 +44,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0019_address_changes",
     "0020_two_factor",
     "0021_cron_monitors",
+    "0022_judging_runs",
 ];
 
 /// The Backlog's.

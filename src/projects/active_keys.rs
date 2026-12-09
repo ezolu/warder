@@ -41,6 +41,11 @@ impl ActiveKeys {
         (key.public_key == public_key).then_some(key.organisation_id)
     }
 
+    pub fn has(&self, project: i64) -> bool {
+        let keys = self.0.read().unwrap_or_else(PoisonError::into_inner);
+        keys.contains_key(&project)
+    }
+
     pub fn set(&self, project: i64, key: Option<ActiveKey>) {
         let mut keys = self.0.write().unwrap_or_else(PoisonError::into_inner);
         match key {

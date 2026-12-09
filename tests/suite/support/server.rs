@@ -145,6 +145,16 @@ impl TestServer {
         fs::remove_file(self.data_dir().join("events")).unwrap();
     }
 
+    /// Ends it as a power cut would: what is on disk now is all that the next one finds. Nothing may be under way.
+    pub async fn crash(self) -> Stopped {
+        let copy = tempfile::tempdir().unwrap();
+        copy_files(self.data_dir.path(), copy.path());
+        Stopped {
+            data_dir: copy,
+            ..self.stop().await
+        }
+    }
+
     pub async fn stop(self) -> Stopped {
         soon(self.server.stop()).await;
         Stopped {
@@ -153,6 +163,19 @@ impl TestServer {
             base_url: self.base_url,
             smtp: self.smtp,
             tls: self.tls,
+        }
+    }
+}
+
+fn copy_files(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let (kind, to) = (entry.file_type().unwrap(), to.join(entry.file_name()));
+        if kind.is_dir() {
+            fs::create_dir(&to).unwrap();
+            copy_files(&entry.path(), &to);
+        } else if kind.is_file() {
+            fs::copy(entry.path(), to).unwrap();
         }
     }
 }

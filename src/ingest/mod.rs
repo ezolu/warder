@@ -28,6 +28,7 @@ use crate::{
     Clock,
     cron_monitors::CheckIn,
     events::{hex_id, parse_payload},
+    listening::Period,
     logs,
     losses::{Kind, Loss, Losses, Reason},
     projects::{OverLimit, Projects},
@@ -128,7 +129,9 @@ impl Kept {
     /// All the memory is taken before the first item is read, also for those that may follow, so that
     /// those who have some never wait for each other.
     async fn wait_for_room(&mut self, rest: usize) -> Result<(), NoRoom> {
-        let EnvelopeRoom { memory, backlog } = &mut self.room;
+        let EnvelopeRoom {
+            memory, backlog, ..
+        } = &mut self.room;
         let more = Envelope::size_with(0).saturating_sub(backlog.bytes());
         backlog.grow(more, &mut self.patience).await?;
         if memory.bytes() > 0 {
@@ -157,9 +160,32 @@ impl Kept {
         self.room.backlog.shrink_to(size);
     }
 
+    /// For Check-ins: one may now have to wait for room.
+    fn start_to_wait(&mut self) {
+        if let Some(arrival) = &mut self.room.arrival {
+            arrival.start_to_wait();
+        }
+    }
+
+    fn stop_waiting(&mut self) {
+        if let Some(arrival) = &mut self.room.arrival {
+            arrival.stop_waiting();
+        }
+    }
+
+    /// For Check-ins: one is refused, and the SDK is told to wait for so many seconds.
+    fn refuse_check_in(&self, seconds: u32) {
+        if let Some(arrival) = &self.room.arrival {
+            arrival.refuse(seconds);
+        }
+    }
+
     /// Nothing more is read. Gives back the memory that is no longer used.
     fn finish(&mut self) {
         self.room.memory.shrink_to(self.items.capacity());
+        if let Some(arrival) = &mut self.room.arrival {
+            arrival.is_read();
+        }
     }
 }
 
@@ -199,10 +225,19 @@ impl Ingest {
         let sender = key_of_request(parts)
             .map(|key| self.sender(project, &key))
             .transpose()?;
+        // From here on, Warder knows that there may be a Check-in.
+        let arrive = |sender: Sender| self.storage.listening().arrive(sender.project_id);
+        let mut arrival = sender.map(arrive);
         let mut body = Body::new(&parts.headers, body, deadline).await?;
+        if let Some(arrival) = &mut arrival {
+            arrival.start_to_wait();
+        }
         let kept = self.start_to_keep_all(sender.unwrap_or(UNKNOWN), body.window());
-        let kept = kept.await;
-        let Ok(mut kept) = kept else {
+        let Ok(mut kept) = kept.await else {
+            // There may have been a Check-in in it. If `arrival` is there, it knows that it waited in vain.
+            if sender.is_none() {
+                self.refuse_unread(project, received_at);
+            }
             return Ok(match sender {
                 // Nobody can tell what it had. It is counted as an Event.
                 Some(sender) => self.without_room(sender, Kind::Events, 1),
@@ -211,6 +246,9 @@ impl Ingest {
             }
             .with(Kind::Logs));
         };
+        if let Some(arrival) = &mut arrival {
+            arrival.stop_waiting();
+        }
         let header: Result<Header, _> = read_header(&mut body).await;
         let sender = match sender {
             Some(sender) => sender,
@@ -220,6 +258,9 @@ impl Ingest {
                 self.sender(project, dsn.ok_or(Refusal::Key)?.username())?
             }
         };
+        let arrival = arrival.unwrap_or_else(|| arrive(sender));
+        let arrived_at = arrival.at();
+        kept.check_ins.room.arrival = Some(arrival);
         let id = header?.event_id;
         for kept in [&mut kept.events_and_logs, &mut kept.check_ins] {
             kept.room.backlog = self.storage.backlog_room(kept.queue).hold(sender);
@@ -238,7 +279,7 @@ impl Ingest {
         check_ins.finish();
         // Both at once, so that they are saved with one sync.
         let (one, other) = tokio::join!(
-            self.accept(sender, received_at, None, check_ins),
+            self.accept(sender, arrived_at, None, check_ins),
             self.accept(sender, received_at, outcome.event_id, events_and_logs),
         );
         one.and(other)?;
@@ -302,6 +343,7 @@ impl Ingest {
             room: EnvelopeRoom {
                 memory: memory.hold(sender),
                 backlog: self.storage.backlog_room(queue).hold(sender),
+                arrival: None,
             },
             patience,
         }
@@ -431,6 +473,7 @@ impl Ingest {
             Err(seconds) => {
                 let (kind, reason) = (Kind::CheckIns, Reason::CheckInLimit);
                 self.count_refused(sender, kind, reason, 1);
+                kept.refuse_check_in(seconds);
                 Some(Limit {
                     kind,
                     reason,
@@ -440,11 +483,13 @@ impl Ingest {
             // It will be dropped.
             Ok(()) if matches!(end, End::After(length) if length > largest) => None,
             Ok(()) => {
+                kept.start_to_wait();
                 let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
                 room.err()
-                    .map(|NoRoom| self.without_room(sender, Kind::CheckIns, 1))
+                    .map(|NoRoom| self.check_in_without_room(sender, kept))
             }
         };
+        kept.stop_waiting();
         if let Some(limit) = limit {
             body.read(end, 0, &mut payload).await?;
             return Ok(Err(limit.into()));
@@ -463,8 +508,12 @@ impl Ingest {
             return Ok(Ok(()));
         };
         let check_in = serde_json::to_vec(&check_in).expect("its keys are text");
-        if let Err(NoRoom) = kept.add(envelope::CHECK_IN, check_in).await {
-            return Ok(Err(self.without_room(sender, Kind::CheckIns, 1).into()));
+        kept.start_to_wait();
+        let added = kept.add(envelope::CHECK_IN, check_in).await;
+        let limit = added.map_err(|NoRoom| self.check_in_without_room(sender, kept));
+        kept.stop_waiting();
+        if let Err(limit) = limit {
+            return Ok(Err(limit.into()));
         }
         kept.count += 1;
         Ok(Ok(()))
@@ -587,6 +636,24 @@ impl Ingest {
             kind,
             reason,
             seconds: over.seconds,
+        }
+    }
+
+    fn check_in_without_room(&self, sender: Sender, kept: &Kept) -> Limit {
+        let limit = self.without_room(sender, Kind::CheckIns, 1);
+        kept.refuse_check_in(limit.seconds);
+        limit
+    }
+
+    /// A request to `project`, as the address names it, was refused before anyone could tell who sent it and what.
+    fn refuse_unread(&self, project: &str, received_at: Timestamp) {
+        let project = project.parse().ok();
+        if let Some(project) = project.filter(|project| self.projects.has_key(*project)) {
+            let period = Period {
+                from: received_at,
+                until: self.clock.now(),
+            };
+            self.storage.listening().refuse(project, period);
         }
     }
 

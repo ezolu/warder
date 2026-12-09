@@ -50,6 +50,7 @@ use self::{
 };
 use crate::{
     Clock,
+    listening::Listening,
     room::{Room, Sender, Sharing},
 };
 
@@ -137,6 +138,7 @@ struct Inner {
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
     backlog_rooms: Rooms,
+    listening: Listening,
     check_in_turns: Arc<Mutex<Turns>>,
     turns: Arc<Mutex<Turns>>,
 }
@@ -171,7 +173,8 @@ impl Storage {
         // Only processing reads it, one batch at a time.
         let backlog_readers = Readers::open(1, || open_read_only(&path))?;
         let backlog_rooms = Rooms::new(Sharing::Projects);
-        backlog::count(&backlog, &backlog_rooms)?;
+        let listening = Listening::new(clock.clone());
+        backlog::count(&backlog, &backlog_rooms, &listening)?;
         let writable = Writable {
             main,
             backlog,
@@ -190,6 +193,7 @@ impl Storage {
             pattern_counts: Arc::new(Semaphore::new(1)),
             arrived,
             backlog_rooms,
+            listening,
             check_in_turns: Arc::default(),
             turns: Arc::default(),
         })))
@@ -277,6 +281,11 @@ impl Storage {
         self.0.backlog_rooms.of(queue)
     }
 
+    /// What may hold a Check-in and is not recorded yet, with what waits in the Backlog since before a restart.
+    pub(crate) fn listening(&self) -> &Listening {
+        &self.0.listening
+    }
+
     /// Returns once something was saved in the Backlog; at once if that happened since the last
     /// call. Only processing may wait here, as only one is woken.
     pub(crate) async fn arrived(&self) {
@@ -302,25 +311,26 @@ impl Storage {
         self.0.backlog.run(next).await?
     }
 
-    /// Like [`Storage::write`], for what came of processing the envelopes with the ids `processed`.
-    /// Once the changes are on disk, the envelopes leave the Backlog and give back their room.
+    /// Like [`Storage::write_then`], for what came of processing the envelopes with the ids `processed`.
+    /// Once the changes are on disk and `then` is done, the envelopes leave the Backlog and give back their room.
     ///
     /// If Warder stops in between, they are handed out again although `work` was done, so it must
     /// be safe to repeat.
-    pub(crate) async fn write_processed<E>(
+    pub(crate) async fn write_processed<T, E>(
         &self,
         processed: Vec<i64>,
-        work: impl FnOnce(&Transaction<'_>) -> Result<(), E> + Send + 'static,
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
+        then: impl FnOnce(&T) + Send + 'static,
     ) -> Result<(), E>
     where
+        T: 'static,
         E: From<Error> + Send + 'static,
     {
-        let rooms = self.0.backlog_rooms.clone();
+        let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
         let in_transactions = move |writable: &mut Writable| {
-            let transaction = writable.main.transaction().map_err(Error::from)?;
-            work(&transaction)?;
-            transaction.commit().map_err(Error::from)?;
-            Ok(backlog::remove(&mut writable.backlog, &processed, &rooms)?)
+            change(&mut writable.main, work, then)?;
+            let backlog = &mut writable.backlog;
+            Ok(backlog::remove(backlog, &processed, &rooms, &listening)?)
         };
         self.0.writer.run(in_transactions).await?
     }
@@ -334,10 +344,11 @@ impl Storage {
         reason: String,
         now: Timestamp,
     ) -> Result<Failed, Error> {
-        let rooms = self.0.backlog_rooms.clone();
+        let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
         let count = move |writable: &mut Writable| {
             let backlog = &mut writable.backlog;
-            backlog::count_failure(backlog, envelope, sender, &reason, now, &rooms)
+            let failed = (envelope, sender);
+            backlog::count_failure(backlog, failed, &reason, now, &rooms, &listening)
         };
         self.0.writer.run(count).await?
     }

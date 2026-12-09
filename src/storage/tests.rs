@@ -175,6 +175,7 @@ async fn accept(storage: &Storage, envelope: Envelope) -> Result<(), Error> {
     let mut room = EnvelopeRoom {
         memory: Room::new(0, Sharing::Projects).hold(sender),
         backlog: storage.backlog_room(QUEUE).hold(sender),
+        arrival: None,
     };
     let mut patience = Patience::new(clock());
     let grown = room.backlog.grow(envelope.size(), &mut patience);
@@ -243,16 +244,17 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
     let both = ids(&storage).await;
     assert_eq!(both.len(), 2);
 
-    let failed = storage.write_processed(both.clone(), |transaction| {
+    let fail = |transaction: &Transaction<'_>| {
         add("Refused")(transaction)?;
-        Err(Error::Closed)
-    });
+        Err::<(), _>(Error::Closed)
+    };
+    let failed = storage.write_processed(both.clone(), fail, |()| {});
     assert!(failed.await.is_err());
     storage.close().await;
     let storage = Storage::open(data_dir.path(), &clock()).unwrap();
     assert_eq!(ids(&storage).await, both);
 
-    let written = storage.write_processed(vec![both[0]], add("Acme"));
+    let written = storage.write_processed(vec![both[0]], add("Acme"), |()| {});
     written.await.unwrap();
     assert_eq!(ids(&storage).await, both[1..]);
     assert_eq!(storage.read(names).await.unwrap(), ["Acme"]);
@@ -402,7 +404,7 @@ async fn a_damaged_backlog_opens_with_what_can_still_be_read() {
                         assert!([20_000, 500, envelope(5).items.len()].contains(&size));
                         assert!(ids.insert((start, one.id)));
                     }
-                    let written = storage.write_processed(all, |_| Ok::<_, Error>(()));
+                    let written = storage.write_processed(all, |_| Ok::<_, Error>(()), |()| {});
                     written.await.unwrap();
                 }
                 storage.close().await;
@@ -499,7 +501,7 @@ async fn whoever_had_no_turn_comes_next() {
             let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
             turns.extend(waiting.iter().map(|it| it.sender.project_id));
             let ids = waiting.iter().map(|it| it.id).collect();
-            let written = storage.write_processed(ids, |_| Ok::<_, Error>(()));
+            let written = storage.write_processed(ids, |_| Ok::<_, Error>(()), |()| {});
             written.await.unwrap();
         }
         assert_eq!(turns, (0..40).chain(0..40).collect::<Vec<_>>());
@@ -548,6 +550,8 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "acme_accounts",
     "address_changes",
     "certificates",
+    "downtimes",
+    "listening",
     "migrations",
     "organisations",
     "password_links",

@@ -16,7 +16,7 @@ use tokio::{
 
 use crate::{
     Clock,
-    cron_monitors::{self, NewCheckIn},
+    cron_monitors::{CronMonitors, NewCheckIn},
     events::{self, NewEvent, parse_payload},
     ingest::envelope::{self, Items},
     logs::{Dictionaries, Live, NewLogs},
@@ -62,9 +62,9 @@ pub struct Processing {
 
 impl Processing {
     /// Starts with what is in the Backlog already. Those who watch in `live` learn of the Logs.
-    pub fn start(storage: Storage, live: Live, clock: Clock) -> Self {
+    pub fn start(storage: Storage, cron_monitors: CronMonitors, live: Live, clock: Clock) -> Self {
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(run(storage, live, clock, stopping));
+        let task = tokio::spawn(run(storage, cron_monitors, live, clock, stopping));
         Self { stop, task }
     }
 
@@ -75,13 +75,20 @@ impl Processing {
     }
 }
 
-async fn run(storage: Storage, live: Live, clock: Clock, mut stopping: oneshot::Receiver<()>) {
+async fn run(
+    storage: Storage,
+    cron_monitors: CronMonitors,
+    live: Live,
+    clock: Clock,
+    mut stopping: oneshot::Receiver<()>,
+) {
     let mut rounds = Rounds {
         dictionaries: Arc::new(Mutex::new(Dictionaries::new(&storage))),
         paused: BTreeMap::new(),
         // Some may have been due while Warder did not run.
         expires_at: Some(clock.now()),
         storage,
+        cron_monitors,
         live,
         clock,
     };
@@ -105,6 +112,7 @@ enum Next {
 
 struct Rounds {
     storage: Storage,
+    cron_monitors: CronMonitors,
     live: Live,
     clock: Clock,
     dictionaries: Arc<Mutex<Dictionaries>>,
@@ -192,7 +200,7 @@ impl Rounds {
             .collect::<Result<_, _>>()
             .map_err(Error::Unreadable)?;
         if queue == Queue::CheckIns {
-            return caught(record(self.storage.clone(), readable)).await;
+            return caught(record(self.cron_monitors.clone(), readable)).await;
         }
         let processing = process(
             self.storage.clone(),
@@ -265,7 +273,10 @@ async fn caught<T: Send + 'static>(
 
 /// Records the Check-ins in envelopes, which come with their ids: either all of them leave the Backlog, or none. What
 /// was recorded before Warder stopped is left out.
-async fn record(storage: Storage, waiting: Vec<(i64, Arc<Envelope>)>) -> Result<(), Error> {
+async fn record(
+    cron_monitors: CronMonitors,
+    waiting: Vec<(i64, Arc<Envelope>)>,
+) -> Result<(), Error> {
     let ids = waiting.iter().map(|(id, _)| *id).collect();
     let mut check_ins = Vec::new();
     for (id, envelope) in &waiting {
@@ -275,8 +286,7 @@ async fn record(storage: Storage, waiting: Vec<(i64, Arc<Envelope>)>) -> Result<
             check_ins.push(check_in.ok_or(Error::Malformed)?);
         }
     }
-    let store = move |main: &Transaction<'_>| cron_monitors::store(main, &check_ins);
-    Ok(storage.write_processed(ids, store).await?)
+    Ok(cron_monitors.record(ids, check_ins).await?)
 }
 
 /// Processes envelopes with Events and Logs, which come with their ids, together: either all of them leave the Backlog,
@@ -312,7 +322,7 @@ async fn process(
     };
     logs.store(&storage, &live).await?;
     let store = move |main: &Transaction<'_>| events::store(main, &events, now);
-    Ok(storage.write_processed(ids, store).await?)
+    Ok(storage.write_processed(ids, store, |_| {}).await?)
 }
 
 /// Reads what is in the envelopes, and saves the payloads of the Events. Those of the envelopes in `known`
