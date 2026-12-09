@@ -120,6 +120,12 @@ impl Sdk {
         assert_eq!((answer.status, &answer.body[..]), (200, "{}"), "{answer:?}");
     }
 
+    /// Sends a Check-in, which must be accepted.
+    pub async fn check_in(&self, check_in: &Value) {
+        let answer = self.send(check_in_envelope(check_in)).await;
+        assert_eq!((answer.status, &answer.body[..]), (200, "{}"), "{answer:?}");
+    }
+
     pub async fn send(&self, envelope: impl AsRef<[u8]>) -> Answer {
         answer(self.post().body(envelope.as_ref().to_owned())).await
     }
@@ -263,6 +269,11 @@ pub fn logs_envelope(logs: &[Value]) -> String {
         {{\"type\":\"log\",\"item_count\":{count},\"length\":{length},\
         \"content_type\":\"application/vnd.sentry.items.log+json\"}}\n{batch}\n"
     )
+}
+
+/// The envelope that holds a Check-in.
+pub fn check_in_envelope(check_in: &Value) -> String {
+    format!("{{\"sent_at\":\"2030-01-01T00:00:00Z\"}}\n{{\"type\":\"check_in\"}}\n{check_in}\n")
 }
 
 /// A Log that says "Paid", with a severity and Attributes, each with its type in JSON.

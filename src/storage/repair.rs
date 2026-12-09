@@ -22,11 +22,11 @@ const TABLES: [Table; 2] = [
             "SELECT id FROM envelopes NOT INDEXED ORDER BY id",
             "SELECT id FROM envelopes NOT INDEXED ORDER BY id DESC",
         ],
-        read: "SELECT id, organisation_id, project_id, received_at, event_id, items
+        read: "SELECT id, organisation_id, project_id, received_at, event_id, items, is_check_in
             FROM envelopes WHERE id = ?1",
         add: "INSERT INTO envelopes
-            (id, organisation_id, project_id, received_at, event_id, items)
-            VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            (id, organisation_id, project_id, received_at, event_id, items, is_check_in)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     },
     Table {
         ids: &[

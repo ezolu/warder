@@ -19,7 +19,7 @@ use super::{
 use crate::{
     ManualClock,
     projects::Project,
-    storage::{Envelope, Error, Storage},
+    storage::{Envelope, Error, Queue, Storage},
 };
 
 const NOW: &str = "2030-01-01T00:00:00Z";
@@ -185,6 +185,7 @@ fn event(number: u64, issue: u64) -> Value {
 
 fn new_event(number: u64, issue: u64, at: Timestamp) -> NewEvent {
     let envelope = Envelope {
+        queue: Queue::EventsAndLogs,
         organisation_id: 1,
         project_id: if issue % 8 == 7 { 2 } else { 1 },
         received_at: at,

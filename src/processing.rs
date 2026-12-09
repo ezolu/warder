@@ -1,4 +1,4 @@
-//! Takes what was accepted out of the Backlog, and stores the Events and Logs in it.
+//! Takes what was accepted out of the Backlog, and stores the Check-ins, Events and Logs in it.
 
 use std::{
     collections::{BTreeMap, HashSet},
@@ -16,11 +16,12 @@ use tokio::{
 
 use crate::{
     Clock,
+    cron_monitors::{self, NewCheckIn},
     events::{self, NewEvent, parse_payload},
     ingest::envelope::{self, Items},
     logs::{Dictionaries, Live, NewLogs},
     room::Sender,
-    storage::{self, Envelope, Failed, Payloads, Storage, Waiting},
+    storage::{self, Envelope, Failed, Payloads, Queue, Storage, Waiting},
 };
 
 /// How long to wait after a failure of the disk before trying again.
@@ -107,8 +108,9 @@ struct Rounds {
     live: Live,
     clock: Clock,
     dictionaries: Arc<Mutex<Dictionaries>>,
-    /// The Projects whose next envelope failed, and when it is tried again. The others go on.
-    paused: BTreeMap<Sender, Timestamp>,
+    /// The Projects whose next envelope in a queue failed, and when it is tried again. The others go on, and so does
+    /// their other queue.
+    paused: BTreeMap<(Queue, Sender), Timestamp>,
     /// When the next envelope that was set aside has been kept long enough.
     expires_at: Option<Timestamp>,
 }
@@ -132,15 +134,16 @@ impl Rounds {
         }
     }
 
-    /// Processes the next envelopes together. If that fails, it does so in smaller groups, until the one
-    /// that is to blame is alone.
+    /// Processes the next envelopes together: Check-ins, or others if there are none. If that fails, it does so in
+    /// smaller groups, until the one that is to blame is alone.
     async fn run(&mut self) -> Next {
         let now = self.clock.now();
         self.expire(now).await;
         self.paused.retain(|_, until| *until > now);
-        let storage = self.storage.clone();
-        let paused = self.paused.keys().copied().collect();
-        let waiting = caught(async move { Ok(storage.waiting(paused).await?) }).await;
+        let mut waiting = self.waiting(Queue::CheckIns).await;
+        if waiting.as_ref().is_ok_and(Vec::is_empty) {
+            waiting = self.waiting(Queue::EventsAndLogs).await;
+        }
         let waiting = match waiting {
             Ok(waiting) if waiting.is_empty() => return Next::WhenThereIsWork,
             Ok(waiting) => waiting,
@@ -153,12 +156,12 @@ impl Rounds {
         let mut groups = vec![waiting];
         while let Some(mut group) = groups.pop() {
             // Those of a Project keep their order, so after one that failed the rest of them wait too.
-            group.retain(|one| !self.paused.contains_key(&one.sender));
+            group.retain(|one| !self.paused.contains_key(&(one.queue, one.sender)));
             let Err(error) = self.process(group.clone()).await else {
                 continue;
             };
             if let [one] = &group[..] {
-                self.failed(one.id, one.sender, &error).await;
+                self.failed(one, &error).await;
             } else if error.is_of_the_envelope() {
                 let rest = group.split_off(group.len() / 2);
                 groups.extend([rest, group]);
@@ -170,14 +173,27 @@ impl Rounds {
         Next::Now
     }
 
+    /// The next envelopes of `queue`, without those that wait to be tried again.
+    async fn waiting(&self, queue: Queue) -> Result<Vec<Waiting>, Error> {
+        let paused = self.paused.keys().filter(|(paused, _)| *paused == queue);
+        let paused = paused.map(|(_, sender)| *sender).collect();
+        let storage = self.storage.clone();
+        caught(async move { Ok(storage.waiting(queue, paused).await?) }).await
+    }
+
+    /// All of `waiting` are from one queue.
     async fn process(&self, waiting: Vec<Waiting>) -> Result<(), Error> {
-        if waiting.is_empty() {
+        let Some(Waiting { queue, .. }) = waiting.first() else {
             return Ok(());
-        }
+        };
+        let queue = *queue;
         let readable = waiting.into_iter().map(|one| Ok((one.id, one.envelope?)));
         let readable = readable
             .collect::<Result<_, _>>()
             .map_err(Error::Unreadable)?;
+        if queue == Queue::CheckIns {
+            return caught(record(self.storage.clone(), readable)).await;
+        }
         let processing = process(
             self.storage.clone(),
             self.live.clone(),
@@ -189,12 +205,15 @@ impl Rounds {
     }
 
     /// Decides what becomes of an envelope that failed on its own.
-    async fn failed(&mut self, id: i64, sender: Sender, error: &Error) {
+    async fn failed(&mut self, envelope: &Waiting, error: &Error) {
+        let &Waiting {
+            id, queue, sender, ..
+        } = envelope;
         let now = self.clock.now();
         let project = sender.project_id;
         if !error.is_of_the_envelope() {
             tracing::error!(project, %error, "an envelope could not be stored, and will be tried again");
-            self.paused.insert(sender, now + RETRY);
+            self.paused.insert((queue, sender), now + RETRY);
             return;
         }
         let (storage, reason) = (self.storage.clone(), error.to_string());
@@ -202,7 +221,7 @@ impl Rounds {
         match caught(counting).await {
             Ok(Failed::TryAgain) => {
                 tracing::warn!(project, %error, "an envelope failed, and will be tried again");
-                self.paused.insert(sender, now + RETRY_ENVELOPE);
+                self.paused.insert((queue, sender), now + RETRY_ENVELOPE);
             }
             Ok(Failed::SetAside(until)) => {
                 tracing::error!(project, %error, "an envelope failed too often, and was set aside");
@@ -210,7 +229,7 @@ impl Rounds {
             }
             Err(not_counted) => {
                 tracing::error!(project, %error, %not_counted, "an envelope failed, and will be tried again");
-                self.paused.insert(sender, now + RETRY);
+                self.paused.insert((queue, sender), now + RETRY);
             }
         }
     }
@@ -244,7 +263,24 @@ async fn caught<T: Send + 'static>(
     }
 }
 
-/// Processes envelopes, which come with their ids, together: either all of them leave the Backlog, or none.
+/// Records the Check-ins in envelopes, which come with their ids: either all of them leave the Backlog, or none. What
+/// was recorded before Warder stopped is left out.
+async fn record(storage: Storage, waiting: Vec<(i64, Arc<Envelope>)>) -> Result<(), Error> {
+    let ids = waiting.iter().map(|(id, _)| *id).collect();
+    let mut check_ins = Vec::new();
+    for (id, envelope) in &waiting {
+        for item in Items::new(&envelope.items) {
+            let item = item.map_err(|_| Error::Malformed)?;
+            let check_in = NewCheckIn::new(*id, envelope, item.payload);
+            check_ins.push(check_in.ok_or(Error::Malformed)?);
+        }
+    }
+    let store = move |main: &Transaction<'_>| cron_monitors::store(main, &check_ins);
+    Ok(storage.write_processed(ids, store).await?)
+}
+
+/// Processes envelopes with Events and Logs, which come with their ids, together: either all of them leave the Backlog,
+/// or none.
 ///
 /// Warder can stop at any point in here, and then starts again with the same envelopes. So does a try after
 /// one that failed. Logs are stored first, and those that are there already are left out. So is an Event

@@ -240,6 +240,10 @@ async fn an_sdk_is_told_to_stop_only_when_it_sent_something_to_stop() {
             number += 1;
             let item = match *kind {
                 "log" => "{\"type\":\"log\"}\n{\"items\":[]}\n".to_owned(),
+                "check_in" => {
+                    let check_in = json!({ "monitor_slug": "backup", "status": "ok" });
+                    format!("{{\"type\":\"check_in\"}}\n{check_in}\n")
+                }
                 // Not JSON, and with a line break in it, as a recording has.
                 kind => format!("{{\"type\":\"{kind}\",\"length\":4}}\n\n{{\0\n\n"),
             };

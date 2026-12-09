@@ -449,6 +449,31 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let wrong_search = browser.submit(&logs, "Search", &[("q", "(")]).await;
     let fields = [("from", "2029-12-31T00:00"), ("until", "never")];
     let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
+    let cron_monitors = format!("{path}/projects/1/cron-monitors");
+    let mut scheduled = vec![browser.open(&cron_monitors).await];
+    scheduled[0].shows("No Cron Monitors yet");
+    // More than one page of them, and of the runs of the last.
+    for number in 0..51 {
+        for (slug, environment) in [(number, "production"), (50, "staging")] {
+            Sdk::with_dsn(&dsn)
+                .check_in(&json!({
+                    "monitor_slug": format!("job-{slug:02}"), "status": "ok", "environment": environment,
+                    "monitor_config": { "schedule": { "type": "crontab", "value": "@daily" } },
+                }))
+                .await;
+        }
+    }
+    let last = format!("{cron_monitors}?after=job-49");
+    let last = open_until_it_shows(&mut browser, &last, "production").await;
+    let runs = browser.open(&last.link("<b>job-50</b>").unwrap()).await;
+    let staging = runs.link("staging").unwrap();
+    let staging = open_until_it_shows(&mut browser, &staging, "Older runs").await;
+    scheduled.push(browser.open(&staging.link("Older runs").unwrap()).await);
+    let first = browser.open(&cron_monitors).await;
+    first.shows("More Cron Monitors");
+    let none = browser.open(&format!("{cron_monitors}?after=z")).await;
+    none.shows("No more Cron Monitors");
+    scheduled.extend([last, runs, staging, first, none]);
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let issue = browser.open(&format!("{address}/1")).await;
@@ -658,6 +683,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     pages.extend(wrong_mute);
     pages.extend(many);
     pages.extend(labelled);
+    pages.extend(scheduled);
     pages.extend([
         muted_issue,
         forgot,

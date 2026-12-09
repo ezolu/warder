@@ -10,6 +10,8 @@ use crate::losses::{Kind, Loss, SdkReason};
 pub const EVENT: &str = "event";
 /// The type of the item that holds a batch of Logs.
 pub const LOGS: &str = "log";
+/// The type of the item that holds a Check-in.
+pub const CHECK_IN: &str = "check_in";
 
 /// The type of the item in which an SDK reports what it dropped.
 pub const CLIENT_REPORT: &str = "client_report";

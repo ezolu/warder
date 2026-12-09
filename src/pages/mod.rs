@@ -9,6 +9,7 @@ mod account;
 mod address;
 mod assets;
 mod bars;
+mod cron_monitors;
 mod dashboard;
 mod failure;
 mod field;
@@ -44,6 +45,7 @@ use jiff::Timestamp;
 use self::access::{Access, Routes};
 use crate::{
     Clock,
+    cron_monitors::CronMonitors,
     events::Issues,
     ingest::{self, Ingest},
     links::{Link, Links},
@@ -63,6 +65,7 @@ pub struct App {
     pub projects: Projects,
     pub issues: Issues,
     pub logs: Logs,
+    pub cron_monitors: CronMonitors,
     pub losses: Losses,
     pub ingest: Ingest,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
@@ -160,6 +163,16 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             logs::live::of_project,
         )
         .get("/projects/{project}/logs/{day}/{log}", reads, logs::log)
+        .get(
+            "/projects/{project}/cron-monitors",
+            reads,
+            cron_monitors::list,
+        )
+        .get(
+            "/projects/{project}/cron-monitors/{monitor}",
+            reads,
+            cron_monitors::monitor,
+        )
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(
             "/projects/{project}/settings",

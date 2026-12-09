@@ -3,7 +3,10 @@
 
 mod answer;
 mod body;
+mod check_in_limit;
 pub mod envelope;
+
+use std::time::Duration;
 
 use axum::{
     extract::{Request, State},
@@ -18,16 +21,18 @@ use url::{Url, form_urlencoded};
 use self::{
     answer::{Limit, Outcome, Refusal},
     body::{Body, Deadline, End},
+    check_in_limit::CheckInLimit,
     envelope::{Header, ItemHeader, Malformed},
 };
 use crate::{
     Clock,
+    cron_monitors::CheckIn,
     events::{hex_id, parse_payload},
     logs,
     losses::{Kind, Loss, Losses, Reason},
     projects::{OverLimit, Projects},
-    room::{NoRoom, Patience, Room, Sender, Sharing},
-    storage::{Envelope, EnvelopeRoom, Storage},
+    room::{Held, NoRoom, Patience, Room, Sender, Sharing},
+    storage::{Envelope, EnvelopeRoom, Queue, Storage},
 };
 
 /// The room in memory for what is received and not saved yet, in bytes. Only what Warder stores counts,
@@ -38,8 +43,18 @@ const LARGEST_EVENT: usize = 1024 * 1024;
 /// The largest batch of Logs, in bytes. SDKs send one in an envelope. If there are more, this is for all of
 /// them together.
 const LARGEST_LOGS: usize = 2 * 1024 * 1024;
-/// The most that is kept of one request, in bytes.
+/// The most that is kept of the Events and Logs in one request, in bytes.
 const MOST_KEPT: usize = LARGEST_EVENT + LARGEST_LOGS;
+/// The room in memory for Check-ins, in bytes, which Events and Logs cannot fill.
+const CHECK_IN_MEMORY: usize = 4 * 1024 * 1024;
+/// The room for what brotli bodies are decompressed in when there is none left beside Events and Logs, as they may hold
+/// a Check-in. One Project can have two of the largest, and then another one still can have one.
+const CHECK_IN_WINDOWS: usize = 12 * 1024 * 1024;
+/// The largest Check-in, in bytes. SDKs send one in an envelope. If there are more, this is for all of them together.
+const LARGEST_CHECK_INS: usize = 100 * 1024;
+/// How long a Check-in waits for its own room. That is full only if many senders stall, and a job whose Check-in is lost
+/// can be reported missed.
+const CHECK_IN_PATIENCE: Duration = Duration::from_secs(10);
 /// The largest report of what an SDK dropped, in bytes. They have a few lines.
 const LARGEST_REPORT: usize = 64 * 1024;
 /// The longest header of an envelope or of an item, in bytes.
@@ -56,6 +71,9 @@ pub struct Ingest {
     clock: Clock,
     /// The room for what is being received.
     memory: Room,
+    check_in_memory: Room,
+    check_in_windows: Room,
+    check_in_limit: CheckInLimit,
 }
 
 impl ItemHeader {
@@ -71,20 +89,41 @@ const UNKNOWN: Sender = Sender {
     project_id: 0,
 };
 
-/// What is kept of one request, with its room.
+/// What is kept of one request in one queue of the Backlog, with its room.
 struct Kept {
+    queue: Queue,
+    /// The most memory that it can need, in bytes.
+    most: usize,
     /// Framed for the Backlog.
     items: Vec<u8>,
-    /// How many Logs are in the items, and their bytes.
-    logs: i64,
-    log_bytes: usize,
+    /// How many Logs or Check-ins are in the items, and how many bytes were sent of them.
+    count: i64,
+    bytes: usize,
     room: EnvelopeRoom,
     patience: Patience,
 }
 
+/// All that is kept of one envelope.
+struct KeptOfAll {
+    /// What the body is decompressed in, if that has room of its own. It is given back once all is read.
+    window: Held,
+    events_and_logs: Kept,
+    check_ins: Kept,
+}
+
 impl Kept {
-    /// Returns once there is room to keep what is in the rest of the request, which has up to `rest`
-    /// bytes: in memory, and for some of it in the Backlog.
+    /// If decompressing the body takes much memory, as `window` says, this waits for that and for all that may be
+    /// kept. Without it, nothing in the body can be read.
+    async fn wait_for_window(&mut self, window: usize) -> Result<(), NoRoom> {
+        if window == 0 {
+            return Ok(());
+        }
+        let memory = &mut self.room.memory;
+        memory.grow(window + self.most, &mut self.patience).await
+    }
+
+    /// Returns once there is room to keep what is for this queue in the rest of the request, which has up to
+    /// `rest` bytes: in memory, and for some of it in the Backlog.
     ///
     /// All the memory is taken before the first item is read, also for those that may follow, so that
     /// those who have some never wait for each other.
@@ -95,7 +134,7 @@ impl Kept {
         if memory.bytes() > 0 {
             return Ok(());
         }
-        memory.grow(rest.min(MOST_KEPT), &mut self.patience).await
+        memory.grow(rest.min(self.most), &mut self.patience).await
     }
 
     /// Adds an item, if there is room in the Backlog.
@@ -127,6 +166,9 @@ impl Kept {
 impl Ingest {
     pub fn new(projects: Projects, losses: Losses, storage: Storage, clock: Clock) -> Self {
         Self {
+            check_in_memory: Room::new(CHECK_IN_MEMORY, Sharing::Projects),
+            check_in_windows: Room::new(CHECK_IN_WINDOWS, Sharing::Projects),
+            check_in_limit: CheckInLimit::new(clock.clone()),
             projects,
             losses,
             storage,
@@ -158,9 +200,8 @@ impl Ingest {
             .map(|key| self.sender(project, &key))
             .transpose()?;
         let mut body = Body::new(&parts.headers, body, deadline).await?;
-        let kept = self
-            .start_to_keep(sender.unwrap_or(UNKNOWN), body.window(), MOST_KEPT)
-            .await;
+        let kept = self.start_to_keep_all(sender.unwrap_or(UNKNOWN), body.window());
+        let kept = kept.await;
         let Ok(mut kept) = kept else {
             return Ok(match sender {
                 // Nobody can tell what it had. It is counted as an Event.
@@ -180,14 +221,27 @@ impl Ingest {
             }
         };
         let id = header?.event_id;
-        kept.room.backlog = self.storage.backlog_room().hold(sender);
+        for kept in [&mut kept.events_and_logs, &mut kept.check_ins] {
+            kept.room.backlog = self.storage.backlog_room(kept.queue).hold(sender);
+        }
         let outcome = self
             .what_to_keep(sender, id.as_deref(), &mut body, &mut kept)
             .await?;
         drop(body);
-        kept.finish();
-        self.accept(sender, received_at, outcome.event_id, kept)
-            .await?;
+        let KeptOfAll {
+            window,
+            mut events_and_logs,
+            mut check_ins,
+        } = kept;
+        drop(window);
+        events_and_logs.finish();
+        check_ins.finish();
+        // Both at once, so that they are saved with one sync.
+        let (one, other) = tokio::join!(
+            self.accept(sender, received_at, None, check_ins),
+            self.accept(sender, received_at, outcome.event_id, events_and_logs),
+        );
+        one.and(other)?;
         Ok(outcome)
     }
 
@@ -206,10 +260,10 @@ impl Ingest {
             return Ok(self.over_rate_limit(sender, over).into());
         }
         let mut body = Body::new(&parts.headers, body, deadline).await?;
-        let kept = self.start_to_keep(sender, body.window(), LARGEST_EVENT);
-        let Ok(mut kept) = kept.await else {
+        let mut kept = self.nothing_kept(sender, Queue::EventsAndLogs, LARGEST_EVENT);
+        if let Err(NoRoom) = kept.wait_for_window(body.window()).await {
             return Ok(self.without_room(sender, Kind::Events, 1).into());
-        };
+        }
         let payload = self
             .read_event(sender, &mut body, End::OfBody, &mut kept)
             .await?;
@@ -230,27 +284,43 @@ impl Ingest {
         })
     }
 
-    /// Nothing is kept yet. If decompressing the body takes much memory, as `window` says, this waits for
-    /// that and for the `most` that may be kept. Without it, nothing in the body can be read.
-    async fn start_to_keep(
-        &self,
-        sender: Sender,
-        window: usize,
-        most: usize,
-    ) -> Result<Kept, NoRoom> {
-        let mut memory = self.memory.hold(sender);
-        let mut patience = Patience::new(self.clock.clone());
-        if window > 0 {
-            memory.grow(window + most, &mut patience).await?;
-        }
-        let backlog = self.storage.backlog_room().hold(sender);
-        Ok(Kept {
+    fn nothing_kept(&self, sender: Sender, queue: Queue, most: usize) -> Kept {
+        let clock = self.clock.clone();
+        let (memory, patience) = match queue {
+            Queue::CheckIns => (
+                &self.check_in_memory,
+                Patience::of(CHECK_IN_PATIENCE, clock),
+            ),
+            Queue::EventsAndLogs => (&self.memory, Patience::new(clock)),
+        };
+        Kept {
+            queue,
+            most,
             items: Vec::new(),
-            logs: 0,
-            log_bytes: 0,
-            room: EnvelopeRoom { memory, backlog },
+            count: 0,
+            bytes: 0,
+            room: EnvelopeRoom {
+                memory: memory.hold(sender),
+                backlog: self.storage.backlog_room(queue).hold(sender),
+            },
             patience,
-        })
+        }
+    }
+
+    /// Nothing is kept yet. If decompressing the body takes much memory, as `window` says, this waits for that. Nobody
+    /// can tell before whether there is a Check-in in it, so if there is none beside Events and Logs, this waits for
+    /// some that those cannot take. Then hardly anything but Check-ins can be kept.
+    async fn start_to_keep_all(&self, sender: Sender, window: usize) -> Result<KeptOfAll, NoRoom> {
+        let mut kept = KeptOfAll {
+            window: self.check_in_windows.hold(sender),
+            events_and_logs: self.nothing_kept(sender, Queue::EventsAndLogs, MOST_KEPT),
+            check_ins: self.nothing_kept(sender, Queue::CheckIns, LARGEST_CHECK_INS),
+        };
+        if let Err(NoRoom) = kept.events_and_logs.wait_for_window(window).await {
+            let patience = &mut kept.check_ins.patience;
+            kept.window.grow(window, patience).await?;
+        }
+        Ok(kept)
     }
 
     /// Reads the payload of an Event. If it is refused, it is dropped as it is read, and this returns
@@ -315,7 +385,7 @@ impl Ingest {
     ) -> Result<Result<(), Outcome>, Refusal> {
         let mut payload = Vec::new();
         let end = item.end();
-        let largest = LARGEST_LOGS - kept.log_bytes;
+        let largest = LARGEST_LOGS - kept.bytes;
         // Otherwise it will be dropped.
         let can_fit = !matches!(end, End::After(length) if length > largest);
         if can_fit && let Err(NoRoom) = kept.wait_for_room(body.at_most(End::OfBody)).await {
@@ -339,8 +409,64 @@ impl Ingest {
         if let Err(NoRoom) = kept.add(envelope::LOGS, payload).await {
             return Ok(Err(self.without_room(sender, Kind::Logs, logs).into()));
         }
-        kept.logs += logs;
-        kept.log_bytes += size;
+        kept.count += logs;
+        kept.bytes += size;
+        Ok(Ok(()))
+    }
+
+    /// Reads a Check-in and adds what Warder uses of it to what is kept. If it is refused, it is dropped as it is read,
+    /// and this returns what to answer if there is nothing else.
+    ///
+    /// Neither a Rate limit nor what Events and Logs take counts here (ADR 0014).
+    async fn keep_check_in(
+        &self,
+        sender: Sender,
+        body: &mut Body<'_>,
+        end: End,
+        kept: &mut Kept,
+    ) -> Result<Result<(), Outcome>, Refusal> {
+        let mut payload = Vec::new();
+        let largest = LARGEST_CHECK_INS - kept.bytes;
+        let limit = match self.check_in_limit.count(sender.project_id) {
+            Err(seconds) => {
+                let (kind, reason) = (Kind::CheckIns, Reason::CheckInLimit);
+                self.count_refused(sender, kind, reason, 1);
+                Some(Limit {
+                    kind,
+                    reason,
+                    seconds,
+                })
+            }
+            // It will be dropped.
+            Ok(()) if matches!(end, End::After(length) if length > largest) => None,
+            Ok(()) => {
+                let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
+                room.err()
+                    .map(|NoRoom| self.without_room(sender, Kind::CheckIns, 1))
+            }
+        };
+        if let Some(limit) = limit {
+            body.read(end, 0, &mut payload).await?;
+            return Ok(Err(limit.into()));
+        }
+        let size = body.read(end, largest, &mut payload).await?;
+        if size > largest {
+            self.count_refused(sender, Kind::CheckIns, Reason::TooLarge, 1);
+            return Ok(Err(Refusal::CheckInTooLarge.into()));
+        }
+        kept.bytes += size;
+        let Ok(check_in) = CheckIn::read(&payload) else {
+            self.count_refused(sender, Kind::CheckIns, Reason::Malformed, 1);
+            return Ok(Err(Refusal::CheckInMalformed.into()));
+        };
+        let Some(check_in) = check_in else {
+            return Ok(Ok(()));
+        };
+        let check_in = serde_json::to_vec(&check_in).expect("its keys are text");
+        if let Err(NoRoom) = kept.add(envelope::CHECK_IN, check_in).await {
+            return Ok(Err(self.without_room(sender, Kind::CheckIns, 1).into()));
+        }
+        kept.count += 1;
         Ok(Ok(()))
     }
 
@@ -351,8 +477,13 @@ impl Ingest {
         sender: Sender,
         id_in_header: Option<&str>,
         body: &mut Body<'_>,
-        kept: &mut Kept,
+        kept: &mut KeptOfAll,
     ) -> Result<Outcome, Refusal> {
+        let KeptOfAll {
+            events_and_logs: kept,
+            check_ins,
+            ..
+        } = kept;
         let mut outcome = Outcome::default();
         loop {
             // Some SDKs end with more than one line break.
@@ -378,6 +509,12 @@ impl Ingest {
                 },
                 envelope::LOGS => {
                     let is_kept = self.keep_logs(sender, body, &item, kept).await?;
+                    if let Err(refused) = is_kept {
+                        outcome.add_refused(refused);
+                    }
+                }
+                envelope::CHECK_IN => {
+                    let is_kept = self.keep_check_in(sender, body, end, check_ins).await?;
                     if let Err(refused) = is_kept {
                         outcome.add_refused(refused);
                     }
@@ -409,12 +546,17 @@ impl Ingest {
         kept: Kept,
     ) -> Result<(), Refusal> {
         let Kept {
-            items, logs, room, ..
+            queue,
+            items,
+            count,
+            room,
+            ..
         } = kept;
         if items.is_empty() {
             return Ok(());
         }
         let envelope = Envelope {
+            queue,
             organisation_id: sender.organisation_id,
             project_id: sender.project_id,
             received_at,
@@ -426,8 +568,12 @@ impl Ingest {
             if event_id.is_some() {
                 self.count_refused(sender, Kind::Events, Reason::NotSaved, 1);
             }
-            if logs > 0 {
-                self.count_refused(sender, Kind::Logs, Reason::NotSaved, logs);
+            let kind = match queue {
+                Queue::CheckIns => Kind::CheckIns,
+                Queue::EventsAndLogs => Kind::Logs,
+            };
+            if count > 0 {
+                self.count_refused(sender, kind, Reason::NotSaved, count);
             }
             Refusal::NotSaved
         })

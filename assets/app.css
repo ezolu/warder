@@ -446,6 +446,18 @@ details > .crumbs { margin-top: .5rem; }
 .inline > summary::-webkit-details-marker { display: none; }
 .inline > :not(summary) { display: grid; gap: .75rem; margin-top: .75rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
 
+/* Cron Monitors, each with its Environments, and one with its runs and, beside them, its settings. */
+.cron-environments { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: 0; list-style: none; }
+.cron-choices { flex-wrap: wrap; max-width: 100%; }
+.cron-choices > a { overflow-wrap: anywhere; }
+.cron-monitor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
+.runs { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.runs :is(th, td) { padding: .625rem .75rem .625rem 0; border-bottom: 1px solid var(--border); text-align: start; }
+.runs th { color: var(--muted-foreground); font-size: var(--small); font-weight: 500; }
+.cron-settings { overflow-wrap: anywhere; }
+.cron-settings > dt { margin-top: .625rem; color: var(--muted-foreground); font-size: var(--small); }
+@media (min-width: 1000px) { .cron-monitor { grid-template-columns: minmax(0, 1fr) 19rem; } }
+
 .empty { display: grid; justify-items: center; gap: .5rem; padding: 3rem 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius-xl); text-align: center; }
 .empty p { max-width: 28rem; color: var(--muted-foreground); }
 

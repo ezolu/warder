@@ -184,6 +184,8 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /logs/live", READ, all_live),
         ("GET /projects/{project}/logs/live", READ, live),
         ("GET /projects/{project}/logs/{day}/{log}", READ, logs.logs()[0].link.clone()),
+        ("GET /projects/{project}/cron-monitors", READ, "/projects/1/cron-monitors".to_owned()),
+        ("GET /projects/{project}/cron-monitors/{monitor}", READ, "/projects/1/cron-monitors/1".to_owned()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
         ("GET /organisation/settings", CHANGE_ORGANISATION, "/organisation/settings".to_owned()),
         ("GET /account", Who::EveryMember, "/account".to_owned()),
@@ -247,6 +249,10 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
     let event = json!({ "message": "It broke", "release": "1.0.0" });
     sdk.capture(&event_id(1), &event).await;
     sdk.log(&[log(0.0, "The card was declined")]).await;
+    let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
+    sdk.check_in(&json!({ "monitor_slug": "backup", "status": "ok", "monitor_config": schedule }))
+        .await;
+    open_until_it_shows(&mut amira, "/projects/1/cron-monitors", "backup").await;
     let pages = pages(&server, &mut amira).await;
 
     let routes = server.routes();

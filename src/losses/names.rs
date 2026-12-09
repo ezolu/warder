@@ -61,6 +61,7 @@ named! {
     /// refused: "5 Events over the Rate limit".
     Reason: &'static str {
         RateLimit = "rate_limit", "over the Rate limit";
+        CheckInLimit = "check_in_limit", "over the limit of 3,000 a minute";
         TooLarge = "too_large", "too large";
         Malformed = "malformed", "that could not be read";
         NoRoom = "no_room", "that Warder had no room for";

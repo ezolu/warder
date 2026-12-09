@@ -18,6 +18,7 @@
 <p class="group-label truncate">{{ open.project.name }}</p>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("issues")) }}"{% if let Some(Section::ProjectIssues(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("triangle-alert") }}Issues</a>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("logs")) }}"{% if let Some(Section::ProjectLogs(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("scroll-text") }}Logs</a>
+<a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("cron-monitors")) }}"{% if let Some(Section::ProjectCronMonitors(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("clock") }}Cron Monitors</a>
 <a href="{{ visit.links.in_organisation(member.organisation, &open.project.address("settings")) }}"{% if let Some(Section::ProjectSettings(_)) = section %} aria-current="page"{% endif %}>{{ visit.icon("settings") }}Settings</a>
 {%- endif %}
 <p class="group-label">Everything</p>

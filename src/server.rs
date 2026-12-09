@@ -24,6 +24,7 @@ use tokio::{
 use crate::{
     BaseUrl, Clock,
     commands::{self, Socket},
+    cron_monitors::CronMonitors,
     events::{EndingMutes, Issues},
     ingest::Ingest,
     links::Links,
@@ -177,6 +178,7 @@ impl Server {
             people,
             issues: issues.clone(),
             logs: Logs::new(storage.clone(), live.clone(), clock.clone()),
+            cron_monitors: CronMonitors::new(storage.clone()),
             ingest,
             losses,
             projects,

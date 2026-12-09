@@ -6,7 +6,7 @@
 //!   `projects` those about Projects and their DSNs, `ingest` those about what SDKs may send and are answered,
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
-//!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `resolving` those about what becomes of an Issue and its history, `muting` those about Mutes and how they end, `selecting` those about acting on many Issues at once, `labelling` those about Labels, `dashboard` those about the Dashboard, `logs` those about Logs,
+//!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `resolving` those about what becomes of an Issue and its history, `muting` those about Mutes and how they end, `selecting` those about acting on many Issues at once, `labelling` those about Labels, `dashboard` those about the Dashboard, `cron_monitors` those about Check-ins and Cron Monitors, `logs` those about Logs,
 //!   `searching` those about the search for them, `counting` those about the counts beside them,
 //!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
 //!   which run the built binary against such a server. `resetting` holds those about email and the link to
@@ -28,6 +28,7 @@ mod captures;
 mod certificates;
 mod counting;
 mod crashes;
+mod cron_monitors;
 mod dashboard;
 mod events;
 mod finding;

@@ -17,11 +17,14 @@ use crate::support::{
     browser::Browser,
     people::set_up_in,
     process::WarderProcess,
-    sdk::{Sdk, create_project, envelope, event_id, logs_envelope, open_until_it_shows},
+    sdk::{
+        Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
+        open_until_it_shows,
+    },
     soon,
 };
 
-/// Those whose Events and Logs are fine. One more sends what cannot be processed.
+/// Those whose Events, Logs and Check-ins are fine. One more sends what cannot be processed.
 const PROJECTS: usize = 3;
 /// How many send to each Project at the same time.
 const SENDERS: usize = 2;
@@ -35,6 +38,8 @@ enum Moment {
     /// Right after something below this path has changed so many times. What is written one after the other
     /// is the Backlog, payloads, Logs, the main database, and the Backlog again.
     Change(&'static str, usize),
+    /// Right after Check-ins were recorded so many times. They leave the Backlog a moment later.
+    Recorded(usize),
 }
 
 fn moments() -> Vec<Moment> {
@@ -49,6 +54,7 @@ fn moments() -> Vec<Moment> {
         ] {
             moments.push(Moment::Change(path, 1 + round as usize * 3));
         }
+        moments.push(Moment::Recorded(1 + round as usize));
     }
     moments
 }
@@ -57,20 +63,33 @@ fn moments() -> Vec<Moment> {
 fn wait_for(moment: Moment, data_dir: &Path) {
     match moment {
         Moment::After(time) => std::thread::sleep(time),
+        Moment::Recorded(times) => {
+            let main = Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+            let mut recorded = main
+                .prepare("SELECT total(envelope) FROM recorded_check_ins")
+                .unwrap();
+            let mut recorded = || recorded.query_row([], |row| row.get::<_, f64>(0)).unwrap();
+            wait_for_changes(times, &mut recorded);
+        }
         Moment::Change(path, times) => {
             let path = data_dir.join(path);
-            let started = Instant::now();
-            let mut last = state(&path);
-            let mut changes = 0;
-            // It never sleeps, as what follows on a change comes soon.
-            while changes < times {
-                assert!(started.elapsed() < PATIENCE, "{path:?} does not change");
-                let now = state(&path);
-                if now != last {
-                    last = now;
-                    changes += 1;
-                }
-            }
+            wait_for_changes(times, || state(&path));
+        }
+    }
+}
+
+/// Returns once what `look` gives has changed so many times.
+fn wait_for_changes<T: PartialEq>(times: usize, mut look: impl FnMut() -> T) {
+    let started = Instant::now();
+    let mut last = look();
+    let mut changes = 0;
+    // It never sleeps, as what follows on a change comes soon.
+    while changes < times {
+        assert!(started.elapsed() < PATIENCE, "nothing changes");
+        let now = look();
+        if now != last {
+            last = now;
+            changes += 1;
         }
     }
 }
@@ -274,6 +293,118 @@ impl Noise {
     }
 }
 
+/// The Check-ins of two jobs of one Project, sent one after the other.
+#[derive(Clone, Default)]
+struct Jobs {
+    /// How many Check-ins of the job `pairs` have an answer. Two with the same id make a run, and one that got no answer
+    /// is sent again before the next.
+    paired: usize,
+    /// Those of the job `alone` that have an answer, and those that have none. They have no id, so each is sent once and
+    /// is a run. The number of each is how many seconds it says the run took.
+    alone: BTreeSet<usize>,
+    unanswered: BTreeSet<usize>,
+}
+
+impl Jobs {
+    async fn send(sdk: &Sdk, slug: &str, status: &str, mut check_in: Value) -> bool {
+        check_in["monitor_slug"] = slug.into();
+        check_in["status"] = status.into();
+        check_in["monitor_config"] =
+            json!({ "schedule": { "type": "crontab", "value": "* * * * *" } });
+        let request = sdk.post().body(check_in_envelope(&check_in));
+        let answer = request.send().await;
+        assert!(answer.as_ref().is_ok_and(|it| it.status() == 200) || answer.is_err());
+        answer.is_ok()
+    }
+
+    /// Returns whether it got an answer.
+    async fn send_paired(&mut self, sdk: &Sdk) -> bool {
+        let run = self.paired / 2;
+        let status = match (self.paired % 2, run % 3) {
+            (0, _) => "in_progress",
+            (_, 0) => "error",
+            _ => "ok",
+        };
+        let check_in = json!({ "check_in_id": event_id(run + 1) });
+        let is_answered = Self::send(sdk, "pairs", status, check_in).await;
+        self.paired += usize::from(is_answered);
+        is_answered
+    }
+
+    async fn send_until_killed(mut self, sdk: Sdk) -> Self {
+        loop {
+            let number = self.alone.len() + self.unanswered.len() + 1;
+            let check_in = json!({ "duration": number });
+            let is_answered = Self::send(&sdk, "alone", "ok", check_in).await;
+            let sent = match is_answered {
+                true => &mut self.alone,
+                false => &mut self.unanswered,
+            };
+            sent.insert(number);
+            if !self.send_paired(&sdk).await {
+                return self;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+
+    /// Checks that the Project at `address` has each run once.
+    async fn check(mut self, browser: &mut Browser, sdk: &Sdk, address: &str) {
+        // An even number, so that none is in progress.
+        while !(self.send_paired(sdk).await && self.paired.is_multiple_of(2)) {}
+        assert!(Self::send(sdk, "the-end", "ok", json!({})).await);
+        // Those before it were processed by the time it shows.
+        let list = format!("{address}/cron-monitors");
+        let list = open_until_it_shows(browser, &list, "<b>the-end</b>").await;
+
+        let pairs = all_runs(browser, &list.link("<b>pairs</b>").unwrap()).await;
+        assert_eq!(pairs.len(), self.paired / 2);
+        let failed = pairs.iter().filter(|(result, _)| result == "Failed");
+        assert_eq!(failed.count(), pairs.len().div_ceil(3));
+        assert!(pairs.iter().all(|(result, _)| result != "In progress"));
+
+        let alone = all_runs(browser, &list.link("<b>alone</b>").unwrap()).await;
+        let seconds = alone.iter().map(|(_, took)| {
+            let mut parts = took.split(' ');
+            let mut seconds = 0;
+            while let (Some(number), Some(unit)) = (parts.next(), parts.next()) {
+                let unit = match unit {
+                    "s" => 1,
+                    "min" => 60,
+                    _ => panic!("{took}"),
+                };
+                seconds += number.parse::<usize>().unwrap() * unit;
+            }
+            seconds
+        });
+        let recorded: BTreeSet<_> = seconds.collect();
+        assert_eq!(recorded.len(), alone.len(), "some were recorded twice");
+        assert!(self.alone.len() > moments().len() / 2, "{:?}", self.alone);
+        assert!(recorded.is_superset(&self.alone));
+        self.alone.extend(self.unanswered);
+        assert!(recorded.is_subset(&self.alone));
+    }
+}
+
+/// The result of each run on the page at `address` and those that follow, and how long it took.
+async fn all_runs(browser: &mut Browser, address: &str) -> Vec<(String, String)> {
+    let mut page = browser.open(address).await;
+    let mut runs = Vec::new();
+    loop {
+        for row in page.html.split("<tr><td>").skip(1) {
+            let row = row.split("</td></tr>").next().unwrap();
+            let (rest, took) = row.rsplit_once("<td>").unwrap();
+            let (_, result) = rest.split_once("data-variant=\"").unwrap();
+            let result = result.split_once('>').unwrap().1.split('<').next();
+            runs.push((result.unwrap().to_owned(), took.to_owned()));
+        }
+        let Some(older) = page.link("Older runs") else {
+            return runs;
+        };
+        page = browser.open(&older).await;
+    }
+}
+
 fn issue(round: usize, sender: usize) -> String {
     format!("Round {round} of sender {sender}")
 }
@@ -316,18 +447,22 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
     let mut logs = vec![BTreeSet::new(); PROJECTS];
     let mut issues = vec![BTreeMap::new(); PROJECTS];
     let mut noise = vec![Noise::default(); PROJECTS];
+    let mut jobs = vec![Jobs::default(); PROJECTS];
     let mut unanswered: Vec<(usize, String)> = Vec::new();
     for (round, moment) in moments().into_iter().enumerate() {
         let (warder, mut browser, sdks) = start(data_dir, &browser).await;
         let mut sending = JoinSet::new();
         let mut reopening = JoinSet::new();
         let mut making_noise = JoinSet::new();
+        let mut checking_in = JoinSet::new();
         for (project, sdk) in sdks.iter().enumerate() {
             resolve(&mut browser, sdk, project + 1, round).await;
             let mut noise = std::mem::take(&mut noise[project]);
             noise.mute(&mut browser, sdk, project + 1).await;
             let sending = noise.send_until_killed(sdk.clone());
             making_noise.spawn(async move { (project, sending.await) });
+            let sending = std::mem::take(&mut jobs[project]).send_until_killed(sdk.clone());
+            checking_in.spawn(async move { (project, sending.await) });
             let sdk = sdk.clone();
             reopening.spawn(async move { (project, reopen_until_killed(sdk, round).await) });
         }
@@ -379,6 +514,9 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         for (project, sent) in making_noise.join_all().await {
             noise[project] = sent;
         }
+        for (project, sent) in checking_in.join_all().await {
+            jobs[project] = sent;
+        }
     }
 
     let (warder, mut browser, sdks) = start(data_dir, &browser).await;
@@ -386,6 +524,9 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         assert_eq!(sdks[project].send(body).await.status, 200);
     }
     for (project, sdk) in sdks.iter().enumerate() {
+        let address = format!("/projects/{}", project + 1);
+        let jobs = std::mem::take(&mut jobs[project]);
+        jobs.check(&mut browser, sdk, &address).await;
         let Noise { ends, .. } = &noise[project];
         let mut ends = ends.clone();
         assert!(ends.len() > 5, "{ends:?}");
@@ -396,7 +537,6 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         // Those before it were processed by the time it shows.
         sdk.capture(&event_id(1), &json!({ "message": "The end" }))
             .await;
-        let address = format!("/projects/{}", project + 1);
         let page = open_until_it_shows(&mut browser, &format!("{address}/issues"), "The end").await;
         let mut listed = page.issues();
         let mut page = page;

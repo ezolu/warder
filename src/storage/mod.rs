@@ -36,17 +36,17 @@ use tokio::{
     task::{JoinError, spawn_blocking},
 };
 
-use self::{
-    backlog::Turns,
-    log_files::OpenLogFiles,
-    readers::Readers,
-    writer::{Writable, Writer},
-};
 pub(crate) use self::{
-    backlog::{Envelope, Failed, Waiting},
+    backlog::{Envelope, Failed, Queue, Waiting},
     log_files::{Day, LogFile, LogFiles, TimeLimit},
     payloads::Payloads,
     writer::EnvelopeRoom,
+};
+use self::{
+    backlog::{Rooms, Turns},
+    log_files::OpenLogFiles,
+    readers::Readers,
+    writer::{Writable, Writer},
 };
 use crate::{
     Clock,
@@ -136,7 +136,8 @@ struct Inner {
     pattern_counts: Arc<Semaphore>,
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
-    backlog_room: Room,
+    backlog_rooms: Rooms,
+    check_in_turns: Arc<Mutex<Turns>>,
     turns: Arc<Mutex<Turns>>,
 }
 
@@ -169,8 +170,8 @@ impl Storage {
         let backlog = repair::open(&path, clock)?;
         // Only processing reads it, one batch at a time.
         let backlog_readers = Readers::open(1, || open_read_only(&path))?;
-        let backlog_room = Room::new(backlog::SIZE, Sharing::Projects);
-        backlog::count(&backlog, &backlog_room)?;
+        let backlog_rooms = Rooms::new(Sharing::Projects);
+        backlog::count(&backlog, &backlog_rooms)?;
         let writable = Writable {
             main,
             backlog,
@@ -188,7 +189,8 @@ impl Storage {
             log_reads: Arc::new(Semaphore::new(LOG_READS)),
             pattern_counts: Arc::new(Semaphore::new(1)),
             arrived,
-            backlog_room,
+            backlog_rooms,
+            check_in_turns: Arc::default(),
             turns: Arc::default(),
         })))
     }
@@ -270,9 +272,9 @@ impl Storage {
         self.0.writer.accept(envelope, room).await
     }
 
-    /// The room for envelopes in the Backlog. What waits there since before a restart is counted.
-    pub(crate) fn backlog_room(&self) -> &Room {
-        &self.0.backlog_room
+    /// The room for envelopes in a queue of the Backlog. What waits there since before a restart is counted.
+    pub(crate) fn backlog_room(&self, queue: Queue) -> &Room {
+        self.0.backlog_rooms.of(queue)
     }
 
     /// Returns once something was saved in the Backlog; at once if that happened since the last
@@ -281,14 +283,21 @@ impl Storage {
         self.0.arrived.notified().await;
     }
 
-    /// The envelopes in the Backlog to process next. Organisations take turns, and so do the Projects
+    /// The envelopes in a queue of the Backlog to process next. Organisations take turns, and so do the Projects
     /// of each; those of one Project come in order. Those in `paused` are left out. They stay there until
     /// [`Storage::write_processed`], or until they are set aside.
-    pub(crate) async fn waiting(&self, paused: BTreeSet<Sender>) -> Result<Vec<Waiting>, Error> {
-        let turns = self.0.turns.clone();
+    pub(crate) async fn waiting(
+        &self,
+        queue: Queue,
+        paused: BTreeSet<Sender>,
+    ) -> Result<Vec<Waiting>, Error> {
+        let turns = match queue {
+            Queue::CheckIns => self.0.check_in_turns.clone(),
+            Queue::EventsAndLogs => self.0.turns.clone(),
+        };
         let next = move |backlog: &mut Connection| {
             let mut turns = turns.lock().unwrap_or_else(PoisonError::into_inner);
-            backlog::next(&backlog.transaction()?, &mut turns, &paused)
+            backlog::next(&backlog.transaction()?, queue, &mut turns, &paused)
         };
         self.0.backlog.run(next).await?
     }
@@ -306,12 +315,12 @@ impl Storage {
     where
         E: From<Error> + Send + 'static,
     {
-        let room = self.0.backlog_room.clone();
+        let rooms = self.0.backlog_rooms.clone();
         let in_transactions = move |writable: &mut Writable| {
             let transaction = writable.main.transaction().map_err(Error::from)?;
             work(&transaction)?;
             transaction.commit().map_err(Error::from)?;
-            Ok(backlog::remove(&mut writable.backlog, &processed, &room)?)
+            Ok(backlog::remove(&mut writable.backlog, &processed, &rooms)?)
         };
         self.0.writer.run(in_transactions).await?
     }
@@ -325,10 +334,10 @@ impl Storage {
         reason: String,
         now: Timestamp,
     ) -> Result<Failed, Error> {
-        let room = self.0.backlog_room.clone();
+        let rooms = self.0.backlog_rooms.clone();
         let count = move |writable: &mut Writable| {
             let backlog = &mut writable.backlog;
-            backlog::count_failure(backlog, envelope, sender, &reason, now, &room)
+            backlog::count_failure(backlog, envelope, sender, &reason, now, &rooms)
         };
         self.0.writer.run(count).await?
     }

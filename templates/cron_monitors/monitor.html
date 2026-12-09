@@ -1,0 +1,43 @@
+<p><a href="{{ self.to(PAGE) }}">Back to Cron Monitors</a></p>
+<header class="page-header">
+<div>
+<h1>{{ monitor.name }}</h1>
+<p class="muted">{{ monitor.when() }}</p>
+</div>
+</header>
+{%- if environments.len() > 1 %}
+<nav class="segmented cron-choices" aria-label="Environment">
+{%- for environment in environments %}
+<a href="{{ self.runs_in(environment, "") }}"{% if self.is_open(environment) %} aria-current="true"{% endif %}>{{ environment.name }}</a>
+{%- endfor %}
+</nav>
+{%- endif %}
+<div class="cron-monitor">
+<section class="stack" aria-labelledby="runs">
+<h2 id="runs">Runs in {{ environment.name }}</h2>
+{%- if runs.runs.is_empty() %}
+<p class="help">No runs are kept from this time.</p>
+{%- else %}
+<table class="runs">
+<thead><tr><th scope="col">Started</th><th scope="col">Result</th><th scope="col">Took</th></tr></thead>
+<tbody>
+{%- for run in runs.runs %}
+<tr><td>{{ self::date(run.started_at) }}</td><td><span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span></td><td>{{ run.took(now) }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if let Some(next) = runs.next %}
+<p><a class="btn" data-variant="secondary" href="{{ self.runs_in(environment, &next.to_string()) }}">Older runs</a></p>
+{%- endif %}
+{%- endif %}
+</section>
+<section class="panel" aria-labelledby="settings">
+<h2 id="settings">Settings</h2>
+<dl class="cron-settings">
+<dt>Slug</dt><dd>{{ monitor.slug }}</dd>
+{%- for (name, value, is_set_by_code) in self.settings() %}
+<dt>{{ name }}</dt><dd>{{ value }}{% if is_set_by_code %} <span class="badge">Set by your code</span>{% endif %}</dd>
+{%- endfor %}
+</dl>
+</section>
+</div>

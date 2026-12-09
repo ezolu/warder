@@ -65,6 +65,10 @@ pub enum Refusal {
     LogsTooLarge,
     /// The rest of the envelope was taken.
     LogsMalformed,
+    /// The rest of the envelope was taken.
+    CheckInTooLarge,
+    /// The rest of the envelope was taken.
+    CheckInMalformed,
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
@@ -104,6 +108,14 @@ impl Refusal {
                 "the batch of Logs is larger than 2 MB",
             ),
             Self::LogsMalformed => (StatusCode::BAD_REQUEST, "the batch of Logs is malformed"),
+            Self::CheckInTooLarge => (
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the Check-in is larger than 100 KB",
+            ),
+            Self::CheckInMalformed => (
+                StatusCode::BAD_REQUEST,
+                "the Check-in is malformed, or lacks a slug or a status",
+            ),
             Self::Malformed => (StatusCode::BAD_REQUEST, "what was sent is malformed"),
             Self::NotSaved => (
                 StatusCode::INTERNAL_SERVER_ERROR,

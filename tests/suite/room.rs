@@ -5,7 +5,7 @@ use std::{io::ErrorKind, time::Duration};
 
 use async_compression::tokio::write::BrotliEncoder;
 use rusqlite::Connection;
-use serde_json::json;
+use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     task::JoinHandle,
@@ -14,8 +14,8 @@ use tokio::{
 use crate::support::{
     people::set_up,
     sdk::{
-        Answer, Sdk, answer, create_project, envelope, event_id, log, logs_envelope,
-        open_until_it_shows,
+        Answer, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
+        logs_envelope, open_until_it_shows,
     },
     server::TestServer,
     soon,
@@ -71,7 +71,11 @@ fn had_no_room(answer: &Answer, refused: &[&str]) {
 
 /// How many requests wait for room, which they do for a second.
 fn waiting(server: &TestServer) -> usize {
-    let until = server.clock.now() + Duration::from_secs(1);
+    waiting_for(server, 1)
+}
+
+fn waiting_for(server: &TestServer, seconds: u64) -> usize {
+    let until = server.clock.now() + Duration::from_secs(seconds);
     let deadlines = server.clock.deadlines();
     deadlines.iter().filter(|it| **it == until).count()
 }
@@ -105,7 +109,6 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
     }
     until(|| waiting(&server) == 3).await;
     let mut refused = vec![(EVENTS, send(&noisy, small(1)))];
-    refused.push((ANYTHING, compressed(&noisy)));
     let store = format!(
         "{}?sentry_key={}",
         noisy.store_address(),
@@ -114,7 +117,7 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
     let alone = reqwest::Client::new().post(store).body("{}");
     refused.push((EVENTS, tokio::spawn(answer(alone))));
     refused.push((LOGS, send(&noisy, logs_envelope(&[log(0.0, "Paid")]))));
-    until(|| waiting(&server) == 7).await;
+    until(|| waiting(&server) == 6).await;
     for number in 0..10 {
         assert_eq!(quiet.send(large(number)).await.status, 200);
         assert_eq!(soon(compressed(&quiet)).await.unwrap().status, 200);
@@ -126,6 +129,21 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
     for (what, refused) in refused {
         had_no_room(&soon(refused).await.unwrap(), what);
     }
+    // The three that stalled may have had a Check-in, for which two of them get other room. The
+    // third waits for as long as the server does before it saves what it refused.
+    until(|| waiting_for(&server, 10) == 2).await;
+    let refused = compressed(&noisy);
+    until(|| waiting(&server) == 1).await;
+    server.clock.advance(Duration::from_secs(1));
+    until(|| waiting_for(&server, 10) == 1).await;
+    // Others still get some, and whatever is not brotli needs none.
+    let body_with_check_in = brotli(check_in_envelope(&check_in("backup")).as_bytes()).await;
+    let request = quiet.post().header("content-encoding", "br");
+    let taken = soon(answer(request.body(body_with_check_in))).await;
+    assert_eq!(taken.status, 200);
+    noisy.check_in(&check_in("backup")).await;
+    server.clock.advance(Duration::from_secs(10));
+    had_no_room(&soon(refused).await.unwrap(), ANYTHING);
     // What takes no room is taken.
     let others = "{}\n{\"type\":\"client_report\"}\n{}\n{\"type\":\"session\"}\n{}\n";
     assert_eq!(noisy.send(others).await.status, 200);
@@ -140,8 +158,8 @@ async fn a_project_that_fills_its_share_of_the_memory_waits_a_second_and_is_refu
         assert_eq!(soon(compressed(&noisy)).await.unwrap().status, 200);
     }
     server.clock.advance(Duration::from_secs(10));
-    // Three of those that stalled were refused as well.
-    let line = "6 Events that Warder had no room for, 1 Log that Warder had no room for.";
+    // One of those that stalled was refused as well.
+    let line = "4 Events that Warder had no room for, 1 Log that Warder had no room for.";
     open_until_it_shows(&mut browser, "/projects/1/issues", line).await;
     let other = browser.open("/projects/2/issues").await;
     assert!(!other.html.contains("Refused in the last"));
@@ -199,6 +217,87 @@ async fn requests_with_an_event_and_logs_do_not_wait_for_each_other_either() {
     open_until_it_shows(&mut browser, "/projects/1/issues", "60 Events").await;
     let logs = browser.open("/projects/1/logs").await.logs();
     assert_eq!(logs.len(), 60);
+}
+
+fn check_in(slug: &str) -> Value {
+    let schedule = json!({ "type": "crontab", "value": "@daily" });
+    json!({ "monitor_slug": slug, "status": "ok", "monitor_config": { "schedule": schedule } })
+}
+
+/// Nobody can tell what is in a brotli body before there is memory to read it.
+#[tokio::test]
+async fn a_project_that_fills_its_share_of_the_memory_can_still_check_in() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let mut stalled = Vec::new();
+    for number in 0..30 {
+        let sdk = sdk.clone();
+        stalled.push(tokio::spawn(async move {
+            let start = &large(number)[..MB - 200];
+            sdk.stall("", start.as_bytes()).await
+        }));
+    }
+    until(|| server.clock.deadlines().len() == 30 && waiting(&server) > 0).await;
+    let without_room = waiting(&server);
+    sdk.check_in(&check_in("plain")).await;
+
+    // With an Event, which is refused, and alone.
+    let (_, item) = small(1)
+        .split_once('\n')
+        .map(|(a, b)| (a.to_owned(), b.to_owned()))
+        .unwrap();
+    let mixed = format!("{}{item}", check_in_envelope(&check_in("mixed")));
+    let alone = check_in_envelope(&check_in("alone"));
+    let mut sent = Vec::new();
+    for (encoding, body, status) in [("", &mixed, 429), ("br", &mixed, 429), ("br", &alone, 200)] {
+        let mut body = body.clone().into_bytes();
+        if encoding == "br" {
+            body = brotli(&body).await;
+        }
+        let request = sdk.post().header("content-encoding", encoding);
+        sent.push((status, tokio::spawn(answer(request.body(body)))));
+    }
+    until(|| waiting(&server) == without_room + 3).await;
+    server.clock.advance(Duration::from_secs(1));
+    for (status, sent) in sent {
+        let answer = soon(sent).await.unwrap();
+        assert_eq!(answer.status, status, "{answer:?}");
+        if status == 429 {
+            had_no_room(&answer, EVENTS);
+        }
+    }
+    for slug in ["plain", "mixed", "alone"] {
+        open_until_it_shows(&mut browser, "/projects/1/cron-monitors", slug).await;
+    }
+    // It was sent twice. The three came at once, so either of them can have been the first.
+    let list = browser.open("/projects/1/cron-monitors").await;
+    let mixed = list.link("<b>mixed</b>").unwrap();
+    open_until_it_shows(&mut browser, &mixed, "</tr>\n<tr>").await;
+}
+
+#[tokio::test]
+async fn check_ins_that_come_at_once_wait_for_room_and_are_all_taken() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    // Each takes all that a request may have of it. Some are large.
+    let mut requests = Vec::new();
+    for number in 0..100 {
+        let mut check_in = check_in(&format!("job-{:02}", number % 50));
+        check_in["modules"] = "a".repeat(if number % 2 == 0 { 90_000 } else { 10 }).into();
+        let body = brotli(check_in_envelope(&check_in).as_bytes()).await;
+        let request = sdk.post().header("content-encoding", "br");
+        requests.push(tokio::spawn(answer(request.body(body))));
+    }
+    for request in requests {
+        assert_eq!(soon(request).await.unwrap().status, 200);
+    }
+    let list = "/projects/1/cron-monitors";
+    for number in 0..50 {
+        let name = format!("<b>job-{number:02}</b>");
+        open_until_it_shows(&mut browser, list, &name).await;
+    }
 }
 
 #[tokio::test]
@@ -267,6 +366,9 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     for number in 0..5 {
         assert_eq!(quiet.send(large(number)).await.status, 200);
     }
+    // Check-ins are taken and processed meanwhile.
+    noisy.check_in(&check_in("backup")).await;
+    open_until_it_shows(&mut browser, "/projects/1/cron-monitors", "Succeeded").await;
     server.clock.advance(Duration::from_secs(1));
     had_no_room(&soon(refused).await.unwrap(), EVENTS);
 
@@ -306,7 +408,12 @@ async fn what_could_not_be_saved_takes_no_room() {
     for number in 0..135 {
         assert_eq!(sdk.send(large(number)).await.status, 500);
     }
+    let refused = sdk.send(check_in_envelope(&check_in("backup"))).await;
+    assert_eq!(refused.status, 500);
     backlog.execute_batch("DROP TRIGGER full").unwrap();
+    server.clock.advance(Duration::from_secs(10));
+    let line = "135 Events that could not be saved, 1 Check-in that could not be saved.";
+    open_until_it_shows(&mut browser, "/projects/1/cron-monitors", line).await;
     assert_eq!(sdk.send(large(1)).await.status, 200);
     open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
 }

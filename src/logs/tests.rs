@@ -7,7 +7,7 @@ use tempfile::TempDir;
 use super::{Dictionaries, IDS_A_MICROSECOND, NewLogs, Search, storing::LONGEST_INDEXED};
 use crate::{
     ManualClock,
-    storage::{Envelope, Error, LogFile, Storage},
+    storage::{Envelope, Error, LogFile, Queue, Storage},
 };
 
 const NOW: &str = "2030-01-01T12:00:00Z";
@@ -45,6 +45,7 @@ impl Shop {
         let batch = json!({ "items": logs }).to_string();
         let mut new = NewLogs::default();
         let envelope = Envelope {
+            queue: Queue::EventsAndLogs,
             organisation_id: 1,
             project_id: self.file.project_id,
             received_at: NOW.parse().unwrap(),

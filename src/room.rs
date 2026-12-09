@@ -1,5 +1,5 @@
 //! A fixed amount of room that every Project shares, so that a noisy one costs the others nothing
-//! (ADR 0014). There is one for what is being received and one for the Backlog.
+//! (ADR 0014). There is one for what is being received and one for the Backlog, and the same two for Check-ins.
 //!
 //! A sender gets no more once it holds more than what is still free. One noisy Project can so take
 //! about half of the room, and two about a third each. Some is always left for the rest.
@@ -251,10 +251,12 @@ pub struct Patience {
 
 impl Patience {
     pub fn new(clock: Clock) -> Self {
-        Self {
-            clock,
-            left: PATIENCE,
-        }
+        Self::of(PATIENCE, clock)
+    }
+
+    /// For what is worth more of a wait than other data.
+    pub fn of(left: Duration, clock: Clock) -> Self {
+        Self { clock, left }
     }
 
     async fn wait_for(&mut self, granted: oneshot::Receiver<Held>) -> Option<Held> {

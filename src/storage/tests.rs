@@ -5,7 +5,9 @@ use std::{collections::BTreeSet, fs, sync::mpsc, time::Duration};
 use rusqlite::{Connection, Transaction};
 use tempfile::TempDir;
 
-use super::{Envelope, EnvelopeRoom, Error, Failed, Storage, Waiting, backlog, lock, migrations};
+use super::{
+    Envelope, EnvelopeRoom, Error, Failed, Queue, Storage, Waiting, backlog, lock, migrations,
+};
 use crate::{
     Clock, ManualClock,
     room::{Patience, Room, Sender, Sharing},
@@ -150,8 +152,12 @@ fn a_database_from_a_newer_version_is_refused() {
     );
 }
 
+/// Where the envelopes in these tests wait. Those of the other queue have the same code.
+const QUEUE: Queue = Queue::EventsAndLogs;
+
 fn envelope(project_id: i64) -> Envelope {
     Envelope {
+        queue: QUEUE,
         organisation_id: 1,
         project_id,
         received_at: "2030-01-01T00:00:00Z".parse().unwrap(),
@@ -168,7 +174,7 @@ async fn accept(storage: &Storage, envelope: Envelope) -> Result<(), Error> {
     };
     let mut room = EnvelopeRoom {
         memory: Room::new(0, Sharing::Projects).hold(sender),
-        backlog: storage.backlog_room().hold(sender),
+        backlog: storage.backlog_room(QUEUE).hold(sender),
     };
     let mut patience = Patience::new(clock());
     let grown = room.backlog.grow(envelope.size(), &mut patience);
@@ -220,7 +226,7 @@ async fn envelopes_that_wait_are_saved_together_ahead_of_other_work() {
     let pages = (wal() - before) / 4096;
     assert!(pages < 20, "{pages} pages for 50 envelopes");
     storage.arrived().await;
-    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
     assert_eq!(waiting[0].sender.project_id, 0);
 }
 
@@ -231,7 +237,7 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
         accept(&storage, envelope(project)).await.unwrap();
     }
     let ids = async |storage: &Storage| {
-        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+        let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
         waiting.iter().map(|one| one.id).collect::<Vec<_>>()
     };
     let both = ids(&storage).await;
@@ -256,13 +262,17 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
 async fn an_envelope_that_is_set_aside_gives_back_its_room() {
     let (data_dir, storage) = open();
     accept(&storage, envelope(7)).await.unwrap();
-    let Waiting { id, sender, .. } = storage.waiting(BTreeSet::new()).await.unwrap().remove(0);
+    let Waiting { id, sender, .. } = storage
+        .waiting(QUEUE, BTreeSet::new())
+        .await
+        .unwrap()
+        .remove(0);
     let other = Sender {
         organisation_id: 1,
         project_id: 8,
     };
     // There is room for this only if nothing else has any. Until then it waits, as time stands still.
-    let mut all = storage.backlog_room().hold(other);
+    let mut all = storage.backlog_room(QUEUE).hold(other);
     let mut patience = Patience::new(clock());
     let all = all.grow(backlog::SIZE, &mut patience);
     let mut all = std::pin::pin!(all);
@@ -282,9 +292,9 @@ async fn an_envelope_that_is_set_aside_gives_back_its_room() {
     storage.close().await;
 
     let storage = Storage::open(data_dir.path(), &clock()).unwrap();
-    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
     assert!(waiting.is_empty(), "{waiting:?}");
-    let mut all = storage.backlog_room().hold(other);
+    let mut all = storage.backlog_room(QUEUE).hold(other);
     let mut patience = Patience::new(clock());
     tokio::select! {
         biased;
@@ -307,7 +317,7 @@ async fn at_most_10_mb_are_set_aside_and_the_oldest_go_first() {
         let mut envelope = envelope(project);
         envelope.items = vec![b'a'; size];
         accept(&storage, envelope).await.unwrap();
-        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+        let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
         let Waiting { id, sender, .. } = waiting[0];
         for _ in 0..3 {
             fail(&storage, id, sender).await;
@@ -359,7 +369,7 @@ async fn a_damaged_backlog_opens_with_what_can_still_be_read() {
             organisation_id: 1,
             project_id,
         };
-        let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+        let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
         let first = waiting.iter().find(|one| one.sender == sender).unwrap();
         for _ in 0..3 {
             fail(&storage, first.id, sender).await;
@@ -382,7 +392,7 @@ async fn a_damaged_backlog_opens_with_what_can_still_be_read() {
                 let storage = Storage::open(data_dir.path(), &clock()).unwrap();
                 accept(&storage, envelope(5)).await.unwrap();
                 loop {
-                    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+                    let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
                     if waiting.is_empty() {
                         break;
                     }
@@ -439,12 +449,12 @@ async fn projects_that_are_paused_have_no_turn_however_many_there_are() {
     envelope.organisation_id = last.organisation_id;
     accept(&storage, envelope).await.unwrap();
     for _ in 0..2 {
-        let waiting = storage.waiting(paused.clone()).await.unwrap();
+        let waiting = storage.waiting(QUEUE, paused.clone()).await.unwrap();
         let senders: Vec<_> = waiting.iter().map(|it| it.sender).collect();
         assert_eq!(senders, [last]);
     }
     let (first, rest) = (paused.pop_first().unwrap(), paused);
-    let waiting = storage.waiting(rest).await.unwrap();
+    let waiting = storage.waiting(QUEUE, rest).await.unwrap();
     let senders: BTreeSet<_> = waiting.iter().map(|it| it.sender).collect();
     assert_eq!(senders, BTreeSet::from([first, last]));
 }
@@ -462,7 +472,7 @@ async fn organisations_take_turns_and_so_do_the_projects_of_each() {
             accept(&storage, of(organisation, project)).await.unwrap();
         }
     }
-    let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+    let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
     let projects: Vec<_> = waiting.iter().map(|it| it.sender.project_id).collect();
     assert_eq!(projects[..9], [11, 21, 12, 22, 11, 21, 12, 11, 11]);
     assert!(projects[9..].iter().all(|project| *project == 11));
@@ -486,7 +496,7 @@ async fn whoever_had_no_turn_comes_next() {
         }
         let mut turns = Vec::new();
         while turns.len() < 80 {
-            let waiting = storage.waiting(BTreeSet::new()).await.unwrap();
+            let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
             turns.extend(waiting.iter().map(|it| it.sender.project_id));
             let ids = waiting.iter().map(|it| it.id).collect();
             let written = storage.write_processed(ids, |_| Ok::<_, Error>(()));

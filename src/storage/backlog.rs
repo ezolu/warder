@@ -10,10 +10,13 @@ use jiff::Timestamp;
 use rusqlite::{Connection, ErrorCode, OptionalExtension, Transaction};
 
 use super::{Error, timestamp};
-use crate::room::{Room, Sender};
+use crate::room::{Room, Sender, Sharing};
 
-/// How much the Backlog holds at most, in bytes.
+/// How much the Backlog holds at most, in bytes, without Check-ins.
 pub(super) const SIZE: usize = 256 * 1024 * 1024;
+/// How much it holds of Check-ins. Each is a few hundred bytes, and they are processed first, so this only fills if
+/// processing has failed for long.
+const CHECK_INS_SIZE: usize = 32 * 1024 * 1024;
 
 /// What an envelope takes on disk beside its items, in bytes, with some to spare.
 const ROW: usize = 100;
@@ -30,9 +33,54 @@ const MOST_ASIDE: usize = 10 * 1024 * 1024;
 /// How much is kept of the reason, in characters.
 const LONGEST_REASON: usize = 1000;
 
-/// What Warder keeps of an envelope that an SDK sent.
+/// Where an envelope waits. Each queue has its own room and its own turns, and one that fails holds up only its own.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(crate) enum Queue {
+    /// These are processed first (ADR 0014).
+    CheckIns,
+    EventsAndLogs,
+}
+
+impl Queue {
+    fn is_check_in(self) -> bool {
+        self == Self::CheckIns
+    }
+
+    fn stored(is_check_in: bool) -> Self {
+        match is_check_in {
+            true => Self::CheckIns,
+            false => Self::EventsAndLogs,
+        }
+    }
+}
+
+/// The room in each queue.
+#[derive(Clone)]
+pub(super) struct Rooms {
+    check_ins: Room,
+    events_and_logs: Room,
+}
+
+impl Rooms {
+    pub fn new(sharing: Sharing) -> Self {
+        Self {
+            check_ins: Room::new(CHECK_INS_SIZE, sharing),
+            events_and_logs: Room::new(SIZE, sharing),
+        }
+    }
+
+    pub fn of(&self, queue: Queue) -> &Room {
+        match queue {
+            Queue::CheckIns => &self.check_ins,
+            Queue::EventsAndLogs => &self.events_and_logs,
+        }
+    }
+}
+
+/// What Warder keeps of an envelope that an SDK sent. Its Check-ins are kept as an envelope of their own.
 #[derive(Debug)]
 pub(crate) struct Envelope {
+    pub queue: Queue,
     pub organisation_id: i64,
     pub project_id: i64,
     pub received_at: Timestamp,
@@ -58,6 +106,7 @@ impl Envelope {
 #[derive(Clone, Debug)]
 pub(crate) struct Waiting {
     pub id: i64,
+    pub queue: Queue,
     pub sender: Sender,
     /// An error if this one cannot be read. The others still can.
     pub envelope: Result<Arc<Envelope>, Arc<Error>>,
@@ -71,8 +120,8 @@ pub(super) fn save<'a>(
     let transaction = backlog.transaction()?;
     {
         let mut insert = transaction.prepare_cached(
-            "INSERT INTO envelopes (organisation_id, project_id, received_at, event_id, items)
-            VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO envelopes (organisation_id, project_id, received_at, event_id, items, is_check_in)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         )?;
         for envelope in envelopes {
             insert.execute((
@@ -81,6 +130,7 @@ pub(super) fn save<'a>(
                 envelope.received_at.as_millisecond(),
                 envelope.event_id,
                 &envelope.items,
+                envelope.queue.is_check_in(),
             ))?;
         }
     }
@@ -104,11 +154,11 @@ pub(super) fn last(backlog: &Connection) -> Result<i64, Error> {
     Ok(find.query_row([], |row| row.get(0))?)
 }
 
-/// Counts what waits already in `room`.
-pub(super) fn count(backlog: &Connection, room: &Room) -> Result<(), Error> {
+/// Counts what waits already in `rooms`.
+pub(super) fn count(backlog: &Connection, rooms: &Rooms) -> Result<(), Error> {
     let mut query = backlog.prepare(
-        "SELECT organisation_id, project_id, sum(length(items) + ?1) FROM envelopes
-        GROUP BY organisation_id, project_id",
+        "SELECT organisation_id, project_id, sum(length(items) + ?1), is_check_in FROM envelopes
+        GROUP BY is_check_in, organisation_id, project_id",
     )?;
     let mut rows = query.query([Envelope::size_with(0) as i64])?;
     while let Some(row) = rows.next()? {
@@ -116,6 +166,7 @@ pub(super) fn count(backlog: &Connection, room: &Room) -> Result<(), Error> {
             organisation_id: row.get(0)?,
             project_id: row.get(1)?,
         };
+        let room = rooms.of(Queue::stored(row.get(3)?));
         room.count(sender, bytes(row.get(2)?));
     }
     Ok(())
@@ -126,7 +177,7 @@ fn bytes(stored: i64) -> usize {
     usize::try_from(stored).unwrap_or_default()
 }
 
-/// Whose turn it is: Organisations take turns, and so do the Projects of each. Each turn is one
+/// Whose turn it is in a queue: Organisations take turns, and so do the Projects of each. Each turn is one
 /// envelope.
 #[derive(Debug, Default)]
 pub(super) struct Turns {
@@ -137,23 +188,29 @@ pub(super) struct Turns {
 
 /// An Organisation with envelopes to hand out.
 struct Lane {
+    queue: Queue,
     organisation: i64,
     /// Its Projects with the last envelope that was handed out of each, the next one first.
     projects: Option<VecDeque<(i64, i64)>>,
 }
 
-/// The envelopes to process next: the oldest of each Project in turn. Those of one Project keep their
+/// The envelopes of `queue` to process next: the oldest of each Project in turn. Those of one Project keep their
 /// order. Those in `paused` have no turn.
 pub(super) fn next(
     backlog: &Transaction<'_>,
+    queue: Queue,
     turns: &mut Turns,
     paused: &BTreeSet<Sender>,
 ) -> Result<Vec<Waiting>, Error> {
-    let mut find_organisation = backlog
-        .prepare_cached("SELECT min(organisation_id) FROM envelopes WHERE organisation_id > ?1")?;
+    let is_check_in = i64::from(queue.is_check_in());
+    let mut find_organisation = backlog.prepare_cached(
+        "SELECT min(organisation_id) FROM envelopes WHERE is_check_in = ?1 AND organisation_id > ?2",
+    )?;
     let organisations = after(turns.last_organisation, |mut last| {
-        while let Some(organisation) = find_organisation.query_row([last], |row| row.get(0))? {
-            if next_project(backlog, organisation, i64::MIN, paused)?.is_some() {
+        while let Some(organisation) =
+            find_organisation.query_row([is_check_in, last], |row| row.get(0))?
+        {
+            if next_project(backlog, queue, organisation, i64::MIN, paused)?.is_some() {
                 return Ok(Some(organisation));
             }
             last = organisation;
@@ -163,6 +220,7 @@ pub(super) fn next(
     let mut lanes: VecDeque<_> = organisations
         .into_iter()
         .map(|organisation| Lane {
+            queue,
             organisation,
             projects: None,
         })
@@ -187,14 +245,20 @@ pub(super) fn next(
 /// The first Project of `organisation` after `last` that has envelopes and is not in `paused`.
 fn next_project(
     backlog: &Transaction<'_>,
+    queue: Queue,
     organisation_id: i64,
     mut last: i64,
     paused: &BTreeSet<Sender>,
 ) -> rusqlite::Result<Option<i64>> {
     let mut find = backlog.prepare_cached(
-        "SELECT min(project_id) FROM envelopes WHERE organisation_id = ?1 AND project_id > ?2",
+        "SELECT min(project_id) FROM envelopes
+        WHERE is_check_in = ?1 AND organisation_id = ?2 AND project_id > ?3",
     )?;
-    while let Some(project_id) = find.query_row([organisation_id, last], |row| row.get(0))? {
+    let mut after = |last| {
+        let is_check_in = i64::from(queue.is_check_in());
+        find.query_row([is_check_in, organisation_id, last], |row| row.get(0))
+    };
+    while let Some(project_id) = after(last)? {
         let sender = Sender {
             organisation_id,
             project_id,
@@ -220,16 +284,19 @@ impl Lane {
             none => {
                 let last = turns.last_projects.get(&organisation).copied();
                 let projects = after(last, |last| {
-                    next_project(backlog, organisation, last, paused)
+                    next_project(backlog, self.queue, organisation, last, paused)
                 })?;
                 none.insert(projects.into_iter().map(|it| (it, i64::MIN)).collect())
             }
         };
         let mut find_envelope = backlog.prepare_cached(
-            "SELECT min(id) FROM envelopes WHERE organisation_id = ?1 AND project_id = ?2 AND id > ?3",
+            "SELECT min(id) FROM envelopes
+            WHERE is_check_in = ?1 AND organisation_id = ?2 AND project_id = ?3 AND id > ?4",
         )?;
         while let Some((project, last)) = projects.pop_front() {
-            let found = find_envelope.query_row([organisation, project, last], |row| row.get(0));
+            let is_check_in = i64::from(self.queue.is_check_in());
+            let after = [is_check_in, organisation, project, last];
+            let found = find_envelope.query_row(after, |row| row.get(0));
             if let Some(id) = found? {
                 projects.push_back((project, id));
                 turns.last_projects.insert(organisation, project);
@@ -237,9 +304,12 @@ impl Lane {
                     organisation_id: organisation,
                     project_id: project,
                 };
-                let envelope = read(backlog, id, sender).map(Arc::new).map_err(Arc::new);
+                let envelope = read(backlog, self.queue, id, sender)
+                    .map(Arc::new)
+                    .map_err(Arc::new);
                 return Ok(Some(Waiting {
                     id,
+                    queue: self.queue,
                     sender,
                     envelope,
                 }));
@@ -249,12 +319,18 @@ impl Lane {
     }
 }
 
-fn read(backlog: &Transaction<'_>, id: i64, sender: Sender) -> Result<Envelope, Error> {
+fn read(
+    backlog: &Transaction<'_>,
+    queue: Queue,
+    id: i64,
+    sender: Sender,
+) -> Result<Envelope, Error> {
     let read = || {
         let mut find = backlog
             .prepare_cached("SELECT received_at, event_id, items FROM envelopes WHERE id = ?1")?;
         find.query_row([id], |row| {
             Ok(Envelope {
+                queue,
                 organisation_id: sender.organisation_id,
                 project_id: sender.project_id,
                 received_at: timestamp(0, row.get(0)?)?,
@@ -293,7 +369,7 @@ fn after(
 pub(super) fn remove(
     backlog: &mut Connection,
     envelopes: &[i64],
-    room: &Room,
+    rooms: &Rooms,
 ) -> Result<(), Error> {
     let transaction = backlog.transaction()?;
     let mut removed = Vec::new();
@@ -301,27 +377,44 @@ pub(super) fn remove(
         removed.extend(delete(&transaction, *id)?);
     }
     transaction.commit()?;
-    for (sender, bytes) in removed {
-        room.give_back(sender, bytes);
+    for Deleted {
+        queue,
+        sender,
+        bytes,
+    } in removed
+    {
+        rooms.of(queue).give_back(sender, bytes);
     }
     Ok(())
 }
 
-/// Deletes an envelope and the count of its tries. Returns whose room to give back once that is
-/// committed, and how much.
-fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<(Sender, usize)>> {
+/// The room to give back once an envelope is gone.
+struct Deleted {
+    queue: Queue,
+    sender: Sender,
+    bytes: usize,
+}
+
+/// Deletes an envelope and the count of its tries. Returns the room to give back once that is
+/// committed.
+fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Deleted>> {
     backlog
         .prepare_cached("DELETE FROM tries WHERE envelope = ?1")?
         .execute([id])?;
     let mut delete = backlog.prepare_cached(
-        "DELETE FROM envelopes WHERE id = ?1 RETURNING organisation_id, project_id, length(items)",
+        "DELETE FROM envelopes WHERE id = ?1
+        RETURNING organisation_id, project_id, length(items), is_check_in",
     )?;
     let deleted = delete.query_row([id], |row| {
         let sender = Sender {
             organisation_id: row.get(0)?,
             project_id: row.get(1)?,
         };
-        Ok((sender, Envelope::size_with(bytes(row.get(2)?))))
+        Ok(Deleted {
+            queue: Queue::stored(row.get(3)?),
+            sender,
+            bytes: Envelope::size_with(bytes(row.get(2)?)),
+        })
     });
     deleted.optional()
 }
@@ -343,7 +436,7 @@ pub(super) fn count_failure(
     sender: Sender,
     reason: &str,
     now: Timestamp,
-    room: &Room,
+    rooms: &Rooms,
 ) -> Result<Failed, Error> {
     let transaction = backlog.transaction()?;
     let failed: i64 = transaction.query_row(
@@ -375,8 +468,9 @@ pub(super) fn count_failure(
     )?;
     let deleted = delete(&transaction, id)?;
     transaction.commit()?;
-    if let Some((sender, bytes)) = deleted {
-        room.give_back(sender, bytes);
+    if let Some(deleted) = deleted {
+        let room = rooms.of(deleted.queue);
+        room.give_back(deleted.sender, deleted.bytes);
     }
     Ok(Failed::SetAside(now + KEPT_ASIDE))
 }

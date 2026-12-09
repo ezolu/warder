@@ -30,6 +30,7 @@ pub enum Section<'a> {
     Organisation,
     ProjectIssues(&'a OpenProject),
     ProjectLogs(&'a OpenProject),
+    ProjectCronMonitors(&'a OpenProject),
     ProjectSettings(&'a OpenProject),
 }
 
@@ -40,9 +41,10 @@ impl<'a> Section<'a> {
             Self::Dashboard | Self::Projects | Self::Issues | Self::Logs | Self::Organisation => {
                 None
             }
-            Self::ProjectIssues(open) | Self::ProjectLogs(open) | Self::ProjectSettings(open) => {
-                Some(open)
-            }
+            Self::ProjectIssues(open)
+            | Self::ProjectLogs(open)
+            | Self::ProjectCronMonitors(open)
+            | Self::ProjectSettings(open) => Some(open),
         }
     }
 
@@ -50,6 +52,7 @@ impl<'a> Section<'a> {
     fn same_page(self) -> &'static str {
         match self {
             Self::ProjectLogs(_) => "logs",
+            Self::ProjectCronMonitors(_) => "cron-monitors",
             Self::ProjectSettings(_) => "settings",
             _ => "issues",
         }

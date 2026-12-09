@@ -93,6 +93,17 @@ impl FromRequestParts<App> for OpenEventId {
     }
 }
 
+/// The id of a Cron Monitor in an address, as `{monitor}`. It can be any number.
+pub struct CronMonitorId(pub i64);
+
+impl FromRequestParts<App> for CronMonitorId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "monitor").await.map(Self)
+    }
+}
+
 /// The id of a saved search in an address, as `{saved}`. It can be any number.
 pub struct SavedId(pub i64);
 

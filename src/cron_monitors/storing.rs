@@ -1,0 +1,281 @@
+//! Records Check-ins: each is about a run in one Environment of a Cron Monitor, and can also create that.
+
+use std::collections::BTreeMap;
+
+use jiff::{SignedDuration, Timestamp};
+use rusqlite::{OptionalExtension, Transaction};
+
+use super::{
+    CronMonitor, SetByCode,
+    check_in::{CheckIn, Outcome, Settings, Status},
+    read_monitor,
+    schedule::{Schedule, Unit},
+};
+use crate::storage::{self, Envelope, timestamp};
+
+/// A Check-in from the Backlog.
+pub struct NewCheckIn {
+    organisation_id: i64,
+    project_id: i64,
+    /// The id of its envelope there.
+    envelope: i64,
+    received_at: Timestamp,
+    check_in: CheckIn,
+}
+
+impl NewCheckIn {
+    /// Reads `item`, as ingest keeps it, in `envelope`, which has the id `waiting` in the Backlog. `None` if it is
+    /// damaged.
+    pub fn new(waiting: i64, envelope: &Envelope, item: &[u8]) -> Option<Self> {
+        Some(Self {
+            organisation_id: envelope.organisation_id,
+            project_id: envelope.project_id,
+            envelope: waiting,
+            received_at: envelope.received_at,
+            check_in: serde_json::from_slice(item).ok()?,
+        })
+    }
+}
+
+/// Records `check_ins`, which come in the order of the Backlog.
+///
+/// Each is recorded once, also if it is processed again. Its own id could not tell: without one, it would end another
+/// run the second time. So this keeps how far those of each Project are recorded, as the ids in the Backlog only go up.
+pub fn store(main: &Transaction<'_>, check_ins: &[NewCheckIn]) -> Result<(), storage::Error> {
+    let mut by_project: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for new in check_ins {
+        let project = (new.organisation_id, new.project_id);
+        by_project.entry(project).or_default().push(new);
+    }
+    for ((organisation, project), check_ins) in by_project {
+        let sql = "SELECT envelope FROM recorded_check_ins WHERE project_id = ?1";
+        let mut find = main.prepare_cached(sql)?;
+        let recorded = find.query_row([project], |row| row.get(0)).optional()?;
+        let recorded: i64 = recorded.unwrap_or(i64::MIN);
+        let mut last = recorded;
+        for new in check_ins {
+            if new.envelope > recorded {
+                record(main, new)?;
+                last = new.envelope;
+            }
+        }
+        main.prepare_cached(
+            "INSERT INTO recorded_check_ins (project_id, organisation_id, envelope) VALUES (?1, ?2, ?3)
+            ON CONFLICT DO UPDATE SET envelope = excluded.envelope",
+        )?
+        .execute([project, organisation, last])?;
+    }
+    Ok(())
+}
+
+fn record(main: &Transaction<'_>, new: &NewCheckIn) -> Result<(), storage::Error> {
+    let Some(monitor) = monitor_of(main, new)? else {
+        return Ok(());
+    };
+    let CheckIn {
+        id, status, took, ..
+    } = new.check_in;
+    let environment = environment_of(main, new, monitor.id)?;
+    let run = find_run(main, environment, id, status)?;
+    update_settings(main, &monitor, &new.check_in.settings, run.is_none())?;
+    let now = new.received_at;
+    let (ended_at, result) = match status {
+        Status::InProgress => (None, None),
+        Status::Ended(outcome) => (Some(now.as_millisecond()), Some(outcome.name())),
+    };
+    match run {
+        None => {
+            let took = took.filter(|_| ended_at.is_some());
+            let started_at = now.as_millisecond() - took.unwrap_or_default();
+            main.prepare_cached(
+                "INSERT INTO runs
+                    (organisation_id, cron_environment_id, check_in_id, started_at, ended_at, result, took)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?
+            .execute((
+                new.organisation_id,
+                environment,
+                id,
+                started_at,
+                ended_at,
+                result,
+                took,
+            ))?;
+        }
+        Some(Found {
+            id,
+            started_at,
+            is_in_progress: true,
+        }) if ended_at.is_some() => {
+            // The system's clock may have been set back.
+            let since = now.duration_since(started_at).max(SignedDuration::ZERO);
+            let took = took.map_or(since.as_millis(), i128::from);
+            let sql = "UPDATE runs SET ended_at = ?2, result = ?3, took = ?4 WHERE id = ?1";
+            let took = i64::try_from(took).unwrap_or(i64::MAX);
+            let values = (id, ended_at, result, took);
+            main.prepare_cached(sql)?.execute(values)?;
+        }
+        // It was sent twice, or the result overtook the start.
+        Some(_) => {}
+    }
+    Ok(())
+}
+
+/// The Cron Monitor with the slug in the Check-in. If there is none, it is created, or `None` without a schedule.
+fn monitor_of(
+    main: &Transaction<'_>,
+    new: &NewCheckIn,
+) -> Result<Option<CronMonitor>, storage::Error> {
+    let slug = &new.check_in.slug;
+    let sql = "SELECT * FROM cron_monitors WHERE project_id = ?1 AND slug = ?2";
+    let mut find = main.prepare_cached(sql)?;
+    let mut find = || {
+        find.query_row((new.project_id, slug), read_monitor)
+            .optional()
+    };
+    if let Some(known) = find()? {
+        return Ok(Some(known));
+    }
+    let Some(schedule) = &new.check_in.settings.schedule else {
+        return Ok(None);
+    };
+    let (crontab, interval, unit) = columns(schedule);
+    // The other settings have their defaults until those that were sent are saved.
+    main.prepare_cached(
+        "INSERT INTO cron_monitors (organisation_id, project_id, slug, created_at, crontab, interval,
+            interval_unit, time_zone, may_start_late, may_take, failures_to_open, successes_to_resolve, set_by_code)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'UTC', 1, 30, 1, 1, 0)",
+    )?
+    .execute((
+        new.organisation_id,
+        new.project_id,
+        slug,
+        new.received_at.as_millisecond(),
+        crontab,
+        interval,
+        unit,
+    ))?;
+    Ok(find()?)
+}
+
+fn columns(schedule: &Schedule) -> (Option<&str>, Option<i64>, Option<&'static str>) {
+    match schedule {
+        Schedule::Crontab(crontab) => (Some(crontab), None, None),
+        Schedule::Interval { every, unit } => (None, Some(*every), Some(Unit::name(*unit))),
+    }
+}
+
+/// Saves the settings that were sent, if anything changes. Those that were not sent keep their values. If the Check-in
+/// starts a run, they are no longer set by code.
+fn update_settings(
+    main: &Transaction<'_>,
+    monitor: &CronMonitor,
+    sent: &Settings,
+    starts_run: bool,
+) -> Result<(), storage::Error> {
+    let mut changed = monitor.clone();
+    if let Some(schedule) = &sent.schedule {
+        changed.schedule.clone_from(schedule);
+    }
+    if let Some(time_zone) = &sent.time_zone {
+        changed.time_zone.clone_from(time_zone);
+    }
+    changed.may_start_late = sent.may_start_late.unwrap_or(monitor.may_start_late);
+    changed.may_take = sent.may_take.unwrap_or(monitor.may_take);
+    changed.failures_to_open = sent.failures_to_open.unwrap_or(monitor.failures_to_open);
+    changed.successes_to_resolve = sent
+        .successes_to_resolve
+        .unwrap_or(monitor.successes_to_resolve);
+    let before = if starts_run {
+        SetByCode::default()
+    } else {
+        monitor.set_by_code
+    };
+    changed.set_by_code = before.and(SetByCode::of(sent));
+    if changed == *monitor {
+        return Ok(());
+    }
+    let (crontab, interval, unit) = columns(&changed.schedule);
+    main.prepare_cached(
+        "UPDATE cron_monitors SET crontab = ?2, interval = ?3, interval_unit = ?4, time_zone = ?5,
+            may_start_late = ?6, may_take = ?7, failures_to_open = ?8, successes_to_resolve = ?9, set_by_code = ?10
+        WHERE id = ?1",
+    )?
+    .execute((
+        monitor.id,
+        crontab,
+        interval,
+        unit,
+        &changed.time_zone,
+        changed.may_start_late,
+        changed.may_take,
+        changed.failures_to_open,
+        changed.successes_to_resolve,
+        changed.set_by_code.0,
+    ))?;
+    Ok(())
+}
+
+/// The id of the Environment in the Check-in, which is added if this is its first.
+fn environment_of(
+    main: &Transaction<'_>,
+    new: &NewCheckIn,
+    monitor: i64,
+) -> Result<i64, storage::Error> {
+    let name = &new.check_in.environment;
+    let sql = "SELECT id FROM cron_environments WHERE cron_monitor_id = ?1 AND name = ?2";
+    let mut find = main.prepare_cached(sql)?;
+    let known = find.query_row((monitor, name), |row| row.get(0));
+    if let Some(known) = known.optional()? {
+        return Ok(known);
+    }
+    main.prepare_cached(
+        "INSERT INTO cron_environments (organisation_id, cron_monitor_id, name, first_check_in_at)
+        VALUES (?1, ?2, ?3, ?4)",
+    )?
+    .execute((
+        new.organisation_id,
+        monitor,
+        name,
+        new.received_at.as_millisecond(),
+    ))?;
+    Ok(main.last_insert_rowid())
+}
+
+struct Found {
+    id: i64,
+    started_at: Timestamp,
+    is_in_progress: bool,
+}
+
+/// The run that a Check-in is about, if it was recorded before.
+fn find_run(
+    main: &Transaction<'_>,
+    environment: i64,
+    id: Option<[u8; 16]>,
+    status: Status,
+) -> Result<Option<Found>, storage::Error> {
+    let read = |row: &rusqlite::Row<'_>| {
+        Ok(Found {
+            id: row.get(0)?,
+            started_at: timestamp(1, row.get(1)?)?,
+            is_in_progress: row.get(2)?,
+        })
+    };
+    let found = match (id, status) {
+        (Some(id), _) => main
+            .prepare_cached(
+                "SELECT id, started_at, result IS NULL FROM runs
+                WHERE cron_environment_id = ?1 AND check_in_id = ?2",
+            )?
+            .query_row((environment, id), read),
+        (None, Status::Ended(Outcome::Succeeded | Outcome::Failed)) => main
+            .prepare_cached(
+                "SELECT id, started_at, TRUE FROM runs WHERE cron_environment_id = ?1 AND result IS NULL
+                ORDER BY started_at DESC, id DESC LIMIT 1",
+            )?
+            .query_row([environment], read),
+        (None, Status::InProgress) => return Ok(None),
+    };
+    Ok(found.optional()?)
+}

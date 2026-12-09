@@ -1,0 +1,38 @@
+<header class="page-header">
+<div>
+<h1>Cron Monitors</h1>
+<p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
+</div>
+</header>
+{%- if !listed.monitors.is_empty() %}
+<ul class="rows">
+{%- for (monitor, environments) in listed.monitors %}
+<li>
+<a href="{{ self.open(monitor) }}"><b>{{ monitor.name }}</b></a>
+<p class="help">{{ monitor.when() }}</p>
+<ul class="cron-environments">
+{%- for environment in environments.iter().take(ENVIRONMENTS_LISTED) %}
+<li>{{ environment.name }}
+{%- if let Some(run) = environment.last_run %} <span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span> <span class="help">Last run {{ self::date(run.started_at) }}</span>{% endif %}</li>
+{%- endfor %}
+{%- if environments.len() > ENVIRONMENTS_LISTED %}
+<li class="help">And more Environments</li>
+{%- endif %}
+</ul>
+</li>
+{%- endfor %}
+</ul>
+{%- if let Some(next) = listed.next %}
+<p><a class="btn" data-variant="secondary" href="{{ self.next(next) }}">More Cron Monitors</a></p>
+{%- endif %}
+{%- else %}
+<section class="empty" aria-labelledby="empty">
+{%- if is_first_page %}
+<h2 id="empty">No Cron Monitors yet</h2>
+<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run.</p>
+<a class="btn" data-variant="secondary" href="{{ self.to("settings") }}">Open the DSN</a>
+{%- else %}
+<h2 id="empty">No more Cron Monitors</h2>
+{%- endif %}
+</section>
+{%- endif %}

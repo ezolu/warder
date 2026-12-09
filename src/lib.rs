@@ -4,6 +4,7 @@
 pub mod cli;
 mod clock;
 mod commands;
+mod cron_monitors;
 mod events;
 mod ingest;
 mod links;
