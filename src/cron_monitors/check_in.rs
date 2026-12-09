@@ -3,14 +3,16 @@
 use std::time::Duration;
 
 use jiff::tz::TimeZone;
+use percent_encoding::percent_decode_str;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use url::form_urlencoded;
 
 use super::schedule::{Schedule, Unit};
 use crate::events::{hex_id, name, parse_payload};
 
 /// The Environment of a job that names none. SDKs call it that, too.
-const ENVIRONMENT: &str = "production";
+pub const ENVIRONMENT: &str = "production";
 
 /// The longest that a run can claim it took.
 const LONGEST_RUN: Duration = Duration::from_secs(366 * 24 * 60 * 60);
@@ -65,6 +67,16 @@ pub struct Settings {
 #[derive(Debug)]
 pub struct Malformed;
 
+/// What is wrong in the address that a job without an SDK called.
+#[derive(Clone, Copy, Debug)]
+pub enum Mistake {
+    Slug,
+    Status,
+    Environment,
+    Id,
+    Duration,
+}
+
 impl Outcome {
     /// As it is stored, and as SDKs write it.
     pub fn name(self) -> &'static str {
@@ -80,18 +92,24 @@ impl Outcome {
     }
 }
 
+impl Status {
+    fn named(name: &str) -> Option<Self> {
+        match name {
+            "in_progress" => Some(Self::InProgress),
+            name => Outcome::named(name).map(Self::Ended),
+        }
+    }
+}
+
 impl CheckIn {
     /// Reads what an SDK sent. `None` is one with a status that Warder has no use for, such as `missed`, which it finds
     /// out by itself.
     pub fn read(payload: &[u8]) -> Result<Option<Self>, Malformed> {
         let sent = parse_payload(payload).ok_or(Malformed)?;
         let slug = name(&sent["monitor_slug"]).ok_or(Malformed)?;
-        let status = match sent["status"].as_str().ok_or(Malformed)? {
-            "in_progress" => Status::InProgress,
-            status => match Outcome::named(status) {
-                Some(outcome) => Status::Ended(outcome),
-                None => return Ok(None),
-            },
+        let status = sent["status"].as_str().ok_or(Malformed)?;
+        let Some(status) = Status::named(status) else {
+            return Ok(None);
         };
         let id = match &sent["check_in_id"] {
             Value::Null => None,
@@ -106,6 +124,43 @@ impl CheckIn {
             took: sent["duration"].as_f64().and_then(milliseconds),
             settings: Settings::read(&sent["monitor_config"]),
         }))
+    }
+
+    /// As it waits in the Backlog.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        serde_json::to_vec(self).expect("its keys are text")
+    }
+
+    /// Reads what a job without an SDK put into the address that it called: the slug, as the path has it, and the query.
+    /// An empty field is the same as none, as a script may have nothing to put there.
+    ///
+    /// Unlike in what SDKs send, nothing that is wrong is left out: whoever wrote the script would never learn of it.
+    pub fn in_address(slug: &str, query: &str) -> Result<Self, Mistake> {
+        let field = |name: &str| {
+            let mut fields = form_urlencoded::parse(query.as_bytes());
+            let field = fields.find(|(it, _)| it == name)?;
+            Some(field.1.trim().to_owned()).filter(|value| !value.is_empty())
+        };
+        let slug = percent_decode_str(slug).decode_utf8_lossy();
+        let environment = match field("environment") {
+            Some(environment) => name(&environment.into()).ok_or(Mistake::Environment)?,
+            None => ENVIRONMENT.to_owned(),
+        };
+        let id = field("check_in_id").map(|id| hex_id(&id).ok_or(Mistake::Id));
+        let took = field("duration").map(|seconds| {
+            let seconds = seconds.parse().ok();
+            seconds.and_then(milliseconds).ok_or(Mistake::Duration)
+        });
+        Ok(Self {
+            slug: name(&slug.into()).ok_or(Mistake::Slug)?,
+            status: field("status")
+                .and_then(|status| Status::named(&status))
+                .ok_or(Mistake::Status)?,
+            environment,
+            id: id.transpose()?.filter(|id| *id != [0; 16]),
+            took: took.transpose()?,
+            settings: Settings::default(),
+        })
     }
 }
 

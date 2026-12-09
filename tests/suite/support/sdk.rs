@@ -97,6 +97,16 @@ impl Sdk {
         address
     }
 
+    /// Where a job without an SDK checks in. `slug` and `query` are put there as they are.
+    pub fn check_in_address(&self, slug: &str, query: &str) -> Url {
+        let key = self.dsn.username();
+        let envelopes = self.address();
+        let address = envelopes.as_str().strip_suffix("envelope/").unwrap();
+        format!("{address}cron/{slug}/{key}/{query}")
+            .parse()
+            .unwrap()
+    }
+
     /// The address for envelopes with the key in the query, as browsers send it.
     pub fn address_with_key(&self) -> Url {
         let mut address = self.address();

@@ -9,6 +9,7 @@ use serde_json::json;
 
 use super::envelope::Malformed;
 use crate::{
+    cron_monitors::Mistake,
     losses::{Kind, Reason},
     people::hex,
 };
@@ -52,6 +53,8 @@ pub struct Limit {
 pub enum Refusal {
     Address,
     Method,
+    /// The same for the address of a Check-in, which also takes GET.
+    CheckInMethod,
     /// There is no key, or it is not the active one of the Project in the address.
     Key,
     /// Warder does not know it, or it would take too much memory.
@@ -69,6 +72,8 @@ pub enum Refusal {
     CheckInTooLarge,
     /// The rest of the envelope was taken.
     CheckInMalformed,
+    /// A job without an SDK called a wrong address.
+    CheckInAddress(Mistake),
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
@@ -82,6 +87,10 @@ impl Refusal {
             Self::Method => (
                 StatusCode::METHOD_NOT_ALLOWED,
                 "this address only takes POST",
+            ),
+            Self::CheckInMethod => (
+                StatusCode::METHOD_NOT_ALLOWED,
+                "this address only takes GET and POST",
             ),
             Self::Key => (
                 StatusCode::FORBIDDEN,
@@ -116,6 +125,22 @@ impl Refusal {
                 StatusCode::BAD_REQUEST,
                 "the Check-in is malformed, or lacks a slug or a status",
             ),
+            Self::CheckInAddress(mistake) => {
+                let why = match mistake {
+                    Mistake::Slug => "the slug of the Check-in is missing or too long",
+                    Mistake::Status => {
+                        "the status of the Check-in must be in_progress, ok or error, as in ?status=ok"
+                    }
+                    Mistake::Environment => "the environment of the Check-in is too long",
+                    Mistake::Id => {
+                        "the check_in_id of the Check-in must be 32 hexadecimal digits, such as a UUID"
+                    }
+                    Mistake::Duration => {
+                        "the duration of the Check-in must be in seconds, such as 12.5, and at most a year"
+                    }
+                };
+                (StatusCode::BAD_REQUEST, why)
+            }
             Self::Malformed => (StatusCode::BAD_REQUEST, "what was sent is malformed"),
             Self::NotSaved => (
                 StatusCode::INTERNAL_SERVER_ERROR,
@@ -247,8 +272,11 @@ impl IntoResponse for Outcome {
         // For whatever does not know the header above. The Stop list is no reason to wait.
         let wait = self.limits.iter().map(|limit| limit.seconds).max();
         let wait = wait.map(|seconds| [(header::RETRY_AFTER, seconds.to_string())]);
-        let allow = matches!(self.refusal, Some(Refusal::Method));
-        let allow = allow.then_some([(header::ALLOW, "POST, OPTIONS")]);
+        let allow = match self.refusal {
+            Some(Refusal::Method) => Some([(header::ALLOW, "POST, OPTIONS")]),
+            Some(Refusal::CheckInMethod) => Some([(header::ALLOW, "GET, POST, OPTIONS")]),
+            _ => None,
+        };
         (status, FOR_SCRIPTS, limits, wait, error, allow, Json(body)).into_response()
     }
 }

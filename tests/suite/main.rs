@@ -26,6 +26,7 @@ mod account;
 mod budget;
 mod captures;
 mod certificates;
+mod checking_in;
 mod counting;
 mod crashes;
 mod cron_monitors;

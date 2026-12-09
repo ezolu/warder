@@ -469,27 +469,15 @@ impl Ingest {
     ) -> Result<Result<(), Outcome>, Refusal> {
         let mut payload = Vec::new();
         let largest = LARGEST_CHECK_INS - kept.bytes;
-        let limit = match self.check_in_limit.count(sender.project_id) {
-            Err(seconds) => {
-                let (kind, reason) = (Kind::CheckIns, Reason::CheckInLimit);
-                self.count_refused(sender, kind, reason, 1);
-                kept.refuse_check_in(seconds);
-                Some(Limit {
-                    kind,
-                    reason,
-                    seconds,
-                })
-            }
+        let limit = match self.count_check_in(sender, kept) {
+            Err(limit) => Some(limit),
             // It will be dropped.
             Ok(()) if matches!(end, End::After(length) if length > largest) => None,
             Ok(()) => {
-                kept.start_to_wait();
-                let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
-                room.err()
-                    .map(|NoRoom| self.check_in_without_room(sender, kept))
+                let rest = body.at_most(End::OfBody);
+                self.wait_to_check_in(sender, rest, kept).await.err()
             }
         };
-        kept.stop_waiting();
         if let Some(limit) = limit {
             body.read(end, 0, &mut payload).await?;
             return Ok(Err(limit.into()));
@@ -507,16 +495,86 @@ impl Ingest {
         let Some(check_in) = check_in else {
             return Ok(Ok(()));
         };
-        let check_in = serde_json::to_vec(&check_in).expect("its keys are text");
+        let added = self.add_check_in(sender, check_in.to_bytes(), kept).await;
+        Ok(added.map_err(Outcome::from))
+    }
+
+    /// Counts a Check-in for the limit, before anything else is done with it.
+    fn count_check_in(&self, sender: Sender, kept: &Kept) -> Result<(), Limit> {
+        let counted = self.check_in_limit.count(sender.project_id);
+        counted.map_err(|seconds| {
+            let (kind, reason) = (Kind::CheckIns, Reason::CheckInLimit);
+            self.count_refused(sender, kind, reason, 1);
+            kept.refuse_check_in(seconds);
+            Limit {
+                kind,
+                reason,
+                seconds,
+            }
+        })
+    }
+
+    /// Returns once there is room for the Check-ins in the rest of the request, which has up to `rest` bytes.
+    async fn wait_to_check_in(
+        &self,
+        sender: Sender,
+        rest: usize,
+        kept: &mut Kept,
+    ) -> Result<(), Limit> {
+        kept.start_to_wait();
+        let room = kept.wait_for_room(rest).await;
+        let room = room.map_err(|NoRoom| self.check_in_without_room(sender, kept));
+        kept.stop_waiting();
+        room
+    }
+
+    /// Adds a Check-in to what is kept, once there is room in the Backlog.
+    async fn add_check_in(
+        &self,
+        sender: Sender,
+        check_in: Vec<u8>,
+        kept: &mut Kept,
+    ) -> Result<(), Limit> {
         kept.start_to_wait();
         let added = kept.add(envelope::CHECK_IN, check_in).await;
-        let limit = added.map_err(|NoRoom| self.check_in_without_room(sender, kept));
+        let added = added.map_err(|NoRoom| self.check_in_without_room(sender, kept));
         kept.stop_waiting();
-        if let Err(limit) = limit {
-            return Ok(Err(limit.into()));
-        }
+        added?;
         kept.count += 1;
-        Ok(Ok(()))
+        Ok(())
+    }
+
+    /// Takes a Check-in that is all in the address, from a job without an SDK. Whatever the body has is dropped.
+    async fn check_in(
+        &self,
+        project: &str,
+        slug: &str,
+        key: &str,
+        query: &str,
+    ) -> Result<Outcome, Refusal> {
+        let sender = self.sender(project, key)?;
+        let arrival = self.storage.listening().arrive(sender.project_id);
+        let arrived_at = arrival.at();
+        let mut kept = self.nothing_kept(sender, Queue::CheckIns, LARGEST_CHECK_INS);
+        kept.room.arrival = Some(arrival);
+        if let Err(limit) = self.count_check_in(sender, &kept) {
+            return Ok(limit.into());
+        }
+        let check_in = CheckIn::in_address(slug, query).map_err(|mistake| {
+            self.count_refused(sender, Kind::CheckIns, Reason::Malformed, 1);
+            Refusal::CheckInAddress(mistake)
+        })?;
+        let check_in = check_in.to_bytes();
+        let waited = self.wait_to_check_in(sender, check_in.len(), &mut kept);
+        if let Err(limit) = waited.await {
+            return Ok(limit.into());
+        }
+        if let Err(limit) = self.add_check_in(sender, check_in, &mut kept).await {
+            return Ok(limit.into());
+        }
+        kept.finish();
+        self.accept(sender, arrived_at, None, kept).await?;
+        Ok(Outcome::default())
     }
 
     /// Reads the items of an envelope, and returns what became of them. Those that Warder stores are
@@ -690,6 +748,17 @@ pub async fn take(State(ingest): State<Ingest>, request: Request) -> Response {
                 }
                 (&Method::POST, _) => ingest.envelope(project, &parts, &mut body, &deadline).await,
                 _ => Err(Refusal::Method),
+            }
+        }
+        // Nobody should lose a run for the slash at the end.
+        ["", "api", project, "cron", slug, key] | ["", "api", project, "cron", slug, key, ""]
+            if !project.is_empty() =>
+        {
+            let query = parts.uri.query().unwrap_or_default();
+            match parts.method {
+                Method::OPTIONS => return answer::preflight(),
+                Method::GET | Method::POST => ingest.check_in(project, slug, key, query).await,
+                _ => Err(Refusal::CheckInMethod),
             }
         }
         _ => Err(Refusal::Address),

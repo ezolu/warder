@@ -16,7 +16,7 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::sync::watch;
 
 pub use self::{
-    check_in::{CheckIn, Outcome, Settings},
+    check_in::{CheckIn, ENVIRONMENT, Mistake, Outcome, Settings},
     judging::{Judgement, Judging},
     schedule::Schedule,
     storing::NewCheckIn,

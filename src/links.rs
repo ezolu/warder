@@ -2,9 +2,17 @@
 
 use std::{fmt, net::SocketAddr, str::FromStr, sync::Arc};
 
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use url::{Host, Url};
 
 use crate::people::{Organisation, Token};
+
+/// What a part of a path cannot have as it is, or what means something to a shell.
+const ENCODED: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 /// The address people open Warder at: a scheme, a host and perhaps a path.
 #[derive(Clone, Debug)]
@@ -141,6 +149,13 @@ impl Links {
         let BaseUrl { origin, path } = &*self.0;
         let (scheme, host) = origin.split_once("://").expect("an origin has a scheme");
         format!("{scheme}://{public_key}@{host}{path}/{project}")
+    }
+
+    /// Where a job without an SDK checks in, with the status in a query that has to follow.
+    pub fn check_in(&self, project: i64, slug: &str, public_key: &str) -> String {
+        let BaseUrl { origin, path } = &*self.0;
+        let slug = utf8_percent_encode(slug, ENCODED);
+        format!("{origin}{path}/api/{project}/cron/{slug}/{public_key}/")
     }
 
     /// Whether `address`, which came from outside, stays within Warder when a link is made of it.

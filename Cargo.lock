@@ -2395,6 +2395,7 @@ dependencies = [
  "lettre",
  "mail-parser",
  "pem",
+ "percent-encoding",
  "qrcodegen",
  "rcgen",
  "reqwest",

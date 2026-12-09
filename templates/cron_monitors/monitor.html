@@ -19,6 +19,7 @@
 <p{% if *state == IssueState::Open %} class="banner" data-variant="destructive"{% endif %}>The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a href="{{ self.issue(issue) }}">Open the Issue</a></p>
 {%- endif %}
 <div class="cron-monitor">
+<div class="cron-main">
 <section class="stack" aria-labelledby="runs">
 <h2 id="runs">Runs in {{ environment.name }}</h2>
 {%- if runs.runs.is_empty() %}
@@ -37,6 +38,33 @@
 {%- endif %}
 {%- endif %}
 </section>
+<section class="stack" aria-labelledby="without-sdk">
+<h2 id="without-sdk">Check in without an SDK</h2>
+{%- if let Some(without_sdk) = without_sdk %}
+<p>A job such as a shell script can call this address when it has succeeded.</p>
+<pre class="snippet wrap"><code>{{ without_sdk.address }}</code></pre>
+<p class="help">The <b>status</b> is ok, error or in_progress. You can add an <b>environment</b>, the <b>duration</b> in seconds, and a <b>check_in_id</b>. The address holds the key of this Project’s DSN: whoever has it can send data to this Project, but cannot read any.</p>
+<h3>In a crontab</h3>
+<pre class="snippet wrap"><code>{{ without_sdk.crontab }}</code></pre>
+<p class="help">This reports whether the job succeeded or failed. Put your own command in place of /path/to/job
+{%- match monitor.schedule %}
+{%- when Schedule::Crontab(_) %}. cron goes by the time zone of its server, and Warder by {{ monitor.time_zone }}.
+{%- when Schedule::Interval { .. } %}, and the times at which cron runs it in place of SCHEDULE.
+{%- endmatch %}</p>
+<details class="inline">
+<summary class="btn" data-variant="secondary">Also report a run that takes too long</summary>
+<div>
+<p>In a script, say when the job starts, too.</p>
+<pre class="snippet wrap"><code>{{ without_sdk.script }}</code></pre>
+<p class="help">If runs can overlap, add the same check_in_id to both calls, and a new one for each run, such as from uuidgen.</p>
+</div>
+</details>
+<p class="help">With -f, curl fails if a Check-in is refused, but does not print why. To see that, call the address without it.</p>
+{%- else %}
+<p class="banner" data-variant="warning"><b>No active key.</b> Without one, everything sent to this Project is refused. <a href="{{ self.to("settings") }}">Open the keys</a></p>
+{%- endif %}
+</section>
+</div>
 <section class="panel" aria-labelledby="settings">
 <h2 id="settings">Settings</h2>
 <dl class="cron-settings">

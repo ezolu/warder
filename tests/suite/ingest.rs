@@ -332,6 +332,23 @@ async fn every_kind_of_answer_follows_the_rules_for_headers() {
             ("another method", 405, true, with(envelopes, Method::PUT)),
         ]);
     }
+    let check_in = sdk.check_in_address("backup", "?status=ok");
+    let wrong = sdk.check_in_address("backup", "?status=done");
+    let nobody = api("9/cron/backup/00000000000000000000000000000000/?status=ok");
+    let without_project = api("/cron/backup/00000000000000000000000000000000/?status=ok");
+    answers.extend([
+        ("a Check-in", 200, false, with(&check_in, Method::GET)),
+        ("the same by POST", 200, false, post(&check_in, "")),
+        ("one with a body", 200, false, post(&check_in, "nonsense")),
+        ("a wrong status", 400, true, with(&wrong, Method::GET)),
+        ("nobody's Check-in", 403, true, with(&nobody, Method::GET)),
+        ("no key", 403, true, post(&api("1/cron/backup/"), "")),
+        ("no slug", 404, true, post(&api("1/cron/"), "")),
+        ("no project", 404, true, post(&without_project, "")),
+        ("a preflight", 200, false, with(&check_in, Method::OPTIONS)),
+        ("its headers", 405, true, with(&check_in, Method::HEAD)),
+        ("another method", 405, true, with(&check_in, Method::PUT)),
+    ]);
     for (what, status, is_told_to_stop, request) in answers {
         let answer = answer(request).await;
         assert_eq!(answer.status, status, "{what}: {answer:?}");
@@ -343,7 +360,7 @@ async fn every_kind_of_answer_follows_the_rules_for_headers() {
     // The disk fails.
     let backlog = Connection::open(server.data_dir().join("backlog.sqlite3")).unwrap();
     backlog.execute("DROP TABLE envelopes", []).unwrap();
-    for (address, body) in [(&envelopes, &good[..]), (&store, event)] {
+    for (address, body) in [(&envelopes, &good[..]), (&store, event), (&check_in, "")] {
         let answer = answer(post(address, body)).await;
         assert_eq!(answer.status, 500);
         assert_eq!(answer.header("x-sentry-rate-limits"), Some(STOP_LIST));

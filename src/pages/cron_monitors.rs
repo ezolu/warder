@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     cron_monitors::{
-        CronMonitor, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode,
+        CronMonitor, ENVIRONMENT, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode,
         State as RunState,
     },
     events::State as IssueState,
@@ -30,9 +30,6 @@ use crate::{
 
 /// The page of a Project that has the list.
 const PAGE: &str = "cron-monitors";
-
-/// The Environment whose runs show first, if there is one with this name.
-const FIRST: &str = "production";
 
 /// How many Environments the list shows of each. Its page has them all.
 const ENVIRONMENTS_LISTED: usize = 5;
@@ -75,7 +72,53 @@ struct Monitor<'a> {
     /// The one whose runs show.
     environment: &'a Environment,
     runs: &'a Runs,
+    /// `None` if the Project has no active key.
+    without_sdk: Option<WithoutSdk>,
     now: Timestamp,
+}
+
+/// How the job can check in without an SDK.
+struct WithoutSdk {
+    /// For a run that succeeded.
+    address: String,
+    /// A line of a crontab that reports how each run ended.
+    crontab: String,
+    /// A script that also reports when the run starts.
+    script: String,
+}
+
+impl WithoutSdk {
+    /// `address` is that of the Cron Monitor, without a query.
+    fn new(address: &str, monitor: &CronMonitor, environment: &str) -> Self {
+        let environment = match environment {
+            ENVIRONMENT => String::new(),
+            name => {
+                let mut query = form_urlencoded::Serializer::new(String::new());
+                format!("&{}", query.append_pair("environment", name).finish())
+            }
+        };
+        let with = |address: &str, status: &str| format!("{address}?status={status}{environment}");
+        // In double quotes, nothing else in an address means something to a shell. It is silent unless it fails, as cron
+        // sends an email with whatever a job prints.
+        let in_shell = address.replace('$', "\\$");
+        let curl = |status| {
+            let address = with(&in_shell, status);
+            format!("curl -fsS -m 30 -o /dev/null \"{address}\"")
+        };
+        let (start, end) = (curl("in_progress"), curl("$s"));
+        let job = "/path/to/job && s=ok || s=error";
+        let times = match &monitor.schedule {
+            Schedule::Crontab(crontab) => crontab,
+            Schedule::Interval { .. } => "SCHEDULE",
+        };
+        // To cron, a percent sign is the end of the command.
+        let command = format!("{job}; {end}").replace('%', "\\%");
+        Self {
+            address: with(address, "ok"),
+            crontab: format!("{times} {command}"),
+            script: format!("{start}\n{job}\n{end}"),
+        }
+    }
 }
 
 /// What templates use.
@@ -305,7 +348,8 @@ pub async fn monitor(
     let (monitor, environments) = found.ok_or(Failure::NotFound)?;
     let named = |name: &str| environments.iter().find(|it| it.name == name);
     let environment = match asked.environment.as_str() {
-        "" => named(FIRST).or(environments.first()),
+        // The one of a job that names none shows first.
+        "" => named(ENVIRONMENT).or(environments.first()),
         name => named(name),
     };
     let environment = environment.ok_or(Failure::NotFound)?;
@@ -313,6 +357,13 @@ pub async fn monitor(
     let after = after.map(|position| position.parse()).transpose();
     let after = after.map_err(|()| Failure::NotFound)?;
     let runs = app.cron_monitors.runs(environment, after).await?;
+    let keys = app.projects.keys(&open.project).await?;
+    let active = keys.iter().find(|key| key.revoked_at.is_none());
+    let without_sdk = active.map(|key| {
+        let links = &app.links;
+        let address = links.check_in(open.project.id, &monitor.slug, &key.public_key);
+        WithoutSdk::new(&address, &monitor, &environment.name)
+    });
     let middle = Monitor {
         visit: &visit,
         member: &member,
@@ -321,6 +372,7 @@ pub async fn monitor(
         environments: &environments,
         environment,
         runs: &runs,
+        without_sdk,
         now: app.clock.now(),
     };
     let section = Some(Section::ProjectCronMonitors(&open));
