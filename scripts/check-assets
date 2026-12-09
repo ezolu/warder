@@ -32,6 +32,8 @@ PAIRS = [
     ("qr-dark", ["qr"], TEXT),
     ("input", SURFACES, LINE),
     ("ring", SURFACES, LINE),
+    ("run-succeeded", ["page"], LINE),
+    ("run-in-progress", ["page"], LINE),
 ]
 # These carry no meaning, so nobody has to see them.
 DECORATION = {"border", "shadow", "backdrop"}

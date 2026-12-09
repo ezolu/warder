@@ -41,6 +41,10 @@
   --destructive-soft: light-dark(#fee2e2, #3b1111);
   --destructive-soft-foreground: light-dark(#7f1d1d, #fecaca);
 
+  /* Runs in a chart. Failures have --destructive-text. */
+  --run-succeeded: light-dark(#16a34a, #15803d);
+  --run-in-progress: light-dark(#0369a1, #7dd3fc);
+
   /* A QR code. Cameras want it dark on light, whatever the theme. */
   --qr: light-dark(#ffffff, #ffffff);
   --qr-dark: light-dark(#000000, #000000);
@@ -447,9 +451,43 @@ details > .crumbs { margin-top: .5rem; }
 .inline > :not(summary) { display: grid; gap: .75rem; margin-top: .75rem; padding: 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
 
 /* Cron Monitors, each with its Environments, and one with its runs and, beside them, its settings. */
-.cron-environments { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: 0; list-style: none; }
+.cron-environments { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: 0; list-style: none; }
+.cron-environments > li:has(> div), .timeline-axis { display: grid; grid-template-columns: minmax(0, 1fr); gap: .25rem 1.5rem; align-items: center; }
+/* What each shape is, above the timelines and below the chart. */
+.run-legend { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: 0; color: var(--muted-foreground); font-size: var(--small); list-style: none; }
+.run-legend > li { display: inline-flex; align-items: center; gap: .375rem; }
+.run-legend svg { width: .75rem; height: 2.25rem; }
+.run-legend b { color: var(--foreground); }
+/* All have the same 24 hours, with a line every 6. The times stay in sight above them. */
+.timeline { display: block; width: 100%; height: 3rem; background: repeating-linear-gradient(90deg, var(--border) 0 1px, transparent 1px 25%); }
+.timeline-axis { position: sticky; z-index: 10; top: 0; padding-block: .25rem; border-bottom: 1px solid var(--border); background: var(--page); color: var(--muted-foreground); font-size: var(--small); }
+.timeline-axis > svg { width: 100%; height: 1.5rem; fill: currentColor; }
+/* So that what has the focus is not below them. */
+.timelines a { display: inline-block; padding-block: .25rem; scroll-margin-top: 8.5rem; }
+@media (max-width: 1023.98px) { .timeline-axis { top: 3.5rem; } }
+@media (min-width: 768px) { .cron-environments > li:has(> div), .timeline-axis { grid-template-columns: 17rem minmax(0, 1fr); } }
+/* The shapes. A pointer can rest anywhere on one. */
+:is(.run-succeeded, .run-failed, .run-missed, .run-too-long, .run-in-progress, .run-no-result) { pointer-events: all; }
+.run-succeeded { fill: var(--run-succeeded); }
+:is(.run-failed, .run-too-long) { stroke: var(--destructive-text); stroke-width: 6px; }
+.run-too-long { stroke-dasharray: 5 2; }
+.run-missed { fill: var(--page); stroke: var(--destructive-text); stroke-width: 1.5px; }
+.run-in-progress { fill: var(--run-in-progress); }
+.run-no-result { fill: var(--page); stroke: var(--muted-foreground); stroke-width: 1.5px; }
+.run-timing { fill: var(--foreground); font-size: .6875rem; font-weight: 600; text-anchor: middle; }
+/* How long runs took: a bar for each, with its shape below, and beside them the limit. */
+.durations { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; gap: .5rem; }
+.durations > svg { width: 100%; height: 14rem; }
+:is(.timeline, .durations svg) { overflow: visible; }
+.durations > svg + svg { fill: var(--muted-foreground); font-size: .75rem; }
+.duration { stroke: var(--run-succeeded); stroke-width: 6px; }
+.duration[data-kind=failure] { stroke: var(--destructive-text); }
+.duration[data-kind=in-progress] { stroke: var(--run-in-progress); }
+.duration-line { stroke: var(--input); }
+.duration-times { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; }
+@media (min-width: 768px) { .duration { stroke-width: 12px; } }
 .cron-choices { flex-wrap: wrap; max-width: 100%; }
-.cron-choices > a { overflow-wrap: anywhere; }
+.cron-choices > a { gap: .375rem; overflow-wrap: anywhere; }
 .cron-monitor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; overflow-wrap: anywhere; }
 .cron-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
 .runs { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

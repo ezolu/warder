@@ -1,6 +1,7 @@
 //! The Cron Monitors of a Project, and each with its runs and settings. Every Member can read them. `managing.rs` has
 //! what Owners and Admins do with them.
 
+mod charts;
 mod fields;
 pub mod managing;
 
@@ -13,7 +14,10 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use url::form_urlencoded;
 
-use self::fields::{CRONTAB, Fields, INTERVAL, Input, Problem, Typed};
+use self::{
+    charts::{Durations, KINDS, Kind, Lane},
+    fields::{CRONTAB, Fields, INTERVAL, Input, Problem, Typed},
+};
 use super::{
     App, date,
     failure::Failure,
@@ -25,7 +29,7 @@ use super::{
 use crate::{
     cron_monitors::{
         CronMonitor, ENVIRONMENT, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode,
-        State as RunState,
+        State as RunState, Timeline,
     },
     events::State as IssueState,
     links::Link,
@@ -39,8 +43,8 @@ const PAGE: &str = "cron-monitors";
 /// The one with the form for a new one.
 const NEW: &str = "cron-monitors/new";
 
-/// How many Environments the list shows of each. Its page has them all.
-const ENVIRONMENTS_LISTED: usize = 5;
+/// What the address of the list has as `only` for those with failures in the last 24 hours.
+const FAILURES: &str = "failures";
 
 /// What the address of the list can have.
 #[derive(Default, Deserialize)]
@@ -48,6 +52,8 @@ const ENVIRONMENTS_LISTED: usize = 5;
 pub struct AskedOfList {
     /// The page has those after this slug.
     after: String,
+    /// Which ones it has: [`FAILURES`], or else all.
+    only: String,
     /// The id of one that was just deleted.
     deleted: String,
 }
@@ -79,6 +85,8 @@ struct List<'a> {
     project: &'a Project,
     listed: &'a Listed,
     is_first_page: bool,
+    only_with_failures: bool,
+    now: Timestamp,
     was_deleted: bool,
 }
 
@@ -92,6 +100,12 @@ struct Monitor<'a> {
     environments: &'a [Environment],
     /// The one that shows, with its runs. `None` until the first Check-in.
     open: Option<(&'a Environment, &'a Runs)>,
+    /// How long the last runs took. `None` if there are none, or if the page has older ones.
+    durations: Option<Durations>,
+    /// What the list shows of the same Environment, with that.
+    timeline: Option<Timeline>,
+    /// Whether the page has older runs than the last.
+    is_older: bool,
     /// `None` if the Project has no active key.
     without_sdk: Option<WithoutSdk>,
     fields: Fields,
@@ -170,8 +184,40 @@ impl List<'_> {
         self.to(&format!("{PAGE}/{}", monitor.id))
     }
 
+    /// The choices of which ones are listed, each with its name, how many there are, its link and whether it is this one.
+    fn choices(&self) -> [(&'static str, i64, Link, bool); 2] {
+        let Listed {
+            all, with_failures, ..
+        } = self.listed;
+        let failures = self.to(&with(PAGE, &[("only", FAILURES)]));
+        [
+            ("All", *all, self.to(PAGE), !self.only_with_failures),
+            (
+                "With failures",
+                *with_failures,
+                failures,
+                self.only_with_failures,
+            ),
+        ]
+    }
+
     fn next(&self, after: &str) -> Link {
-        self.to(&with(PAGE, &[("after", after)]))
+        let only = if self.only_with_failures {
+            FAILURES
+        } else {
+            ""
+        };
+        self.to(&with(PAGE, &[("only", only), ("after", after)]))
+    }
+
+    /// The runs of `monitor` in `environment`, from the last or from after `after`.
+    fn runs_in(&self, monitor: &CronMonitor, environment: &Environment, after: &str) -> Link {
+        self.to(&runs_in(monitor.id, &environment.name, after))
+    }
+
+    /// The times below the timelines, each with its place in percent and how it stands there.
+    fn times(&self) -> [(u32, &'static str, String); 5] {
+        charts::times(self.now)
     }
 }
 
@@ -430,7 +476,10 @@ pub async fn list(
     Query(asked): Query<AskedOfList>,
 ) -> Result<Response, Failure> {
     let is_first_page = asked.after.is_empty();
-    let listed = app.cron_monitors.list(&open.project, asked.after).await?;
+    let only_with_failures = asked.only == FAILURES;
+    let cron_monitors = &app.cron_monitors;
+    let listing = cron_monitors.list(&open.project, asked.after, only_with_failures);
+    let listed = listing.await?;
     let was_deleted = match asked.deleted.parse().ok() {
         Some(id) => app.cron_monitors.open(&open.project, id).await?.is_none(),
         None => false,
@@ -441,6 +490,8 @@ pub async fn list(
         project: &open.project,
         listed: &listed,
         is_first_page,
+        only_with_failures,
+        now: app.clock.now(),
         was_deleted,
     };
     let section = Some(Section::ProjectCronMonitors(&open));
@@ -483,6 +534,14 @@ async fn draw(
         Some(environment) => Some(app.cron_monitors.runs(environment, after).await?),
         None => None,
     };
+    let is_older = after.is_some();
+    let now = app.clock.now();
+    let durations = runs.as_ref().filter(|_| !is_older);
+    let durations = durations.and_then(|runs| Durations::new(&monitor, &runs.runs, now));
+    let timeline = match environment.filter(|_| durations.is_some()) {
+        Some(environment) => Some(app.cron_monitors.timeline(environment).await?),
+        None => None,
+    };
     let keys = app.projects.keys(&open.project).await?;
     let active = keys.iter().find(|key| key.revoked_at.is_none());
     let without_sdk = active.map(|key| {
@@ -504,10 +563,13 @@ async fn draw(
         monitor: &monitor,
         environments: &environments,
         open: environment.zip(runs.as_ref()),
+        durations,
+        timeline,
+        is_older,
         without_sdk,
         fields,
         is_locked,
-        now: app.clock.now(),
+        now,
     };
     let section = Some(Section::ProjectCronMonitors(open));
     frames::signed_in(visit, member, section, &monitor.name, &middle)

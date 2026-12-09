@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::support::{
     browser::Page,
-    jobs::{End, Job, LIST, check_in, crontab, settings},
+    jobs::{End, Job, LIST, badge, check_in, crontab, settings},
     people::{join, manage},
     sdk::{event_id, open_until_it_shows, until_processed},
     shop::{history, state},
@@ -622,7 +622,7 @@ async fn a_check_in_that_arrived_before_the_stop_does_not_start_it_again() {
         job.until_recorded().await;
         let page = job.browser.open(FIRST).await;
         page.shows("Not expecting runs since");
-        assert_eq!(page.html.matches(">Succeeded<").count(), 2);
+        assert_eq!(page.html.matches(&badge("Succeeded")).count(), 2);
         job.call_in("ok").await;
         job.browser.open(FIRST).await.shows("Next run expected");
     }

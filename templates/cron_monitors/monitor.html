@@ -1,4 +1,5 @@
 {#- `manages_cron_monitors` only hides what the Role cannot do. The routes refuse it. -#}
+{%- import "cron_monitors/marks.html" as marks -%}
 {%- macro start(action) %}
 <form method="post" action="{{ self.manage(action) }}">
 {{ visit.form_token() }}
@@ -24,7 +25,7 @@
 {%- if environments.len() > 1 %}
 <nav class="segmented cron-choices" aria-label="Environment">
 {%- for environment in environments %}
-<a href="{{ self.runs_in(environment, "") }}"{% if self.is_open(environment) %} aria-current="true"{% endif %}>{{ environment.name }}</a>
+<a href="{{ self.runs_in(environment, "") }}"{% if self.is_open(environment) %} aria-current="true"{% endif %}>{% if environment.has_failures %}<span class="badge" data-variant="destructive">Failures</span>{% endif %}{{ environment.name }}</a>
 {%- endfor %}
 </nav>
 {%- endif %}
@@ -43,8 +44,40 @@
 <div class="cron-monitor">
 <div class="cron-main">
 {%- if let Some((environment, runs)) = open %}
+{%- if let Some(durations) = durations %}
+<section class="stack" aria-labelledby="durations">
+<h2 id="durations">{{ durations.title() }}</h2>
+<div>
+<div class="durations">
+<svg role="img" aria-label="A bar for each run, from the oldest to the newest. The table of runs has the same ones.">
+{%- for (_, _, place) in durations.lines %}<line class="duration-line" x1="0" x2="100%" y1="{{ place }}" y2="{{ place }}"/>{% endfor -%}
+{%- for (mark, top) in durations.bars %}
+{%- if let Some(top) = top %}<line class="duration" data-kind="{{ mark.kind.name() }}" x1="{{ mark.middle }}%" x2="{{ mark.middle }}%" y1="172" y2="{{ top }}"><title>{{ mark.title }}</title></line>{% endif -%}
+{%- endfor -%}
+<svg y="174" height="48">
+{%- for (mark, _) in durations.bars %}{% call marks::mark(mark) %}{% endcall %}{% endfor -%}
+</svg>
+</svg>
+<svg aria-hidden="true">
+{%- for (name, long, place) in durations.lines %}<text y="{{ place }}">{{ name }}</text><text y="{{ place + 14.0 }}">{{ long }}</text>{% endfor -%}
+</svg>
+</div>
+<p class="help duration-times"><span>Oldest: {{ self::date(durations.first) }}</span> <span>Newest: {{ self::date(durations.last) }}</span></p>
+</div>
+<p>{% for sentence in durations.said %}{{ sentence }}{% if !loop.last %} {% endif %}{% endfor %}</p>
+{% call marks::legend() %}{% endcall %}
+{%- if let Some(timeline) = timeline %}
+{%- let counts = timeline.counts() %}
+<p>In the last 24 hours: {% if counts.all() > 0 %}{{ counts.described() }}{% else %}no runs{% endif %}.
+{%- if let Some((at, place)) = timeline.last_failure %} Last failure <a href="{{ self.runs_in(environment, &place.to_string()) }}">{{ self::date(at) }}</a>{% endif %}</p>
+{%- endif %}
+</section>
+{%- endif %}
 <section class="stack" aria-labelledby="runs">
 <h2 id="runs">Runs in {{ environment.name }}</h2>
+{%- if is_older %}
+<p><a href="{{ self.runs_in(environment, "") }}">Back to the last runs</a></p>
+{%- endif %}
 {%- if runs.runs.is_empty() %}
 <p class="help">No runs are kept from this time.</p>
 {%- else %}

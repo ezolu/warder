@@ -31,6 +31,11 @@ pub fn crontab(value: &str) -> Value {
     json!({ "schedule": { "type": "crontab", "value": value } })
 }
 
+/// The HTML of a run's result. The word alone is on every page with runs, as the charts explain their shapes.
+pub fn badge(result: &str) -> String {
+    format!(">{result}</span>")
+}
+
 /// A Project with a job that runs daily, which has no run yet.
 pub struct Job {
     pub server: TestServer,

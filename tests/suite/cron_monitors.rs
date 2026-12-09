@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::support::{
     PATIENCE,
     captures::{Step, apps},
-    jobs::{DAILY, Job, LIST, check_in, crontab, runs, settings},
+    jobs::{DAILY, Job, LIST, badge, check_in, crontab, runs, settings},
     people::set_up,
     sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
@@ -27,7 +27,7 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
         let check_ins = captures.iter().filter(|it| it.step == Step::CheckIns);
         for (request, result) in check_ins.zip(["In progress", "Succeeded"]) {
             assert_eq!(request.send(&sdk).await.status, 200, "{}", app.name);
-            let list = open_until_it_shows(&mut browser, LIST, result).await;
+            let list = open_until_it_shows(&mut browser, LIST, &badge(result)).await;
             assert_eq!(list.link("<b>send-invoices</b>").unwrap(), FIRST);
             let page = browser.open(FIRST).await;
             page.shows("<h1>send-invoices</h1>");
@@ -535,7 +535,7 @@ async fn check_ins_are_processed_ahead_of_events_that_came_before_them() {
 
     let server = stopped.start().await;
     let mut browser = browser.on(&server);
-    open_until_it_shows(&mut browser, LIST, "Succeeded").await;
+    open_until_it_shows(&mut browser, LIST, &badge("Succeeded")).await;
     open_until_it_shows(&mut browser, "/projects/1/issues", "100 Events").await;
     let mut seen = main.prepare("SELECT events FROM seen").unwrap();
     let seen = seen.query_map([], |row| row.get(0)).unwrap();
@@ -558,7 +558,13 @@ async fn a_check_in_that_is_processed_again_is_recorded_once() {
     job.pass(60);
     job.send("ok", json!({})).await;
     let started = Instant::now();
-    while !job.browser.open(FIRST).await.html.contains("Succeeded") {
+    while !job
+        .browser
+        .open(FIRST)
+        .await
+        .html
+        .contains(&badge("Succeeded"))
+    {
         assert!(started.elapsed() < PATIENCE);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

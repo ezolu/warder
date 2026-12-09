@@ -473,6 +473,10 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     first.shows("More Cron Monitors");
     let none = browser.open(&format!("{cron_monitors}?after=z")).await;
     none.shows("No more Cron Monitors");
+    let failures = format!("{cron_monitors}?only=failures");
+    let no_failures = browser.open(&failures).await;
+    no_failures.shows("No failures in the last 24 hours");
+    scheduled.push(no_failures);
     scheduled.extend([last, runs, staging, first, none]);
     let address = format!("{path}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
@@ -587,6 +591,9 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let its_runs = failing_issue.link("Runs in production").unwrap();
     let its_runs = browser.open(&its_runs).await;
     its_runs.shows("The Issue of this job in production is open.");
+    let failures = browser.open(&failures).await;
+    failures.shows("Last failure");
+    scheduled.push(failures);
     let new = browser.open(&format!("{cron_monitors}/new")).await;
     let button = "Create Cron Monitor";
     for fields in [

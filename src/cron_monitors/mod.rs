@@ -9,6 +9,7 @@ mod managing;
 mod periods;
 mod schedule;
 mod storing;
+mod timeline;
 
 use std::{fmt, str::FromStr};
 
@@ -16,6 +17,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::sync::watch;
 
+use self::timeline::{ENVIRONMENTS, MONITOR_HAS_FAILURES};
 pub use self::{
     check_in::{
         CheckIn, ENVIRONMENT, MOST_MINUTES, MOST_RUNS, Mistake, Outcome, Settings, time_zone,
@@ -24,6 +26,7 @@ pub use self::{
     managing::Edited,
     schedule::{Schedule, Unit},
     storing::NewCheckIn,
+    timeline::{Counts, SLOT, SLOTS, Timeline},
 };
 use crate::{
     Clock,
@@ -43,9 +46,10 @@ pub const SUCCESSES_TO_RESOLVE: u32 = 1;
 /// How many Cron Monitors and how many runs a page has.
 const LISTED: usize = 50;
 
-/// How many Environments are read of a Cron Monitor, for its page and for the list. Few have more than three.
-const MOST_ENVIRONMENTS: i64 = 100;
-const ENVIRONMENTS_IN_LIST: i64 = 6;
+/// How many Environments are read of a Cron Monitor, for its page and for the list. Few have more than three. Those with
+/// failures in the last 24 hours go first.
+const MOST_ENVIRONMENTS: usize = 100;
+const ENVIRONMENTS_IN_LIST: usize = 5;
 
 /// With its settings.
 #[derive(Clone, Debug, PartialEq)]
@@ -116,6 +120,8 @@ pub struct Environment {
     pub stopped: Option<(Timestamp, Actor)>,
     /// The id of its Issue and what has become of that, if it ever had one.
     pub issue: Option<(i64, IssueState)>,
+    /// Whether any run has failed in the last 24 hours.
+    pub has_failures: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -146,12 +152,34 @@ pub enum State {
     Ended(Outcome),
 }
 
-/// Some Cron Monitors of a Project, by slug, each with the first of its Environments by name.
+impl State {
+    pub fn is_failure(self) -> bool {
+        match self {
+            Self::Missed | Self::TooLong | Self::Ended(Outcome::Failed) => true,
+            Self::InProgress | Self::NoResult | Self::Ended(Outcome::Succeeded) => false,
+        }
+    }
+}
+
+/// Some Cron Monitors of a Project, by slug.
 #[derive(Debug)]
 pub struct Listed {
-    pub monitors: Vec<(CronMonitor, Vec<Environment>)>,
+    pub monitors: Vec<ListedMonitor>,
     /// The slug after which the next page goes on, if there is one.
     pub next: Option<String>,
+    /// How many the Project has on all pages, and how many of them had failures in the last 24 hours.
+    pub all: i64,
+    pub with_failures: i64,
+}
+
+#[derive(Debug)]
+pub struct ListedMonitor {
+    pub monitor: CronMonitor,
+    /// By name. If there are too many, those with failures are among them first.
+    pub environments: Vec<(Environment, Timeline)>,
+    /// How many more there are, and how many of those had failures in the last 24 hours.
+    pub more: usize,
+    pub more_with_failures: usize,
 }
 
 /// Some runs in an Environment, the last first.
@@ -283,26 +311,57 @@ impl CronMonitors {
             .send_if_modified(|due| std::mem::replace(due, next) != next);
     }
 
-    /// Those of `project` with a slug after `after`.
-    pub async fn list(&self, project: &Project, after: String) -> Result<Listed, storage::Error> {
+    /// Those of `project` with a slug after `after`: all, or only those with failures in the last 24 hours.
+    pub async fn list(
+        &self,
+        project: &Project,
+        after: String,
+        only_with_failures: bool,
+    ) -> Result<Listed, storage::Error> {
         let project = project.id;
+        let start = Timeline::start(self.clock.now());
         let find = move |main: &Transaction<'_>| {
-            let mut query = main.prepare_cached(
-                "SELECT * FROM cron_monitors WHERE project_id = ?1 AND slug > ?2 ORDER BY slug LIMIT ?3",
-            )?;
-            let found = query.query_map((project, after, LISTED as i64 + 1), read_monitor)?;
+            let from = start.as_millisecond();
+            let count = main
+                .prepare_cached(&format!(
+                    "SELECT count(*), count(*) FILTER (WHERE {MONITOR_HAS_FAILURES}) FROM cron_monitors WHERE project_id = ?1"
+                ))?
+                .query_row([project, from], |row| Ok((row.get(0)?, row.get(1)?)));
+            let (all, with_failures) = count?;
+            let only = if only_with_failures {
+                MONITOR_HAS_FAILURES
+            } else {
+                "TRUE"
+            };
+            let mut query = main.prepare_cached(&format!(
+                "SELECT * FROM cron_monitors WHERE project_id = ?1 AND slug > ?3 AND {only}
+                ORDER BY slug LIMIT ?4"
+            ))?;
+            let key = (project, from, after, LISTED as i64 + 1);
+            let found = query.query_map(key, read_monitor)?;
             let mut found: Vec<CronMonitor> = found.collect::<Result<_, _>>()?;
             let has_more = found.len() > LISTED;
             found.truncate(LISTED);
             let next = found.last().filter(|_| has_more);
             let next = next.map(|last| last.slug.clone());
             let monitors = found.into_iter().map(|monitor| {
-                let environments = environments(main, monitor.id, ENVIRONMENTS_IN_LIST)?;
-                Ok((monitor, environments))
+                let (shown, left_out) = choose(main, monitor.id, start, ENVIRONMENTS_IN_LIST)?;
+                let environments = shown.into_iter().map(|chosen| {
+                    let timeline = Timeline::read(main, chosen.id, start)?;
+                    Ok((environment(main, chosen)?, timeline))
+                });
+                Ok(ListedMonitor {
+                    monitor,
+                    environments: environments.collect::<Result<_, storage::Error>>()?,
+                    more: left_out.len(),
+                    more_with_failures: left_out.iter().filter(|it| it.has_failures).count(),
+                })
             });
             Ok(Listed {
                 monitors: monitors.collect::<Result<_, storage::Error>>()?,
                 next,
+                all,
+                with_failures,
             })
         };
         self.storage.read(find).await
@@ -315,14 +374,25 @@ impl CronMonitors {
         id: i64,
     ) -> Result<Option<(CronMonitor, Vec<Environment>)>, storage::Error> {
         let project = project.id;
+        let start = Timeline::start(self.clock.now());
         let find = move |main: &Transaction<'_>| {
             let Some(monitor) = find(main, project, id)? else {
                 return Ok(None);
             };
-            let environments = environments(main, monitor.id, MOST_ENVIRONMENTS)?;
+            let (shown, _) = choose(main, monitor.id, start, MOST_ENVIRONMENTS)?;
+            let environments = shown.into_iter().map(|chosen| environment(main, chosen));
+            let environments = environments.collect::<Result<_, storage::Error>>()?;
             Ok(Some((monitor, environments)))
         };
         self.storage.read(find).await
+    }
+
+    /// What the list shows of `environment`.
+    pub async fn timeline(&self, environment: &Environment) -> Result<Timeline, storage::Error> {
+        let environment = environment.id;
+        let start = Timeline::start(self.clock.now());
+        let read = move |main: &Transaction<'_>| Timeline::read(main, environment, start);
+        self.storage.read(read).await
     }
 
     /// The runs in `environment` after `after`, or the last ones.
@@ -357,20 +427,53 @@ fn find(main: &Transaction<'_>, project: i64, id: i64) -> rusqlite::Result<Optio
     query.query_row([id, project], read_monitor).optional()
 }
 
-fn environments(
+/// An Environment that is to be read.
+struct Chosen {
+    id: i64,
+    has_failures: bool,
+}
+
+/// Up to `most` Environments of `monitor` by name, and those that are left out. If there are more, the ones that had
+/// failures after `start` are chosen first.
+fn choose(
     main: &Transaction<'_>,
     monitor: i64,
-    most: i64,
-) -> Result<Vec<Environment>, storage::Error> {
-    let mut query = main.prepare_cached(
+    start: Timestamp,
+    most: usize,
+) -> Result<(Vec<Chosen>, Vec<Chosen>), storage::Error> {
+    let mut find = main.prepare_cached(ENVIRONMENTS)?;
+    let found = find.query_map([monitor, start.as_millisecond()], |row| {
+        Ok(Chosen {
+            id: row.get(0)?,
+            has_failures: row.get(1)?,
+        })
+    })?;
+    let found: Vec<Chosen> = found.collect::<Result<_, _>>()?;
+    let failing = found.iter().filter(|it| it.has_failures).count();
+    let mut room_for_others = most.saturating_sub(failing);
+    let mut room_for_failing = most;
+    Ok(found.into_iter().partition(|it| {
+        let room = match it.has_failures {
+            true => &mut room_for_failing,
+            false => &mut room_for_others,
+        };
+        let has_room = *room > 0;
+        *room = room.saturating_sub(1);
+        has_room
+    }))
+}
+
+fn environment(main: &Transaction<'_>, chosen: Chosen) -> Result<Environment, storage::Error> {
+    let Chosen { id, has_failures } = chosen;
+    let mut find = main.prepare_cached(
         "SELECT cron_environments.id, cron_environments.name, next_at, stopped_at,
             coalesce(users.name, stopped_by_name), users.id IS NULL
         FROM cron_environments
         LEFT JOIN members ON members.id = stopped_by
         LEFT JOIN users ON users.id = members.user_id
-        WHERE cron_monitor_id = ?1 ORDER BY cron_environments.name LIMIT ?2",
+        WHERE cron_environments.id = ?1",
     )?;
-    let found = query.query_map([monitor, most], |row| {
+    let found = find.query_row([id], |row| {
         let next_at: Option<i64> = row.get(2)?;
         let next_at = next_at.map(|next| timestamp(2, next)).transpose()?;
         let stopped = match row.get(3)? {
@@ -383,24 +486,38 @@ fn environments(
             }
             None => None,
         };
-        Ok((row.get(0)?, row.get(1)?, next_at, stopped))
-    })?;
+        Ok((row.get(1)?, next_at, stopped))
+    });
+    let (name, next_at, stopped) = found?;
     let last = Position {
         started_at: i64::MAX,
         id: i64::MAX,
     };
-    let environments = found.map(|found| {
-        let (id, name, next_at, stopped) = found?;
-        Ok(Environment {
-            id,
-            name,
-            last_run: runs_after(main, id, last, 1)?.pop(),
-            next_at,
-            stopped,
-            issue: events::issue_of(main, id)?,
-        })
-    });
-    environments.collect()
+    Ok(Environment {
+        id,
+        name,
+        last_run: runs_after(main, id, last, 1)?.pop(),
+        next_at,
+        stopped,
+        issue: events::issue_of(main, id)?,
+        has_failures,
+    })
+}
+
+/// What has become of a run, and how it ended if it did. Its `result`, `timing`, `is_too_long` and whether it has no
+/// `limit_at` are in the columns from `first` on.
+fn read_state(row: &Row<'_>, first: usize) -> rusqlite::Result<(State, Option<Outcome>)> {
+    let result: Option<String> = row.get(first)?;
+    let outcome = result.and_then(|result| Outcome::named(&result));
+    let timing: String = row.get(first + 1)?;
+    let state = match outcome {
+        _ if row.get(first + 2)? => State::TooLong,
+        Some(outcome) => State::Ended(outcome),
+        None if timing == "missed" => State::Missed,
+        None if row.get(first + 3)? => State::NoResult,
+        None => State::InProgress,
+    };
+    Ok((state, outcome))
 }
 
 fn runs_after(
@@ -410,31 +527,23 @@ fn runs_after(
     most: usize,
 ) -> Result<Vec<Run>, storage::Error> {
     let mut query = main.prepare_cached(
-        "SELECT id, started_at, result, took, due_at, timing, is_too_long, limit_at IS NULL FROM runs
+        "SELECT id, started_at, result, timing, is_too_long, limit_at IS NULL, took, due_at FROM runs
         WHERE cron_environment_id = ?1 AND (started_at, id) < (?2, ?3)
         ORDER BY started_at DESC, id DESC LIMIT ?4",
     )?;
     let values = [environment, after.started_at, after.id, most as i64];
     let runs = query.query_map(values, |row| {
-        let result: Option<String> = row.get(2)?;
-        let outcome = result.and_then(|result| Outcome::named(&result));
-        let due_at: Option<i64> = row.get(4)?;
-        let timing: String = row.get(5)?;
-        let state = match outcome {
-            _ if row.get(6)? => State::TooLong,
-            Some(outcome) => State::Ended(outcome),
-            None if timing == "missed" => State::Missed,
-            None if row.get(7)? => State::NoResult,
-            None => State::InProgress,
-        };
+        let (state, outcome) = read_state(row, 2)?;
+        let timing: String = row.get(3)?;
+        let due_at: Option<i64> = row.get(7)?;
         Ok(Run {
             id: row.get(0)?,
-            due_at: due_at.map(|due| timestamp(4, due)).transpose()?,
+            due_at: due_at.map(|due| timestamp(7, due)).transpose()?,
             started_at: timestamp(1, row.get(1)?)?,
             state,
             is_late: timing == "late",
             has_ended: outcome.is_some(),
-            took: row.get(3)?,
+            took: row.get(6)?,
         })
     })?;
     Ok(runs.collect::<Result<_, _>>()?)
@@ -464,3 +573,6 @@ fn read_monitor(row: &Row<'_>) -> rusqlite::Result<CronMonitor> {
         set_by_code: SetByCode(row.get("set_by_code")?),
     })
 }
+
+#[cfg(test)]
+mod tests;

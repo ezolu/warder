@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use crate::support::{
-    jobs::{Job, crontab},
+    jobs::{Job, badge, crontab},
     people::set_up,
     sdk::{
         Answer, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
@@ -398,7 +398,12 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     }
     // Check-ins are taken and processed meanwhile.
     noisy.check_in(&check_in("backup")).await;
-    open_until_it_shows(&mut browser, "/projects/1/cron-monitors", "Succeeded").await;
+    open_until_it_shows(
+        &mut browser,
+        "/projects/1/cron-monitors",
+        &badge("Succeeded"),
+    )
+    .await;
     server.clock.advance(Duration::from_secs(1));
     had_no_room(&soon(refused).await.unwrap(), EVENTS);
 
