@@ -1,0 +1,250 @@
+//! The way out for Channels (ADR 0025). Whoever can add a Channel chooses where the server connects to, so this is what
+//! keeps them out of the network that the server stands in.
+//!
+//! [`Connector`] makes every connection for a Channel. At each attempt it looks the name up once, checks every address in
+//! the answer, and connects to one of those, so a name that leads elsewhere a moment later gains nothing. It uses no
+//! proxy and follows no redirect. [`hosts`] has what the Operator lists, and [`addresses`] which addresses are public.
+//! [`http`] is the one HTTP client, which also asks the certificate authority.
+
+mod addresses;
+mod hosts;
+pub mod http;
+
+use std::{
+    io,
+    net::{IpAddr, SocketAddr},
+    pin::Pin,
+    sync::Arc,
+    time::Duration,
+};
+
+use axum::{
+    body::Bytes,
+    http::{Request, Response, StatusCode},
+};
+use http_body_util::Full;
+use hyper::body::Incoming;
+use serde::{Deserialize, Serialize};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    net::{TcpStream, lookup_host},
+};
+use tokio_rustls::rustls::{self, pki_types::ServerName};
+use url::{Host, Url};
+
+pub use self::hosts::{ChannelHosts, InvalidChannelHosts};
+use crate::Clock;
+
+/// How long one attempt may take, from looking the name up to the answer (ADR 0024).
+const TIME_TO_SEND: Duration = Duration::from_secs(10);
+
+/// To how many of the addresses of a name a connection is tried. A name can have hundreds.
+const MOST_TRIED: usize = 4;
+
+/// Where Channels may lead, and how they get there. The Operator decides it, and no page changes it.
+#[derive(Clone)]
+pub struct Outbound {
+    /// What is allowed beside public addresses over TLS.
+    pub hosts: ChannelHosts,
+    /// Whether nothing else is allowed, public or not.
+    pub only_listed: bool,
+    /// The certificates, in PEM, that are trusted. If there are none, they are those that the system trusts.
+    pub trusted: Option<String>,
+    pub network: Arc<dyn Network>,
+}
+
+impl Default for Outbound {
+    /// Every public address over TLS, in the system's own network.
+    fn default() -> Self {
+        Self {
+            hosts: ChannelHosts::default(),
+            only_listed: false,
+            trusted: None,
+            network: Arc::new(SystemNetwork),
+        }
+    }
+}
+
+/// Looks names up and connects. What may be connected to is not decided here, so that a test with a network of its own
+/// still tries all of that.
+pub trait Network: Send + Sync {
+    /// The addresses of `name`.
+    fn look_up(
+        &self,
+        name: String,
+    ) -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>>;
+
+    fn connect(
+        &self,
+        to: SocketAddr,
+    ) -> Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send>>;
+}
+
+struct SystemNetwork;
+
+impl Network for SystemNetwork {
+    fn look_up(
+        &self,
+        name: String,
+    ) -> Pin<Box<dyn Future<Output = io::Result<Vec<IpAddr>>> + Send>> {
+        Box::pin(async move {
+            let found = lookup_host((name, 0)).await?;
+            Ok(found.map(|address| address.ip()).collect())
+        })
+    }
+
+    fn connect(
+        &self,
+        to: SocketAddr,
+    ) -> Pin<Box<dyn Future<Output = io::Result<TcpStream>> + Send>> {
+        Box::pin(TcpStream::connect(to))
+    }
+}
+
+/// Why there was no answer. It is stored and shown to whoever runs the Channel, so it holds nothing that came from the
+/// other side and nothing of the Channel's settings. Never rename one.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Problem {
+    /// One of the addresses is not public, and the Operator has not listed it.
+    Blocked,
+    /// The connection would not be encrypted, and the Operator has not allowed that.
+    Unencrypted,
+    /// The Operator allows only what is listed, and this is not.
+    NotListed,
+    /// The name has no address.
+    NoAddress,
+    NoConnection,
+    /// The certificate is not one for this host that the server trusts.
+    Certificate,
+    /// There was a connection, but it could not be encrypted.
+    NoEncryption,
+    /// What came back is not an HTTP answer, or the connection ended before it.
+    NoAnswer,
+    TimeIsUp,
+}
+
+/// Makes the connections for Channels. Cloning it is cheap.
+#[derive(Clone)]
+pub struct Connector {
+    outbound: Arc<Outbound>,
+    clock: Clock,
+}
+
+trait Stream: AsyncRead + AsyncWrite + Send + Unpin {}
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
+
+impl Connector {
+    pub fn new(outbound: Outbound, clock: Clock) -> Self {
+        let outbound = Arc::new(outbound);
+        Self { outbound, clock }
+    }
+
+    /// Sends `request` to `address` in one attempt, and returns the status of the answer. Nothing else of the answer is
+    /// read.
+    pub async fn send(
+        &self,
+        address: &Url,
+        request: Request<Full<Bytes>>,
+    ) -> Result<StatusCode, Problem> {
+        let time_is_up = self.clock.sleep_until(self.clock.now() + TIME_TO_SEND);
+        let sending = async {
+            let stream = self.connect(address).await?;
+            let read_status = async |answer: Response<Incoming>| Ok(answer.status());
+            let sent = http::exchange(stream, request, read_status).await;
+            sent.map_err(|_| Problem::NoAnswer)
+        };
+        tokio::select! {
+            sent = sending => sent,
+            () = time_is_up => Err(Problem::TimeIsUp),
+        }
+    }
+
+    /// Connects to the host and port of `address`, encrypted if it is `https`.
+    async fn connect(&self, address: &Url) -> Result<Box<dyn Stream>, Problem> {
+        let (Some(host), Some(port)) = (address.host(), address.port_or_known_default()) else {
+            return Err(Problem::NoAddress);
+        };
+        let host = host.to_owned();
+        let is_encrypted = address.scheme() == "https";
+        let found = self.allowed(&host, port, is_encrypted).await?;
+
+        let mut connected = Err(Problem::NoConnection);
+        for address in found.into_iter().take(MOST_TRIED) {
+            let connecting = self.outbound.network.connect((address, port).into());
+            if let Ok(stream) = connecting.await {
+                connected = Ok(stream);
+                break;
+            }
+        }
+        let stream = connected?;
+        if !is_encrypted {
+            return Ok(Box::new(stream));
+        }
+
+        let name = match host {
+            Host::Domain(name) => ServerName::try_from(name).map_err(|_| Problem::Certificate)?,
+            Host::Ipv4(address) => IpAddr::from(address).into(),
+            Host::Ipv6(address) => IpAddr::from(address).into(),
+        };
+        let trusted = self.outbound.trusted.clone();
+        let tls = http::tls(trusted, self.clock.clone()).await;
+        let tls = tls.map_err(|error| {
+            tracing::error!(%error, "no Channel can connect");
+            Problem::NoEncryption
+        })?;
+        match tls.connect(name, stream).await {
+            Ok(stream) => Ok(Box::new(stream)),
+            Err(error) if is_about_certificate(&error) => Err(Problem::Certificate),
+            Err(_) => Err(Problem::NoEncryption),
+        }
+    }
+
+    /// The addresses of `host`, if a Channel may connect to every one of them.
+    async fn allowed(
+        &self,
+        host: &Host,
+        port: u16,
+        is_encrypted: bool,
+    ) -> Result<Vec<IpAddr>, Problem> {
+        let Outbound {
+            hosts,
+            only_listed,
+            network,
+            ..
+        } = &*self.outbound;
+        let listed = hosts.find(host, port);
+        if *only_listed && listed.is_none() {
+            return Err(Problem::NotListed);
+        }
+        if !is_encrypted && !listed.is_some_and(|it| it.allows_unencrypted) {
+            return Err(Problem::Unencrypted);
+        }
+        let found = match host {
+            Host::Ipv4(address) => vec![IpAddr::from(*address)],
+            Host::Ipv6(address) => vec![IpAddr::from(*address)],
+            Host::Domain(name) => {
+                let found = network.look_up(name.clone()).await;
+                found.map_err(|_| Problem::NoAddress)?
+            }
+        };
+        if found.is_empty() {
+            return Err(Problem::NoAddress);
+        }
+        // An IPv4 address that is written as an IPv6 one is the same address.
+        let found: Vec<_> = found.iter().map(IpAddr::to_canonical).collect();
+        let is_allowed = |address: &IpAddr| {
+            addresses::is_public(*address)
+                || listed.is_some_and(|listed| listed.addresses.contains(address))
+        };
+        match found.iter().all(is_allowed) {
+            true => Ok(found),
+            false => Err(Problem::Blocked),
+        }
+    }
+}
+
+fn is_about_certificate(error: &io::Error) -> bool {
+    let inner = error.get_ref().and_then(|it| it.downcast_ref());
+    matches!(inner, Some(rustls::Error::InvalidCertificate(_)))
+}

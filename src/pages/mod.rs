@@ -9,6 +9,7 @@ mod account;
 mod address;
 mod assets;
 mod bars;
+mod channels;
 mod cron_monitors;
 mod dashboard;
 mod failure;
@@ -52,6 +53,7 @@ use crate::{
     logs::Logs,
     losses::Losses,
     mailer::Mailer,
+    notifications::Channels,
     people::{People, Role},
     projects::Projects,
 };
@@ -66,6 +68,7 @@ pub struct App {
     pub issues: Issues,
     pub logs: Logs,
     pub cron_monitors: CronMonitors,
+    pub channels: Channels,
     pub losses: Losses,
     pub ingest: Ingest,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
@@ -85,6 +88,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
     let manages_cron_monitors = Access::Member(Role::Admin);
+    let manages_channels = Access::Member(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
     let changes_organisation = Access::Member(Role::Owner);
     let before_2fa = Access::BeforeTwoFactor;
@@ -225,6 +229,41 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             runs_projects,
             projects::revoke_key,
         )
+        .get(
+            "/projects/{project}/notifications",
+            manages_channels,
+            channels::page,
+        )
+        .post(
+            "/projects/{project}/channels",
+            manages_channels,
+            channels::add,
+        )
+        .post(
+            "/projects/{project}/channels/{channel}/settings",
+            manages_channels,
+            channels::change,
+        )
+        .post(
+            "/projects/{project}/channels/{channel}/secret",
+            manages_channels,
+            channels::renew_secret,
+        )
+        .post(
+            "/projects/{project}/channels/{channel}/test",
+            manages_channels,
+            channels::test,
+        )
+        .post(
+            "/projects/{project}/channels/{channel}/state",
+            manages_channels,
+            channels::turn,
+        )
+        .post(
+            "/projects/{project}/channels/{channel}/delete",
+            manages_channels,
+            channels::delete,
+        )
         .get(members::PAGE, reads, members::page)
         .post("/members/invitations", manages_members, members::invite)
         .post(
@@ -322,10 +361,10 @@ async fn protect(mut response: Response) -> Response {
     response
 }
 
-/// How long whoever has an email sent waits to see whether the mail server takes it. Most answer sooner.
+/// How long whoever has something sent waits to see whether the other side takes it. Most answer sooner.
 const TIME_TO_SEE: Duration = Duration::from_secs(3);
 
-/// Waits until an email is `settled`, but not for long. The page that follows says what became of it.
+/// Waits until an email or a test is `settled`, but not for long. The page that follows says what became of it.
 async fn wait_to_see(app: &App, settled: impl Future<Output = ()>) {
     tokio::select! {
         () = settled => {}

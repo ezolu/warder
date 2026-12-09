@@ -1,0 +1,97 @@
+{#- Nothing here may come from a Channel's connection, but a secret that was just made. -#}
+<header class="page-header"><h1>{{ project.name }} Notifications</h1></header>
+{{ tabs }}
+{%- match news %}
+{%- when News::Secret with (secret, is_renewed) %}
+<div class="banner stack" data-variant="success" role="status">
+<p><b>{% if *is_renewed %}The Channel has a new signing secret.{% else %}The Channel was added.{% endif %}</b> Give this signing secret to the receiver, which checks with it that requests come from Warder. It is not shown again.</p>
+<pre class="snippet wrap"><code>{{ secret.reveal() }}</code></pre>
+</div>
+{%- when News::Done with (Done::Saved) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was saved.</b></p>
+{%- when News::Done with (Done::Deleted) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was deleted.</b></p>
+{%- when _ %}
+{%- endmatch %}
+<div>
+<section class="section-row" aria-labelledby="channels">
+<div>
+<h2 id="channels">Channels</h2>
+<p class="help">Where this Project’s Notifications go. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
+</div>
+<div class="stack">
+{%- if channels.is_empty() %}
+<p>No Channels yet.</p>
+{%- else %}
+<ul class="rows">
+{%- for channel in channels %}
+<li>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">Webhook</span> {% if channel.is_on %}<span class="badge" data-variant="success">On</span>{% else %}<span class="badge" data-variant="warning">Off</span>{% endif %}</p>
+{%- if let Some(test) = channel.test %}
+{%- match test.state %}
+{%- when TestState::UnderWay %}
+<p class="banner" data-variant="info" role="status"><b>The test is being sent.</b> Open this page again in a few seconds to see what came of it.</p>
+{%- when TestState::Interrupted %}
+<p class="banner" data-variant="warning"><b>The test of {{ self::date(test.at) }} was interrupted.</b> It may have arrived or not.</p>
+{%- when TestState::Settled with (outcome) %}
+{%- if outcome.is_delivered() %}
+<p class="help">The test was delivered {{ self::date(test.at) }}.</p>
+{%- else %}
+<p class="banner" data-variant="destructive"><b>The test of {{ self::date(test.at) }} failed.</b> {{ outcome.explained() }}</p>
+{%- endif %}
+{%- endmatch %}
+{%- else %}
+<p class="help">Not tested yet.</p>
+{%- endif %}
+<div class="key-actions">
+{%- if channel.is_on %}
+<form method="post" action="{{ self.manage(channel, "test") }}">
+{{ visit.form_token() }}
+<button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
+</form>
+{%- endif %}
+<form method="post" action="{{ self.manage(channel, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="{{ !channel.is_on }}">
+<button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}">{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
+</form>
+<details class="inline"{% if self.is_changing(channel) %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Change {{ channel.name }}">Change</summary>
+<form method="post" action="{{ self.manage(channel, "settings") }}">
+{{ visit.form_token() }}
+{{ self.fields_to_change(channel)|safe }}
+<div><button>Save Channel</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="New secret for {{ channel.name }}">{{ visit.icon("refresh-cw") }}New secret</summary>
+<form method="post" action="{{ self.manage(channel, "secret") }}">
+{{ visit.form_token() }}
+<p><b>Requests are signed with the new secret at once.</b> The receiver refuses them until it has that one.</p>
+<div><button data-variant="destructive">Make new secret</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Delete {{ channel.name }}">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.manage(channel, "delete") }}">
+{{ visit.form_token() }}
+<p><b>Nothing more is sent to {{ channel.name }}.</b> Its address and secret are deleted.</p>
+<div><button data-variant="destructive">Delete Channel</button></div>
+</form>
+</details>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+<details class="inline"{% if self.is_adding() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add webhook</summary>
+<form method="post" action="{{ self.to("channels") }}">
+{{ visit.form_token() }}
+{{ self.fields_to_add()|safe }}
+<div><button>Add Channel</button></div>
+</form>
+</details>
+</div>
+</section>
+</div>

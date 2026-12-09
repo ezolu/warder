@@ -4,11 +4,11 @@ use std::{fs, net::SocketAddr, path::Path};
 
 use tempfile::TempDir;
 use warder::{
-    Config, ManualClock, Server, Smtp, Tls,
+    Config, ManualClock, Outbound, Server, Smtp, Tls,
     storage::{Error, Storage},
 };
 
-use super::{mail::MailServer, soon};
+use super::{internet::Internet, mail::MailServer, soon};
 
 /// The real server over real HTTP, on a data directory of its own, with a clock the test moves.
 pub struct TestServer {
@@ -20,6 +20,7 @@ pub struct TestServer {
     base_url: Option<&'static str>,
     smtp: Settings,
     tls: Option<Tls>,
+    outbound: Outbound,
 }
 
 /// Those for email, by their names in the environment.
@@ -50,20 +51,29 @@ impl TestServer {
     pub async fn start_when(now: f64) -> Self {
         let now = jiff::SignedDuration::from_secs_f64(now);
         let clock = ManualClock::new(jiff::Timestamp::from_duration(now).unwrap());
-        Self::start_on(tempfile::tempdir().unwrap(), clock, None, Vec::new(), None).await
+        let data_dir = tempfile::tempdir().unwrap();
+        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere()).await
     }
 
     /// The same, at the time that it really is, and with TLS that the server serves itself.
     pub async fn start_with_tls(base_url: &'static str, tls: Tls) -> Self {
         let data_dir = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(jiff::Timestamp::now());
-        Self::start_on(data_dir, clock, Some(base_url), Vec::new(), Some(tls)).await
+        let (base_url, tls) = (Some(base_url), Some(tls));
+        Self::start_on(data_dir, clock, base_url, Vec::new(), tls, nowhere()).await
+    }
+
+    /// The same as [`TestServer::start`], with Channels that reach what `outbound` has.
+    pub async fn start_with_outbound(outbound: Outbound) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        Self::start_on(data_dir, clock, None, Vec::new(), None, outbound).await
     }
 
     async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, base_url, smtp, None).await
+        Self::start_on(data_dir, clock, base_url, smtp, None, nowhere()).await
     }
 
     async fn start_on(
@@ -72,6 +82,7 @@ impl TestServer {
         base_url: Option<&'static str>,
         smtp: Settings,
         tls: Option<Tls>,
+        outbound: Outbound,
     ) -> Self {
         let setting = |name: &str| {
             let mut settings = smtp.iter();
@@ -83,6 +94,7 @@ impl TestServer {
             tls: tls.clone(),
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
+            outbound: outbound.clone(),
         };
         let server = Server::start(config, clock.clock()).await.unwrap();
         let origin = match base_url {
@@ -97,6 +109,7 @@ impl TestServer {
             base_url,
             smtp,
             tls,
+            outbound,
         }
     }
 
@@ -163,8 +176,14 @@ impl TestServer {
             base_url: self.base_url,
             smtp: self.smtp,
             tls: self.tls,
+            outbound: self.outbound,
         }
     }
+}
+
+/// No test reaches the real network, also if it adds a Channel by the way.
+fn nowhere() -> Outbound {
+    Internet::new().outbound("", false)
 }
 
 fn copy_files(from: &Path, to: &Path) {
@@ -187,6 +206,7 @@ pub struct Stopped {
     base_url: Option<&'static str>,
     smtp: Settings,
     tls: Option<Tls>,
+    outbound: Outbound,
 }
 
 impl Stopped {
@@ -206,11 +226,17 @@ impl Stopped {
         self
     }
 
+    /// What its Channels reach from the next start on.
+    pub fn with_outbound(self, outbound: Outbound) -> Self {
+        Self { outbound, ..self }
+    }
+
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
         let Self {
             clock, data_dir, ..
         } = self;
-        TestServer::start_on(data_dir, clock, self.base_url, self.smtp, self.tls).await
+        let (base_url, smtp, tls) = (self.base_url, self.smtp, self.tls);
+        TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound).await
     }
 }

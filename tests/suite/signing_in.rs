@@ -389,6 +389,31 @@ async fn cookies_are_for_warder_only() {
     }
 }
 
+/// The Notifications tab of the Project with the page `settings`, with and without Channels, and when a form is refused.
+async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
+    let none = browser.open(&settings.link("Notifications").unwrap()).await;
+    none.shows("No Channels yet.");
+    let fields = [("name", "On call"), ("address", "https://example.com/")];
+    let first = browser.submit(&none, "Add Channel", &fields).await;
+    let second = browser.submit(&first, "Add Channel", &fields).await;
+    second.shows("The Channel was added.");
+    // There is no such host in a test.
+    let tested = browser.submit(&second, "Send test", &[]).await;
+    tested.shows("The host in the address was not found.");
+    let mut pages = vec![none, first, second];
+    for button in ["Add Channel", "Save Channel"] {
+        let fields = [("name", ""), ("address", "nowhere")];
+        let refused = browser.submit(&tested, button, &fields).await;
+        assert_eq!(refused.status, 422);
+        pages.push(refused);
+    }
+    for button in ["Turn off", "Save Channel", "Delete Channel"] {
+        pages.push(browser.submit(&tested, button, &[]).await);
+    }
+    pages.push(tested);
+    pages
+}
+
 /// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
 /// has a mail server.
 async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
@@ -403,6 +428,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let unnamed = browser.submit(&project, "Save name", &[("name", "")]).await;
     let fields = [("rate_limit", "none")];
     let wrong_limit = browser.submit(&project, "Save limit", &fields).await;
+    let channels = channel_pages(&mut browser, &project).await;
     let projects = browser.open(&format!("{path}/projects")).await;
     let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
     let no_issues = browser.open(&format!("{path}/projects/1/issues")).await;
@@ -468,6 +494,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let runs = browser.open(&last.link("<b>job-50</b>").unwrap()).await;
     let staging = runs.link("staging").unwrap();
     let staging = open_until_it_shows(&mut browser, &staging, "Older runs").await;
+    scheduled.extend(channels);
     scheduled.push(browser.open(&staging.link("Older runs").unwrap()).await);
     let first = browser.open(&cron_monitors).await;
     first.shows("More Cron Monitors");

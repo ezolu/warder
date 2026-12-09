@@ -15,6 +15,8 @@ use crate::{
     links::{BaseUrl, Links},
     logs::{Live, Logs},
     losses::Losses,
+    notifications::Channels,
+    outbound::Outbound,
     pages::{App, visit::Visit},
     people::{Member, People, Role, Setup, Token},
     projects::Projects,
@@ -122,10 +124,13 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let projects = projects.await.unwrap();
     let losses = Losses::new(storage.clone(), clock.clone());
     let base: BaseUrl = "http://example.com".parse().unwrap();
+    let links = Links::new(base);
+    let outbound = Outbound::default();
     let server = serve(App {
         mailer: None,
         clock: clock.clone(),
-        links: Links::new(base),
+        links: links.clone(),
+        channels: Channels::new(storage.clone(), clock.clone(), links, outbound),
         people: people.clone(),
         issues: Issues::new(storage.clone(), clock.clone()),
         logs: Logs::new(storage.clone(), Live::default(), clock.clone()),

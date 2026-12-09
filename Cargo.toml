@@ -66,5 +66,6 @@ pem = "4.0.0"
 reqwest = { version = "0.13.5", default-features = false }
 rqrr = { version = "0.11.0", default-features = false }
 rustix = { version = "1.1.6", features = ["process", "system"] }
+standardwebhooks = "1.4.2"
 tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["process"] }

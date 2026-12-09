@@ -7,11 +7,11 @@ use std::{
     process::ExitCode,
 };
 
-use clap::{CommandFactory, Parser, error::ErrorKind};
+use clap::{CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    AcmeDirectory, BaseUrl, Clock, Config, Server, Smtp, Tls,
+    AcmeDirectory, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp, Tls,
     commands::{self, Command},
 };
 
@@ -81,6 +81,28 @@ struct Arguments {
         global = true
     )]
     acme_directory: AcmeDirectory,
+
+    /// What Channels may reach beside public addresses over TLS, with spaces in between. Each is a
+    /// host with its port and, after a =, its addresses that are not public, such as
+    /// chat.internal:443=10.0.0.5,10.0.0.6. Add the word unencrypted to allow connections
+    /// without TLS, as in chat.internal:80=10.0.0.5,unencrypted.
+    #[arg(
+        long,
+        env = "CHANNEL_HOSTS",
+        default_value = "",
+        hide_default_value = true,
+        global = true
+    )]
+    channel_hosts: ChannelHosts,
+
+    /// Let Channels reach nothing but the hosts and ports in --channel-hosts.
+    #[arg(
+        long,
+        env = "ONLY_CHANNEL_HOSTS",
+        value_parser = BoolishValueParser::new(),
+        global = true
+    )]
+    only_channel_hosts: bool,
 }
 
 /// Reads the arguments and the environment, and does the command that they name. If there is none, it
@@ -112,6 +134,11 @@ pub fn run() -> ExitCode {
         base_url: arguments.base_url,
         // Only the server sends email, and reads the settings for it.
         smtp: None,
+        outbound: Outbound {
+            hosts: arguments.channel_hosts,
+            only_listed: arguments.only_channel_hosts,
+            ..Outbound::default()
+        },
     };
     match arguments.command {
         Some(command) => run_command(command, config),

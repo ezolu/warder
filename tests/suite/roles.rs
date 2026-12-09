@@ -36,6 +36,7 @@ const SEE_MEMBERS: Who = Who::Those("See the list of Members");
 const WORK: Who = Who::Those("Resolve, Mute and Label Issues; save searches");
 const RUN_PROJECTS: Who = Who::Those("Create Projects, change their settings, rotate and revoke");
 const MANAGE_CRON_MONITORS: Who = Who::Those("Manage Channels, Alert rules and Cron Monitors");
+const MANAGE_CHANNELS: Who = MANAGE_CRON_MONITORS;
 const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
 const TURN_OFF_2FA: Who = Who::Those("See open Invitations and which Members use 2FA");
 const CHANGE_ORGANISATION: Who = Who::Those("Delete a Project, make or remove Owners, change");
@@ -66,6 +67,7 @@ const ALL_ISSUES: &str = "/issues?state=all";
 const ISSUES: &str = "/projects/1/issues?state=all";
 const LOGS: &str = "/projects/1/logs?q=card";
 const SETTINGS: &str = "/projects/1/settings";
+const NOTIFICATIONS: &str = "/projects/1/notifications";
 
 /// What someone types: the names of the fields, and their values.
 type Typed = &'static [(&'static str, &'static str)];
@@ -146,6 +148,18 @@ const CRON_MONITORS: [(&str, &str, Typed); 4] = [
     ("POST /projects/{project}/cron-monitors/{monitor}/delete", "Delete Cron Monitor", &[]),
 ];
 
+/// What is done with a Channel, in the same way. The page with the forms is only for those who may.
+/// [`each_role_manages_channels_or_does_not_see_them`] tries them, in this order.
+#[rustfmt::skip]
+const CHANNELS: [(&str, &str, Typed); 6] = [
+    ("POST /projects/{project}/channels", "Add Channel", &[("name", "Other"), ("address", "https://example.com/")]),
+    ("POST /projects/{project}/channels/{channel}/settings", "Save Channel", &[("name", "Changed")]),
+    ("POST /projects/{project}/channels/{channel}/secret", "Make new secret", &[]),
+    ("POST /projects/{project}/channels/{channel}/test", "Send test", &[]),
+    ("POST /projects/{project}/channels/{channel}/state", "Turn off", &[]),
+    ("POST /projects/{project}/channels/{channel}/delete", "Delete Channel", &[]),
+];
+
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
 const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
@@ -171,6 +185,7 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
     let password = recovery_link(server.data_dir(), "amira@example.com").await;
     let password = password.strip_prefix(server.origin()).unwrap().to_owned();
     let invited = invite(owner, "hana@example.com", "viewer").await;
+    add_channel(owner, "On call").await;
     let all_live = owner.open("/logs?view=stream").await.live().unwrap();
     let live = owner.open("/projects/1/logs?view=stream").await.live().unwrap();
     vec![
@@ -198,11 +213,20 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /projects/{project}/cron-monitors", READ, "/projects/1/cron-monitors".to_owned()),
         ("GET /projects/{project}/cron-monitors/new", MANAGE_CRON_MONITORS, "/projects/1/cron-monitors/new".to_owned()),
         ("GET /projects/{project}/cron-monitors/{monitor}", READ, "/projects/1/cron-monitors/1".to_owned()),
+        ("GET /projects/{project}/notifications", MANAGE_CHANNELS, NOTIFICATIONS.to_owned()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
         ("GET /organisation/settings", CHANGE_ORGANISATION, "/organisation/settings".to_owned()),
         ("GET /account", Who::EveryMember, "/account".to_owned()),
         ("GET /account/2fa", Who::EveryMember, "/account/2fa".to_owned()),
     ]
+}
+
+async fn add_channel(owner: &mut Browser, name: &str) -> Page {
+    let page = owner.open(NOTIFICATIONS).await;
+    let typed = [("name", name), ("address", "https://example.com/")];
+    let added = owner.submit(&page, "Add Channel", &typed).await;
+    added.shows("The Channel was added.");
+    added
 }
 
 /// The one of `routes` that answers `method` at `address`.
@@ -277,6 +301,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
+        .chain(CHANNELS.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -597,5 +622,44 @@ async fn each_role_manages_cron_monitors_or_only_reads_them() {
             let created = amira.open(&created).await;
             amira.submit(&created, "Delete Cron Monitor", &[]).await;
         }
+    }
+}
+
+#[tokio::test]
+async fn each_role_manages_channels_or_does_not_see_them() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    create_project(&mut amira, "Shop").await;
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let may = MANAGE_CHANNELS.may(role);
+        let settings = browser.open(SETTINGS).await;
+        assert_eq!(settings.link("Notifications").is_some(), may, "{role}");
+        // The only one, so each button is its.
+        let offered = add_channel(&mut amira, "On call").await;
+
+        for (route, button, fields) in CHANNELS {
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let form = || form.clone().into_iter().chain(typed(fields));
+            let refused = send(&mut visitor, &sign_in, &action, form()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+
+            let own = browser.open("/account").await;
+            let sent = send(&mut browser, &own, &action, form()).await;
+            let expected = if may { 200 } else { 403 };
+            assert_eq!(sent.status, expected, "{role}: {route}: {}", sent.html);
+        }
+        // What was refused has changed nothing.
+        let page = amira.open(NOTIFICATIONS).await;
+        assert_eq!(page.html.contains("<b>On call</b>"), !may, "{role}");
+        assert_eq!(page.html.contains("<b>Other</b>"), may, "{role}");
+        page.shows("Not tested yet.");
+        assert!(!page.html.contains(">Off</span>"), "{role}");
+        amira.submit(&page, "Delete Channel", &[]).await;
     }
 }

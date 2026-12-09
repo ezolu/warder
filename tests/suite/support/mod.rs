@@ -4,6 +4,7 @@ pub mod browser;
 pub mod captures;
 pub mod container;
 pub mod generated;
+pub mod internet;
 pub mod jobs;
 pub mod live;
 pub mod log_files;

@@ -1,0 +1,8 @@
+{#- `runs_projects` only hides what the Role cannot open. The route refuses it. -#}
+{%- if member.runs_projects() %}
+<nav class="tabs" aria-label="{{ project.name }} settings">
+{%- for (name, link, is_this) in self.links() %}
+<a href="{{ link }}"{% if is_this %} aria-current="page"{% endif %}>{{ name }}</a>
+{%- endfor %}
+</nav>
+{%- endif %}

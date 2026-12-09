@@ -31,6 +31,8 @@ use crate::{
     logs::{Live, Logs},
     losses::{Losses, Saving},
     mailer::{InvalidSmtp, Mailer, Sending, Smtp},
+    notifications::Channels,
+    outbound::Outbound,
     pages::{self, App},
     people::People,
     processing::Processing,
@@ -56,6 +58,8 @@ pub struct Config {
     pub base_url: Option<BaseUrl>,
     /// The mail server to send email through. Without one, Warder sends none.
     pub smtp: Option<Smtp>,
+    /// Where Channels may lead.
+    pub outbound: Outbound,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -107,6 +111,7 @@ pub struct Server {
     ending_mutes: EndingMutes,
     saving_losses: Saving,
     sending: Option<Sending>,
+    channels: Channels,
 }
 
 impl Server {
@@ -175,8 +180,15 @@ impl Server {
         let issues = Issues::new(storage.clone(), clock.clone());
         let cron_monitors = CronMonitors::new(storage.clone(), clock.clone());
         cron_monitors.start_listening().await?;
+        let channels = Channels::new(
+            storage.clone(),
+            clock.clone(),
+            links.clone(),
+            config.outbound,
+        );
         let app = App {
             links,
+            channels: channels.clone(),
             clock: clock.clone(),
             people,
             issues: issues.clone(),
@@ -228,6 +240,7 @@ impl Server {
             ending_mutes,
             saving_losses,
             sending,
+            channels,
         })
     }
 
@@ -286,6 +299,7 @@ impl Server {
                 }
             }
         }
+        self.channels.stop();
         self.processing.stop().await;
         self.ending_mutes.stop().await;
         self.saving_losses.stop().await;

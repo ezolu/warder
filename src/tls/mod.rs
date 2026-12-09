@@ -15,7 +15,10 @@ use std::{fmt, net::SocketAddr, str::FromStr};
 use url::{Host, Url};
 
 pub(crate) use self::{
-    certificate::Serving, listener::TlsListener, redirect::Challenge, renewal::Renewal,
+    certificate::Serving,
+    listener::{Time, TlsListener},
+    redirect::Challenge,
+    renewal::Renewal,
 };
 use crate::BaseUrl;
 

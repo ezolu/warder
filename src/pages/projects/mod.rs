@@ -2,6 +2,7 @@
 //! Owners and Admins can change them.
 
 mod snippets;
+mod tabs;
 
 use std::str::FromStr;
 
@@ -15,6 +16,7 @@ use axum::{
 use serde::Deserialize;
 
 use self::snippets::Snippet;
+pub use self::tabs::{Tab, Tabs};
 use super::{
     App, date,
     failure::Failure,
@@ -148,6 +150,17 @@ impl FromRequestParts<App> for MemberId {
     }
 }
 
+/// The id of a Channel in an address, as `{channel}`. It can be any number.
+pub struct ChannelId(pub i64);
+
+impl FromRequestParts<App> for ChannelId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "channel").await.map(Self)
+    }
+}
+
 /// Which Log an address means, as `{day}` and `{log}`. There may be none.
 pub struct LogId {
     pub day: Day,
@@ -246,6 +259,7 @@ struct Settings<'a> {
     visit: &'a Visit,
     member: &'a Member,
     project: &'a Project,
+    tabs: Tabs<'a>,
     fields: [Field<'a>; 1],
     limit_fields: [Field<'a>; 1],
     /// `None` without an active key.
@@ -431,6 +445,12 @@ async fn draw_settings(
         visit,
         member,
         project,
+        tabs: Tabs {
+            visit,
+            member,
+            project,
+            open: Tab::Settings,
+        },
         fields,
         limit_fields,
         dsn: dsn.as_deref(),

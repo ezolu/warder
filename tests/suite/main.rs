@@ -8,7 +8,7 @@
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
 //!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `resolving` those about what becomes of an Issue and its history, `muting` those about Mutes and how they end, `selecting` those about acting on many Issues at once, `labelling` those about Labels, `dashboard` those about the Dashboard, `cron_monitors` those about Check-ins and Cron Monitors, `cron_settings` those about what people do with a Cron Monitor on its page, `schedules` those about when the next run is expected, `judging` those about what becomes of each run, `failing` those about the Issues of Cron Monitors, `logs` those about Logs,
 //!   `searching` those about the search for them, `counting` those about the counts beside them,
-//!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent. `recovery` holds those about `warder recover`,
+//!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent. `channels` holds those about Channels and where they may lead, with a network of their own. `recovery` holds those about `warder recover`,
 //!   which run the built binary against such a server. `resetting` holds those about email and the link to
 //!   set a new password that Warder sends by it, with a mail server of their own.
 //! - `certificates`: TLS that Warder serves itself. Most need a certificate authority in Docker, and run only
@@ -26,6 +26,7 @@ mod account;
 mod budget;
 mod captures;
 mod certificates;
+mod channels;
 mod checking_in;
 mod counting;
 mod crashes;
