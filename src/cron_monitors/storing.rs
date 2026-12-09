@@ -133,7 +133,7 @@ fn record(
     match status {
         // If it has ended, the Check-in was sent twice, or the result overtook the start.
         Status::Ended(outcome) if !run.has_ended => {
-            end(main, &environment, &run, (outcome, took), now)
+            end(main, (&environment, &monitor), &run, (outcome, took), now)
         }
         _ => Ok(()),
     }
@@ -165,7 +165,7 @@ fn add_run(
 /// Ends `run` at `now`. The job may say how long it took. If that was too long, the run is a failure however it ended.
 fn end(
     main: &Transaction<'_>,
-    environment: &Expecting,
+    (environment, monitor): (&Expecting, &CronMonitor),
     run: &Found,
     (outcome, took): (Outcome, Option<i64>),
     now: Timestamp,
@@ -193,7 +193,7 @@ fn end(
         Outcome::Succeeded => Judgement::Succeeded,
         Outcome::Failed => Judgement::Failed,
     };
-    Ok(judge(main, environment, run.id, judgement, now)?)
+    judge(main, environment, monitor, run.id, (judgement, now))
 }
 
 /// The settings of a Cron Monitor changed from `before` to `after` at `now`, for all its Environments. Whatever became

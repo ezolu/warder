@@ -13,6 +13,7 @@ use url::form_urlencoded;
 
 use super::{
     acting::{Actions, BELOW, LIST, OF_ALL, OF_PROJECT, Refused},
+    job::About,
     preview::Preview,
     selecting::{self, ASK, Again, Done, Results, Selecting},
 };
@@ -663,6 +664,8 @@ async fn preview(
     let to = |address: &str| app.links.in_organisation(&member.organisation, address);
     let close = to(&format!("{list}#{}", row_of(issue)));
     let page = to(&project.address(&format!("issues/{id}")));
+    let about = About::new("h3", visit, member, project, issue);
     let project = project.name.clone();
-    Ok(Preview::new(found, project, actions, page, close))
+    let preview = Preview::new(found, project, (actions, about), page, close);
+    Ok(preview)
 }

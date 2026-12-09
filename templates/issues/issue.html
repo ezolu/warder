@@ -56,6 +56,9 @@
 </div>
 </header>
 {{ actions }}
+{%- if let Some(about) = about %}
+{{ about }}
+{%- endif %}
 {%- if let Some(open) = open %}
 {%- let event = open.event %}
 <header class="event-header">
@@ -220,8 +223,8 @@
 <ol class="rows">
 {%- for entry in history.entries %}
 <li>
-<p><b>{{ entry.what() }}</b>{% if let Some(member) = entry.member %} by {{ member.name }}{% if member.is_former %} (former Member){% endif %}{% endif %}</p>
-<p class="help">{{ self::date(entry.happened_at) }}{% if let Some(end) = entry.about_end() %} · {{ end }}{% endif %}{% if let Some(release) = entry.about_release() %} · {{ release }}{% endif %}{% if let Some(event) = entry.event %} · <a href="{{ self.event_link(event) }}">Its Event</a>{% endif %}</p>
+<p><b>{{ entry.what(issue) }}</b>{% if entry.is_recovery() %} by Warder{% endif %}{% if let Some(member) = entry.member %} by {{ member.name }}{% if member.is_former %} (former Member){% endif %}{% endif %}</p>
+<p class="help">{{ self::date(entry.happened_at) }}{% if let Some(end) = entry.about_end(issue) %} · {{ end }}{% endif %}{% if let Some(run) = entry.about_run() %} · {{ run }}{% endif %}{% if let Some(release) = entry.about_release() %} · {{ release }}{% endif %}{% if let Some(event) = entry.event %} · <a href="{{ self.event_link(event) }}">Its Event</a>{% endif %}</p>
 </li>
 {%- endfor %}
 </ol>

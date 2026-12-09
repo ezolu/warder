@@ -3,6 +3,7 @@
 
 mod check_in;
 mod crontab;
+mod in_a_row;
 mod judging;
 mod periods;
 mod schedule;
@@ -16,12 +17,13 @@ use tokio::sync::watch;
 
 pub use self::{
     check_in::{CheckIn, Outcome, Settings},
-    judging::Judging,
+    judging::{Judgement, Judging},
     schedule::Schedule,
     storing::NewCheckIn,
 };
 use crate::{
     Clock,
+    events::{self, State as IssueState},
     listening::Period,
     projects::Project,
     storage::{self, Storage, timestamp},
@@ -98,6 +100,8 @@ pub struct Environment {
     pub last_run: Option<Run>,
     /// When the next one is expected, if any is. It can be late already, as long as it is not missed.
     pub next_at: Option<Timestamp>,
+    /// The id of its Issue and what has become of that, if it ever had one.
+    pub issue: Option<(i64, IssueState)>,
 }
 
 #[derive(Clone, Debug)]
@@ -356,6 +360,7 @@ fn environments(
             name,
             last_run: runs_after(main, id, last, 1)?.pop(),
             next_at,
+            issue: events::issue_of(main, id)?,
         })
     });
     environments.collect()

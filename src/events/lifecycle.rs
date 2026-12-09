@@ -1,7 +1,7 @@
 //! What becomes of an Issue: whether it is open, resolved or muted, what changes that, and the history that says so.
 //!
-//! Everything that changes it, a person, an Event or the time, comes through [`change`], which also adds to the history.
-//! Both are written in the transaction of whatever caused it. An Event that is processed again is known by then, and so
+//! Everything that changes it, a person, an Event, a run of a job or the time, comes through [`change`], which also adds
+//! to the history. Both are written in the transaction of whatever caused it. An Event that is processed again is known by then, and so
 //! it reopens an Issue once, and counts once for a Mute.
 
 use jiff::Timestamp;
@@ -9,11 +9,13 @@ use rusqlite::{OptionalExtension, Transaction, types::Type};
 
 use super::{
     EventId, State,
+    failures::{self, Failure},
     mutes::{self, Moment, Mute},
     releases::{self, Release, Seen},
     summary,
 };
 use crate::{
+    cron_monitors::Judgement,
     people::{Member, hex},
     storage::{self, timestamp},
 };
@@ -27,7 +29,8 @@ pub enum Status {
     Open,
     /// It is open, and will be resolved when a Release is seen that is newer than all others.
     AwaitsRelease,
-    /// An Event from this Release or a later one reopens it. If there is none, any Event does.
+    /// An Event from this Release or a later one reopens it. If there is none, any Event does, or enough failures in a
+    /// row.
     Resolved(Option<Release>),
     /// Events change nothing, unless they are the volume that it waits for.
     Muted(Mute),
@@ -79,6 +82,11 @@ pub enum Action {
 }
 
 impl Action {
+    /// Whether it needs an Issue whose Events come from Releases.
+    pub fn is_about_release(self) -> bool {
+        matches!(self, Self::ResolveInNextRelease | Self::ResolveIn(_))
+    }
+
     /// The state of an Issue that this has changed.
     pub fn leads_to(self) -> State {
         match self {
@@ -98,6 +106,8 @@ pub enum Outcome {
     Stale,
     /// There is no such Issue, or no such Release.
     Gone,
+    /// It is about a job, whose runs come from no Release, and cannot be resolved in one.
+    HasNoReleases,
 }
 
 /// An Issue as a person saw it.
@@ -131,7 +141,8 @@ pub enum Happening {
 pub enum End {
     /// A Member wanted it to.
     ByHand,
-    /// A Member resolved the Issue, or set it to be resolved. The entry that follows says how.
+    /// The Issue was resolved or set to be resolved, by a Member, or because its job was well when the time of the Mute
+    /// had come. The entry that follows says how.
     Resolved,
     /// Its time had come.
     Time,
@@ -203,6 +214,8 @@ enum Cause<'a> {
     Event(i64),
     /// The next Release was seen.
     Release,
+    /// This was found out about a run of the job that the Issue is about.
+    Run(Judgement),
     /// It was due.
     Time,
 }
@@ -222,6 +235,8 @@ pub struct Entry {
     pub mute: Option<Mute>,
     /// What the Label was called that was added, removed or deleted.
     pub label: Option<String>,
+    /// What was found out about a run, if that caused it. A success means that the job is well again.
+    pub judgement: Option<Judgement>,
 }
 
 #[derive(Clone, Debug)]
@@ -254,6 +269,10 @@ pub fn act(
     if revision != target.revision {
         return Ok(Outcome::Stale);
     }
+    let is_about_job = failures::is_about_job(main, issue)?;
+    if is_about_job && action.is_about_release() {
+        return Ok(Outcome::HasNoReleases);
+    }
     if !status.is_changed_by(action) {
         return Ok(Outcome::Unchanged);
     }
@@ -262,6 +281,8 @@ pub fn act(
             (Happening::MuteEnded(End::ByHand), Status::Open)
         }
         Action::Open => (Happening::Opened, Status::Open),
+        // Any failure can reopen it.
+        Action::Resolve if is_about_job => (Happening::Resolved, Status::Resolved(None)),
         Action::Resolve => {
             let highest = releases::highest(main, project, 1)?.pop();
             (Happening::Resolved, Status::Resolved(highest))
@@ -351,8 +372,62 @@ pub fn follow(
     Ok(())
 }
 
-/// Opens `issue`, whose Mute was over at `at`.
+/// Says that `issue`, which was just created, is new because of `failure`.
+pub(super) fn start_with_failure(
+    main: &Transaction<'_>,
+    issue: i64,
+    failure: &Failure<'_>,
+) -> rusqlite::Result<()> {
+    let entry = about_run(Happening::New, failure.judgement, failure.at);
+    record(main, issue, entry, None)
+}
+
+/// Changes what follows from `failure` for `issue`, which is about its job: if there are enough in a row, it is reopened,
+/// also if a person resolved it. If it is muted until a volume, the failure is counted.
+pub(super) fn follow_failure(
+    main: &Transaction<'_>,
+    issue: i64,
+    failure: &Failure<'_>,
+) -> Result<(), storage::Error> {
+    let happening = match read(main, failure.project, issue)? {
+        Some((Status::Resolved(_), _)) if failure.are_enough => {
+            summary::add_regression(main, issue, failure.at)?;
+            Happening::Regression
+        }
+        Some((Status::Muted(Mute::UntilVolume(volume)), _)) if failure.is_another_run => {
+            // It may be in no envelope, so only its time says whether it came after the Mute.
+            if !mutes::count(main, issue, volume, (i64::MAX, failure.at))? {
+                return Ok(());
+            }
+            Happening::MuteEnded(End::Volume)
+        }
+        _ => return Ok(()),
+    };
+    let entry = about_run(happening, failure.judgement, failure.at);
+    Ok(change(main, issue, &Status::Open, entry)?)
+}
+
+/// Resolves `issue`, as the job that it is about is well again.
+pub(super) fn recover(main: &Transaction<'_>, issue: i64, at: Timestamp) -> rusqlite::Result<()> {
+    let entry = about_run(Happening::Resolved, Judgement::Succeeded, at);
+    change(main, issue, &Status::Resolved(None), entry)
+}
+
+fn about_run(happening: Happening, judgement: Judgement, at: Timestamp) -> NewEntry<'static> {
+    NewEntry {
+        happening,
+        cause: Cause::Run(judgement),
+        release: None,
+        label: None,
+        now: at,
+    }
+}
+
+/// Opens `issue`, whose Mute was over at `at`. If it is about a job that is well by then, it is resolved instead.
 pub(super) fn end_mute(main: &Transaction<'_>, issue: i64, at: Timestamp) -> rusqlite::Result<()> {
+    if failures::job(main, issue)?.is_some_and(|job| job.is_well()) {
+        return recover(main, issue, at);
+    }
     let entry = NewEntry {
         happening: Happening::MuteEnded(End::Time),
         cause: Cause::Time,
@@ -425,16 +500,18 @@ fn record(
     entry: NewEntry<'_>,
     mute: Option<Mute>,
 ) -> rusqlite::Result<()> {
-    let (event, member) = match entry.cause {
-        Cause::Member(member) => (None, Some(member)),
-        Cause::Event(event) => (Some(event), None),
-        Cause::Release | Cause::Time => (None, None),
+    let (event, member, judgement) = match entry.cause {
+        Cause::Member(member) => (None, Some(member), None),
+        Cause::Event(event) => (Some(event), None, None),
+        Cause::Run(judgement) => (None, None, Some(judgement.name())),
+        Cause::Release | Cause::Time => (None, None, None),
     };
     let (until, events, seconds) = mute.map(Mute::columns).unwrap_or_default();
     main.prepare_cached(
         "INSERT INTO issue_history (organisation_id, issue_id, kind, happened_at, event, release,
-            member_id, member_name, until_at, events, window_seconds, label)
-        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11 FROM issues WHERE id = ?1",
+            member_id, member_name, until_at, events, window_seconds, label, judgement)
+        SELECT organisation_id, id, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12
+        FROM issues WHERE id = ?1",
     )?
     .execute((
         issue,
@@ -448,6 +525,7 @@ fn record(
         events,
         seconds,
         entry.label,
+        judgement,
     ))?;
     Ok(())
 }
@@ -462,7 +540,7 @@ pub fn history(
     let mut query = main.prepare_cached(
         "SELECT entry.id, kind, entry.happened_at, events.event_id, releases.name,
             coalesce(users.name, member_name), users.id IS NULL,
-            until_at, entry.events, window_seconds, entry.label
+            until_at, entry.events, window_seconds, entry.label, judgement
         FROM issue_history AS entry
         LEFT JOIN events ON events.id = entry.event
         LEFT JOIN releases ON releases.id = entry.release
@@ -485,6 +563,8 @@ pub fn history(
             Happening::Muted | Happening::MuteEnded(_) => Some(Mute::stored(row, 7)?),
             _ => None,
         };
+        let judgement: Option<String> = row.get(11)?;
+        let judgement = judgement.map(|name| Judgement::stored(11, &name));
         let entry = Entry {
             happening,
             happened_at: timestamp(2, row.get(2)?)?,
@@ -493,6 +573,7 @@ pub fn history(
             member,
             mute,
             label: row.get(10)?,
+            judgement: judgement.transpose()?,
         };
         Ok((row.get(0)?, entry))
     })?;

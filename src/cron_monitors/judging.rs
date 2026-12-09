@@ -7,14 +7,17 @@
 use std::{collections::BTreeSet, time::Duration};
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{OptionalExtension, Transaction};
+use rusqlite::{OptionalExtension, Transaction, types::Type};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::{
-    CronMonitor, CronMonitors, periods, read_monitor,
+    CronMonitor, CronMonitors,
+    in_a_row::{self, Judged},
+    periods, read_monitor,
     schedule::{Schedule, Times},
 };
 use crate::{
+    events,
     listening::Listening,
     storage::{self, timestamp},
 };
@@ -38,13 +41,25 @@ pub enum Judgement {
 }
 
 impl Judgement {
-    fn name(self) -> &'static str {
+    const ALL: [Self; 4] = [Self::Missed, Self::TooLong, Self::Succeeded, Self::Failed];
+
+    /// As it is stored.
+    pub fn name(self) -> &'static str {
         match self {
             Self::Missed => "missed",
             Self::TooLong => "too_long",
             Self::Succeeded => "ok",
             Self::Failed => "error",
         }
+    }
+
+    /// Reads the one in the column with the number `column`.
+    pub fn stored(column: usize, name: &str) -> rusqlite::Result<Self> {
+        let found = Self::ALL.into_iter().find(|it| it.name() == name);
+        found.ok_or_else(|| {
+            let error = format!("{name} is no judgement").into();
+            rusqlite::Error::FromSqlConversionFailure(column, Type::Text, error)
+        })
     }
 }
 
@@ -57,17 +72,22 @@ pub struct Expecting {
     pub next_at: Option<Timestamp>,
 }
 
-/// Records that `judgement` became true of `run` at `at`. Each is recorded once, and those of an Environment in order.
+/// Records that `judgement` became true of `run` at `at`, and does what follows for the Issue of `environment`. Each is
+/// recorded once, and those of an Environment in order. `monitor` has the settings of that time.
 pub fn judge(
     main: &Transaction<'_>,
     environment: &Expecting,
+    monitor: &CronMonitor,
     run: i64,
-    judgement: Judgement,
-    at: Timestamp,
-) -> rusqlite::Result<()> {
+    (judgement, at): (Judgement, Timestamp),
+) -> Result<(), storage::Error> {
+    let place = match judgement {
+        Judgement::Succeeded => None,
+        _ => Some(events::next_place(main)?),
+    };
     main.prepare_cached(
-        "INSERT INTO judgements (organisation_id, cron_environment_id, run_id, judgement, judged_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO judgements (organisation_id, cron_environment_id, run_id, judgement, judged_at, place)
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
     )?
     .execute((
         environment.organisation_id,
@@ -75,8 +95,16 @@ pub fn judge(
         run,
         judgement.name(),
         at.as_millisecond(),
+        place,
     ))?;
-    Ok(())
+    let judged = Judged {
+        id: main.last_insert_rowid(),
+        run,
+        judgement,
+        at,
+        place,
+    };
+    in_a_row::count(main, environment, monitor, &judged)
 }
 
 impl CronMonitor {
@@ -211,7 +239,7 @@ impl Expecting {
                 (Some((run, started_at, limit)), due)
                     if due.is_none_or(|(_, deadline)| limit <= deadline) =>
                 {
-                    self.pass_limit(main, run, started_at, limit)?;
+                    self.pass_limit(main, monitor, run, (started_at, limit))?;
                 }
                 (_, Some((due, deadline))) => self.miss(main, monitor, (due, deadline), until)?,
                 _ => return Ok(()),
@@ -223,16 +251,16 @@ impl Expecting {
     fn pass_limit(
         &self,
         main: &Transaction<'_>,
+        monitor: &CronMonitor,
         run: i64,
-        started_at: Timestamp,
-        limit: Timestamp,
+        (started_at, limit): (Timestamp, Timestamp),
     ) -> Result<(), storage::Error> {
         let not_heard = periods::last_not_heard(main, self.project_id, started_at, limit)?;
         let is_too_long = not_heard.is_none();
         main.prepare_cached("UPDATE runs SET limit_at = NULL, is_too_long = ?2 WHERE id = ?1")?
             .execute((run, is_too_long))?;
         if is_too_long {
-            judge(main, self, run, Judgement::TooLong, limit)?;
+            judge(main, self, monitor, run, (Judgement::TooLong, limit))?;
         }
         Ok(())
     }
@@ -257,7 +285,7 @@ impl Expecting {
             )?
             .execute((self.organisation_id, self.id, due.as_millisecond()))?;
             let run = main.last_insert_rowid();
-            judge(main, self, run, Judgement::Missed, deadline)?;
+            judge(main, self, monitor, run, (Judgement::Missed, deadline))?;
         }
         let next = match &times {
             // It may have started as late as that.

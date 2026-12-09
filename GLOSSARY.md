@@ -39,7 +39,7 @@ One error report sent by an SDK.
 _Avoid_: occurrence, crash report, error (as a noun for the report)
 
 **Issue**:
-A group of Events with the same cause. Grouping decides which Events belong together. An Issue is what people triage, resolve and mute.
+A group of Events with the same cause, or the failures of a Cron Monitor in one Environment. Grouping decides which Events belong together. An Issue is what people triage, resolve and mute.
 _Avoid_: error group, problem, ticket
 
 **Grouping**:
@@ -50,7 +50,7 @@ _Avoid_: dedup, clustering
 A value an application sets on an Event to override Grouping.
 
 **Regression**:
-An Event that arrives for a resolved Issue and reopens it.
+An Event that arrives for a resolved Issue and reopens it. For the Issue of a Cron Monitor, it is a failure that does.
 _Avoid_: recurrence
 
 **Regressed Issue**:

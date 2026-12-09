@@ -1,6 +1,7 @@
 //! Events, and the Issues they are grouped into.
 
 mod breakdown;
+mod failures;
 mod grouping;
 mod hours;
 mod in_trace;
@@ -24,6 +25,7 @@ use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
+    failures::{Failure, Job, Watched, issue_of, next_place, resolve_recovered, store_failure},
     hours::{HOURS, Hours},
     in_trace::InTrace,
     labels::Label,
@@ -51,6 +53,9 @@ pub struct Issue {
     pub status: Status,
     /// Changes with the status. Whoever acts on the Issue says which one they saw.
     pub revision: i64,
+    /// The job that it is about, for the Issue of a Cron Monitor. Such an Issue has no Events, and what is counted and seen of
+    /// it are failures.
+    pub job: Option<Job>,
     pub event_count: i64,
     pub first_seen_at: Timestamp,
     pub last_seen_at: Timestamp,
@@ -338,6 +343,7 @@ fn read_issue(main: &Transaction<'_>, id: i64) -> rusqlite::Result<Issue> {
             revision: row.get(6)?,
             status: lifecycle::status(row, 7)?,
             labels: labels::of_issue(main, id)?,
+            job: failures::job(main, id)?,
         })
     })
 }

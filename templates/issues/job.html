@@ -1,0 +1,16 @@
+{#- What the Issue of a Cron Monitor is about, on its page and in its preview. -#}
+<section class="stack" aria-labelledby="job">
+<{{ heading }} id="job">Cron Monitor</{{ heading }}>
+<dl class="facts">
+{%- if let Some((watched, runs)) = watched %}
+<dt>Job</dt><dd><a href="{{ runs }}">{{ watched.name }}</a></dd>
+<dt>Environment</dt><dd>{{ watched.environment }}</dd>
+{%- endif %}
+<dt>Last failure</dt><dd>{{ last_failure.in_words() }} · {{ self::date(last_seen_at) }}</dd>
+</dl>
+{%- if let Some((watched, runs)) = watched %}
+<p><a href="{{ runs }}">Runs in {{ watched.environment }}</a></p>
+{%- else %}
+<p class="help">It was deleted, with its runs.</p>
+{%- endif %}
+</section>

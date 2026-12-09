@@ -9,6 +9,7 @@ use tempfile::TempDir;
 
 use super::{
     Had, Issues, Listed, NewEvent, Period, Search, State, Wanted,
+    failures::LAST_FAILURE_BEFORE,
     lifecycle::AWAITING_RELEASE,
     list::{LAST_BEFORE, NAMES, Read, part},
     mutes::{FIRST_END, OVER},
@@ -98,6 +99,18 @@ async fn every_query_of_a_list_has_an_index_in_its_order() {
             assert!(steps[0].starts_with("SEARCH"), "{sql}: {steps:?}");
             assert!(steps[0].contains(index), "{sql}: {steps:?}");
         }
+        // This one first looks up whose failures they are.
+        let mut query = main.prepare(&format!("EXPLAIN QUERY PLAN {LAST_FAILURE_BEFORE}"))?;
+        let steps = query.query_map([1, 5], |row| row.get::<_, String>(3))?;
+        let steps: Vec<_> = steps.collect::<Result<_, _>>()?;
+        assert!(
+            steps[0].contains("COVERING INDEX failures_by_place"),
+            "{steps:?}"
+        );
+        assert!(
+            steps.iter().all(|step| !step.contains("TEMP B-TREE")),
+            "{steps:?}"
+        );
         // The lists that the figures of the Dashboard open also end with their time, and look at other rows only for
         // some Issues.
         for (has_label, had) in [false, true]

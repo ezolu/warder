@@ -71,7 +71,7 @@ pub struct Counted {
     pub regressed: i64,
     /// The Events in each part of the time, the earliest first.
     pub events: Vec<i64>,
-    /// Whether it ever had an Event.
+    /// Whether it ever had an Issue.
     pub has_any: bool,
 }
 
@@ -106,7 +106,22 @@ pub(super) fn count(
     Ok(())
 }
 
-/// Adds a Regression of `issue`, whose Event arrived at `arrived_at`.
+/// Counts the new Issue of a Cron Monitor, which was first seen at `first_seen_at`. Its failures are no Events.
+pub(super) fn count_new_issue(
+    main: &Transaction<'_>,
+    (organisation, project): (i64, i64),
+    first_seen_at: Timestamp,
+) -> rusqlite::Result<()> {
+    main.prepare_cached(
+        "INSERT INTO event_hours (project_id, hour_at, organisation_id, events, new_issues)
+        VALUES (?1, ?2, ?3, 0, 1)
+        ON CONFLICT DO UPDATE SET new_issues = new_issues + 1",
+    )?
+    .execute((project, hour_of(first_seen_at), organisation))?;
+    Ok(())
+}
+
+/// Adds a Regression of `issue`, whose Event or failure arrived at `arrived_at`.
 pub(super) fn add_regression(
     main: &Transaction<'_>,
     issue: i64,

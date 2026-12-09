@@ -90,7 +90,7 @@
 </p>
 {%- endif %}
 </div>
-<svg class="sparkline" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="Events in each of 24 hours, up to {{ self::date(issue.last_seen_at) }}: {{ issue.hours.described() }}">
+<svg class="sparkline" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="{% if issue.job.is_some() %}Failures{% else %}Events{% endif %} in each of 24 hours, up to {{ self::date(issue.last_seen_at) }}: {{ issue.hours.described() }}">
 {%- for (x, y, height) in self::bars(&issue.hours.counts()) %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
 </svg>
 </li>

@@ -3,6 +3,7 @@
 pub mod acting;
 mod breakdown;
 mod carried;
+mod job;
 pub mod labels;
 pub mod list;
 mod preview;
@@ -22,6 +23,7 @@ use self::{
     acting::{Actions, Refused},
     breakdown::Beside,
     carried::Carried,
+    job::About,
 };
 
 use super::{
@@ -34,6 +36,7 @@ use super::{
     visit::Visit,
 };
 use crate::{
+    cron_monitors::Judgement,
     events::{
         End, Entry, EventId, Happening, History, Issue, Mute, OpenEvent, Status, Steps, Volume,
     },
@@ -50,6 +53,8 @@ struct OneIssue<'a> {
     project: &'a Project,
     issue: &'a Issue,
     actions: &'a Actions,
+    /// `None` if the Issue is about Events.
+    about: Option<&'a About>,
     history: &'a History,
     open: Option<&'a OpenEvent>,
     /// `None` if the payload of the Event cannot be read.
@@ -169,7 +174,8 @@ fn short(name: &str) -> String {
 
 /// What the template uses.
 impl Entry {
-    fn what(&self) -> String {
+    /// `issue` is the one whose history this is in.
+    fn what(&self, issue: &Issue) -> String {
         let what = match self.happening {
             Happening::New => "New Issue",
             Happening::Regression => "Regression",
@@ -180,7 +186,10 @@ impl Entry {
                 return match self.mute {
                     Some(Mute::Until(time)) => format!("Muted until {}", date(&time)),
                     Some(Mute::UntilVolume(volume)) => {
-                        format!("Muted until {}", volume.in_words("arrives", "arrive"))
+                        format!(
+                            "Muted until {}",
+                            volume.in_words(issue.job.is_some(), false)
+                        )
                     }
                     Some(Mute::Forever) | None => "Muted forever".to_owned(),
                 };
@@ -201,14 +210,27 @@ impl Entry {
     }
 
     /// Why a Mute ended, unless someone just wanted it to.
-    fn about_end(&self) -> Option<String> {
+    fn about_end(&self, issue: &Issue) -> Option<String> {
         match (self.happening, self.mute) {
             (Happening::MuteEnded(End::Resolved), _) => Some("The Issue was resolved".to_owned()),
             (Happening::MuteEnded(End::Time), _) => Some("Its time had come".to_owned()),
             (Happening::MuteEnded(End::Volume), Some(Mute::UntilVolume(volume))) => {
-                Some(volume.in_words("arrived", "arrived"))
+                Some(volume.in_words(issue.job.is_some(), true))
             }
             _ => None,
+        }
+    }
+
+    /// Whether Warder itself resolved the Issue, because of the job that it is about.
+    fn is_recovery(&self) -> bool {
+        self.happening == Happening::Resolved && self.judgement.is_some()
+    }
+
+    /// What was found out about a run of that job. Why a Mute ended is said already.
+    fn about_run(&self) -> Option<&'static str> {
+        match self.happening {
+            Happening::MuteEnded(_) => None,
+            _ => self.judgement.map(Judgement::in_words),
         }
     }
 
@@ -223,14 +245,33 @@ impl Entry {
     }
 }
 
+impl Judgement {
+    fn in_words(self) -> &'static str {
+        match self {
+            Self::Missed => "A run was missed",
+            Self::TooLong => "A run took too long",
+            Self::Failed => "A run failed",
+            Self::Succeeded => "The job is well again",
+        }
+    }
+}
+
 impl Volume {
-    /// "100 Events arrive within 1 hour", with `one` or `more` as the verb.
-    fn in_words(&self, one: &str, more: &str) -> String {
-        let events = match self.events {
-            1 => format!("1 Event {one}"),
-            events => format!("{} Events {more}", number(events)),
+    /// "100 Events arrive within 1 hour", or "5 runs fail within 1 hour" for an Issue that is about a job.
+    fn in_words(&self, is_about_job: bool, is_past: bool) -> String {
+        let (one, more, verbs) = match is_about_job {
+            false => ("Event", "Events", ["arrives", "arrive", "arrived"]),
+            true => ("run", "runs", ["fails", "fail", "failed"]),
         };
-        format!("{events} within {}", span(&self.seconds))
+        let [does, do_, did] = verbs;
+        let happened = match self.events {
+            1 => format!("1 {one} {}", if is_past { did } else { does }),
+            events => {
+                let verb = if is_past { did } else { do_ };
+                format!("{} {more} {verb}", number(events))
+            }
+        };
+        format!("{happened} within {}", span(&self.seconds))
     }
 }
 
@@ -253,10 +294,13 @@ impl Issue {
         self.status == Status::AwaitsRelease
     }
 
+    /// How many Events it has, or failures.
     fn events(&self) -> String {
-        match self.event_count {
-            1 => "1 Event".to_owned(),
-            count => format!("{count} Events"),
+        match (self.event_count, &self.job) {
+            (1, None) => "1 Event".to_owned(),
+            (count, None) => format!("{count} Events"),
+            (1, Some(_)) => "1 failure".to_owned(),
+            (count, Some(_)) => format!("{count} failures"),
         }
     }
 }
@@ -326,12 +370,14 @@ async fn show(
             visit.links.in_organisation(&member.organisation, &address)
         })
     });
+    let about = About::new("h2", visit, member, &open.project, &issue);
     let middle = OneIssue {
         visit,
         member,
         project: &open.project,
         issue: &issue,
         actions: &actions,
+        about: about.as_ref(),
         history: &history,
         open: found.as_ref(),
         carried: carried.as_ref(),

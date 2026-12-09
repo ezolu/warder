@@ -574,6 +574,20 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         counted.shows("Show any time");
         labelled.push(counted);
     }
+    Sdk::with_dsn(&dsn)
+        .check_in(&json!({
+            "monitor_slug": "failing", "status": "error",
+            "monitor_config": { "schedule": { "type": "crontab", "value": "@daily" } },
+        }))
+        .await;
+    let failing = format!("{address}?q=failing");
+    let failing = open_until_it_shows(&mut browser, &failing, "1 failure").await;
+    let failing = browser.open(&failing.issues()[0].link).await;
+    let failing_issue = browser.open(&failing.link("Open Issue").unwrap()).await;
+    let its_runs = failing_issue.link("Runs in production").unwrap();
+    let its_runs = browser.open(&its_runs).await;
+    its_runs.shows("The Issue of this job in production is open.");
+    scheduled.extend([failing, failing_issue, its_runs]);
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())

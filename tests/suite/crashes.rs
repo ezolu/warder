@@ -293,6 +293,9 @@ impl Noise {
     }
 }
 
+/// The Issue of the job `pairs`, of which every third run fails.
+const FAILING: &str = "pairs is failing in production";
+
 /// The Check-ins of two jobs of one Project, sent one after the other.
 #[derive(Clone, Default)]
 struct Jobs {
@@ -360,7 +363,12 @@ impl Jobs {
         let pairs = all_runs(browser, &list.link("<b>pairs</b>").unwrap()).await;
         assert_eq!(pairs.len(), self.paired / 2);
         let failed = pairs.iter().filter(|(result, _)| result == "Failed");
-        assert_eq!(failed.count(), pairs.len().div_ceil(3));
+        let failed = failed.count();
+        assert_eq!(failed, pairs.len().div_ceil(3));
+        // Its Issue has each of them once.
+        let page = browser.open(&list.link("<b>pairs</b>").unwrap()).await;
+        let issue = browser.open(&page.link("Open the Issue").unwrap()).await;
+        issue.shows(&format!("<b>{failed} failures</b>"));
         assert!(pairs.iter().all(|(result, _)| result != "In progress"));
 
         let alone = all_runs(browser, &list.link("<b>alone</b>").unwrap()).await;
@@ -551,6 +559,8 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             .collect();
         assert_eq!(found.len(), count);
         assert_eq!(found.remove("The end").unwrap().events, "1 Event");
+        // It is open if the last run failed.
+        found.remove(FAILING);
         // The Dashboard counted each of them once as well, whatever has become of its Issue.
         let mut page = browser.open(&format!("{address}/issues?state=all")).await;
         let mut all = page.issues();
@@ -558,11 +568,13 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             page = browser.open(&older).await;
             all.extend(page.issues());
         }
-        let events = all.iter().map(|issue| {
+        // The failures of a job are no Events.
+        let events = all.iter().filter(|issue| issue.title != FAILING);
+        let events = events.map(|issue| {
             let (count, _) = issue.events.split_once(' ').unwrap();
             count.parse::<usize>().unwrap()
         });
-        let expected = [all.len(), 1, events.sum()];
+        let expected = [all.len(), 2, events.sum()];
         let dashboard = browser.open("/").await;
         // The Projects have the same name, but each links to its own lists.
         let figures = ["new", "regressed", "events"].map(|what| {

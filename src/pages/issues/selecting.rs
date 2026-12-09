@@ -16,8 +16,8 @@ use serde::{
 
 use super::{
     acting::{
-        Fields, MUTE, MUTE_UNTIL, MUTE_UNTIL_VOLUME, MuteForms, OPEN, RESOLVE, RESOLVE_IN_NEXT,
-        WINDOWS,
+        Counts, Fields, MUTE, MUTE_UNTIL, MUTE_UNTIL_VOLUME, MuteForms, OPEN, RESOLVE,
+        RESOLVE_IN_NEXT, WINDOWS,
     },
     list::{self, Asked, Said, place_after, row_with},
     span,
@@ -144,7 +144,7 @@ impl Selecting {
         let fields = plain.fields().map(|(name, value)| (name, value.to_owned()));
         let listed: Vec<_> = listed.iter().map(i64::to_string).collect();
         let refused = again.and_then(|again| again.refused.as_ref());
-        let mute = MuteForms::new(&Status::Open, refused, app.clock.now());
+        let mute = MuteForms::new(&Status::Open, Counts::Either, refused, app.clock.now());
         Ok(Some(Self {
             to,
             fields: fields.chain([(LISTED, listed.join(" "))]).collect(),
@@ -198,10 +198,11 @@ pub struct Done {
 }
 
 /// Each with its letter in the cookie, in the order in which they are shown.
-const OUTCOMES: [(Outcome, char); 4] = [
+const OUTCOMES: [(Outcome, char); 5] = [
     (Outcome::Changed, 'c'),
     (Outcome::Unchanged, 'u'),
     (Outcome::Stale, 's'),
+    (Outcome::HasNoReleases, 'r'),
     (Outcome::Gone, 'g'),
 ];
 
@@ -252,6 +253,10 @@ impl Done {
             Outcome::Stale => {
                 format!("{issues} changed while you were looking at {them}, and {were} skipped")
             }
+            Outcome::HasNoReleases => match count {
+                1 => format!("{issues} of a Cron Monitor has no Releases, and was skipped"),
+                _ => format!("{issues} of Cron Monitors have no Releases, and were skipped"),
+            },
             Outcome::Gone => format!("{issues} {exist} any more"),
         }
     }

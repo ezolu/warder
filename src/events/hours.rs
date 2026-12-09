@@ -15,15 +15,21 @@ impl Hours {
     /// Adds an Event that happened at `happened_at` to those of an Issue that was last seen at `last_seen_at`.
     /// If it is later than that, the hours move on. One from before the first hour is left out.
     pub fn add(&mut self, last_seen_at: Timestamp, happened_at: Timestamp) {
+        self.move_on(last_seen_at, happened_at);
         let later = hour(happened_at) - hour(last_seen_at);
+        let before_last = usize::try_from(-later.min(0)).unwrap_or(HOURS);
+        if let Some(place) = (HOURS - 1).checked_sub(before_last) {
+            self.0[place] = self.0[place].saturating_add(1);
+        }
+    }
+
+    /// Moves the hours of an Issue that was last seen at `last_seen_at` on to that of `time`, if that is later.
+    pub fn move_on(&mut self, last_seen_at: Timestamp, time: Timestamp) {
+        let later = hour(time) - hour(last_seen_at);
         if later > 0 {
             let gone = usize::try_from(later).map_or(HOURS, |later| later.min(HOURS));
             self.0.copy_within(gone.., 0);
             self.0[HOURS - gone..].fill(0);
-        }
-        let before_last = usize::try_from(-later.min(0)).unwrap_or(HOURS);
-        if let Some(place) = (HOURS - 1).checked_sub(before_last) {
-            self.0[place] = self.0[place].saturating_add(1);
         }
     }
 

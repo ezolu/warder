@@ -19,8 +19,8 @@ use super::{
 };
 use crate::{
     events::{
-        self, Action, EventId, Issue, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED, Release,
-        Status, Volume, hex_id,
+        self, Action, EventId, Issue, Job, MOST_MUTED_EVENTS, Mute, Outcome, RELEASES_OFFERED,
+        Release, Status, Volume, hex_id,
     },
     links::Link,
     pages::{
@@ -94,10 +94,21 @@ impl Refused {
     }
 }
 
+/// What is counted for a Mute until a volume.
+#[derive(Clone, Copy)]
+pub(super) enum Counts {
+    Events,
+    /// Those of the job that the Issue is about.
+    Failures,
+    /// It depends on the Issue.
+    Either,
+}
+
 /// What the forms for a Mute show.
 pub(super) struct MuteForms {
     until: String,
     until_problem: Option<&'static str>,
+    counts: Counts,
     events: String,
     events_problem: Option<String>,
     pub(super) seconds: i64,
@@ -106,7 +117,12 @@ pub(super) struct MuteForms {
 }
 
 impl MuteForms {
-    pub(super) fn new(status: &Status, refused: Option<&Refused>, now: Timestamp) -> Self {
+    pub(super) fn new(
+        status: &Status,
+        counts: Counts,
+        refused: Option<&Refused>,
+        now: Timestamp,
+    ) -> Self {
         let until = match status {
             Status::Muted(Mute::Until(time)) => Some(*time),
             _ => now.checked_add(SignedDuration::from_hours(24)).ok(),
@@ -118,6 +134,7 @@ impl MuteForms {
         let mut forms = Self {
             until: until.map_or_else(String::new, |it| it.strftime("%Y-%m-%dT%H:%M").to_string()),
             until_problem: None,
+            counts,
             events: volume.events.to_string(),
             events_problem: None,
             seconds: volume.seconds,
@@ -158,10 +175,18 @@ impl MuteForms {
     }
 
     pub(super) fn events(&self) -> Field<'_> {
-        Field::new("Events", "events", "text", "off")
+        let (label, help) = match self.counts {
+            Counts::Events => ("Events", "Those count that arrive after you mute it."),
+            Counts::Failures => ("Failures", "Those count that come after you mute it."),
+            Counts::Either => (
+                "Events",
+                "Those count that arrive after you mute it. For a Cron Monitor, its failures count.",
+            ),
+        };
+        Field::new(label, "events", "text", "off")
             .value(&self.events)
             .number()
-            .help("Those count that arrive after you mute it.")
+            .help(help)
             .problem(self.events_problem.as_deref())
     }
 }
@@ -179,6 +204,8 @@ pub struct Actions {
     visit: Visit,
     to: Link,
     status: Status,
+    /// As in [`Issue`].
+    job: Option<Job>,
     revision: i64,
     /// What each form sends along, to come back to the same page.
     fields: Vec<(&'static str, String)>,
@@ -204,24 +231,31 @@ impl Actions {
     ) -> Result<Self, Failure> {
         let to = project.address(&format!("issues/{}/state", issue.id));
         let releases = match member.works_issues() {
+            true if issue.job.is_some() => Some(Vec::new()),
             true => Some(app.issues.releases(project.id).await?),
             false => None,
+        };
+        let counts = match issue.job {
+            Some(_) => Counts::Failures,
+            None => Counts::Events,
         };
         Ok(Self {
             visit: visit.clone(),
             to: visit.links.in_organisation(&member.organisation, &to),
             status: issue.status.clone(),
+            job: issue.job.clone(),
             revision: issue.revision,
             labels: Labels::new(app, visit, member, project, issue, &fields, refused).await?,
             fields,
             releases,
-            mute: MuteForms::new(&issue.status, refused, app.clock.now()),
+            mute: MuteForms::new(&issue.status, counts, refused, app.clock.now()),
             is_stale: matches!(refused, Some(Refused::Stale)),
         })
     }
 
     fn offers(&self, action: Action) -> bool {
-        self.status.is_changed_by(action)
+        let is_possible = self.job.is_none() || !action.is_about_release();
+        is_possible && self.status.is_changed_by(action)
     }
 
     /// Whether the fix is in `release` as it is now.
@@ -236,13 +270,13 @@ impl Actions {
     /// What will change the Issue by itself.
     fn outlook(&self) -> Option<String> {
         match &self.status {
-            Status::Open => None,
+            Status::Open => self.job.as_ref()?.resolves(),
             Status::Muted(mute) => Some(match mute {
                 Mute::Forever => "It stays muted until someone ends that.".to_owned(),
                 Mute::Until(time) => format!("It is muted until {}.", date(time)),
                 Mute::UntilVolume(volume) => {
-                    let events = volume.in_words("arrives", "arrive");
-                    format!("It is muted until {events}.")
+                    let volume = volume.in_words(self.job.is_some(), false);
+                    format!("It is muted until {volume}.")
                 }
             }),
             Status::AwaitsRelease => {
@@ -252,8 +286,42 @@ impl Actions {
                 "An Event from Release {} or a later one will reopen it.",
                 short(&release.name)
             )),
+            Status::Resolved(None) if let Some(job) = &self.job => Some(job.reopens()),
             Status::Resolved(None) => Some("The next Event will reopen it.".to_owned()),
         }
+    }
+}
+
+impl Job {
+    /// What will resolve the Issue while it is open.
+    fn resolves(&self) -> Option<String> {
+        let watched = self.watched.as_ref()?;
+        let runs = more(watched.successes, watched.successes_to_resolve, "success");
+        Some(format!("{runs} will resolve it."))
+    }
+
+    /// What will reopen the Issue while it is resolved.
+    fn reopens(&self) -> String {
+        match &self.watched {
+            Some(watched) => {
+                let runs = more(watched.failures, watched.failures_to_open, "failure");
+                format!("{runs} will reopen it.")
+            }
+            None => "Its Cron Monitor was deleted, so nothing will reopen it.".to_owned(),
+        }
+    }
+}
+
+/// How many more runs it takes, after `count` in a row, until there are `enough`. `what` is how each of them ends.
+fn more(count: u32, enough: u32, what: &str) -> String {
+    let plural = match what {
+        "success" => "successes",
+        _ => "failures",
+    };
+    match (count, enough.saturating_sub(count)) {
+        (_, 0 | 1) => format!("The next {what}"),
+        (0, missing) => format!("{} {plural} in a row", number(missing)),
+        (_, missing) => format!("{} more {plural} in a row", number(missing)),
     }
 }
 
@@ -424,7 +492,8 @@ pub async fn act(
         .issues
         .act(&open.project, (id, revision), action, &member);
     match acting.await? {
-        Outcome::Gone => Err(Failure::NotFound),
+        // No page offers the second.
+        Outcome::Gone | Outcome::HasNoReleases => Err(Failure::NotFound),
         Outcome::Changed | Outcome::Unchanged => Ok(back.lead(&app, &member, is_kept)),
         Outcome::Stale => back.refuse(&app, &visit, &member, &Refused::Stale).await,
     }

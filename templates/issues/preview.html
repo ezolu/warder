@@ -11,6 +11,9 @@
 <p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
 {{ actions }}
+{%- if let Some(about) = about %}
+{{ about }}
+{%- endif %}
 {%- if let Some(event) = event %}
 <section class="stack" aria-labelledby="latest">
 <h3 id="latest">Latest Event</h3>

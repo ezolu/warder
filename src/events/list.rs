@@ -23,6 +23,7 @@ use rusqlite::{
 
 use super::{
     Issue,
+    failures::{self, LAST_FAILURE_BEFORE},
     index::{self, Within},
     search::Search,
     storing::ENVIRONMENT,
@@ -325,6 +326,7 @@ impl List<'_> {
         let (start, end) = period.stored();
         match had {
             Had::Start => Ok((start..end).contains(&first_seen_at)),
+            Had::Event if failures::is_about_job(self.main, issue)? => Ok(false),
             Had::Event if last_seen_at < end => Ok(last_seen_at >= start),
             Had::Event => {
                 let sql = "SELECT 1 FROM events
@@ -371,9 +373,12 @@ impl List<'_> {
             return Ok(Some(now));
         }
         let (_, issue) = now;
-        let mut query = self.main.prepare_cached(LAST_BEFORE)?;
-        let found = query.query_row((issue, self.opened), |row| row.get(0));
-        if let Some(last_seen_at) = found.optional()? {
+        let last_before = |sql| {
+            let mut query = self.main.prepare_cached(sql)?;
+            let found = query.query_row((issue, self.opened), |row| row.get(0));
+            found.optional()
+        };
+        if let Some(last_seen_at) = last_before(LAST_BEFORE)? {
             return Ok(Some((last_seen_at, issue)));
         }
         let mut query = self
@@ -381,9 +386,15 @@ impl List<'_> {
             .prepare_cached("SELECT first_event, left_at FROM issues WHERE id = ?1")?;
         let read = |row: &Row<'_>| Ok((row.get::<_, i64>(0)?, row.get::<_, Option<i64>>(1)?));
         let (first_event, left_at) = query.query_row([issue], read)?;
-        // All Events that it had then are deleted, as they were too old.
-        let before = (left_at.unwrap_or(now.0).min(now.0), issue);
-        Ok((first_event <= self.opened).then_some(before))
+        if first_event > self.opened {
+            return Ok(None);
+        }
+        // The Issue of a Cron Monitor has failures instead. Some may be from before it was created.
+        if let Some(last_seen_at) = last_before(LAST_FAILURE_BEFORE)? {
+            return Ok(Some((last_seen_at, issue)));
+        }
+        // All that it had then are deleted, as they were too old.
+        Ok(Some((left_at.unwrap_or(now.0).min(now.0), issue)))
     }
 }
 
@@ -525,7 +536,8 @@ pub(super) enum Read {
 
 /// The query for it, with the values of [`List::key`]. The Issues with a Label have an index of their own, in the same
 /// order. An Issue that was first seen in a time, or had an Event in it, was last seen after it began, so a list of
-/// those ends there. Whoever was last seen in it had an Event in it, also if its Events are deleted by now.
+/// those ends there. Whoever was last seen in it had an Event in it, also if its Events are deleted by now. The
+/// Issue of a Cron Monitor never had any.
 pub(super) fn part(read: Read, has_label: bool, had: Option<Had>) -> String {
     let (table, id, label, first_seen_at) = match has_label {
         false => ("issues", "id", "", "first_seen_at"),
@@ -545,7 +557,7 @@ pub(super) fn part(read: Read, has_label: bool, had: Option<Had>) -> String {
             "AND last_seen_at >= ?7 AND (last_seen_at < ?8 OR EXISTS (
                 SELECT 1 FROM events WHERE events.issue_id = {table}.{id}
                     AND happened_at >= ?7 AND happened_at < ?8
-            ))"
+            )) AND NOT EXISTS (SELECT 1 FROM cron_issues WHERE cron_issues.issue_id = {table}.{id})"
         ),
     };
     let (compared, rest) = match read {

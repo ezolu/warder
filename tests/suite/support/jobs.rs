@@ -203,7 +203,7 @@ impl Job {
         }
     }
 
-    /// Everything that was judged, in that order, each with the time of day. No page shows it yet.
+    /// Everything that was judged, in that order, each with the time of day. No page shows all of it.
     pub fn judgements(&self) -> Vec<String> {
         let main = Connection::open(self.server.data_dir().join("warder.sqlite3")).unwrap();
         let mut query = main

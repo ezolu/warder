@@ -15,6 +15,9 @@
 {%- endfor %}
 </nav>
 {%- endif %}
+{%- if let Some((issue, state)) = environment.issue %}
+<p{% if *state == IssueState::Open %} class="banner" data-variant="destructive"{% endif %}>The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a href="{{ self.issue(issue) }}">Open the Issue</a></p>
+{%- endif %}
 <div class="cron-monitor">
 <section class="stack" aria-labelledby="runs">
 <h2 id="runs">Runs in {{ environment.name }}</h2>

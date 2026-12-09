@@ -174,7 +174,7 @@ fn store_one(
     }
     breakdown::count(main, event, issue.id)?;
     if let Some(environment) = &event.environment {
-        add_environment(main, event, environment)?;
+        add_environment(main, project, environment)?;
     }
     let seen = event.release.as_ref();
     let seen = seen
@@ -193,25 +193,25 @@ fn store_one(
     Ok(())
 }
 
-/// The `kind` of the names of Environments in `event_names`.
+/// The `kind` of the names of Environments in `event_names`, and the key of the Tag that each Event with one has.
 pub const ENVIRONMENT: &str = "environment";
 
 /// Keeps the name of an Environment for the filters, if the Project did not have it before. Nothing is written for one
 /// that it had.
-fn add_environment(
+pub(super) fn add_environment(
     main: &Transaction<'_>,
-    event: &NewEvent,
+    (organisation, project): (i64, i64),
     name: &str,
 ) -> Result<(), storage::Error> {
     let mut find = main.prepare_cached(
         "SELECT 1 FROM event_names WHERE project_id = ?1 AND kind = ?2 AND name = ?3",
     )?;
-    if !find.exists((event.project_id, ENVIRONMENT, name))? {
+    if !find.exists((project, ENVIRONMENT, name))? {
         main.prepare_cached(
             "INSERT INTO event_names (organisation_id, project_id, kind, name)
             VALUES (?1, ?2, ?3, ?4)",
         )?
-        .execute((event.organisation_id, event.project_id, ENVIRONMENT, name))?;
+        .execute((organisation, project, ENVIRONMENT, name))?;
     }
     Ok(())
 }

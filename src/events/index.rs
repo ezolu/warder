@@ -9,7 +9,7 @@ use rusqlite::Transaction;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use super::{payload, search::Search};
+use super::{payload, search::Search, storing::ENVIRONMENT};
 use crate::{people::hex, storage};
 
 /// How much of an Event's text can be found, in characters. The payload has all of it.
@@ -101,6 +101,12 @@ pub struct NewRows(Vec<(i64, String, String)>);
 impl NewRows {
     pub fn add_title(&mut self, owner: Owner, title: &str) {
         self.add(owner, TITLE, title, &[]);
+    }
+
+    /// The same for the Issue of a Cron Monitor, which has no Events: it is found by `words`, and by its Environment.
+    pub fn add_job(&mut self, owner: Owner, words: &str, environment: &str) {
+        let tags = [(ENVIRONMENT.to_owned(), environment.to_owned())];
+        self.add(owner, TITLE, words, &tags);
     }
 
     /// Adds the Event with the number `number` in its Issue.

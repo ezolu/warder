@@ -22,6 +22,7 @@ use crate::{
         CronMonitor, Environment, Listed, Outcome, Run, Runs, Schedule, SetByCode,
         State as RunState,
     },
+    events::State as IssueState,
     links::Link,
     people::Member,
     projects::Project,
@@ -103,9 +104,12 @@ impl Monitor<'_> {
 
     /// The same one with the runs in `environment`, from the last or from after `after`.
     fn runs_in(&self, environment: &Environment, after: &str) -> Link {
-        let page = format!("{PAGE}/{}", self.monitor.id);
-        let asked = [("environment", environment.name.as_str()), ("after", after)];
-        self.to(&with(&page, &asked))
+        self.to(&runs_in(self.monitor.id, &environment.name, after))
+    }
+
+    /// The page of the Issue with the id `issue`.
+    fn issue(&self, issue: &i64) -> Link {
+        self.to(&format!("issues/{issue}"))
     }
 
     fn is_open(&self, environment: &Environment) -> bool {
@@ -158,6 +162,13 @@ impl Monitor<'_> {
             })
             .collect()
     }
+}
+
+/// The page of a Project with the runs of the Cron Monitor with the id `monitor` in `environment`, from the last or from
+/// after `after`.
+pub fn runs_in(monitor: i64, environment: &str, after: &str) -> String {
+    let page = format!("{PAGE}/{monitor}");
+    with(&page, &[("environment", environment), ("after", after)])
 }
 
 /// `page` with those of `fields` in its address that are not empty.
