@@ -341,6 +341,11 @@ async fn an_idle_server_does_not_wake_and_writes_nothing() {
     open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
     sdk.log(&[log(0.0, "Paid")]).await;
     open_until_it_shows(&mut browser, "/projects/1/logs", "Paid").await;
+    // Whoever looks at how it is doing, a person or a check from outside, starts nothing that goes on.
+    let health = browser.open("/organisation/self-health").await;
+    health.shows("Up to date. Nothing waits.");
+    browser.open("/").await.shows("<h1>Dashboard</h1>");
+    assert_eq!(get(warder.url("/up")).await.status(), 200);
     // A connection that is kept open would be closed some time later.
     drop((browser, sdk));
     // The runtime ends a thread it has not needed for 10 seconds, which is the last thing to do.

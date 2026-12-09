@@ -348,10 +348,15 @@ impl Page {
         let below = |level| self.html.split_once(&format!(">{title}</{level}>"));
         let (_, section) = below("h3").or_else(|| below("h2"))?;
         let section = section.split("</section>").next().unwrap();
-        let texts = format!(">{section}");
+        Some(Self::text_of(section))
+    }
+
+    /// What a person reads in `html`, which starts in the text of an element, with one space between its parts.
+    pub fn text_of(html: &str) -> String {
+        let texts = format!(">{html}");
         let texts = texts.split('<').map(|it| it.split_once('>').unwrap().1);
         let text = unescape(&texts.collect::<Vec<_>>().join(" "));
-        Some(text.split_whitespace().collect::<Vec<_>>().join(" "))
+        text.split_whitespace().collect::<Vec<_>>().join(" ")
     }
 
     /// Where the link with exactly `text` leads, if there is one.

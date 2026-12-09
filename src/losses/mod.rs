@@ -152,6 +152,56 @@ impl Losses {
             .await
     }
 
+    /// What Warder refused of every Project in the last 24 hours, by the Projects' names and then the most first, each with
+    /// the id and the name of its Project. For the Operator.
+    pub async fn refused_everywhere(
+        &self,
+    ) -> Result<Vec<(i64, String, Loss<Reason>)>, storage::Error> {
+        let since = LostBy::Warder.period_at(self.clock.now() - DAY);
+        let find = move |transaction: &Transaction<'_>| {
+            let mut query = transaction.prepare_cached(
+                "SELECT losses.project_id, projects.name, category, reason, sum(quantity) AS total
+                FROM losses JOIN projects ON projects.id = losses.project_id
+                WHERE lost_by = ?1 AND period_at >= ?2
+                GROUP BY losses.project_id, category, reason
+                ORDER BY projects.name COLLATE NOCASE, losses.project_id, total DESC, category, reason",
+            )?;
+            let mut rows = query.query((LostBy::Warder.name(), since))?;
+            let mut losses = Vec::new();
+            while let Some(row) = rows.next()? {
+                let kind = Kind::named(&row.get::<_, String>(2)?);
+                let reason = Reason::named(&row.get::<_, String>(3)?);
+                if let (Some(kind), Some(reason)) = (kind, reason) {
+                    let loss = Loss {
+                        quantity: row.get(4)?,
+                        kind,
+                        reason,
+                    };
+                    losses.push((row.get(0)?, row.get(1)?, loss));
+                }
+            }
+            Ok(losses)
+        };
+        self.storage.read(find).await
+    }
+
+    /// Whether Warder refused anything for one of `reasons` in the last 24 hours.
+    pub async fn has_refused_lately(&self, reasons: &[Reason]) -> Result<bool, storage::Error> {
+        let since = LostBy::Warder.period_at(self.clock.now() - DAY);
+        let reasons: Vec<_> = reasons.iter().map(|reason| reason.name()).collect();
+        let find = move |transaction: &Transaction<'_>| {
+            let mut query = transaction.prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM losses
+                WHERE lost_by = ?1 AND period_at >= ?2 AND reason IN (SELECT value FROM json_each(?3)))",
+            )?;
+            let reasons = serde_json::to_string(&reasons).unwrap_or_default();
+            let found =
+                query.query_row((LostBy::Warder.name(), since, reasons), |row| row.get(0))?;
+            Ok(found)
+        };
+        self.storage.read(find).await
+    }
+
     /// What the SDKs of `project` dropped in the last [`DAYS_OF_DROPS`] days: what Warder stores
     /// first, and the most first of each kind.
     pub async fn dropped_lately(

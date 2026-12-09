@@ -2,7 +2,7 @@
 
 use askama::{Template, filters::HtmlSafe};
 
-use super::{members, settings, visit::Visit};
+use super::{members, self_health, settings, visit::Visit};
 use crate::{
     links::Link,
     people::{Member, Role},
@@ -13,16 +13,25 @@ use crate::{
 pub enum Tab {
     Members,
     Settings,
+    SelfHealth,
+}
+
+/// Who may open a tab.
+enum Needed {
+    Role(Role),
+    /// One of the Operator area (ADR 0018).
+    Operator,
 }
 
 impl Tab {
-    const ALL: [Self; 2] = [Self::Members, Self::Settings];
+    const ALL: [Self; 3] = [Self::Members, Self::Settings, Self::SelfHealth];
 
-    /// Its name, its address and the lowest Role that may open it. This only hides the tab. The route refuses it.
-    fn details(self) -> (&'static str, &'static str, Role) {
+    /// Its name, its address and who may open it. This only hides the tab. The route refuses it.
+    fn details(self) -> (&'static str, &'static str, Needed) {
         match self {
-            Self::Members => ("Members", members::PAGE, Role::Viewer),
-            Self::Settings => ("Settings", settings::PAGE, Role::Owner),
+            Self::Members => ("Members", members::PAGE, Needed::Role(Role::Viewer)),
+            Self::Settings => ("Settings", settings::PAGE, Needed::Role(Role::Owner)),
+            Self::SelfHealth => ("Self-health", self_health::PAGE, Needed::Operator),
         }
     }
 }
@@ -33,6 +42,8 @@ impl Tab {
 pub struct Tabs<'a> {
     pub visit: &'a Visit,
     pub member: &'a Member,
+    /// Whether the Member is an Operator, as `People::is_operator` says.
+    pub is_operator: bool,
     pub open: Tab,
 }
 
@@ -45,7 +56,11 @@ impl Tabs<'_> {
             let (name, address, needed) = tab.details();
             let links = &self.visit.links;
             let link = links.in_organisation(&self.member.organisation, address);
-            (self.member.role >= needed).then_some((name, link, tab == self.open))
+            let may = match needed {
+                Needed::Role(role) => self.member.role >= role,
+                Needed::Operator => self.is_operator,
+            };
+            may.then_some((name, link, tab == self.open))
         })
     }
 }

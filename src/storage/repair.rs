@@ -41,6 +41,9 @@ const TABLES: [Table; 2] = [
     },
 ];
 
+/// The name of the damaged file that is kept beside the Backlog.
+pub(super) const DAMAGED: &str = "backlog.damaged";
+
 /// Opens the Backlog at `path` and runs its migrations. If it is damaged, whatever can still be read goes
 /// into a new file, which takes its place. Only a file that SQLite does not know at all is an error.
 ///
@@ -62,7 +65,7 @@ pub(super) fn open(path: &Path, clock: &Clock) -> Result<Connection, Error> {
         damage,
         kept,
         lost,
-        damaged_file = %path.with_extension("damaged").display(),
+        damaged_file = %path.with_file_name(DAMAGED).display(),
         "the Backlog was damaged, and what could be read was kept"
     );
     open_writable(path)
@@ -112,7 +115,7 @@ fn replace(damaged: Connection, path: &Path, clock: &Clock) -> Result<(usize, us
     }
     close(new)?;
     close(damaged)?;
-    let damaged_path = path.with_extension("damaged");
+    let damaged_path = path.with_file_name(DAMAGED);
     remove_with_log(&damaged_path)?;
     if let Err(error) = fs::hard_link(path, &damaged_path) {
         tracing::error!(%error, "the damaged Backlog could not be kept");

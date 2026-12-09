@@ -25,7 +25,7 @@ pub use self::{
     chat::{BotToken, ChatId},
     pausing::Stop,
     rules::{AlertRule, Happenings, Saved, Settings},
-    sending::Notifying,
+    sending::{Notifying, ServerHeldBack},
 };
 use self::{
     chat::{Chat, Telegram},

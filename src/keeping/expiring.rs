@@ -220,16 +220,37 @@ impl Keeping {
         // The oldest first, and of a day, the Projects in the order in which they were created.
         files.sort_by_key(|(file, _)| (file.day, file.project_id));
         let mut kept = Vec::new();
+        let mut is_reached = false;
         for (file, size) in files {
             if total > cap && file.day < today {
                 tracing::warn!(project = file.project_id, day = %file.day, "deleted a day of Logs over the Log disk cap");
                 self.forget_logs(file).await?;
                 total -= size;
+                is_reached = true;
             } else {
                 kept.push((file, size));
             }
         }
+        if is_reached {
+            self.cap_reached().await?;
+        }
         Ok(kept)
+    }
+
+    /// Notes that the Log disk cap made days of Logs go, for the Operator.
+    async fn cap_reached(&self) -> Result<(), storage::Error> {
+        let now = self.0.clock.now();
+        let note = move |main: &Transaction<'_>| {
+            main.execute(
+                "INSERT INTO log_disk_cap_reached (id, reached_at) VALUES (1, ?1)
+                ON CONFLICT DO UPDATE SET reached_at = excluded.reached_at",
+                [now.as_millisecond()],
+            )?;
+            Ok::<_, storage::Error>(())
+        };
+        let keeping = self.clone();
+        let follow = move |(): &()| *lock(&keeping.0.cap_reached_at) = Some(now);
+        self.0.storage.write_then(note, follow).await
     }
 
     /// Deletes a day of a Project's Logs: its file first, and then what the main database counted of it.

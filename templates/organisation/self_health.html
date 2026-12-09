@@ -1,0 +1,105 @@
+<header class="page-header">
+<div>
+<h1>Self-health</h1>
+<p class="muted">How this server is doing. Only the Operator, who runs it, sees this page.</p>
+</div>
+</header>
+{{ tabs }}
+{%- if !self.attention().is_empty() %}
+<p class="banner" data-variant="warning" role="status"><b>Needs attention.</b>{% for attention in self.attention() %} {{ attention.words() }}{% endfor %}</p>
+{%- endif %}
+<div>
+<section class="section-row" aria-labelledby="processing">
+<div>
+<h2 id="processing">Processing</h2>
+<p class="help">What SDKs send waits in the Backlog until it is stored. While processing is stuck, <code>/up</code> answers 503, so that a check from outside can tell.</p>
+</div>
+<dl class="facts">
+<dt>State</dt>
+<dd>{{ self.processing() }}</dd>
+<dt>Backlog</dt>
+<dd>{{ self.backlog() }}</dd>
+<dt>Waited longest</dt>
+<dd>{% if let Some(oldest) = report.oldest %}What arrived {{ self::date(oldest) }}.{% else %}Nothing.{% endif %}</dd>
+<dt>Taken in the last minute</dt>
+<dd>{{ self.taken() }}</dd>
+</dl>
+</section>
+<section class="section-row" aria-labelledby="refused">
+<div>
+<h2 id="refused">Refused in the last 24 hours</h2>
+<p class="help">What Warder refused, by Project and why. The pages of each Project tell its Members, too.</p>
+</div>
+{%- if report.refused.is_empty() %}
+<p>Nothing was refused.</p>
+{%- else %}
+<ul class="rows">
+{%- for (_, name, loss) in report.refused %}
+<li><p><b>{{ name }}</b>: {{ loss.amount() }} {{ loss.reason.words() }}</p></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</section>
+<section class="section-row" aria-labelledby="set-aside">
+<div>
+<h2 id="set-aside">Set aside</h2>
+<p class="help">What failed to be stored three times is kept apart for 7 days, up to 10 MB in all, so that a fix can be tried on it. The rest goes on.</p>
+</div>
+<div class="stack">
+{%- if report.damaged_backlog %}
+<p class="banner" data-variant="warning">The Backlog was found damaged, and what could still be read was kept. The damaged file is <code>backlog.damaged</code> in the data directory, for SQLite's own tools. Delete it once it is of no more use.</p>
+{%- endif %}
+{%- if report.set_aside.envelopes == 0 %}
+<p>Nothing is set aside.</p>
+{%- else %}
+<p>{{ self.set_aside() }}</p>
+<table class="listing">
+<caption>The newest</caption>
+<thead><tr><th scope="col">Project</th><th scope="col">Set aside</th><th scope="col">Why the last try failed</th></tr></thead>
+<tbody>
+{%- for one in report.set_aside.last %}
+<tr><td>{{ self.project_name(one.project_id) }}</td><td>{{ self::date(one.set_aside_at) }}</td><td>{{ one.reason }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- endif %}
+</div>
+</section>
+<section class="section-row" aria-labelledby="disk">
+<div>
+<h2 id="disk">Disk</h2>
+<p class="help">Nothing is deleted early to make room. <a href="{{ self.to(SETTINGS) }}">The limits are in Settings.</a></p>
+</div>
+<dl class="facts">
+<dt>Free space</dt>
+<dd>{{ self.free_space() }}</dd>
+<dt>Free-space floor</dt>
+<dd>{{ self.floor() }}</dd>
+<dt>Log disk cap</dt>
+<dd>{{ self.cap() }}</dd>
+</dl>
+</section>
+<section class="section-row" aria-labelledby="memory">
+<div>
+<h2 id="memory">Memory</h2>
+<p class="help">Each release is tested to stay under 100 MB while it takes 10 Events and 200 Logs a second.</p>
+</div>
+<p>{{ self.memory() }}</p>
+</section>
+<section class="section-row" aria-labelledby="notifications">
+<div>
+<h2 id="notifications">Notifications</h2>
+<p class="help">What holds back the Notifications of every Project.</p>
+</div>
+{%- let held = self.notifications() %}
+{%- if held.is_empty() %}
+<p>Nothing holds them back.</p>
+{%- else %}
+<ul class="rows">
+{%- for one in held %}
+<li><p>{{ one }}</p></li>
+{%- endfor %}
+</ul>
+{%- endif %}
+</section>
+</div>

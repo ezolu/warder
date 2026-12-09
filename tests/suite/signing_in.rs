@@ -692,6 +692,8 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let refused = open_until_it_shows(&mut browser, &address, "1 Event too large").await;
     let settings = format!("{path}/projects/1/settings");
     let dropped = open_until_it_shows(&mut browser, &settings, "2 Events").await;
+    let self_health = format!("{path}/organisation/self-health");
+    let self_health = open_until_it_shows(&mut browser, &self_health, "1 Event too large").await;
     let projects = browser.open(&format!("{path}/projects")).await;
     let old = browser
         .submit(&projects, "Create Project", &[("name", "Old")])
@@ -716,6 +718,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let closed = browser.open(&format!("{path}/projects/2/issues")).await;
     assert_eq!(closed.status, 404);
     scheduled.extend([
+        self_health,
         archived,
         not_renamed,
         all_archived,

@@ -86,6 +86,11 @@ impl Room {
         }
     }
 
+    /// How much it holds in all, and how much there is, in bytes.
+    pub fn held(&self) -> (usize, usize) {
+        (self.state().held, self.0.size)
+    }
+
     /// Counts what is there already, whether there is room for it or not.
     pub fn count(&self, sender: Sender, bytes: usize) {
         self.state().add(sender, bytes);

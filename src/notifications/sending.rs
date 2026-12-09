@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    Channels, Connection, LIMITED, Notification, email, from_json, gathering,
+    Channels, Connection, Kind, LIMITED, Notification, Outcome, email, from_json, gathering,
     pausing::{self, Stopped},
     places::{Places, Ready, Turns},
 };
@@ -26,6 +26,25 @@ use crate::{
     storage::{self, timestamp},
 };
 
+/// What holds back Notifications for the whole server.
+#[derive(Default)]
+pub struct ServerHeldBack {
+    pub mail_server: Option<MailServerFails>,
+    /// The providers that limit this server's own address, each with until when they asked, if they said. Then one
+    /// Notification tests whether they still do.
+    pub providers: Vec<(Kind, Option<Timestamp>)>,
+}
+
+/// The installation's mail server failed, and every Notification email through it waits.
+pub struct MailServerFails {
+    /// How often in a row.
+    pub failures: i64,
+    /// What came of the last attempt.
+    pub after: Outcome,
+    /// Until when they wait, before one email tests it.
+    pub until: Option<Timestamp>,
+}
+
 /// How many Issues a Notification names. It says how many there were in all.
 const MOST_NAMED: usize = 20;
 
@@ -36,6 +55,42 @@ impl Channels {
     /// Since when the Operator has muted all Notifications, if they have. Nothing leaves the server then, tests neither.
     pub fn muted_since(&self) -> Option<Timestamp> {
         *self.muted.borrow()
+    }
+
+    /// What holds back Notifications for the whole server, for the Operator: the installation's mail server that fails,
+    /// and providers that limit this server's own address.
+    pub async fn held_back_everywhere(&self) -> Result<ServerHeldBack, storage::Error> {
+        let find = |transaction: &Transaction<'_>| {
+            let mut query = transaction.prepare_cached(
+                "SELECT key, asked_until, next_at, failures, failed_with FROM destinations
+                WHERE key >= 'limited:' AND key < 'limited;' ORDER BY key",
+            )?;
+            let mut rows = query.query([])?;
+            let mut held = ServerHeldBack::default();
+            while let Some(row) = rows.next()? {
+                let key: String = row.get(0)?;
+                let at = |column: usize| -> rusqlite::Result<Option<Timestamp>> {
+                    let value: Option<i64> = row.get(column)?;
+                    value.map(|value| timestamp(column, value)).transpose()
+                };
+                let until = at(1)?.into_iter().chain(at(2)?).max();
+                let failures: Option<i64> = row.get(3)?;
+                let kind = key.strip_prefix("limited:").and_then(Kind::from_key);
+                match (kind, failures, from_json::<Outcome>(row, 4)?) {
+                    (Some(Kind::Email), Some(failures), Some(after)) if failures > 0 => {
+                        held.mail_server = Some(MailServerFails {
+                            failures,
+                            after,
+                            until,
+                        });
+                    }
+                    (Some(Kind::Email), ..) | (None, ..) => {}
+                    (Some(kind), ..) => held.providers.push((kind, until)),
+                }
+            }
+            Ok::<_, storage::Error>(held)
+        };
+        self.storage.read(find).await
     }
 
     /// Mutes all Notifications, or lets them go out again. What waits stays, and what happens meanwhile is not sent later.

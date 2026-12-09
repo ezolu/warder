@@ -65,6 +65,15 @@ impl Settings {
     pub const MOST_DAYS: u32 = 3650;
 }
 
+/// When a limit was found reached.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reached {
+    /// Since when it is, if it still was when last asked.
+    pub since: Option<Timestamp>,
+    /// When it last was.
+    pub last: Option<Timestamp>,
+}
+
 /// What was stored, whose Retention period it follows.
 #[derive(Clone, Copy)]
 pub enum Stored {
@@ -85,6 +94,10 @@ struct Inner {
     data_dir: PathBuf,
     /// When the free space was last asked for, and the answer, if there was one.
     sampled: Mutex<Option<(Timestamp, Option<u64>)>>,
+    /// When the free space was found below the floor, since Warder started.
+    floor: Mutex<Reached>,
+    /// When the Log disk cap last made days of Logs go, if it ever did.
+    cap_reached_at: Mutex<Option<Timestamp>>,
     /// When the next expiry is due, if anything is stored that will expire.
     due: Mutex<Option<Timestamp>>,
     /// When the Log disk cap was last checked.
@@ -101,8 +114,15 @@ impl Keeping {
         disk: Arc<dyn Disk>,
         data_dir: PathBuf,
     ) -> Result<Self, storage::Error> {
-        let read = |main: &Transaction<'_>| Ok::<_, storage::Error>(read_settings(main)?);
-        let settings = storage.read(read).await?;
+        let read = |main: &Transaction<'_>| {
+            let reached = main
+                .query_row("SELECT reached_at FROM log_disk_cap_reached", [], |row| {
+                    storage::timestamp(0, row.get(0)?)
+                })
+                .optional()?;
+            Ok::<_, storage::Error>((read_settings(main)?, reached))
+        };
+        let (settings, cap_reached_at) = storage.read(read).await?;
         let now = clock.now();
         Ok(Self(Arc::new(Inner {
             storage,
@@ -111,6 +131,8 @@ impl Keeping {
             disk,
             data_dir,
             sampled: Mutex::default(),
+            floor: Mutex::default(),
+            cap_reached_at: Mutex::new(cap_reached_at),
             due: Mutex::new(Some(now)),
             cap_checked_at: Mutex::default(),
             sooner: Notify::new(),
@@ -156,23 +178,48 @@ impl Keeping {
     /// Whether there is less free space than the floor, so that Events and Logs are refused. It is asked of the system at
     /// most once a second. If the system cannot say, nothing is refused for that.
     pub fn is_disk_low(&self) -> bool {
+        let available = self.free_space();
+        available.is_some_and(|available| available < self.settings().free_space_floor)
+    }
+
+    /// How many bytes Warder may still write to the disk, if the system can say. It is asked at most once a second.
+    pub fn free_space(&self) -> Option<u64> {
         let now = self.0.clock.now();
         let mut sampled = lock(&self.0.sampled);
-        let available = match *sampled {
-            Some((at, available)) if now < at + SAMPLE_FOR => available,
-            _ => {
-                let available = match self.0.disk.available(&self.0.data_dir) {
-                    Ok(available) => Some(available),
-                    Err(error) => {
-                        tracing::warn!(%error, "the free space on the disk could not be read");
-                        None
-                    }
-                };
-                *sampled = Some((now, available));
-                available
+        if let Some((at, available)) = *sampled
+            && now < at + SAMPLE_FOR
+        {
+            return available;
+        }
+        let available = match self.0.disk.available(&self.0.data_dir) {
+            Ok(available) => Some(available),
+            Err(error) => {
+                tracing::warn!(%error, "the free space on the disk could not be read");
+                None
             }
         };
-        available.is_some_and(|available| available < self.settings().free_space_floor)
+        *sampled = Some((now, available));
+        let is_low =
+            available.is_some_and(|available| available < self.settings().free_space_floor);
+        let mut floor = lock(&self.0.floor);
+        match is_low {
+            true => {
+                floor.since = floor.since.or(Some(now));
+                floor.last = Some(now);
+            }
+            false => floor.since = None,
+        }
+        available
+    }
+
+    /// When the free space was found below the floor, since Warder started.
+    pub fn floor_reached(&self) -> Reached {
+        *lock(&self.0.floor)
+    }
+
+    /// When the Log disk cap last made days of Logs go, if it ever did.
+    pub fn cap_reached_at(&self) -> Option<Timestamp> {
+        *lock(&self.0.cap_reached_at)
     }
 
     /// Something was stored whose day is `day`. It expires once its Retention period is over, and Logs can be over the

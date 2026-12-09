@@ -245,6 +245,7 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /projects/{project}/notifications", MANAGE_CHANNELS, NOTIFICATIONS.to_owned()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
         ("GET /organisation/settings", CHANGE_ORGANISATION, "/organisation/settings".to_owned()),
+        ("GET /organisation/self-health", RUN_INSTALLATION, "/organisation/self-health".to_owned()),
         ("GET /account", Who::EveryMember, "/account".to_owned()),
         ("GET /account/2fa", Who::EveryMember, "/account/2fa".to_owned()),
     ]

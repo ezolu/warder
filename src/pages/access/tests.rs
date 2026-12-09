@@ -11,6 +11,7 @@ use crate::{
     ManualClock,
     cron_monitors::CronMonitors,
     events::Issues,
+    health::{Health, Taken},
     ingest::Ingest,
     keeping::{Keeping, SystemDisk},
     links::{BaseUrl, Links},
@@ -131,11 +132,27 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let links = Links::new(base);
     let outbound = Outbound::default();
+    let channels = Channels::new(
+        storage.clone(),
+        clock.clone(),
+        links.clone(),
+        outbound,
+        None,
+    );
+    let taken = Taken::default();
+    let health = Health::new(
+        storage.clone(),
+        clock.clone(),
+        keeping.clone(),
+        losses.clone(),
+        channels.clone(),
+        taken.clone(),
+    );
     let server = serve(App {
         mailer: None,
         clock: clock.clone(),
-        links: links.clone(),
-        channels: Channels::new(storage.clone(), clock.clone(), links, outbound, None),
+        links,
+        channels,
         people: people.clone(),
         issues: Issues::new(storage.clone(), clock.clone()),
         logs: Logs::new(storage.clone(), Live::default(), clock.clone()),
@@ -146,9 +163,11 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
             storage.clone(),
             keeping.clone(),
             clock,
+            taken,
         ),
         losses,
         keeping,
+        health,
         projects,
     })
     .await;

@@ -13,6 +13,7 @@ use super::{
     Error, Lock,
     backlog::{self, Envelope},
     log_files::OpenLogFiles,
+    progress::Progress,
 };
 use crate::{listening::Arrival, room::Held};
 
@@ -59,12 +60,16 @@ pub(super) struct Writer(mpsc::UnboundedSender<Message>);
 
 impl Writer {
     /// `arrived` is notified whenever something was saved in the Backlog.
-    pub fn start(mut writable: Writable, arrived: Arc<Notify>) -> io::Result<Self> {
+    pub fn start(
+        mut writable: Writable,
+        arrived: Arc<Notify>,
+        progress: Progress,
+    ) -> io::Result<Self> {
         let (sender, messages) = mpsc::unbounded_channel();
         thread::Builder::new()
             .name("writer".to_owned())
             .spawn(move || {
-                let closing = write_until_closed(&mut writable, messages, &arrived);
+                let closing = write_until_closed(&mut writable, messages, &arrived, &progress);
                 drop(writable);
                 for closed in closing {
                     let _ = closed.send(());
@@ -123,6 +128,7 @@ fn write_until_closed(
     writable: &mut Writable,
     mut messages: mpsc::UnboundedReceiver<Message>,
     arrived: &Notify,
+    progress: &Progress,
 ) -> Vec<oneshot::Sender<()>> {
     let mut work = VecDeque::new();
     let mut accepted = VecDeque::new();
@@ -151,7 +157,7 @@ fn write_until_closed(
             next = messages.try_recv().ok();
         }
         if !accepted.is_empty() {
-            save(writable, &mut accepted, arrived);
+            save(writable, &mut accepted, arrived, progress);
         }
         if let Some(work) = work.pop_front() {
             work(writable);
@@ -160,7 +166,12 @@ fn write_until_closed(
 }
 
 /// Saves the first of the envelopes that wait, up to [`SAVED_TOGETHER`].
-fn save(writable: &mut Writable, waiting: &mut VecDeque<Accepted>, arrived: &Notify) {
+fn save(
+    writable: &mut Writable,
+    waiting: &mut VecDeque<Accepted>,
+    arrived: &Notify,
+    progress: &Progress,
+) {
     let mut bytes = 0;
     let before = waiting.iter().take_while(|one| {
         let is_enough = bytes >= SAVED_TOGETHER;
@@ -172,7 +183,10 @@ fn save(writable: &mut Writable, waiting: &mut VecDeque<Accepted>, arrived: &Not
     let envelopes = accepted.iter().map(|one| &one.envelope);
     let result = backlog::save(&mut writable.backlog, envelopes);
     match &result {
-        Ok(()) => arrived.notify_one(),
+        Ok(()) => {
+            progress.saved(&writable.backlog);
+            arrived.notify_one();
+        }
         Err(error) => tracing::error!(%error, "the Backlog could not be written"),
     }
     for Accepted {

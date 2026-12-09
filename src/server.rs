@@ -27,6 +27,7 @@ use crate::{
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
+    health::{Health, Taken},
     ingest::Ingest,
     keeping::{Disk, Expiring, Keeping},
     links::Links,
@@ -161,12 +162,14 @@ impl Server {
         let data_dir = config.data_dir.clone();
         let keeping = Keeping::load(storage.clone(), clock.clone(), config.disk, data_dir).await?;
         let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
+        let taken = Taken::default();
         let ingest = Ingest::new(
             projects.clone(),
             losses.clone(),
             storage.clone(),
             keeping.clone(),
             clock.clone(),
+            taken.clone(),
         );
         let context = commands::Context {
             people: people.clone(),
@@ -200,6 +203,14 @@ impl Server {
         let notifying = Notifying::start(channels.clone()).await?;
         let purging = Purging::start(projects.clone());
         let expiring = Expiring::start(keeping.clone());
+        let health = Health::new(
+            storage.clone(),
+            clock.clone(),
+            keeping.clone(),
+            losses.clone(),
+            channels.clone(),
+            taken,
+        );
         let app = App {
             links,
             channels: channels.clone(),
@@ -212,6 +223,7 @@ impl Server {
             losses,
             projects,
             keeping: keeping.clone(),
+            health,
             mailer,
         };
         let processing = Processing::start(

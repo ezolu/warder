@@ -23,6 +23,7 @@ mod members;
 mod organisation;
 mod password;
 mod projects;
+mod self_health;
 mod settings;
 mod setup;
 mod sign_in;
@@ -35,8 +36,8 @@ use std::time::Duration;
 
 use axum::{
     Router,
-    extract::FromRef,
-    http::{HeaderValue, header},
+    extract::{FromRef, State},
+    http::{HeaderValue, StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
 };
@@ -48,6 +49,7 @@ use crate::{
     Clock,
     cron_monitors::CronMonitors,
     events::Issues,
+    health::Health,
     ingest::{self, Ingest},
     keeping::Keeping,
     links::{Link, Links},
@@ -73,6 +75,7 @@ pub struct App {
     pub losses: Losses,
     pub ingest: Ingest,
     pub keeping: Keeping,
+    pub health: Health,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
     pub mailer: Option<Mailer>,
 }
@@ -106,7 +109,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let runs_installation = Access::Operator;
     let before_2fa = Access::BeforeTwoFactor;
     let routes = Routes::new(app)
-        .get("/up", Access::Anyone, async || "ok\n")
+        .get("/up", Access::Anyone, up)
         .get("/assets/{name}", Access::Anyone, assets::serve)
         .get("/", reads, dashboard::page)
         .get("/projects", reads, projects::list)
@@ -358,6 +361,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         )
         .post(settings::RETENTION, runs_installation, settings::keep)
         .post(settings::DISK, runs_installation, settings::protect_disk)
+        .get(self_health::PAGE, runs_installation, self_health::page)
         .get(account::PAGE, reads, account::page)
         .post(account::NAME, reads, account::rename)
         .post(account::PASSWORD, reads, account::change_password)
@@ -390,6 +394,15 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .into_router()
         .layer(middleware::map_response(protect));
     (router, added)
+}
+
+/// Answers an outside check: `200` while the server runs and processing gets on, and `503` once it is stuck. It says
+/// nothing more, as anyone may ask.
+async fn up(State(app): State<App>) -> Response {
+    match app.health.is_stuck() {
+        true => (StatusCode::SERVICE_UNAVAILABLE, "stuck\n").into_response(),
+        false => "ok\n".into_response(),
+    }
 }
 
 /// The browser may load styles and images from Warder, and send forms to it. Nothing else.

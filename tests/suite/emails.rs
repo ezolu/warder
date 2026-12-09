@@ -2,6 +2,7 @@
 
 use crate::{
     alerting::{MINUTE, PAGE, Team},
+    self_health::{open_self_health, section},
     support::{
         browser::{Browser, Page},
         internet::Internet,
@@ -519,6 +520,13 @@ async fn when_the_installations_mail_server_fails_every_notification_email_waits
         assert!(waits.contains(">Paused</span>"), "{waits}");
     }
     assert!(row(&page.html, "On call").contains(">On</span>"));
+    let health = open_self_health(&mut team.browser).await;
+    let notifications = section(&health, "Notifications");
+    let fails = "The mail server failed 2 times in a row, so every Notification email waits until 1 Jan 2030, \
+        00:01 UTC. The last time: The receiver took longer than 10 seconds.";
+    assert_eq!(notifications, fails);
+    let dashboard = team.browser.open("/").await;
+    dashboard.shows("Self-health needs attention.</b> The mail server fails.");
 
     // Then one email tests it, and the rest follow. Only a refusal of the recipient stops a Channel.
     mail.recover();
@@ -553,6 +561,11 @@ async fn when_the_installations_mail_server_fails_every_notification_email_waits
     for name in ["Desk", "Desk too", "Hana’s inbox"] {
         assert!(row(&page.html, name).contains(">On</span>"), "{name}");
     }
+    let health = open_self_health(&mut team.browser).await;
+    assert_eq!(
+        section(&health, "Notifications"),
+        "Nothing holds them back."
+    );
     // Only to drop what waits for the stopped one once it waited a day.
     team.until_sleeps_for(86_000.0, 86_400.0).await;
     assert!(mail.is_empty());

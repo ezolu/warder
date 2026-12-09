@@ -6,6 +6,7 @@ mod clock;
 mod commands;
 mod cron_monitors;
 mod events;
+mod health;
 mod ingest;
 mod keeping;
 mod links;

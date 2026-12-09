@@ -22,6 +22,9 @@
 {%- endfor %}
 </nav>
 </header>
+{%- if let Some(warning) = warning %}
+{{ warning }}
+{%- endif %}
 <div class="figures">
 {%- for (name, count, shown, had) in all.each() %}
 <a data-figure="{{ name }}" href="{{ self.list(None, *had) }}"><span>{{ shown }}</span> <b>{{ self::number(*count) }}</b></a>

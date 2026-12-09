@@ -586,6 +586,7 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "downtimes",
     "keeping",
     "listening",
+    "log_disk_cap_reached",
     "migrations",
     "notifying",
     "organisations",

@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::{
     purging::fill,
+    self_health::{open_self_health, section, until_it_says},
     support::{
         browser::{Browser, Page},
         leftovers::{dangling, left_of},
@@ -272,6 +273,15 @@ async fn below_the_free_space_floor_events_and_logs_are_refused_and_check_ins_st
     sdk.check_in(&check_in).await;
     open_until_it_shows(&mut browser, "/projects/1/cron-monitors", "<b>backup</b>").await;
 
+    // The Operator learns of it.
+    let health = open_self_health(&mut browser).await;
+    let disk = section(&health, "Disk");
+    let reached = "Free-space floor 512 MB. Reached since 1 Jan 2030, 00:00 UTC: Events and Logs are refused, and \
+        Check-ins still taken.";
+    assert!(disk.contains(reached), "{disk}");
+    let dashboard = browser.open("/").await;
+    dashboard.shows("Self-health needs attention.</b> The disk is below the free-space floor.");
+
     // Nothing is deleted early.
     server.clock.advance(Duration::from_secs(10));
     let line = "Refused in the last 24 hours:</b> 2 Logs while the disk of the server was nearly full, 1 Event \
@@ -287,6 +297,16 @@ async fn below_the_free_space_floor_events_and_logs_are_refused_and_check_ins_st
     sdk.capture(&event_id(3), &json!({ "message": "Found" }))
         .await;
     open_until_it_shows(&mut browser, "/projects/1/issues", "Found").await;
+    let health = open_self_health(&mut browser).await;
+    let disk = section(&health, "Disk");
+    assert!(
+        disk.contains("Free-space floor 512 MB. Last reached 1 Jan 2030, 00:00 UTC."),
+        "{disk}"
+    );
+    // The refusals still do, for a day.
+    let dashboard = browser.open("/").await;
+    let warning = "Self-health needs attention.</b> Data was refused because the server could not take it. <a";
+    dashboard.shows(warning);
 }
 
 const SETTINGS: &str = "/organisation/settings";
@@ -425,6 +445,11 @@ async fn over_the_log_disk_cap_the_oldest_whole_days_go_first_unless_an_operator
         }
     };
     soon(is_gone).await;
+    let reached = "Log disk cap 3.1 MB. Last reached 4 Jan 2030, 00:00 UTC: the oldest days of Logs went before \
+        their Retention period.";
+    until_it_says(&mut browser, "Disk", reached).await;
+    let dashboard = browser.open("/").await;
+    dashboard.shows("Self-health needs attention.</b> The Log disk cap made Logs go.");
     let today = "/projects/1/logs?from=2030-01-01T00:00&until=2030-01-04T00:00";
     open_until_counted(&mut browser, today, "info 700").await;
 
@@ -448,6 +473,12 @@ async fn over_the_log_disk_cap_the_oldest_whole_days_go_first_unless_an_operator
     let saved = browser.submit(&saved, "Save disk limits", &fields).await;
     let (_, shown) = saved.form("Save disk limits");
     assert_eq!(shown["log_disk_cap"], "");
+    let health = open_self_health(&mut browser).await;
+    let disk = section(&health, "Disk");
+    assert!(
+        disk.ends_with("Log disk cap Off. Only age removes Logs."),
+        "{disk}"
+    );
     for batch in 3..9 {
         sdk.log(&noisy_logs(2, batch)).await;
     }

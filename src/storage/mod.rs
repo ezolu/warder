@@ -15,6 +15,7 @@ mod backlog;
 mod log_files;
 mod migrations;
 mod payloads;
+mod progress;
 mod readers;
 mod repair;
 mod writer;
@@ -43,14 +44,16 @@ use tokio::{
 };
 
 pub(crate) use self::{
-    backlog::{Envelope, Failed, Queue, Waiting},
+    backlog::{Envelope, Failed, Queue, SetAside, Waiting},
     log_files::{Day, LogFile, LogFiles, TimeLimit},
     payloads::Payloads,
+    progress::Oldest,
     writer::EnvelopeRoom,
 };
 use self::{
     backlog::{Rooms, Turns},
     log_files::OpenLogFiles,
+    progress::Progress,
     readers::Readers,
     writer::{Writable, Writer},
 };
@@ -154,6 +157,8 @@ struct Inner {
     turns: Arc<Mutex<Turns>>,
     /// Read for each round of processing, from what it reads in the Backlog to what it stores.
     rounds: Arc<RwLock<()>>,
+    progress: Progress,
+    data_dir: PathBuf,
 }
 
 /// The main database, in the data directory.
@@ -185,11 +190,12 @@ impl Storage {
         let main_readers = Readers::open(4, || open_read_only(&path))?;
         let path = data_dir.join("backlog.sqlite3");
         let backlog = repair::open(&path, clock)?;
-        // Only processing reads it, one batch at a time.
-        let backlog_readers = Readers::open(1, || open_read_only(&path))?;
+        // Processing reads it one batch at a time, and the Operator's page reads what was set aside.
+        let backlog_readers = Readers::open(2, || open_read_only(&path))?;
         let backlog_rooms = Rooms::new(Sharing::Projects);
         let listening = Listening::new(clock.clone());
         backlog::count(&backlog, &backlog_rooms, &listening)?;
+        let progress = Progress::new(&backlog, clock)?;
         let writable = Writable {
             main,
             backlog,
@@ -197,7 +203,8 @@ impl Storage {
             _lock: lock,
         };
         let arrived = Arc::new(Notify::new());
-        let writer = Writer::start(writable, arrived.clone()).map_err(file_error(data_dir))?;
+        let writer = Writer::start(writable, arrived.clone(), progress.clone())
+            .map_err(file_error(data_dir))?;
         Ok(Self(Arc::new(Inner {
             writer,
             main: main_readers,
@@ -213,6 +220,8 @@ impl Storage {
             check_in_turns: Arc::default(),
             turns: Arc::default(),
             rounds: Arc::default(),
+            progress,
+            data_dir: data_dir.to_owned(),
         })))
     }
 
@@ -351,12 +360,57 @@ impl Storage {
         E: From<Error> + Send + 'static,
     {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
+        let progress = self.0.progress.clone();
         let in_transactions = move |writable: &mut Writable| {
             change(&mut writable.main, work, then)?;
             let backlog = &mut writable.backlog;
-            Ok(backlog::remove(backlog, &processed, &rooms, &listening)?)
+            backlog::remove(backlog, &processed, &rooms, &listening)?;
+            progress.left(backlog, &processed);
+            Ok(())
         };
         self.0.writer.run(in_transactions).await?
+    }
+
+    /// The envelope that has waited longest in the Backlog, if any waits. This reads nothing.
+    pub(crate) fn oldest_waiting(&self) -> Option<Oldest> {
+        self.0.progress.oldest()
+    }
+
+    /// Since when processing has failed to store what waits because of the disk, if it does. This reads nothing.
+    pub(crate) fn disk_fails_since(&self) -> Option<Timestamp> {
+        self.0.progress.disk_fails_since()
+    }
+
+    /// How much the Backlog holds, and how much it may, in bytes: of Check-ins, and of the rest. This reads nothing.
+    pub(crate) fn backlog_held(&self) -> [(usize, usize); 2] {
+        [Queue::CheckIns, Queue::EventsAndLogs].map(|queue| self.backlog_room(queue).held())
+    }
+
+    /// What was set aside, and is still kept.
+    pub(crate) async fn set_aside(&self) -> Result<SetAside, Error> {
+        self.0
+            .backlog
+            .run(|backlog| backlog::set_aside(backlog))
+            .await?
+    }
+
+    /// Whether anything was set aside, and is still kept.
+    pub(crate) async fn has_set_aside(&self) -> Result<bool, Error> {
+        self.0
+            .backlog
+            .run(|backlog| backlog::has_set_aside(backlog))
+            .await?
+    }
+
+    /// Whether the Backlog was found damaged and replaced, and the damaged file is still kept beside it.
+    pub(crate) async fn has_damaged_backlog(&self) -> Result<bool, Error> {
+        let path = self.0.data_dir.join(repair::DAMAGED);
+        finished(spawn_blocking(move || fs::exists(&path).map_err(file_error(&path))).await)
+    }
+
+    /// Processing says that storing failed because of the disk, or that it worked.
+    pub(crate) fn disk_failed(&self, fails: bool) {
+        self.0.progress.disk_failed(fails);
     }
 
     /// Processing holds this from the moment it reads envelopes in the Backlog until it has stored what was in them.
@@ -373,8 +427,11 @@ impl Storage {
     /// and gives back their room. Returns how many there were: fewer than `most` once none are left.
     pub(crate) async fn purge_backlog(&self, sender: Sender, most: usize) -> Result<usize, Error> {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
+        let progress = self.0.progress.clone();
         let purge = move |writable: &mut Writable| {
-            backlog::purge(&mut writable.backlog, sender, most, &rooms, &listening)
+            let purged = backlog::purge(&mut writable.backlog, sender, most, &rooms, &listening)?;
+            progress.some_left(&writable.backlog);
+            Ok(purged)
         };
         self.0.writer.run(purge).await?
     }
@@ -429,10 +486,15 @@ impl Storage {
         now: Timestamp,
     ) -> Result<Failed, Error> {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
+        let progress = self.0.progress.clone();
         let count = move |writable: &mut Writable| {
             let backlog = &mut writable.backlog;
             let failed = (envelope, sender);
-            backlog::count_failure(backlog, failed, &reason, now, &rooms, &listening)
+            let failed = backlog::count_failure(backlog, failed, &reason, now, &rooms, &listening)?;
+            if let Failed::SetAside(_) = failed {
+                progress.left(backlog, &[envelope]);
+            }
+            Ok(failed)
         };
         self.0.writer.run(count).await?
     }

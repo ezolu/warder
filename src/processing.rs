@@ -174,6 +174,7 @@ impl Rounds {
             Ok(waiting) if waiting.is_empty() => return Next::Now,
             Ok(waiting) => waiting,
             Err(error) => {
+                self.storage.disk_failed(true);
                 tracing::error!(%error, "the Backlog could not be read, and will be tried again");
                 return Next::At(self.clock.now() + RETRY);
             }
@@ -184,6 +185,9 @@ impl Rounds {
             // Those of a Project keep their order, so after one that failed the rest of them wait too.
             group.retain(|one| !self.paused.contains_key(&(one.queue, one.sender)));
             let Err(error) = self.process(group.clone()).await else {
+                if !group.is_empty() {
+                    self.storage.disk_failed(false);
+                }
                 continue;
             };
             if let [one] = &group[..] {
@@ -262,6 +266,7 @@ impl Rounds {
         let now = self.clock.now();
         let project = sender.project_id;
         if !error.is_of_the_envelope() {
+            self.storage.disk_failed(true);
             tracing::error!(project, %error, "an envelope could not be stored, and will be tried again");
             self.paused.insert((queue, sender), now + RETRY);
             return;

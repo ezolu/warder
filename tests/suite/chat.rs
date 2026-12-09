@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     alerting::{MINUTE, PAGE, Team},
+    self_health::{open_self_health, section},
     support::{browser::Page, internet::Receiver, sdk::open_until_it_shows, soon},
 };
 
@@ -591,6 +592,13 @@ async fn a_limit_on_the_servers_own_address_pauses_the_provider_for_everyone_and
     }
     let row = channel_row(&tested.html, "Slack");
     assert!(row.contains(">On</span>"), "{row}");
+    let health = open_self_health(&mut team.browser).await;
+    assert_eq!(
+        section(&health, "Notifications"),
+        "Discord limits what this server sends, so all of its Channels wait until 1 Jan 2030, 00:10 UTC."
+    );
+    let dashboard = team.browser.open("/").await;
+    dashboard.shows("Self-health needs attention.</b> A provider limits this server.");
 
     // Meanwhile, only the others send.
     team.notify("Notified", &["channel-2", "channel-3", "channel-4"])
@@ -621,6 +629,11 @@ async fn a_limit_on_the_servers_own_address_pauses_the_provider_for_everyone_and
         let row = channel_row(&page.html, name);
         assert!(row.contains(">On</span>"), "{row}");
     }
+    let health = open_self_health(&mut team.browser).await;
+    assert_eq!(
+        section(&health, "Notifications"),
+        "Nothing holds them back."
+    );
 }
 
 #[tokio::test]

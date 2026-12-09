@@ -28,6 +28,7 @@ use crate::{
     Clock,
     cron_monitors::CheckIn,
     events::{hex_id, parse_payload},
+    health::Taken,
     keeping::Keeping,
     listening::Period,
     logs,
@@ -80,6 +81,8 @@ pub struct Ingest {
     check_in_memory: Room,
     check_in_windows: Room,
     check_in_limit: CheckInLimit,
+    /// What was answered `200` lately, for the Operator.
+    taken: Taken,
 }
 
 impl ItemHeader {
@@ -201,8 +204,10 @@ impl Ingest {
         storage: Storage,
         keeping: Keeping,
         clock: Clock,
+        taken: Taken,
     ) -> Self {
         Self {
+            taken,
             check_in_memory: Room::new(CHECK_IN_MEMORY, Sharing::Projects),
             check_in_windows: Room::new(CHECK_IN_WINDOWS, Sharing::Projects),
             check_in_limit: CheckInLimit::new(clock.clone()),
@@ -727,6 +732,14 @@ impl Ingest {
             items,
         };
         let saved = self.storage.accept(envelope, room).await;
+        if saved.is_ok() {
+            let events = i64::from(event_id.is_some());
+            let (logs, check_ins) = match queue {
+                Queue::CheckIns => (0, count),
+                Queue::EventsAndLogs => (count, 0),
+            };
+            self.taken.add(self.clock.now(), events, logs, check_ins);
+        }
         saved.map_err(|_| {
             if event_id.is_some() {
                 self.count_refused(sender, Kind::Events, Reason::NotSaved, 1);

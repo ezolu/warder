@@ -20,6 +20,7 @@ use super::{
     issues::list::of_figure,
     number,
     projects::{self, FirstProject},
+    self_health::{self, Warning},
     visit::Visit,
 };
 use crate::{
@@ -92,6 +93,8 @@ struct Dashboard<'a> {
     projects: Vec<Figures<'a>>,
     regressions: Vec<(Issue, Timestamp)>,
     newest: Vec<(Issue, Timestamp)>,
+    /// For an Operator, when self-health needs attention.
+    warning: Option<Warning>,
 }
 
 #[derive(Template)]
@@ -99,6 +102,7 @@ struct Dashboard<'a> {
 struct Empty<'a> {
     organisation: &'a str,
     first_project: FirstProject<'a>,
+    warning: Option<Warning>,
 }
 
 /// What is counted of one Project, or of all if it has none.
@@ -187,10 +191,12 @@ pub async fn page(
     let range = range.ok_or(Failure::NotFound)?;
     let projects = app.projects.all(&member.organisation).await?;
     let section = Some(Section::Dashboard);
+    let warning = self_health::warning(&app, &member).await?;
     if projects.is_empty() {
         let middle = Empty {
             organisation: &member.organisation.name,
             first_project: projects::first(&visit, &member),
+            warning,
         };
         return frames::signed_in(&visit, &member, section, "Dashboard", &middle);
     }
@@ -218,6 +224,7 @@ pub async fn page(
         projects: figures,
         regressions,
         newest,
+        warning,
     };
     frames::signed_in(&visit, &member, section, "Dashboard", &middle)
 }

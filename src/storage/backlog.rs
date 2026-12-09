@@ -567,3 +567,52 @@ pub(super) fn expire(backlog: &mut Connection, now: Timestamp) -> Result<Option<
     let first = first.and_then(|stored| Timestamp::from_millisecond(stored).ok());
     Ok(first.and_then(|first| first.checked_add(KEPT_ASIDE).ok()))
 }
+
+/// What was set aside and is still kept, for the Operator.
+#[derive(Debug, Default)]
+pub(crate) struct SetAside {
+    pub envelopes: i64,
+    /// What they take, in bytes.
+    pub bytes: i64,
+    /// The last ones, the newest first.
+    pub last: Vec<OneSetAside>,
+}
+
+/// An envelope that was set aside.
+#[derive(Debug)]
+pub(crate) struct OneSetAside {
+    pub project_id: i64,
+    pub set_aside_at: Timestamp,
+    /// Why its last try failed.
+    pub reason: String,
+}
+
+/// How many of the last ones [`set_aside`] reads.
+const LAST_SET_ASIDE: i64 = 10;
+
+/// What was set aside. There is at most 10 MB of it.
+pub(super) fn set_aside(backlog: &Connection) -> Result<SetAside, Error> {
+    let sql = "SELECT count(*), coalesce(sum(length(items)), 0) FROM set_aside";
+    let (envelopes, bytes) = backlog.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    let mut last = backlog.prepare(
+        "SELECT project_id, set_aside_at, reason FROM set_aside ORDER BY id DESC LIMIT ?1",
+    )?;
+    let last = last.query_map([LAST_SET_ASIDE], |row| {
+        Ok(OneSetAside {
+            project_id: row.get(0)?,
+            set_aside_at: timestamp(1, row.get(1)?)?,
+            reason: row.get(2)?,
+        })
+    })?;
+    Ok(SetAside {
+        envelopes,
+        bytes,
+        last: last.collect::<Result<_, _>>()?,
+    })
+}
+
+/// Whether anything was set aside.
+pub(super) fn has_set_aside(backlog: &Connection) -> Result<bool, Error> {
+    let sql = "SELECT EXISTS (SELECT 1 FROM set_aside)";
+    Ok(backlog.query_row(sql, [], |row| row.get(0))?)
+}

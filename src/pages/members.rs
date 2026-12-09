@@ -533,6 +533,7 @@ async fn draw(
         tabs: Tabs {
             visit,
             member,
+            is_operator: app.people.is_operator(member),
             open: Tab::Members,
         },
         members: app.people.members(&member.organisation).await?,
