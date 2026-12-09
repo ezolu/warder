@@ -54,4 +54,4 @@ jobs:
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
       - name: Certificates
-        run: cargo test --locked certificates:: -- --ignored
+        run: "cargo test --locked certificates:: -- --ignored"
