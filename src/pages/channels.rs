@@ -25,7 +25,8 @@ use super::{
 use crate::{
     links::Link,
     notifications::{
-        AlertRule, Channel, Happenings, HeldBack, Saved, Settings, TestState,
+        AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Reconnect,
+        Saved, Settings, TestState,
         webhook::{Address, LONGEST_ADDRESS, Secret},
     },
     people::{LONGEST_NAME, Member, name_problem},
@@ -37,6 +38,7 @@ pub const PAGE: &str = "notifications";
 
 /// What was just done.
 enum Done {
+    Added,
     Saved,
     Deleted,
     RuleSaved,
@@ -52,8 +54,11 @@ pub struct Asked {
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Typed {
+    kind: String,
     name: String,
     address: String,
+    token: String,
+    chat: String,
 }
 
 #[derive(Deserialize)]
@@ -66,12 +71,23 @@ pub struct Switch {
 struct Problems {
     name: Option<&'static str>,
     address: Option<&'static str>,
+    token: Option<&'static str>,
+    chat: Option<&'static str>,
+}
+
+/// What was read from a form for a Channel. What may be left out is `None`.
+struct Read {
+    name: String,
+    address: Option<Address>,
+    token: Option<BotToken>,
+    chat: Option<ChatId>,
 }
 
 /// A form that was not accepted: what was typed, and what is wrong with it.
 struct Refused {
     /// The Channel that it was about, or `None` for a new one.
     channel: Option<i64>,
+    kind: Kind,
     typed: Typed,
     problems: Problems,
 }
@@ -231,8 +247,12 @@ impl Notifications<'_> {
         }
     }
 
-    fn is_adding(&self) -> bool {
-        self.channels.is_empty() || self.refused(None).is_some()
+    fn is_adding(&self, kind: &Kind) -> bool {
+        self.refused(None).is_some_and(|it| it.kind == *kind)
+    }
+
+    fn kinds() -> [Kind; 6] {
+        Kind::ALL
     }
 
     fn is_changing(&self, channel: &Channel) -> bool {
@@ -302,64 +322,139 @@ impl Notifications<'_> {
         }
     }
 
-    fn fields_to_add(&self) -> String {
-        let refused = self.refused(None);
+    fn fields_to_add(&self, kind: &Kind) -> String {
+        let refused = self.refused(None).filter(|it| it.kind == *kind);
         let name = refused.map_or("", |it| &it.typed.name);
-        draw_fields(refused, "", name, None)
+        draw_fields(*kind, refused, &format!("-{}", kind.key()), name, false)
     }
 
     fn fields_to_change(&self, channel: &Channel) -> String {
         let refused = self.refused(Some(channel.id));
         let name = refused.map_or(&channel.name, |it| &it.typed.name);
         let of_channel = format!("-{}", channel.id);
-        draw_fields(refused, &of_channel, name, Some("Keep the one it has"))
+        draw_fields(channel.kind, refused, &of_channel, name, true)
     }
 }
 
-/// The fields for a Channel, whose ids end with `id`. The address is what was typed and not saved, never a saved one.
+/// What the field of an address says, for each kind of Channel that has one.
+fn address_help(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Slack => {
+            "The address of an incoming webhook of a Slack app, such as https://hooks.slack.com/services/…. It is \
+            not shown again."
+        }
+        Kind::Mattermost => {
+            "The address of an incoming webhook, from Integrations in Mattermost. It is not shown again."
+        }
+        Kind::Discord => {
+            "The address of a webhook, from Integrations in the settings of a Discord channel. It is not shown again."
+        }
+        Kind::Teams => {
+            "The address of a workflow in Teams that posts to a chat or channel when a webhook request is received, \
+            and that anyone may start. It is not shown again."
+        }
+        Kind::Webhook | Kind::Telegram => {
+            "Where requests are sent, such as https://example.com/hooks/1. It is not shown again."
+        }
+    }
+}
+
+/// The fields for a Channel of the kind `kind`, whose ids end with `id`. What connects it is what was typed and not
+/// saved, never a saved one. If it is `changing`, that may be left out.
 fn draw_fields(
+    kind: Kind,
     refused: Option<&Refused>,
     id: &str,
     name: &str,
-    without_address: Option<&str>,
+    changing: bool,
 ) -> String {
     let problem = |of: fn(&Problems) -> Option<&'static str>| of(&refused?.problems);
-    let (name_id, address_id) = (format!("name{id}"), format!("address{id}"));
-    let mut address = Field::new("Address", "address", "url", "off")
-        .id(&address_id)
-        .value(refused.map_or("", |it| &it.typed.address))
-        .longest(LONGEST_ADDRESS)
-        .help(
-            "Where requests are sent, such as https://example.com/hooks/1. It is not shown again.",
-        )
-        .problem(problem(|it| it.address));
-    if let Some(shown) = without_address {
-        address = address.optional(shown);
-    }
+    let typed = |of: fn(&Typed) -> &String| refused.map_or("", |it| of(&it.typed).as_str());
+    let ids = ["name", "address", "token", "chat"].map(|field| format!("{field}{id}"));
     let name = Field::new("Name", "name", "text", "off")
-        .id(&name_id)
+        .id(&ids[0])
         .value(name)
         .longest(LONGEST_NAME)
         .problem(problem(|it| it.name));
-    focus_on_problem([name, address])
+    let fields = match kind {
+        Kind::Telegram => {
+            let token = Field::new("Bot token", "token", "text", "off")
+                .id(&ids[2])
+                .value(typed(|it| &it.token))
+                .help("What BotFather gave when the bot was made. It is not shown again.")
+                .problem(problem(|it| it.token));
+            let chat = Field::new("Chat", "chat", "text", "off")
+                .id(&ids[3])
+                .value(typed(|it| &it.chat))
+                .help(
+                    "The id of the chat, group or channel, such as -1001234567890, or a public channel’s name, such \
+                    as @shop_alerts. Add the bot there first.",
+                )
+                .problem(problem(|it| it.chat));
+            let (token, chat) = match changing {
+                true => (keep_field(token), keep_field(chat)),
+                false => (token, chat),
+            };
+            vec![name, token, chat]
+        }
+        kind => {
+            let address = Field::new("Address", "address", "url", "off")
+                .id(&ids[1])
+                .value(typed(|it| &it.address))
+                .longest(LONGEST_ADDRESS)
+                .help(address_help(kind))
+                .problem(problem(|it| it.address));
+            let address = match changing {
+                true => keep_field(address),
+                false => address,
+            };
+            vec![name, address]
+        }
+    };
+    focus_on_problem(fields)
         .iter()
         .map(ToString::to_string)
         .collect()
 }
 
+fn keep_field(field: Field<'_>) -> Field<'_> {
+    field.optional("Keep the one it has")
+}
+
 impl Typed {
-    /// The name and the address. The latter may only be empty if the Channel `has_one`.
-    fn read(&self, has_one: bool) -> Result<(String, Option<Address>), Problems> {
+    /// The kind of Channel that the form is for.
+    fn kind(&self) -> Option<Kind> {
+        Kind::from_key(&self.kind)
+    }
+
+    /// The name, and what connects a Channel of the kind `kind`. That may only be left out if the Channel `has_one`.
+    fn read(&self, kind: Kind, has_one: bool) -> Result<Read, Problems> {
+        fn parse<T: std::str::FromStr<Err = &'static str>>(
+            typed: &str,
+            needed: bool,
+        ) -> Result<Option<T>, &'static str> {
+            match typed.trim() {
+                "" if !needed => Ok(None),
+                typed => typed.parse().map(Some),
+            }
+        }
         let name = self.name.trim();
-        let address = match self.address.trim() {
-            "" if has_one => Ok(None),
-            typed => typed.parse().map(Some),
-        };
-        match (name_problem(name), address) {
-            (None, Ok(address)) => Ok((name.to_owned(), address)),
-            (name, address) => Err(Problems {
+        let is_telegram = kind == Kind::Telegram;
+        let address = parse(&self.address, !is_telegram && !has_one);
+        let token = parse(&self.token, is_telegram && !has_one);
+        let chat = parse(&self.chat, is_telegram && !has_one);
+        match (name_problem(name), address, token, chat) {
+            (None, Ok(address), Ok(token), Ok(chat)) => Ok(Read {
+                name: name.to_owned(),
+                address,
+                token,
+                chat,
+            }),
+            (name, address, token, chat) => Err(Problems {
                 name,
                 address: address.err(),
+                token: token.err(),
+                chat: chat.err(),
             }),
         }
     }
@@ -373,6 +468,7 @@ pub async fn page(
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
     let news = match asked.done.as_str() {
+        "added" => News::Done(Done::Added),
         "saved" => News::Done(Done::Saved),
         "deleted" => News::Done(Done::Deleted),
         "rule-saved" => News::Done(Done::RuleSaved),
@@ -437,17 +533,29 @@ pub async fn add(
     open: OpenProject,
     Form(typed): Form<Typed>,
 ) -> Result<Response, Failure> {
-    let news = match typed.read(false) {
-        Ok((name, Some(address))) => {
-            let adding = app
-                .channels
-                .add_webhook(&member, &open.project, name, address);
-            News::Secret(adding.await?, false)
+    let kind = typed.kind().ok_or(Failure::NotFound)?;
+    let (channels, project) = (&app.channels, &open.project);
+    let news = match typed.read(kind, false) {
+        Ok(read) => {
+            let connect = match (kind, read.address, read.token, read.chat) {
+                (Kind::Webhook, Some(address), ..) => {
+                    let adding = channels.add_webhook(&member, project, read.name, address);
+                    let news = News::Secret(adding.await?, false);
+                    return draw(&app, &visit, &member, &open, news).await;
+                }
+                (Kind::Telegram, _, Some(token), Some(chat)) => Connect::Telegram { token, chat },
+                (kind, Some(address), ..) => Connect::Chat(kind, address),
+                // Without them it was refused.
+                _ => return Err(Failure::NotFound),
+            };
+            channels
+                .add_chat(&member, project, read.name, connect)
+                .await?;
+            return Ok(back(&app, &member, &open, "?done=added"));
         }
-        // Without one it was refused.
-        Ok((_, None)) => return Err(Failure::NotFound),
         Err(problems) => News::Refused(Refused {
             channel: None,
+            kind,
             typed,
             problems,
         }),
@@ -463,18 +571,25 @@ pub async fn change(
     ChannelId(channel): ChannelId,
     Form(typed): Form<Typed>,
 ) -> Result<Response, Failure> {
-    match typed.read(true) {
-        Ok((name, address)) => {
+    let kind = typed.kind().ok_or(Failure::NotFound)?;
+    match typed.read(kind, true) {
+        Ok(read) => {
             let project = &open.project;
+            let reconnect = match (read.address, read.token, read.chat) {
+                (Some(address), ..) => Some(Reconnect::Address(address)),
+                (None, None, None) => None,
+                (None, token, chat) => Some(Reconnect::Telegram { token, chat }),
+            };
             let changing = app
                 .channels
-                .change(&member, project, channel, name, address);
+                .change(&member, project, channel, read.name, reconnect);
             found(changing.await?)?;
             Ok(back(&app, &member, &open, "?done=saved"))
         }
         Err(problems) => {
             let refused = Refused {
                 channel: Some(channel),
+                kind,
                 typed,
                 problems,
             };

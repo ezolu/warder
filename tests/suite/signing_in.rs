@@ -394,14 +394,14 @@ async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
     let none = browser.open(&settings.link("Notifications").unwrap()).await;
     none.shows("No Channels yet.");
     let fields = [("name", "On call"), ("address", "https://example.com/")];
-    let first = browser.submit(&none, "Add Channel", &fields).await;
-    let second = browser.submit(&first, "Add Channel", &fields).await;
+    let first = browser.submit(&none, "Add webhook Channel", &fields).await;
+    let second = browser.submit(&first, "Add webhook Channel", &fields).await;
     second.shows("The Channel was added.");
     // There is no such host in a test.
     let tested = browser.submit(&second, "Send test", &[]).await;
     tested.shows("The host in the address was not found.");
     let mut pages = vec![none, first, second];
-    for button in ["Add Channel", "Save Channel"] {
+    for button in ["Add webhook Channel", "Save Channel"] {
         let fields = [("name", ""), ("address", "nowhere")];
         let refused = browser.submit(&tested, button, &fields).await;
         assert_eq!(refused.status, 422);

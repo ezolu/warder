@@ -53,7 +53,7 @@ impl Team {
             ("name", "On call"),
             ("address", "https://hooks.example.com/in"),
         ];
-        let added = browser.submit(&page, "Add Channel", &fields).await;
+        let added = browser.submit(&page, "Add webhook Channel", &fields).await;
         let secret = added.code().into_iter().find(|it| it.starts_with("whsec_"));
         Self {
             server,
@@ -72,7 +72,10 @@ impl Team {
         let page = self.browser.open(PAGE).await;
         let address = format!("https://{host}/in");
         let fields = [("name", name), ("address", &address)];
-        let added = self.browser.submit(&page, "Add Channel", &fields).await;
+        let added = self
+            .browser
+            .submit(&page, "Add webhook Channel", &fields)
+            .await;
         added.shows("The Channel was added.");
         receiver
     }

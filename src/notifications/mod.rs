@@ -3,6 +3,7 @@
 //! What a Channel connects to, with its secrets, is a [`Connection`]. It is read only to send something. A [`Channel`],
 //! which the pages show, has nothing of it.
 
+mod chat;
 mod gathering;
 mod pausing;
 mod places;
@@ -13,17 +14,20 @@ pub mod webhook;
 
 use std::sync::Arc;
 
+use aws_lc_rs::digest;
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
 
 pub use self::{
+    chat::{BotToken, ChatId},
     pausing::Stop,
     rules::{AlertRule, Happenings, Saved, Settings},
     sending::Notifying,
 };
 use self::{
+    chat::{Chat, Telegram},
     places::Places,
     testing::Tests,
     webhook::{Address, Secret, Webhook},
@@ -43,6 +47,7 @@ use crate::{
 pub struct Channel {
     pub id: i64,
     pub name: String,
+    pub kind: Kind,
     pub is_on: bool,
     /// The last test since it has had this connection.
     pub test: Option<Test>,
@@ -67,6 +72,10 @@ pub enum HeldBack {
     },
     /// Because the receiver asked to be left alone for so long.
     Asked {
+        until: Timestamp,
+    },
+    /// Because the provider limits this server, and so every Channel of it.
+    Limited {
         until: Timestamp,
     },
     /// It sent 5 quickly, and the next waits for its turn.
@@ -103,6 +112,8 @@ pub enum Outcome {
     /// With this HTTP status, which can also be a refusal.
     Answered(u16),
     Failed(Problem),
+    /// The provider said that it limits this server's own address, and so all of its Channels.
+    Limited,
 }
 
 impl Outcome {
@@ -122,6 +133,10 @@ impl Outcome {
             }
             Self::Answered(status) => {
                 return format!("The receiver refused it with the status {status}.");
+            }
+            Self::Limited => {
+                "The provider limits what this server sends, to every one of its Channels, so they all wait. \
+                Nothing is wrong with this Channel."
             }
             Self::Failed(problem) => match problem {
                 Problem::Blocked => {
@@ -159,15 +174,102 @@ struct Attempt {
     wait: Option<SignedDuration>,
 }
 
+/// The kinds of Channel. The name of each is stored, so never rename one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Webhook,
+    Slack,
+    Mattermost,
+    Discord,
+    Telegram,
+    Teams,
+}
+
+impl Kind {
+    pub const ALL: [Self; 6] = [
+        Self::Slack,
+        Self::Mattermost,
+        Self::Discord,
+        Self::Telegram,
+        Self::Teams,
+        Self::Webhook,
+    ];
+
+    /// As it is stored, and as forms send it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Webhook => "webhook",
+            Self::Slack => "slack",
+            Self::Mattermost => "mattermost",
+            Self::Discord => "discord",
+            Self::Telegram => "telegram",
+            Self::Teams => "teams",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.key() == key)
+    }
+
+    /// As people call it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Webhook => "Webhook",
+            Self::Slack => "Slack",
+            Self::Mattermost => "Mattermost",
+            Self::Discord => "Discord",
+            Self::Telegram => "Telegram",
+            Self::Teams => "Teams",
+        }
+    }
+
+    /// The least time between two messages to the same destination (ADR 0024).
+    fn gap(self) -> SignedDuration {
+        match self {
+            Self::Webhook => SignedDuration::ZERO,
+            Self::Slack | Self::Mattermost => SignedDuration::from_secs(1),
+            Self::Discord => SignedDuration::from_secs(2),
+            Self::Telegram => SignedDuration::from_secs(4),
+            Self::Teams => SignedDuration::from_secs(13),
+        }
+    }
+}
+
+/// The key of a destination of the kind `kind`, from what tells it apart, which can be secret.
+fn destination_key(kind: Kind, exactly: &str) -> String {
+    let hash = digest::digest(&digest::SHA256, exactly.as_bytes());
+    format!("{}:{}", kind.key(), hex(hash.as_ref()))
+}
+
+/// In SQL, the key in `destinations` of the pause of the provider of a Channel's `destination`, for everyone. Only
+/// [`pausing`] writes it.
+const LIMITED: &str = "'limited:' || substr(destination, 1, instr(destination, ':') - 1)";
+
 /// How a Channel sends, with its secrets.
 // So it cannot be printed.
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Connection {
     Webhook(Webhook),
+    Slack(Chat),
+    Mattermost(Chat),
+    Discord(Chat),
+    Telegram(Telegram),
+    Teams(Chat),
 }
 
 impl Connection {
+    fn kind(&self) -> Kind {
+        match self {
+            Self::Webhook(_) => Kind::Webhook,
+            Self::Slack(_) => Kind::Slack,
+            Self::Mattermost(_) => Kind::Mattermost,
+            Self::Discord(_) => Kind::Discord,
+            Self::Telegram(_) => Kind::Telegram,
+            Self::Teams(_) => Kind::Teams,
+        }
+    }
+
     /// Sends `notification` in one attempt.
     async fn send(
         &self,
@@ -177,15 +279,72 @@ impl Connection {
     ) -> Attempt {
         match self {
             Self::Webhook(webhook) => webhook.send(connector, notification, now).await,
+            Self::Telegram(telegram) => telegram.send(connector, notification).await,
+            Self::Slack(chat)
+            | Self::Mattermost(chat)
+            | Self::Discord(chat)
+            | Self::Teams(chat) => chat.send(self.kind(), connector, notification).await,
         }
     }
 
-    /// The key of where it sends. Channels with the same one share what the receiver asks for.
+    /// The key of where it sends. Channels with the same one share what the receiver asks for, and the time between two
+    /// messages.
     fn destination(&self) -> String {
         match self {
             Self::Webhook(webhook) => webhook.destination(),
+            Self::Telegram(telegram) => telegram.destination(),
+            Self::Slack(chat)
+            | Self::Mattermost(chat)
+            | Self::Discord(chat)
+            | Self::Teams(chat) => chat.destination(self.kind()),
         }
     }
+
+    /// Changes what it connects to as `change` says. Returns whether `change` is about this kind.
+    fn change(&mut self, change: Reconnect) -> bool {
+        match (self, change) {
+            (Self::Webhook(Webhook { address, .. }), Reconnect::Address(new))
+            | (
+                Self::Slack(Chat { address })
+                | Self::Mattermost(Chat { address })
+                | Self::Discord(Chat { address })
+                | Self::Teams(Chat { address }),
+                Reconnect::Address(new),
+            ) => *address = new,
+            (Self::Webhook(webhook), Reconnect::Secret(secret)) => webhook.secret = secret,
+            (Self::Telegram(telegram), Reconnect::Telegram { token, chat }) => {
+                if let Some(token) = token {
+                    telegram.token = token;
+                }
+                if let Some(chat) = chat {
+                    telegram.chat = chat;
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// What a new chat Channel connects to.
+pub enum Connect {
+    /// Slack, Mattermost, Discord or Teams, with the address of its incoming webhook.
+    Chat(Kind, Address),
+    Telegram {
+        token: BotToken,
+        chat: ChatId,
+    },
+}
+
+/// What changes about what a Channel connects to.
+pub enum Reconnect {
+    /// For a webhook, or a chat's incoming webhook.
+    Address(Address),
+    Secret(Secret),
+    Telegram {
+        token: Option<BotToken>,
+        chat: Option<ChatId>,
+    },
 }
 
 /// One message. Its id and body stay the same however often it is sent, so that a receiver can tell.
@@ -247,16 +406,20 @@ impl Channels {
         // Asked before and after, so that a test that starts or ends meanwhile does not look interrupted.
         let mut under_way = self.tests.under_way();
         let find = move |transaction: &Transaction<'_>| {
-            let mut query = transaction.prepare_cached(
+            let sql = format!(
                 "SELECT id, name, is_on, tested_at, test_outcome,
                     (SELECT count(*) FROM notifications WHERE channel_id = channels.id),
                     (SELECT count(*) FROM notifications JOIN notified_issues ON notification_id = notifications.id
                         WHERE channel_id = channels.id),
                     (SELECT min(due_at) FROM notifications WHERE channel_id = channels.id),
                     stopped_at, stopped_for, paused_until, failed_with, spaced_until,
-                    (SELECT asked_until FROM destinations WHERE key = destination), dropped
-                FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id",
-            )?;
+                    (SELECT asked_until FROM destinations WHERE key = destination),
+                    (SELECT max(coalesce(asked_until, 0), coalesce(next_at, 0)) FROM destinations
+                        WHERE key = {LIMITED}),
+                    dropped, (SELECT key FROM json_each(connection))
+                FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id"
+            );
+            let mut query = transaction.prepare_cached(&sql)?;
             let channels = query.query_map([project], |row| {
                 let outcome = from_json(row, 4)?;
                 let test = row.get::<_, Option<i64>>(3)?.map(|at| {
@@ -278,14 +441,19 @@ impl Channels {
                     true => pausing::held_back(row, 8, now, waiting.is_some())?,
                     false => None,
                 };
+                let kind: String = row.get(16)?;
+                let kind = Kind::from_key(&kind).ok_or_else(|| {
+                    rusqlite::Error::InvalidColumnType(16, "kind".to_owned(), Type::Text)
+                })?;
                 Ok(Channel {
                     id: row.get(0)?,
                     name: row.get(1)?,
+                    kind,
                     is_on,
                     test: test.transpose()?,
                     waiting,
                     held_back,
-                    dropped: row.get(14)?,
+                    dropped: row.get(15)?,
                 })
             })?;
             Ok::<_, storage::Error>(channels.collect::<Result<Vec<_>, _>>()?)
@@ -316,6 +484,38 @@ impl Channels {
             address,
             secret: secret.clone(),
         });
+        self.add(by, project, name, connection).await?;
+        Ok(secret)
+    }
+
+    /// Adds a Channel to a chat. What it connects to cannot be read again.
+    pub async fn add_chat(
+        &self,
+        by: &Member,
+        project: &Project,
+        name: String,
+        connect: Connect,
+    ) -> Result<(), storage::Error> {
+        let connection = match connect {
+            Connect::Chat(Kind::Slack, address) => Connection::Slack(Chat { address }),
+            Connect::Chat(Kind::Mattermost, address) => Connection::Mattermost(Chat { address }),
+            Connect::Chat(Kind::Discord, address) => Connection::Discord(Chat { address }),
+            Connect::Chat(Kind::Teams, address) => Connection::Teams(Chat { address }),
+            Connect::Chat(Kind::Webhook | Kind::Telegram, _) => {
+                unreachable!("they are not added with an address of a chat")
+            }
+            Connect::Telegram { token, chat } => Connection::Telegram(Telegram { token, chat }),
+        };
+        self.add(by, project, name, connection).await
+    }
+
+    async fn add(
+        &self,
+        by: &Member,
+        project: &Project,
+        name: String,
+        connection: Connection,
+    ) -> Result<(), storage::Error> {
         let (organisation, project) = (project.organisation_id, project.id);
         let add = move |transaction: &Transaction<'_>| {
             transaction.execute(
@@ -334,29 +534,29 @@ impl Channels {
         let channel = self.storage.write(add).await?;
         let by = &by.user.email;
         tracing::info!(project, channel, by, "added a Channel");
-        Ok(secret)
+        Ok(())
     }
 
-    /// Changes the name of the Channel with the id `channel`, and its address if there is a new one. Returns whether there
-    /// is such a Channel.
+    /// Changes the name of the Channel with the id `channel`, and what it connects to if `reconnect` says. Returns whether
+    /// there is such a Channel, of the kind that `reconnect` is about.
     pub async fn change(
         &self,
         by: &Member,
         project: &Project,
         channel: i64,
         name: String,
-        address: Option<Address>,
+        reconnect: Option<Reconnect>,
     ) -> Result<bool, storage::Error> {
-        let reconnects = address.is_some();
+        let reconnects = reconnect.is_some();
         let project = project.id;
         let change = move |transaction: &Transaction<'_>| {
+            if let Some(change) = reconnect
+                && !self::reconnect(transaction, project, channel, change)?
+            {
+                return Ok(false);
+            }
             let sql = "UPDATE channels SET name = ?3 WHERE id = ?1 AND project_id = ?2";
             let found = transaction.execute(sql, (channel, project, name))? == 1;
-            if let Some(address) = address {
-                reconnect(transaction, project, channel, |webhook| {
-                    webhook.address = address;
-                })?;
-            }
             Ok::<_, storage::Error>(found)
         };
         let found = self.storage.write(change).await?;
@@ -380,7 +580,7 @@ impl Channels {
         let (secret, project) = (Secret::random(), project.id);
         let new = secret.clone();
         let change = move |transaction: &Transaction<'_>| {
-            let change = |webhook: &mut Webhook| webhook.secret = new;
+            let change = Reconnect::Secret(new);
             Ok::<_, storage::Error>(reconnect(transaction, project, channel, change)?)
         };
         if !self.storage.write(change).await? {
@@ -450,21 +650,22 @@ impl Channels {
     }
 }
 
-/// Changes what a webhook Channel connects to, and forgets its last test, which was about something else. Returns whether
-/// there is such a Channel.
+/// Changes what a Channel connects to, and forgets its last test, which was about something else. Returns whether there
+/// is such a Channel, of the kind that `change` is about.
 fn reconnect(
     transaction: &Transaction<'_>,
     project: i64,
     channel: i64,
-    change: impl FnOnce(&mut Webhook),
+    change: Reconnect,
 ) -> rusqlite::Result<bool> {
     let sql = "SELECT connection FROM channels WHERE id = ?1 AND project_id = ?2";
     let found = transaction.query_row(sql, (channel, project), |row| from_json(row, 0));
-    let Some(mut connection) = found.optional()?.flatten() else {
+    let Some(mut connection): Option<Connection> = found.optional()?.flatten() else {
         return Ok(false);
     };
-    let Connection::Webhook(webhook) = &mut connection;
-    change(webhook);
+    if !connection.change(change) {
+        return Ok(false);
+    }
     transaction.execute(
         "UPDATE channels SET connection = ?2, destination = ?3, test_id = NULL, tested_at = NULL,
             test_outcome = NULL

@@ -3,7 +3,7 @@
 //!
 //! [`Connector`] makes every connection for a Channel. At each attempt it looks the name up once, checks every address in
 //! the answer, and connects to one of those, so a name that leads elsewhere a moment later gains nothing. It uses no
-//! proxy and follows no redirect. [`hosts`] has what the Operator lists, and [`addresses`] which addresses are public.
+//! proxy and follows no redirect, and reads no more of an answer than its caller asks for. [`hosts`] has what the Operator lists, and [`addresses`] which addresses are public.
 //! [`http`] is the one HTTP client, which also asks the certificate authority.
 
 mod addresses;
@@ -20,9 +20,9 @@ use std::{
 
 use axum::{
     body::Bytes,
-    http::{Request, Response, StatusCode, header},
+    http::{HeaderMap, Request, Response, StatusCode, header},
 };
-use http_body_util::Full;
+use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -126,11 +126,14 @@ pub enum Problem {
 }
 
 /// What is read of an answer.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Answer {
     pub status: StatusCode,
-    /// How long the receiver asks to be left alone, if it says, and if that is in the future.
+    /// How long the receiver asks to be left alone with `Retry-After`, if it says, and if that is in the future.
     pub wait: Option<SignedDuration>,
+    pub headers: HeaderMap,
+    /// As much of the body as the caller asked to keep. `None` if there was more, or if it asked for none.
+    pub body: Option<Bytes>,
 }
 
 /// What `Retry-After` asks for: a number of seconds, or a time as HTTP writes it (RFC 9110).
@@ -162,12 +165,13 @@ impl Connector {
         Self { outbound, clock }
     }
 
-    /// Sends `request` to `address` in one attempt, and returns the status of the answer and how long the receiver asks
-    /// to wait. Nothing else of the answer is read.
+    /// Sends `request` to `address` in one attempt, and returns the answer, with as many bytes of its body as `keep` says
+    /// for its status. The rest of the body is not read, and none of it if that is 0.
     pub async fn send(
         &self,
         address: &Url,
         request: Request<Full<Bytes>>,
+        keep: impl FnOnce(StatusCode) -> usize,
     ) -> Result<Answer, Problem> {
         let time_is_up = self.clock.sleep_until(self.clock.now() + TIME_TO_SEND);
         let sending = async {
@@ -175,8 +179,25 @@ impl Connector {
             let read = async |answer: Response<Incoming>| {
                 let wait = answer.headers().get(header::RETRY_AFTER);
                 let wait = wait.and_then(|it| wait_asked(it.as_bytes(), self.clock.now()));
-                let status = answer.status();
-                Ok(Answer { status, wait })
+                let (head, mut incoming) = answer.into_parts();
+                let keep = keep(head.status);
+                let mut body = (keep > 0).then(Vec::new);
+                while let Some(kept) = &mut body
+                    && let Some(frame) = incoming.frame().await
+                {
+                    if let Ok(data) = frame?.into_data() {
+                        match kept.len() + data.len() <= keep {
+                            true => kept.extend_from_slice(&data),
+                            false => body = None,
+                        }
+                    }
+                }
+                Ok(Answer {
+                    status: head.status,
+                    wait,
+                    headers: head.headers,
+                    body: body.map(Bytes::from),
+                })
             };
             let sent = http::exchange(stream, request, read).await;
             sent.map_err(|_| Problem::NoAnswer)

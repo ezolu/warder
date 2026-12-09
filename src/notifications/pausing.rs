@@ -3,13 +3,17 @@
 //! the pause. A permanent error stops it at once, and so do 24 hours of failures without a success. A stopped Channel
 //! sends nothing until an Owner or Admin resumes it, and they are emailed when it stops.
 //!
-//! Everything here is stored with the Channel, so a restart forgets no pause.
+//! Spacing belongs to the exact destination: Channels that send to the same one share the least time between two messages,
+//! and what the receiver asked for. A provider that says it limits the server's own address pauses every Channel of it,
+//! in every Organisation; that is no failure of theirs, and then one Notification tests it.
+//!
+//! Everything here is stored, with the Channel or its destination, so a restart forgets no pause.
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 
-use super::{Attempt, HeldBack, Outcome, from_json, to_json};
+use super::{Attempt, HeldBack, Kind, LIMITED, Outcome, from_json, to_json};
 use crate::{
     links::Links, mailer::Email, outbound::Problem, people::Organisation, storage::timestamp,
 };
@@ -24,6 +28,9 @@ pub(super) const DAY: SignedDuration = SignedDuration::from_hours(24);
 /// Each Channel may send this many quickly, and then one every [`SPACING`].
 const QUICKLY: i32 = 5;
 pub(super) const SPACING: SignedDuration = SignedDuration::from_secs(10);
+
+/// How long one Notification has to test a provider that limited this server, before another may.
+const TESTING_PROVIDER: SignedDuration = SignedDuration::from_secs(30);
 
 /// Why a Channel was stopped. It is stored, so never rename one.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -70,7 +77,8 @@ fn verdict(outcome: Outcome) -> Verdict {
         Outcome::Failed(Problem::Blocked | Problem::Unencrypted | Problem::NotListed) => {
             Verdict::Permanent
         }
-        Outcome::Failed(_) => Verdict::Temporary,
+        // Never the Channel's fault: `settle` lets it wait with the others.
+        Outcome::Failed(_) | Outcome::Limited => Verdict::Temporary,
     }
 }
 
@@ -141,22 +149,48 @@ pub(super) fn settle(
 ) -> rusqlite::Result<Option<Stopped>> {
     let found = main
         .query_row(
-            "SELECT destination, failures, failing_since FROM channels WHERE id = ?1",
+            &format!(
+                "SELECT destination, failures, failing_since, {LIMITED} FROM channels WHERE id = ?1"
+            ),
             [channel],
             |row| {
                 Ok((
                     row.get::<_, String>(0)?,
                     row.get::<_, i64>(1)?,
                     row.get::<_, Option<i64>>(2)?,
+                    row.get::<_, String>(3)?,
                 ))
             },
         )
         .optional()?;
     // It may have been deleted meanwhile.
-    let Some((destination, failures, failing_since)) = found else {
+    let Some((destination, failures, failing_since, limited)) = found else {
         return Ok(None);
     };
     let now_ms = now.as_millisecond();
+    match attempt.outcome {
+        // Every Channel of the provider waits, and none of them failed.
+        Outcome::Limited => {
+            let until = now + asked(attempt).unwrap_or_default();
+            main.prepare_cached(
+                "INSERT INTO destinations (key, asked_until) VALUES (?1, ?2)
+                ON CONFLICT DO UPDATE SET asked_until = max(coalesce(asked_until, 0), excluded.asked_until),
+                    next_at = NULL",
+            )?
+            .execute((&limited, until.as_millisecond()))?;
+            return Ok(None);
+        }
+        // The provider took it or refused it for reasons of its own, so it no longer limits this server, if it did.
+        Outcome::Answered(_) => {
+            let sql = "DELETE FROM destinations WHERE key = ?1 AND next_at IS NOT NULL";
+            main.prepare_cached(sql)?.execute([&limited])?;
+        }
+        // Another may test it.
+        Outcome::Failed(_) => {
+            let sql = "UPDATE destinations SET next_at = NULL WHERE key = ?1";
+            main.prepare_cached(sql)?.execute([&limited])?;
+        }
+    }
     if let Some(wait) = asked(attempt) {
         main.prepare_cached(
             "INSERT INTO destinations (key, asked_until) VALUES (?1, ?2)
@@ -164,9 +198,10 @@ pub(super) fn settle(
         )?
         .execute((&destination, (now + wait).as_millisecond()))?;
     }
-    // What nobody waits for any more.
+    // What nobody waits for any more. A provider that limited this server is kept until a Notification tested it.
     main.prepare_cached(
-        "DELETE FROM destinations WHERE coalesce(asked_until, 0) <= ?1 AND coalesce(next_at, 0) <= ?1",
+        "DELETE FROM destinations WHERE coalesce(asked_until, 0) <= ?1 AND coalesce(next_at, 0) <= ?1
+            AND key NOT LIKE 'limited:%'",
     )?
     .execute([now_ms])?;
 
@@ -256,6 +291,52 @@ fn stop(
     }))
 }
 
+/// Until when `channel` may not send, as far as its destination and its provider go: what the receiver asked for, the
+/// time between two messages, and a provider that limits this server. `None` if it may send now.
+pub(super) fn destination_waits(
+    main: &Transaction<'_>,
+    channel: i64,
+    now: Timestamp,
+) -> rusqlite::Result<Option<Timestamp>> {
+    let until: Option<i64> = main.query_row(
+        &format!(
+            "SELECT max(
+                coalesce((SELECT max(coalesce(asked_until, 0), coalesce(next_at, 0)) FROM destinations
+                    WHERE key = destination), 0),
+                coalesce((SELECT max(coalesce(asked_until, 0), coalesce(next_at, 0)) FROM destinations
+                    WHERE key = {LIMITED}), 0)
+            ) FROM channels WHERE id = ?1"
+        ),
+        [channel],
+        |row| row.get(0),
+    )?;
+    let until = until.filter(|until| *until > now.as_millisecond());
+    until.map(|until| timestamp(0, until)).transpose()
+}
+
+/// Starts a send to `channel`, of the kind `kind`, once `destination_waits` said it may: the next to its destination waits
+/// for the time between two, and if its provider limited this server, this one tests it and the others wait.
+pub(super) fn take_destination(
+    main: &Transaction<'_>,
+    channel: i64,
+    kind: Kind,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    let gap = kind.gap();
+    if gap.is_positive() {
+        main.prepare_cached(
+            "INSERT INTO destinations (key, next_at) SELECT destination, ?2 FROM channels WHERE id = ?1
+            ON CONFLICT DO UPDATE SET next_at = max(coalesce(next_at, 0), excluded.next_at)",
+        )?
+        .execute((channel, (now + gap).as_millisecond()))?;
+    }
+    main.prepare_cached(&format!(
+        "UPDATE destinations SET next_at = ?2 WHERE key = (SELECT {LIMITED} FROM channels WHERE id = ?1)"
+    ))?
+    .execute((channel, (now + TESTING_PROVIDER).as_millisecond()))?;
+    Ok(())
+}
+
 /// When `channel` may send next, as far as its own spacing goes, and takes the turn if that is now. Returns `None` if it
 /// took it. A test takes it at once, and only counts.
 pub(super) fn take_turn(
@@ -286,7 +367,8 @@ pub(super) fn next_in_turn(spaced_until: Option<i64>) -> Option<i64> {
 }
 
 /// Why a Channel that is on does not send, from the columns of `channels` from `first` on: `stopped_at`,
-/// `stopped_for`, `paused_until`, `failed_with`, `spaced_until`, and then the `asked_until` of its destination.
+/// `stopped_for`, `paused_until`, `failed_with`, `spaced_until`, and then the `asked_until` of its destination and until
+/// when its provider limits this server.
 /// Spacing only matters if something `waits`.
 pub(super) fn held_back(
     row: &Row<'_>,
@@ -306,6 +388,11 @@ pub(super) fn held_back(
         && until > now
     {
         return Ok(Some(HeldBack::Paused { until, after }));
+    }
+    if let Some(until) = at(first + 6)?
+        && until > now
+    {
+        return Ok(Some(HeldBack::Limited { until }));
     }
     if let Some(until) = at(first + 5)?
         && until > now

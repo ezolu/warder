@@ -37,7 +37,7 @@ async fn shop_with(internet: &Internet, hosts: &str, only: bool) -> (TestServer,
 async fn add(browser: &mut Browser, name: &str, address: &str) -> Page {
     let page = browser.open(PAGE).await;
     let fields = [("name", name), ("address", address)];
-    browser.submit(&page, "Add Channel", &fields).await
+    browser.submit(&page, "Add webhook Channel", &fields).await
 }
 
 /// The signing secret that `page` shows.
@@ -236,7 +236,7 @@ async fn an_address_that_cannot_be_sent_to_is_refused() {
             "{address}: {}",
             refused.html
         );
-        assert_eq!(refused.field("name").attributes["value"], "On call");
+        assert_eq!(refused.form("Add webhook Channel").1["name"], "On call");
     }
     let refused = add(&mut amira, " ", HOOK).await;
     assert_eq!(refused.status, 422);

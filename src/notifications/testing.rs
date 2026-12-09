@@ -10,12 +10,7 @@ use serde_json::json;
 use tokio::{sync::watch, task::AbortHandle};
 
 use super::{Channels, Connection, Notification, from_json, pausing, to_json};
-use crate::{
-    people::Member,
-    projects::Project,
-    room::Sender,
-    storage::{self, timestamp},
-};
+use crate::{people::Member, projects::Project, room::Sender, storage};
 
 /// The tests under way, at most one for each Channel. A clone has the same.
 #[derive(Clone, Default)]
@@ -157,23 +152,21 @@ impl Channels {
         let Some((connection, sender)) = self.storage.write(start).await? else {
             return Ok(());
         };
-        // It does not wait for the Channel's own pause or its spacing, but for what the receiver asked. It counts for the
-        // spacing of what follows.
+        // It does not wait for the Channel's own pause or its spacing, but for what the receiver asked, the time between
+        // two messages to its destination, and a provider that limits this server. It counts for the spacing of what
+        // follows.
         let _waits = self.places.test_waits(channel);
+        let kind = connection.kind();
         let place = loop {
             let place = self.places.for_test(sender, channel).await;
             let now = self.clock.now();
             let take_turn = move |transaction: &Transaction<'_>| {
-                let asked: Option<i64> = transaction.query_row(
-                    "SELECT (SELECT asked_until FROM destinations WHERE key = destination) FROM channels
-                    WHERE id = ?1",
-                    [channel],
-                    |row| row.get(0),
-                )?;
-                if let Some(asked) = asked.filter(|asked| *asked > now.as_millisecond()) {
-                    return Ok(Some(timestamp(0, asked)?));
+                if let Some(until) = pausing::destination_waits(transaction, channel, now)? {
+                    return Ok(Some(until));
                 }
-                Ok::<_, storage::Error>(pausing::take_turn(transaction, channel, true, now)?)
+                pausing::take_turn(transaction, channel, true, now)?;
+                pausing::take_destination(transaction, channel, kind, now)?;
+                Ok::<_, storage::Error>(None)
             };
             match self.storage.write(take_turn).await? {
                 None => break place,

@@ -153,7 +153,7 @@ const CRON_MONITORS: [(&str, &str, Typed); 4] = [
 /// [`each_role_manages_channels_or_does_not_see_them`] tries them, in this order.
 #[rustfmt::skip]
 const CHANNELS: [(&str, &str, Typed); 6] = [
-    ("POST /projects/{project}/channels", "Add Channel", &[("name", "Other"), ("address", "https://example.com/")]),
+    ("POST /projects/{project}/channels", "Add webhook Channel", &[("name", "Other"), ("address", "https://example.com/")]),
     ("POST /projects/{project}/channels/{channel}/settings", "Save Channel", &[("name", "Changed")]),
     ("POST /projects/{project}/channels/{channel}/secret", "Make new secret", &[]),
     ("POST /projects/{project}/channels/{channel}/test", "Send test", &[]),
@@ -237,7 +237,7 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
 async fn add_channel(owner: &mut Browser, name: &str) -> Page {
     let page = owner.open(NOTIFICATIONS).await;
     let typed = [("name", name), ("address", "https://example.com/")];
-    let added = owner.submit(&page, "Add Channel", &typed).await;
+    let added = owner.submit(&page, "Add webhook Channel", &typed).await;
     added.shows("The Channel was added.");
     added
 }

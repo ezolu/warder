@@ -732,7 +732,7 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
     let page = browser.open("/projects/1/notifications").await;
     let hook = format!("https://localhost:{port}/in");
     let fields = [("name", "On call"), ("address", hook.as_str())];
-    let added = browser.submit(&page, "Add Channel", &fields).await;
+    let added = browser.submit(&page, "Add webhook Channel", &fields).await;
     let fields = [("name", "Everything")];
     let ruled = browser.submit(&added, "Save new Alert rule", &fields).await;
     ruled.shows("The Alert rule was saved.");

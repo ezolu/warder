@@ -24,7 +24,7 @@ const LATER: &str =
 impl Team {
     /// Waits until the only time that the server sleeps until is between `shortest` and `longest` from now, and returns
     /// it.
-    async fn until_sleeps_for(&self, shortest: f64, longest: f64) -> Timestamp {
+    pub async fn until_sleeps_for(&self, shortest: f64, longest: f64) -> Timestamp {
         let clock = &self.server.clock;
         let is_due = async {
             loop {
@@ -42,7 +42,7 @@ impl Team {
     }
 
     /// Moves the clock to `at`.
-    fn advance_to(&self, at: Timestamp) {
+    pub fn advance_to(&self, at: Timestamp) {
         let clock = &self.server.clock;
         let by = at.duration_since(clock.now());
         clock.advance(Duration::try_from(by).unwrap());
@@ -409,7 +409,10 @@ async fn while_one_projects_receivers_hang_the_others_get_their_notifications_on
         ("name", "Billing"),
         ("address", "https://healthy.example.com/in"),
     ];
-    let added = team.browser.submit(&page, "Add Channel", &fields).await;
+    let added = team
+        .browser
+        .submit(&page, "Add webhook Channel", &fields)
+        .await;
     let fields = [("name", "Everything")];
     team.browser
         .submit(&added, "Save new Alert rule", &fields)

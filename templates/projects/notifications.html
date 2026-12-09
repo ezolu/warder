@@ -7,6 +7,8 @@
 <p><b>{% if *is_renewed %}The Channel has a new signing secret.{% else %}The Channel was added.{% endif %}</b> Give this signing secret to the receiver, which checks with it that requests come from Warder. It is not shown again.</p>
 <pre class="snippet wrap"><code>{{ secret.reveal() }}</code></pre>
 </div>
+{%- when News::Done with (Done::Added) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was added.</b> Send a test to see that it works.</p>
 {%- when News::Done with (Done::Saved) %}
 <p class="banner" data-variant="success" role="status"><b>The Channel was saved.</b></p>
 {%- when News::Done with (Done::Deleted) %}
@@ -24,7 +26,7 @@
 <section class="section-row" aria-labelledby="channels">
 <div>
 <h2 id="channels">Channels</h2>
-<p class="help">Where this Project’s Notifications go. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
+<p class="help">Where this Project’s Notifications go: a chat in Slack, Mattermost, Discord, Telegram or Teams, or a webhook. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
 </div>
 <div class="stack">
 {%- if channels.is_empty() %}
@@ -33,12 +35,14 @@
 <ul class="rows">
 {%- for channel in channels %}
 <li>
-<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">Webhook</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
 {%- match channel.held_back %}
 {%- when Some(HeldBack::Stopped { at, stop }) %}
 <p class="banner" data-variant="destructive"><b>Stopped {{ self::date(at) }}.</b> {{ stop.explained() }} Nothing is sent to it until it is resumed. What waits for it is kept for a day.</p>
 {%- when Some(HeldBack::Paused { until, after }) %}
 <p class="banner" data-variant="warning"><b>Paused until {{ self::date(until) }}, after a failure.</b> {{ after.explained() }} Then one Notification tests it, and what waited goes out together. A Channel that fails for a day is stopped.</p>
+{%- when Some(HeldBack::Limited { until }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}, as every {{ channel.kind.name() }} Channel on this server does.</b> {{ channel.kind.name() }} limits what this server sends, to all of its Channels. Then one Notification tests it. Nothing is wrong with this Channel, and this does not count as a failure.</p>
 {%- when Some(HeldBack::Asked { until }) %}
 <p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}</b>, as the receiver asked.</p>
 {%- when Some(HeldBack::Spaced { until }) %}
@@ -90,10 +94,12 @@
 <summary class="btn" data-variant="secondary" aria-label="Change {{ channel.name }}">Change</summary>
 <form method="post" action="{{ self.manage(channel, "settings") }}">
 {{ visit.form_token() }}
+<input type="hidden" name="kind" value="{{ channel.kind.key() }}">
 {{ self.fields_to_change(channel)|safe }}
-<div><button>Save Channel</button></div>
+<div><button aria-label="Save Channel {{ channel.name }}">Save Channel</button></div>
 </form>
 </details>
+{%- if channel.kind == Kind::Webhook %}
 <details class="inline">
 <summary class="btn" data-variant="secondary" aria-label="New secret for {{ channel.name }}">{{ visit.icon("refresh-cw") }}New secret</summary>
 <form method="post" action="{{ self.manage(channel, "secret") }}">
@@ -102,11 +108,12 @@
 <div><button data-variant="destructive">Make new secret</button></div>
 </form>
 </details>
+{%- endif %}
 <details class="inline">
 <summary class="btn" data-variant="secondary" aria-label="Delete {{ channel.name }}">{{ visit.icon("x") }}Delete</summary>
 <form method="post" action="{{ self.manage(channel, "delete") }}">
 {{ visit.form_token() }}
-<p><b>Nothing more is sent to {{ channel.name }}.</b> Its address and secret are deleted, and so are the Notifications that wait for it.</p>
+<p><b>Nothing more is sent to {{ channel.name }}.</b> What connects it is deleted, and so are the Notifications that wait for it.</p>
 <div><button data-variant="destructive">Delete Channel</button></div>
 </form>
 </details>
@@ -115,14 +122,19 @@
 {%- endfor %}
 </ul>
 {%- endif %}
-<details class="inline"{% if self.is_adding() %} open{% endif %}>
-<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add webhook</summary>
+<div class="key-actions">
+{%- for kind in Self::kinds() %}
+<details class="inline"{% if self.is_adding(kind) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}{% if kind == Kind::Webhook %}Webhook{% else %}{{ kind.name() }}{% endif %}</summary>
 <form method="post" action="{{ self.to("channels") }}">
 {{ visit.form_token() }}
-{{ self.fields_to_add()|safe }}
-<div><button>Add Channel</button></div>
+<input type="hidden" name="kind" value="{{ kind.key() }}">
+{{ self.fields_to_add(kind)|safe }}
+<div><button>Add {% if kind == Kind::Webhook %}webhook{% else %}{{ kind.name() }}{% endif %} Channel</button></div>
 </form>
 </details>
+{%- endfor %}
+</div>
 </div>
 </section>
 <section class="section-row" aria-labelledby="alert-rules">

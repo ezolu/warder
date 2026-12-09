@@ -14,7 +14,7 @@ use tokio::{
 };
 
 use super::{
-    Channels, Connection, Notification, from_json, gathering,
+    Channels, Connection, LIMITED, Notification, from_json, gathering,
     pausing::{self, Stopped},
     places::{Places, Ready, Turns},
 };
@@ -153,15 +153,16 @@ fn plan(
     places: &Places,
     now: Timestamp,
 ) -> Result<(Vec<Ready>, Option<Timestamp>, bool), storage::Error> {
-    let mut query = main.prepare_cached(
+    let mut query = main.prepare_cached(&format!(
         "SELECT channels.id, channels.organisation_id, channels.project_id, min(notifications.due_at),
             channels.stopped_at IS NOT NULL, channels.paused_until, channels.spaced_until,
-            destinations.asked_until, destinations.next_at
+            destinations.asked_until, destinations.next_at, limited.asked_until, limited.next_at
         FROM notifications
         JOIN channels ON channels.id = notifications.channel_id
         LEFT JOIN destinations ON destinations.key = channels.destination
-        GROUP BY notifications.channel_id",
-    )?;
+        LEFT JOIN destinations AS limited ON limited.key = {LIMITED}
+        GROUP BY notifications.channel_id"
+    ))?;
     let rows = query.query_map([], |row| {
         let channel: i64 = row.get(0)?;
         let sender = Sender {
@@ -171,7 +172,14 @@ fn plan(
         let due: i64 = row.get(3)?;
         let is_stopped: bool = row.get(4)?;
         let spaced = pausing::next_in_turn(row.get(6)?);
-        let waits = [row.get(5)?, spaced, row.get(7)?, row.get(8)?];
+        let waits = [
+            row.get(5)?,
+            spaced,
+            row.get(7)?,
+            row.get(8)?,
+            row.get(9)?,
+            row.get(10)?,
+        ];
         let ready_at = waits.into_iter().flatten().fold(due, i64::max);
         Ok((channel, sender, due, is_stopped, ready_at))
     })?;
@@ -240,6 +248,7 @@ fn start(
     let Some((true, digest_next, Some(connection))) = found else {
         return Ok(None);
     };
+    let connection: Connection = connection;
     if digest_next {
         put_together(main, channel, now)?;
         let sql = "UPDATE channels SET digest_next = 0 WHERE id = ?1";
@@ -262,9 +271,12 @@ fn start(
     let Some((notification, message)) = first else {
         return Ok(None);
     };
-    if pausing::take_turn(main, channel, false, now)?.is_some() {
+    if pausing::destination_waits(main, channel, now)?.is_some()
+        || pausing::take_turn(main, channel, false, now)?.is_some()
+    {
         return Ok(None);
     }
+    pausing::take_destination(main, channel, connection.kind(), now)?;
     let message = match message {
         Some(message) => Some(message),
         None => compose(main, notification, links)?,
