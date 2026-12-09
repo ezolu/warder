@@ -21,7 +21,7 @@ use crate::support::{
     process::WarderProcess,
     sdk::{
         Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
-        open_until_it_shows,
+        open_until_it_shows, open_until_it_shows_within,
     },
     soon,
 };
@@ -899,8 +899,14 @@ impl Delivered {
 }
 
 /// What the Project to purge sends: so many Events, each of its own Issue and with Tags, and so many batches of Logs.
-const PURGED_EVENTS: usize = 2000;
+/// That is more than 10,000 rows, which take more than 20 transactions to delete: about four times what the kills below
+/// let it delete.
+const PURGED_EVENTS: usize = 800;
 const PURGED_LOGS: usize = 20;
+
+/// How long storing all that may take. It is no part of what is tested, and a slow computer needs much longer for it than
+/// for anything that a test waits for.
+const FILLING: Duration = Duration::from_secs(120);
 
 /// Whether the server logged `message`.
 fn has_logged(log: &[Value], message: &str) -> bool {
@@ -950,7 +956,8 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         .capture(&event_id(1), &json!({ "message": "Out of stock" }))
         .await;
     let all = "/projects/1/issues?state=all";
-    open_until_it_shows(&mut browser, all, &format!("Issue {}", PURGED_EVENTS - 1)).await;
+    let last = format!("Issue {}", PURGED_EVENTS - 1);
+    open_until_it_shows_within(&mut browser, all, &last, FILLING).await;
     open_until_it_shows(&mut browser, "/projects/2/issues", "Out of stock").await;
     let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();
     let set_aside = || {
@@ -959,12 +966,12 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
             .query_row(sql, [], |row| row.get::<_, i64>(0))
             .unwrap()
     };
-    soon(async {
+    let all_set_aside = async {
         while set_aside() < 2 {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-    })
-    .await;
+    };
+    tokio::time::timeout(FILLING, all_set_aside).await.unwrap();
     let left = left_of(data_dir, 1);
     assert_eq!(left["events"], PURGED_EVENTS as i64, "{left:?}");
 
@@ -979,21 +986,23 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         main.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap() > 0
     };
 
-    // Killed while it removes what waits in the Backlog, after its first files are gone, and after so many of the
-    // transactions that delete its rows.
+    // Killed while it removes what waits in the Backlog, after its first files are gone, and after so many changes of the
+    // main database by the transactions that delete its rows, from a restart on.
     let watched = [
-        "backlog.sqlite3-wal",
-        "events",
-        "logs",
-        "warder.sqlite3-wal",
-        "warder.sqlite3-wal",
-        "warder.sqlite3-wal",
-        "warder.sqlite3-wal",
-        "warder.sqlite3-wal",
+        ("backlog.sqlite3-wal", 1),
+        ("events", 1),
+        ("logs", 1),
+        ("warder.sqlite3-wal", 1),
+        ("warder.sqlite3-wal", 2),
+        ("warder.sqlite3-wal", 4),
+        ("warder.sqlite3-wal", 6),
+        ("warder.sqlite3-wal", 8),
     ];
     let mut warder = Some(warder);
     let mut interrupted = 0;
-    for path in watched {
+    // How much of it was left after each kill.
+    let mut left = Vec::new();
+    for (path, times) in watched {
         let path = data_dir.join(path);
         let rows = data_dir.join("warder.sqlite3-wal");
         // Its files may be gone already, and then the first transaction that deletes rows is the moment.
@@ -1019,11 +1028,16 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         let watching = spawn_blocking(move || {
             let started = Instant::now();
             // What follows a change comes soon, so it never sleeps.
+            let (mut last, mut changes) = (before, 0);
             for tried in 0_u64.. {
+                let now = state(&path);
+                if now != last {
+                    (last, changes) = (now, changes + 1);
+                }
                 let rows_changed = rows
                     .as_ref()
-                    .is_some_and(|(before, rows)| state(rows) != *before);
-                if state(&path) != before || rows_changed {
+                    .is_some_and(|(before, rows)| *rows != path && state(rows) != *before);
+                if changes >= times || rows_changed {
                     return;
                 }
                 if tried % 1000 == 0 && is_purged_now() {
@@ -1037,8 +1051,12 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         if has_logged(&exited.log, "purging a Project") && !is_purged() {
             interrupted += 1;
         }
+        left.push(left_of(data_dir, 1).values().sum::<i64>());
     }
-    assert!(interrupted >= 4, "{interrupted}");
+    // Every kill came in the middle of it, and some after transactions that deleted rows.
+    assert_eq!(interrupted, watched.len(), "{left:?}");
+    let deleted = left.windows(2).filter(|pair| pair[1] < pair[0]).count();
+    assert!(deleted >= 3, "{left:?}");
 
     let warder = WarderProcess::start(data_dir);
     let mut after = Browser::at(warder.url(""), warder.url(""));

@@ -31,13 +31,23 @@ pub fn dsn(settings: &Page) -> Option<String> {
 
 /// Opens `address` again and again until it shows `text`: an Event is grouped after its answer.
 pub async fn open_until_it_shows(browser: &mut Browser, address: &str, text: &str) -> Page {
+    open_until_it_shows_within(browser, address, text, PATIENCE).await
+}
+
+/// The same, for what may take longer than a test usually waits, such as setting up much data.
+pub async fn open_until_it_shows_within(
+    browser: &mut Browser,
+    address: &str,
+    text: &str,
+    within: Duration,
+) -> Page {
     let started = Instant::now();
     loop {
         let page = browser.open(address).await;
         if page.html.contains(text) {
             return page;
         }
-        assert!(started.elapsed() < PATIENCE, "no {text:?} in {}", page.html);
+        assert!(started.elapsed() < within, "no {text:?} in {}", page.html);
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
