@@ -749,10 +749,31 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
         let sql = "UPDATE channels SET spaced_until = NULL";
         main().execute(sql, []).unwrap();
     };
-    let mut received = Vec::new();
+    let is_empty = || {
+        let sql = "SELECT count(*) FROM notifications";
+        main()
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+            == 0
+    };
+    let mut delivered = Delivered::default();
+    let mut held = Vec::new();
     let mut titles = BTreeSet::new();
     for round in 0..NOTIFYING_ROUNDS {
+        // What the last round left goes out first, so that only this round's Notification is due below.
+        receiver.reply("HTTP/1.1 204 No Content\r\n\r\n");
+        make_due();
         let (warder, mut browser_now) = start(Some(&browser)).await;
+        soon(async {
+            while !is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await;
+        // A request arrives before the Notification is deleted.
+        while !receiver.is_empty() {
+            delivered.take(&receiver.next().await);
+        }
         let sdk = Sdk::new(&browser_now.open("/projects/1/settings").await);
         for issue in 0..NEW_ISSUES {
             let title = format!("Round {round}, Issue {issue}");
@@ -778,7 +799,8 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
         warder.kill();
         make_due();
 
-        // Killed while the receiver holds what it got, right after it got it, or once that was written down.
+        // Killed while the receiver holds this round's Notification, right after it got it, or once that was written
+        // down.
         let hangs = round % 3 == 0;
         receiver.reply(if hangs {
             ""
@@ -786,7 +808,17 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
             "HTTP/1.1 204 No Content\r\n\r\n"
         });
         let (warder, _) = start(Some(&browser)).await;
-        received.push(receiver.next().await);
+        let ours = receiver.next().await;
+        let id = delivered.take(&ours);
+        assert!(
+            delivered.notified[&id]
+                .1
+                .iter()
+                .all(|it| it.starts_with(&format!("Round {round},")))
+        );
+        if hangs {
+            held.push(id);
+        }
         if round % 3 == 2 {
             let path = data_dir.join("warder.sqlite3-wal");
             spawn_blocking(move || wait_for_changes(1, || state(&path)))
@@ -800,23 +832,12 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
     receiver.reply("HTTP/1.1 204 No Content\r\n\r\n");
     make_due();
     let (warder, mut browser) = start(Some(&browser)).await;
-    let mut delivered = Delivered::default();
-    for one in &received {
-        delivered.take(one);
-    }
     while delivered.seen != titles {
         delivered.take(&receiver.next().await);
     }
     // Nothing is left to send.
-    let empty = || {
-        let sql = "SELECT count(*) FROM notifications";
-        main()
-            .query_row(sql, [], |row| row.get::<_, i64>(0))
-            .unwrap()
-            == 0
-    };
     soon(async {
-        while !empty() {
+        while !is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })
@@ -832,9 +853,11 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
     let named: Vec<_> = named.collect();
     let distinct: BTreeSet<_> = named.iter().collect();
     assert_eq!(distinct.len(), named.len(), "{:?}", delivered.notified);
-    // Those that the receiver held came again.
-    let repeats = delivered.requests - delivered.notified.len();
-    assert!(repeats >= NOTIFYING_ROUNDS / 3, "{repeats}");
+    // Those that the receiver held when the server was killed came again.
+    assert_eq!(held.len(), NOTIFYING_ROUNDS.div_ceil(3));
+    for id in &held {
+        assert!(delivered.times[id] >= 2, "{id}: {:?}", delivered.times);
+    }
     browser.open("/").await;
     assert!(warder.stop().status.success());
 }
@@ -845,14 +868,15 @@ struct Delivered {
     notified: BTreeMap<String, (Vec<u8>, BTreeSet<String>)>,
     /// The titles in all of them.
     seen: BTreeSet<String>,
-    /// How many requests came, repeats too.
-    requests: usize,
+    /// How many requests came with each id.
+    times: BTreeMap<String, usize>,
 }
 
 impl Delivered {
-    fn take(&mut self, one: &Received) {
-        self.requests += 1;
+    /// Returns the id.
+    fn take(&mut self, one: &Received) -> String {
         let id = one.header("webhook-id").to_owned();
+        *self.times.entry(id.clone()).or_default() += 1;
         let body = one.json();
         let named = body["issues"].as_array().unwrap().iter();
         let named: BTreeSet<String> = named
@@ -863,9 +887,10 @@ impl Delivered {
             // A repeat has the same id and body.
             Some((body, _)) => assert_eq!(body, &one.body, "{id}"),
             None => {
-                self.notified.insert(id, (one.body.clone(), named));
+                self.notified.insert(id.clone(), (one.body.clone(), named));
             }
         }
+        id
     }
 }
 
