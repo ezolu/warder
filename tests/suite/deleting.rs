@@ -370,7 +370,7 @@ async fn what_waits_is_dropped_and_nothing_about_a_project_pending_deletion_is_s
 }
 
 #[tokio::test]
-async fn it_cannot_be_restored_once_its_seven_days_are_over() {
+async fn it_cannot_be_restored_once_its_seven_days_are_over_as_it_is_purged_then() {
     let server = TestServer::start().await;
     let (mut browser, _) = set_up(&server).await;
     create_project(&mut browser, "Checkout").await;
@@ -382,21 +382,22 @@ async fn it_cannot_be_restored_once_its_seven_days_are_over() {
     let last = browser.open(PENDING).await;
     last.shows("(1 day left)");
     server.clock.advance(Duration::from_secs(1));
-    // So long that the session has ended too.
+    // So long that the session has ended too. It is purged now, and it was the only one.
     let (mut browser, _) = sign_in(&server, "amira@example.com").await;
-    let due = browser.open(PENDING).await;
-    due.shows("Due to be purged now");
-    assert!(!due.offers("Restore"));
-    // With the form of a page that was opened in time.
-    let (action, mut fields) = pending.form("Restore");
-    fields.insert(
-        "form_token".to_owned(),
-        due.field("form_token").attributes["value"].clone(),
-    );
-    let late = browser.post(&action, &fields).await;
-    assert_eq!(late.address, PENDING);
-    late.shows("Due to be purged now");
-    is_closed(&browser.open(SETTINGS).await, "Checkout");
+    let none = "Create your first Project";
+    let purged = open_until_it_shows(&mut browser, PENDING, none).await;
+    // With the forms of a page that was opened in time.
+    for button in ["Restore", "Delete permanently"] {
+        let (action, mut fields) = pending.form(button);
+        fields.insert(
+            "form_token".to_owned(),
+            purged.field("form_token").attributes["value"].clone(),
+        );
+        let late = browser.post(&action, &fields).await;
+        assert_eq!(late.address, PENDING, "{button}");
+        late.shows(none);
+    }
+    assert_eq!(browser.open(SETTINGS).await.status, 404);
 }
 
 #[tokio::test]

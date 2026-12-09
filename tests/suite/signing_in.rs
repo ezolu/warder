@@ -710,6 +710,9 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let typed = [("name", "Old"), ("password", PASSWORD)];
     let pending = browser.submit(&archived, "Delete Project", &typed).await;
     pending.shows("Restore");
+    let typed = [("name", "Wrong"), ("password", PASSWORD)];
+    let not_purged = browser.submit(&pending, "Delete permanently", &typed).await;
+    assert_eq!(not_purged.status, 422);
     let closed = browser.open(&format!("{path}/projects/2/issues")).await;
     assert_eq!(closed.status, 404);
     scheduled.extend([
@@ -719,6 +722,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         archived_issues,
         not_deleted,
         pending,
+        not_purged,
         closed,
     ]);
     let without_key = browser.submit(&project, "Revoke key", &[]).await;

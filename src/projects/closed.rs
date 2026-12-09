@@ -53,6 +53,12 @@ impl ClosedIds {
             None => ids.remove(&project.id),
         };
     }
+
+    /// Forgets a Project that was purged.
+    pub fn forget(&self, project: i64) {
+        let mut ids = self.0.write().unwrap_or_else(PoisonError::into_inner);
+        ids.remove(&project);
+    }
 }
 
 impl Projects {

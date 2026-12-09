@@ -38,7 +38,7 @@ use rusqlite::{
     Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, hooks::Action, types::Type,
 };
 use tokio::{
-    sync::{Notify, OwnedSemaphorePermit, Semaphore},
+    sync::{Notify, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore},
     task::{JoinError, spawn_blocking},
 };
 
@@ -152,6 +152,8 @@ struct Inner {
     listening: Listening,
     check_in_turns: Arc<Mutex<Turns>>,
     turns: Arc<Mutex<Turns>>,
+    /// Read for each round of processing, from what it reads in the Backlog to what it stores.
+    rounds: Arc<RwLock<()>>,
 }
 
 /// The main database, in the data directory.
@@ -210,6 +212,7 @@ impl Storage {
             listening,
             check_in_turns: Arc::default(),
             turns: Arc::default(),
+            rounds: Arc::default(),
         })))
     }
 
@@ -354,6 +357,41 @@ impl Storage {
             Ok(backlog::remove(backlog, &processed, &rooms, &listening)?)
         };
         self.0.writer.run(in_transactions).await?
+    }
+
+    /// Processing holds this from the moment it reads envelopes in the Backlog until it has stored what was in them.
+    pub(crate) async fn processing_round(&self) -> OwnedRwLockReadGuard<()> {
+        self.0.rounds.clone().read_owned().await
+    }
+
+    /// Returns once the rounds of processing that are under way have ended. Those that start meanwhile wait for it.
+    pub(crate) async fn after_processing_rounds(&self) {
+        drop(self.0.rounds.write().await);
+    }
+
+    /// Deletes up to `most` of what `sender` sent from the Backlog, the envelopes that wait and those that were set aside,
+    /// and gives back their room. Returns how many there were: fewer than `most` once none are left.
+    pub(crate) async fn purge_backlog(&self, sender: Sender, most: usize) -> Result<usize, Error> {
+        let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
+        let purge = move |writable: &mut Writable| {
+            backlog::purge(&mut writable.backlog, sender, most, &rooms, &listening)
+        };
+        self.0.writer.run(purge).await?
+    }
+
+    /// Deletes the files of `project`: the payloads of its Events and its Logs. The writer only closes those that it has
+    /// open, and the rest is done beside it. Nothing may write to them any more.
+    pub(crate) async fn purge_files(&self, project: i64) -> Result<(), Error> {
+        self.0
+            .writer
+            .run(move |writable: &mut Writable| writable.logs.close(project))
+            .await?;
+        let (payloads, log_files) = (self.0.payloads.clone(), self.0.log_files.clone());
+        let deleting = spawn_blocking(move || {
+            payloads.delete_project(project)?;
+            log_files.delete_project(project)
+        });
+        finished(deleting.await)
     }
 
     /// Counts a try to process `envelope` that failed at `now`, for `reason`. After the third it is set

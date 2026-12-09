@@ -26,12 +26,28 @@
 {%- if let Some(deleted) = project.deleted %}
 {#- Its pages are closed, so it has no link. #}
 <li><b>{{ project.name }}</b>
-<p class="help">{% if let Some(purged) = self.purged(project) %}Purged on {{ purged }}{% else %}Due to be purged now{% endif %}. Deleted by {{ deleted.by }}{% if deleted.by_former %} (former Member){% endif %} on {{ self::date(deleted.at) }}.</p>
-{%- if member.deletes_projects() && self.purged(project).is_some() %}
+<p class="help">{% if let Some(purged) = self.purged(project) %}Purged on {{ purged }}{% else %}Being purged now{% endif %}. Deleted by {{ deleted.by }}{% if deleted.by_former %} (former Member){% endif %} on {{ self::date(deleted.at) }}.</p>
+{%- if let Some(fields) = self.purge_fields(project) %}
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("restore")) }}">
 {{ visit.form_token() }}
 <button data-variant="secondary">{{ visit.icon("rotate-ccw") }}Restore</button>
 </form>
+<details class="inline"{% if self.is_purging(project) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("trash") }}Delete permanently now</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("purge")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>It is purged now, with everything it holds, and cannot be restored.</li>
+<li>Its DSN stops working for good, and its disk space is freed.</li>
+<li>Backups made before keep it until they expire.</li>
+</ul>
+<p>To confirm, type <b>{{ project.name }}</b> and your password.</p>
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Delete permanently</button></div>
+</form>
+</details>
 {%- endif %}
 </li>
 {%- else if let Some(archived) = project.archived %}

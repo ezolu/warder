@@ -4,11 +4,16 @@ mod active_keys;
 mod archiving;
 mod closed;
 mod deleting;
+mod purging;
 mod rate_limits;
+
+use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
+use tokio::sync::Notify;
 
+pub(crate) use self::purging::still_stored;
 use self::{
     active_keys::{ActiveKey, ActiveKeys},
     closed::ClosedIds,
@@ -17,6 +22,7 @@ use self::{
 pub use self::{
     closed::Closed,
     deleting::{DeleteError, Deletion},
+    purging::Purging,
     rate_limits::OverLimit,
 };
 use crate::{
@@ -36,6 +42,9 @@ pub struct Project {
     pub archived: Option<Done>,
     /// `None` unless it is pending deletion.
     pub deleted: Option<Done>,
+    /// When it is purged, if it is pending deletion: [`PENDING_FOR`] after it was deleted, or once an Owner deleted it
+    /// permanently. From then on it cannot be restored.
+    pub purged_at: Option<Timestamp>,
 }
 
 /// When a Project was archived or deleted, and by whom.
@@ -52,11 +61,9 @@ pub struct Done {
 pub const PENDING_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
 
 impl Project {
-    /// When it is purged, if it is pending deletion. Until then it can be restored.
-    pub fn purged_at(&self) -> Option<Timestamp> {
-        self.deleted
-            .as_ref()
-            .map(|deleted| deleted.at + PENDING_FOR)
+    /// Whether it is pending deletion and can still be restored at `now`.
+    pub fn is_restorable(&self, now: Timestamp) -> bool {
+        self.purged_at.is_some_and(|purged_at| purged_at > now)
     }
 }
 
@@ -95,12 +102,14 @@ pub struct Projects {
     active_keys: ActiveKeys,
     rate_limits: RateLimits,
     closed: ClosedIds,
+    /// Wakes [`Purging`] when a Purge may be due sooner.
+    purges: Arc<Notify>,
 }
 
 /// What [`read_project`] reads, from `projects`.
 const PROJECT: &str = "SELECT projects.id, projects.organisation_id, projects.name, rate_limit,
         archived_at, coalesce(archiver.name, archived_by_name), archiver.id IS NULL,
-        deleted_at, coalesce(deleter.name, deleted_by_name), deleter.id IS NULL
+        deleted_at, coalesce(deleter.name, deleted_by_name), deleter.id IS NULL, purge_from
     FROM projects
     LEFT JOIN members AS archived_by ON archived_by.id = projects.archived_by
     LEFT JOIN users AS archiver ON archiver.id = archived_by.user_id
@@ -123,6 +132,10 @@ fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
         rate_limit: row.get(3)?,
         archived: done(4)?,
         deleted: done(7)?,
+        purged_at: row
+            .get::<_, Option<i64>>(10)?
+            .map(|at| timestamp(10, at))
+            .transpose()?,
     })
 }
 
@@ -143,6 +156,7 @@ impl Projects {
             active_keys,
             rate_limits,
             closed,
+            purges: Arc::default(),
         })
     }
 
@@ -221,6 +235,7 @@ impl Projects {
                 rate_limit: None,
                 archived: None,
                 deleted: None,
+                purged_at: None,
             };
             add_key(transaction, &project, now)?;
             let key = active_key(transaction, &project)?;

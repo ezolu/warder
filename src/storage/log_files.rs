@@ -5,6 +5,7 @@ use std::{
     collections::VecDeque,
     fmt,
     fs::{self, DirBuilder, File},
+    io,
     os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     str::FromStr,
@@ -150,6 +151,34 @@ impl LogFiles {
         Ok(connection)
     }
 
+    /// Deletes every file of `project`'s Logs, with what SQLite keeps beside each. Nothing may write to them any more.
+    pub(super) fn delete_project(&self, project: i64) -> Result<(), Error> {
+        let files = match fs::read_dir(&self.0) {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(file_error(&self.0)(error)),
+        };
+        // `p1-d` is not the start of the files of Project 12.
+        let start = format!("p{project}-d");
+        for file in files {
+            let file = file.map_err(file_error(&self.0))?;
+            if !file.file_name().to_string_lossy().starts_with(&start) {
+                continue;
+            }
+            let path = file.path();
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(file_error(&path)(error));
+                }
+                _ => {}
+            }
+        }
+        // So that they do not come back after a power cut.
+        File::open(&self.0)
+            .and_then(|directory| directory.sync_all())
+            .map_err(file_error(&self.0))
+    }
+
     fn connect(&self, file: LogFile) -> Result<Option<Connection>, Error> {
         let path = self.path(file);
         if !fs::exists(&path).map_err(file_error(&path))? {
@@ -234,6 +263,11 @@ impl OpenLogFiles {
     pub fn new(files: LogFiles) -> Self {
         let open = VecDeque::new();
         Self { files, open }
+    }
+
+    /// Closes the connections to the files of `project`.
+    pub fn close(&mut self, project: i64) {
+        self.open.retain(|(file, _)| file.project_id != project);
     }
 
     /// The connection to `file`. If there is no such file, it is created and keeps `dictionary`.

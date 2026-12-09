@@ -20,6 +20,7 @@ use crate::{
     events::{self, NewEvent, parse_payload},
     ingest::envelope::{self, Items},
     logs::{Dictionaries, Live, NewLogs},
+    projects,
     room::Sender,
     storage::{self, Envelope, Failed, Payloads, Queue, Storage, Waiting},
 };
@@ -148,12 +149,19 @@ impl Rounds {
         let now = self.clock.now();
         self.expire(now).await;
         self.paused.retain(|_, until| *until > now);
+        // A Purge waits for it, so that nothing that it reads is stored once that has begun.
+        let _round = self.storage.processing_round().await;
         let mut waiting = self.waiting(Queue::CheckIns).await;
         if waiting.as_ref().is_ok_and(Vec::is_empty) {
             waiting = self.waiting(Queue::EventsAndLogs).await;
         }
         let waiting = match waiting {
             Ok(waiting) if waiting.is_empty() => return Next::WhenThereIsWork,
+            Ok(waiting) => self.without_purged(waiting).await,
+            Err(error) => Err(error),
+        };
+        let waiting = match waiting {
+            Ok(waiting) if waiting.is_empty() => return Next::Now,
             Ok(waiting) => waiting,
             Err(error) => {
                 tracing::error!(%error, "the Backlog could not be read, and will be tried again");
@@ -187,6 +195,25 @@ impl Rounds {
         let paused = paused.map(|(_, sender)| *sender).collect();
         let storage = self.storage.clone();
         caught(async move { Ok(storage.waiting(queue, paused).await?) }).await
+    }
+
+    /// Drops from the Backlog what was sent to Projects that are purged or being purged, and returns the rest.
+    async fn without_purged(&self, waiting: Vec<Waiting>) -> Result<Vec<Waiting>, Error> {
+        let projects: HashSet<i64> = waiting.iter().map(|one| one.sender.project_id).collect();
+        let now = self.clock.now();
+        let find = move |main: &Transaction<'_>| {
+            Ok::<_, storage::Error>(projects::still_stored(main, &projects, now)?)
+        };
+        let stored: HashSet<i64> = self.storage.read(find).await?;
+        let (kept, dropped): (Vec<_>, Vec<_>) = waiting
+            .into_iter()
+            .partition(|one| stored.contains(&one.sender.project_id));
+        if !dropped.is_empty() {
+            let ids = dropped.iter().map(|one| one.id).collect();
+            let nothing = |_: &Transaction<'_>| Ok::<_, storage::Error>(());
+            self.storage.write_processed(ids, nothing, |()| {}).await?;
+        }
+        Ok(kept)
     }
 
     /// All of `waiting` are from one queue.

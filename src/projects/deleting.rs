@@ -1,7 +1,7 @@
 //! Deleting a Project, which is then pending deletion until it is purged, and restoring it until then (ADR 0013).
 //!
 //! While it is pending deletion it behaves as an Archived Project for ingest, Notifications and Cron Monitors, and its
-//! pages are closed. Whatever purges it finds it by `deleted_at`, and [`Project::purged_at`] says when it is due.
+//! pages are closed. [`Project::purged_at`] says when it is purged, which an Owner can make now; `purging.rs` does it.
 
 use rusqlite::{OptionalExtension, Transaction};
 
@@ -71,24 +71,14 @@ impl Projects {
         let organisation = project.organisation_id;
         let by_email = proof.member().user.email.clone();
         let stopping = cron_monitors.clone();
+        let purge_from = (now + PENDING_FOR).as_millisecond();
         let delete = move |main: &Transaction<'_>| {
-            let name: Option<String> = main
-                .query_row("SELECT name FROM projects WHERE id = ?1", [id], |row| {
-                    row.get(0)
-                })
-                .optional()?;
-            if name.as_deref() != Some(&*typed_name) {
-                return Err(DeleteError::WrongName);
-            }
-            let holder = proof.holder(main)?;
-            if holder.role() < Role::Owner {
-                return Err(DeleteError::Forbidden);
-            }
+            confirm(main, id, &typed_name, &proof)?;
             let by = proof.member();
             let deleted = main.execute(
-                "UPDATE projects SET deleted_at = ?2, deleted_by = ?3, deleted_by_name = ?4
+                "UPDATE projects SET deleted_at = ?2, deleted_by = ?3, deleted_by_name = ?4, purge_from = ?5
                 WHERE id = ?1 AND deleted_at IS NULL",
-                (id, now.as_millisecond(), by.id, &by.user.name),
+                (id, now.as_millisecond(), by.id, &by.user.name, purge_from),
             )?;
             if deleted == 0 {
                 return Ok(None);
@@ -102,9 +92,11 @@ impl Projects {
         };
         let (closed, cron_monitors, channels) =
             (self.closed.clone(), cron_monitors.clone(), channels.clone());
+        let purges = self.purges.clone();
         let follow = move |done: &Option<(Deletion, Changed, Vec<i64>)>| {
             if let Some((deletion, changed, tested)) = done {
                 closed.set(&deletion.project, Some(Closed::PendingDeletion));
+                purges.notify_one();
                 cron_monitors.changed(changed);
                 channels.interrupt_tests(tested);
                 tell(deletion);
@@ -118,30 +110,32 @@ impl Projects {
     }
 
     /// Lets `project` return as it was before it was deleted: active or archived, with the same DSN. Its Cron Monitors
-    /// wait for their first Check-in. Returns `false` if it was not pending deletion, or is due to be purged.
+    /// wait for their first Check-in. Returns `false` if it was not pending deletion, or can no longer be restored.
     pub async fn restore(
         &self,
         project: &Project,
         member: &Member,
     ) -> Result<bool, storage::Error> {
         let (id, organisation, now) = (project.id, project.organisation_id, self.clock.now());
-        let due = (now - PENDING_FOR).as_millisecond();
         let restore = move |main: &Transaction<'_>| {
             let restored = main.execute(
-                "UPDATE projects SET deleted_at = NULL, deleted_by = NULL, deleted_by_name = NULL
-                WHERE id = ?1 AND deleted_at > ?2",
-                (id, due),
+                "UPDATE projects
+                SET deleted_at = NULL, deleted_by = NULL, deleted_by_name = NULL, purge_from = NULL
+                WHERE id = ?1 AND purge_from > ?2",
+                (id, now.as_millisecond()),
             )?;
             if restored == 0 {
                 return Ok(None);
             }
             Ok::<_, storage::Error>(super::find(main, organisation, id)?)
         };
-        let closed = self.closed.clone();
+        let (closed, purges) = (self.closed.clone(), self.purges.clone());
         let follow = move |restored: &Option<Project>| {
             if let Some(project) = restored {
                 let is = project.archived.as_ref().map(|_| Closed::Archived);
                 closed.set(project, is);
+                // So that it does not wake for nothing.
+                purges.notify_one();
             }
         };
         let restored = self.storage.write_then(restore, follow).await?;
@@ -151,6 +145,63 @@ impl Projects {
         }
         Ok(restored.is_some())
     }
+}
+
+impl Projects {
+    /// Ends the days in which `project`, which is pending deletion, could be restored, if `typed_name` is its name and
+    /// `proof` is that of an Owner: it is purged now. Returns `false` if it was not pending deletion, or is being purged
+    /// already.
+    pub async fn purge_now(
+        &self,
+        project: &Project,
+        typed_name: &str,
+        proof: Proof,
+    ) -> Result<bool, DeleteError> {
+        let (id, now, typed_name) = (project.id, self.clock.now(), typed_name.trim().to_owned());
+        let by_email = proof.member().user.email.clone();
+        let end = move |main: &Transaction<'_>| {
+            confirm(main, id, &typed_name, &proof)?;
+            let ended = main.execute(
+                "UPDATE projects SET purge_from = ?2 WHERE id = ?1 AND purge_from > ?2",
+                (id, now.as_millisecond()),
+            )?;
+            Ok::<_, DeleteError>(ended == 1)
+        };
+        let purges = self.purges.clone();
+        let wake = move |ended: &bool| {
+            if *ended {
+                purges.notify_one();
+            }
+        };
+        let ended = self.storage.write_then(end, wake).await?;
+        if ended {
+            tracing::info!(project = id, by = by_email, "deleted a Project permanently");
+        }
+        Ok(ended)
+    }
+}
+
+/// Checks in the transaction that makes the change that `typed_name` is the name of the Project with the id `id`, and that
+/// `proof` is still that of an Owner.
+fn confirm(
+    main: &Transaction<'_>,
+    id: i64,
+    typed_name: &str,
+    proof: &Proof,
+) -> Result<(), DeleteError> {
+    let name: Option<String> = main
+        .query_row("SELECT name FROM projects WHERE id = ?1", [id], |row| {
+            row.get(0)
+        })
+        .optional()?;
+    if name.as_deref() != Some(typed_name) {
+        return Err(DeleteError::WrongName);
+    }
+    let holder = proof.holder(main)?;
+    if holder.role() < Role::Owner {
+        return Err(DeleteError::Forbidden);
+    }
+    Ok(())
 }
 
 /// The addresses of the Owners of `organisation`.

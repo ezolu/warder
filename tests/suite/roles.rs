@@ -324,7 +324,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
         .chain(CHANNELS.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .chain(ALERT_RULES.map(|(route, ..)| (route, MANAGE_CHANNELS)))
-        .chain([(MUTE_ALL, RUN_INSTALLATION)])
+        .chain([(MUTE_ALL, RUN_INSTALLATION), (PURGE, CHANGE_ORGANISATION)])
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -762,16 +762,19 @@ const SEARCHES: [&str; 2] = [
     "POST /projects/{project}/logs",
 ];
 
-/// Where a Project is archived and unarchived, deleted and restored.
-const ARCHIVING: [&str; 4] = [
+/// Where a Project is archived and unarchived, deleted, restored and deleted permanently.
+const ARCHIVING: [&str; 5] = [
     "POST /projects/{project}/archive",
     "POST /projects/{project}/unarchive",
     "POST /projects/{project}/delete",
     "POST /projects/{project}/restore",
+    PURGE,
 ];
 
-/// The one address of a Project that is open while it is pending deletion.
+/// The addresses of a Project that are open while it is pending deletion. The page that says that it is closed leads
+/// only to the first.
 const RESTORE: &str = "POST /projects/{project}/restore";
+const PURGE: &str = "POST /projects/{project}/purge";
 
 /// Every form sent to an address of Project 1 but those in `left_out`, as `owner` has it now: its route, its action and
 /// what it sends. Fails if an address of a Project is neither among them nor left out.
@@ -937,7 +940,7 @@ async fn nobody_opens_a_project_pending_deletion_but_an_owner_restores_it() {
     let (mut amira, pages) = filled(&server).await;
     let routes = server.routes();
     // Every form sent to it, as an Owner has it before.
-    let forms = forms_of_project(&mut amira, routes, &[RESTORE]).await;
+    let forms = forms_of_project(&mut amira, routes, &[RESTORE, PURGE]).await;
     let mut people = Vec::new();
     for role in ["Viewer", "Contributor", "Admin", "Owner"] {
         let stored = role.to_lowercase();
@@ -990,14 +993,18 @@ async fn nobody_opens_a_project_pending_deletion_but_an_owner_restores_it() {
     let pending = amira.open(PENDING).await;
     pending.shows("Deleted by Amira Khan");
 
-    // Only an Owner restores it, and then everything is there again.
-    let (action, form) = pending.form("Restore");
-    for (role, browser) in &mut people {
-        let own = browser.open(PENDING).await;
-        assert_eq!(own.offers("Restore"), *role == "Owner", "{role}");
-        if *role != "Owner" {
-            let refused = send(browser, &own, &action, form.clone()).await;
-            assert_eq!(refused.status, 403, "{role}");
+    // Only an Owner restores it or deletes it permanently, and then everything is there again.
+    for button in ["Restore", "Delete permanently"] {
+        let (action, form) = pending.form(button);
+        for (role, browser) in &mut people {
+            let own = browser.open(PENDING).await;
+            assert_eq!(own.offers(button), *role == "Owner", "{role}");
+            if *role != "Owner" {
+                let confirmed = typed.map(|(name, value)| (name.to_owned(), value.to_owned()));
+                let form = form.clone().into_iter().chain(confirmed);
+                let refused = send(browser, &own, &action, form).await;
+                assert_eq!(refused.status, 403, "{role}");
+            }
         }
     }
     assert_eq!(amira.open(SETTINGS).await.status, 404);

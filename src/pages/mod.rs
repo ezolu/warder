@@ -96,7 +96,8 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let manages_channels_of_project = Access::ChangesProject(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
     let changes_organisation = Access::Member(Role::Owner);
-    // An Owner deletes a Project, also an archived one, and restores it while it is pending deletion (ADR 0013).
+    // An Owner deletes a Project, also an archived one, and restores it or deletes it permanently while it is pending
+    // deletion (ADR 0013).
     let deletes_projects = Access::Member(Role::Owner);
     let restores_projects = Access::RestoresProject(Role::Owner);
     // Every Owner is an Operator (ADR 0018).
@@ -258,6 +259,11 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             "/projects/{project}/restore",
             restores_projects,
             projects::restore,
+        )
+        .post(
+            "/projects/{project}/purge",
+            restores_projects,
+            projects::purge,
         )
         .get(
             "/projects/{project}/notifications",

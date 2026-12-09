@@ -445,6 +445,58 @@ fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Deleted
     deleted.optional()
 }
 
+/// The tables with what a Project sent, which [`purge`] empties.
+#[cfg(test)]
+pub(super) const OF_A_PROJECT: [&str; 3] = ["envelopes", "tries", "set_aside"];
+
+/// Deletes up to `most` of what `sender` sent: envelopes that wait, with the counts of their tries, and those that were set
+/// aside. Then gives back their room. Returns how many there were: fewer than `most` once none are left.
+pub(super) fn purge(
+    backlog: &mut Connection,
+    sender: Sender,
+    most: usize,
+    rooms: &Rooms,
+    listening: &Listening,
+) -> Result<usize, Error> {
+    let transaction = backlog.transaction()?;
+    let ids: Vec<i64> = {
+        let mut find = transaction.prepare_cached(
+            "SELECT id FROM envelopes
+            WHERE is_check_in IN (0, 1) AND organisation_id = ?1 AND project_id = ?2 LIMIT ?3",
+        )?;
+        let found = find.query_map(
+            (sender.organisation_id, sender.project_id, most as i64),
+            |row| row.get(0),
+        )?;
+        found.collect::<Result<_, _>>()?
+    };
+    let mut removed = Vec::new();
+    for id in &ids {
+        removed.extend(delete(&transaction, *id)?);
+    }
+    let left = most - ids.len();
+    let set_aside = transaction.execute(
+        "DELETE FROM set_aside WHERE id IN (SELECT id FROM set_aside WHERE project_id = ?1 LIMIT ?2)",
+        (sender.project_id, left as i64),
+    )?;
+    let purged = ids.len() + set_aside;
+    if purged < most {
+        // Those of envelopes that are gone.
+        transaction.execute(
+            "DELETE FROM tries WHERE project_id = ?1",
+            [sender.project_id],
+        )?;
+    }
+    transaction.commit()?;
+    for deleted in removed {
+        deleted.give_back(rooms);
+        if let Some(at) = deleted.check_ins_at {
+            listening.recorded(deleted.sender.project_id, at);
+        }
+    }
+    Ok(purged)
+}
+
 /// What becomes of an envelope that could not be processed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Failed {

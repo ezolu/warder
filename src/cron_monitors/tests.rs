@@ -34,6 +34,7 @@ async fn open() -> (TempDir, Storage, Project) {
         rate_limit: None,
         archived: None,
         deleted: None,
+        purged_at: None,
     };
     (data_dir, storage, project)
 }

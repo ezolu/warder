@@ -44,9 +44,9 @@ pub enum Access {
     /// The same, for what changes the Project named `{project}` in the address, or what it holds. It is refused while the
     /// Project is archived (ADR 0012).
     ChangesProject(Role),
-    /// The same, for the one address of the Project named `{project}` that stays open while it is pending deletion: the
-    /// one that restores it. Every other address with a `{project}` answers with the page that says it is closed
-    /// (ADR 0013).
+    /// The same, for the addresses of the Project named `{project}` that stay open while it is pending deletion: those
+    /// that restore it and that delete it permanently now. Every other address with a `{project}` answers with the page
+    /// that says it is closed (ADR 0013).
     RestoresProject(Role),
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.

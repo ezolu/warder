@@ -16,7 +16,8 @@ use crate::support::{
     PATIENCE,
     browser::Browser,
     internet::{Internet, Received},
-    people::set_up_in,
+    leftovers::{dangling, left_of},
+    people::{PASSWORD, set_up_in},
     process::WarderProcess,
     sdk::{
         Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
@@ -866,4 +867,160 @@ impl Delivered {
             }
         }
     }
+}
+
+/// What the Project to purge sends: so many Events, each of its own Issue and with Tags, and so many batches of Logs.
+const PURGED_EVENTS: usize = 600;
+const PURGED_LOGS: usize = 20;
+
+/// Whether the server logged `message`.
+fn has_logged(log: &[Value], message: &str) -> bool {
+    log.iter().any(|line| line["fields"]["message"] == message)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let data_dir = data_dir.path();
+    let warder = WarderProcess::start(data_dir);
+    let browser = Browser::at(warder.url(""), warder.url(""));
+    let (mut browser, _) = set_up_in(browser, "").await;
+    let checkout = Sdk::new(&create_project(&mut browser, "Checkout").await);
+    let stock = Sdk::new(&create_project(&mut browser, "Stock").await);
+    let main = Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE INSERT ON issues WHEN new.title = 'Bad'
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    main.execute_batch(refuse).unwrap();
+    let mut sending = JoinSet::new();
+    for number in 0..PURGED_EVENTS {
+        let sdk = checkout.clone();
+        sending.spawn(async move {
+            let title = format!("Issue {number}");
+            let tags = json!({ "card": "visa", "number": number, "shop": "north" });
+            let event = json!({ "message": title, "fingerprint": [title], "tags": tags });
+            sdk.capture(&event_id(number), &event).await;
+        });
+        if sending.len() >= 16 {
+            sending.join_next().await.unwrap().unwrap();
+        }
+    }
+    sending.join_all().await;
+    for batch in 0..PURGED_LOGS {
+        let logs: Vec<_> = (0..20)
+            .map(|log| json!({ "timestamp": jiff::Timestamp::now().as_second(), "level": "info", "body": format!("Paid {batch}-{log}") }))
+            .collect();
+        checkout.log(&logs).await;
+    }
+    for number in 0..2 {
+        let bad = json!({ "message": "Bad" });
+        checkout
+            .capture(&event_id(PURGED_EVENTS + number), &bad)
+            .await;
+    }
+    stock
+        .capture(&event_id(1), &json!({ "message": "Out of stock" }))
+        .await;
+    let all = "/projects/1/issues?state=all";
+    open_until_it_shows(&mut browser, all, &format!("Issue {}", PURGED_EVENTS - 1)).await;
+    open_until_it_shows(&mut browser, "/projects/2/issues", "Out of stock").await;
+    let backlog = Connection::open(data_dir.join("backlog.sqlite3")).unwrap();
+    let set_aside = || {
+        let sql = "SELECT count(*) FROM set_aside";
+        backlog
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+    };
+    soon(async {
+        while set_aside() < 2 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    let left = left_of(data_dir, 1);
+    assert_eq!(left["events"], PURGED_EVENTS as i64, "{left:?}");
+
+    let settings = browser.open("/projects/1/settings").await;
+    let typed = [("name", "Checkout"), ("password", PASSWORD)];
+    let deleted = browser.submit(&settings, "Delete Project", &typed).await;
+    assert_eq!(deleted.address, "/projects?show=pending");
+    let main = data_dir.join("warder.sqlite3");
+    let is_purged = move || {
+        let main = Connection::open(&main).unwrap();
+        let sql = "SELECT count(*) FROM purged_projects";
+        main.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap() > 0
+    };
+
+    // Killed while it removes what waits in the Backlog, after its first files are gone, and after so many of the
+    // transactions that delete its rows.
+    let watched = [
+        "backlog.sqlite3-wal",
+        "events",
+        "logs",
+        "warder.sqlite3-wal",
+        "warder.sqlite3-wal",
+        "warder.sqlite3-wal",
+        "warder.sqlite3-wal",
+        "warder.sqlite3-wal",
+    ];
+    let mut warder = Some(warder);
+    let mut interrupted = 0;
+    for path in watched {
+        let path = data_dir.join(path);
+        let before = state(&path);
+        let running = match warder.take() {
+            Some(running) => {
+                let pending = browser.open("/projects?show=pending").await;
+                let typed = [("name", "Checkout"), ("password", PASSWORD)];
+                browser.submit(&pending, "Delete permanently", &typed).await;
+                running
+            }
+            None => WarderProcess::start(data_dir),
+        };
+        let is_purged_now = is_purged.clone();
+        let watching = spawn_blocking(move || {
+            let started = Instant::now();
+            // What follows a change comes soon, so it never sleeps.
+            for tried in 0_u64.. {
+                if state(&path) != before {
+                    return;
+                }
+                if tried % 1000 == 0 && is_purged_now() {
+                    return;
+                }
+                assert!(started.elapsed() < PATIENCE, "nothing changes");
+            }
+        });
+        watching.await.unwrap();
+        let exited = running.kill();
+        if has_logged(&exited.log, "purging a Project") && !is_purged() {
+            interrupted += 1;
+        }
+    }
+    assert!(interrupted >= 4, "{interrupted}");
+
+    let warder = WarderProcess::start(data_dir);
+    let mut after = Browser::at(warder.url(""), warder.url(""));
+    after.cookies = browser.cookies.clone();
+    let gone = async {
+        while !left_of(data_dir, 1).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(gone).await;
+    assert_eq!(dangling(data_dir), Vec::<String>::new());
+    after.open("/projects/2/issues").await.shows("Out of stock");
+    let pending = after.open("/projects?show=pending").await;
+    pending.shows("No Projects are pending deletion.");
+    let mut dsn = checkout.dsn.clone();
+    let port = warder
+        .address()
+        .rsplit(':')
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap();
+    dsn.set_port(Some(port)).unwrap();
+    let event = envelope(&event_id(1), &json!({ "message": "It broke" }));
+    assert_eq!(Sdk::with_dsn(dsn.as_str()).send(&event).await.status, 403);
+    assert!(warder.stop().status.success());
 }

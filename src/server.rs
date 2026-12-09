@@ -36,7 +36,7 @@ use crate::{
     pages::{self, App},
     people::People,
     processing::Processing,
-    projects::Projects,
+    projects::{Projects, Purging},
     storage::{self, Storage},
     tls::{self, Challenge, Renewal, Serving, Tls, TlsListener},
 };
@@ -109,6 +109,7 @@ pub struct Server {
     processing: Processing,
     judging: Judging,
     ending_mutes: EndingMutes,
+    purging: Purging,
     saving_losses: Saving,
     sending: Option<Sending>,
     channels: Channels,
@@ -189,6 +190,7 @@ impl Server {
             mailer.clone(),
         );
         let notifying = Notifying::start(channels.clone()).await?;
+        let purging = Purging::start(projects.clone());
         let app = App {
             links,
             channels: channels.clone(),
@@ -241,6 +243,7 @@ impl Server {
             processing,
             judging,
             ending_mutes,
+            purging,
             saving_losses,
             sending,
             channels,
@@ -305,6 +308,8 @@ impl Server {
         }
         self.channels.stop();
         self.notifying.stop().await;
+        // Before processing, for which it may wait.
+        self.purging.stop().await;
         self.processing.stop().await;
         self.ending_mutes.stop().await;
         self.saving_losses.stop().await;

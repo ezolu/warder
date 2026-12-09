@@ -174,7 +174,7 @@ async fn damaged_envelopes_stop_neither_the_server_from_starting_nor_the_ones_be
         (1, 0, &[1; 3], event),
         // The first time there is, from which Warder counts back.
         (1, -377_705_023_201_000, &[1; 16], logs),
-        // There is no such Project.
+        // There is no such Project, as after a Purge, so it is dropped and not set aside.
         (77, 0, &[1; 16], event),
     ];
     for (number, (project, received_at, event_id, items)) in damaged.iter().enumerate() {
@@ -203,11 +203,19 @@ async fn damaged_envelopes_stop_neither_the_server_from_starting_nor_the_ones_be
     }
     let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
     issues.shows("1 Event<");
-    until_set_aside(&server, 7).await;
+    until_set_aside(&server, 6).await;
     let backlog = backlog(server.data_dir());
     let sql = "SELECT count(*) FROM set_aside WHERE reason LIKE '%panicked%'";
     let panicked: i64 = backlog.query_row(sql, [], |row| row.get(0)).unwrap();
     assert!(panicked > 0);
+    let sql = "SELECT count(*) FROM envelopes UNION ALL SELECT count(*) FROM set_aside WHERE project_id = 77";
+    let mut left = backlog.prepare(sql).unwrap();
+    let left: Vec<i64> = left
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(left, [0, 0]);
 }
 
 /// A new day starts with what was learned from the last one.

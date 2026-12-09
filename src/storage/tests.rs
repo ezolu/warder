@@ -792,6 +792,23 @@ fn check_organisation_ids(database: &Connection) {
     }
 }
 
+#[test]
+fn the_purge_empties_every_table_of_the_backlog_with_what_a_project_sent() {
+    let mut backlog = Connection::open_in_memory().unwrap();
+    migrations::run(&mut backlog, migrations::BACKLOG, &clock()).unwrap();
+    let sql = "SELECT tables.name FROM pragma_table_list AS tables JOIN pragma_table_info(tables.name) AS columns
+        WHERE tables.schema = 'main' AND columns.name = 'project_id' ORDER BY tables.name";
+    let mut query = backlog.prepare(sql).unwrap();
+    let tables = query.query_map([], |row| row.get::<_, String>(0)).unwrap();
+    for table in tables {
+        let table = table.unwrap();
+        assert!(
+            backlog::OF_A_PROJECT.contains(&table.as_str()),
+            "the Purge leaves {table}: delete it in `backlog::purge`, and name it in `OF_A_PROJECT`"
+        );
+    }
+}
+
 /// A process that is being started has a copy of every open file for a moment.
 #[test]
 fn a_directory_is_free_once_let_go_of_even_if_a_new_process_still_has_a_copy_of_its_lock() {

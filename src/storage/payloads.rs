@@ -2,7 +2,7 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    fs::{DirBuilder, File, OpenOptions},
+    fs::{self, DirBuilder, File, OpenOptions},
     io::{self, Read, Write},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
@@ -60,6 +60,38 @@ impl Payloads {
             .and_then(|file| GzDecoder::new(file).read_to_end(&mut payload))
             .map_err(file_error(&path))?;
         Ok(payload)
+    }
+}
+
+impl Payloads {
+    /// Deletes the payloads of `project`, a directory of a day at a time, and then its own directory.
+    pub(super) fn delete_project(&self, project: i64) -> Result<(), Error> {
+        let events = self.0.data_dir.join("events");
+        let directory = events.join(format!("p{project}"));
+        let days = match fs::read_dir(&directory) {
+            Ok(days) => days,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(file_error(&directory)(error)),
+        };
+        for day in days {
+            let day = day.map_err(file_error(&directory))?.path();
+            let removed = match fs::symlink_metadata(&day) {
+                Ok(found) if found.is_dir() => fs::remove_dir_all(&day),
+                Ok(_) => fs::remove_file(&day),
+                Err(error) => Err(error),
+            };
+            match removed {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(file_error(&day)(error));
+                }
+                _ => {}
+            }
+        }
+        fs::remove_dir(&directory).map_err(file_error(&directory))?;
+        // So that it does not come back after a power cut, once nothing in the database leads to it any more.
+        sync_directory(&events)?;
+        self.0.safe().retain(|safe| !safe.starts_with(&directory));
+        Ok(())
     }
 }
 

@@ -306,6 +306,10 @@ struct List<'a> {
     fields: [Field<'a>; 1],
     /// Whether the form to create one is open from the start.
     is_creating: bool,
+    /// For an Owner, those to delete each Project that can still be restored permanently now.
+    purge_fields: Vec<(i64, Vec<Field<'a>>)>,
+    /// The Project whose form for that is open from the start, because it was refused.
+    purging: Option<i64>,
 }
 
 #[derive(Template)]
@@ -357,27 +361,37 @@ enum Refused<'a> {
     Delete(&'a str, Option<&'a str>, Option<Unproved>),
 }
 
-/// The fields to delete a Project: its name, the password, and a code if the Member uses 2FA.
-fn delete_fields<'a>(
-    member: &Member,
+/// What was typed to delete a Project permanently and was refused: its id, the name, and what is wrong with it or with the
+/// proof.
+struct PurgeRefused<'a> {
+    project: i64,
     typed: &'a str,
     wrong_name: Option<&'a str>,
     unproved: Option<Unproved>,
+}
+
+/// The fields to delete a Project: its name, the password, and a code if the Member uses 2FA. `ids` are theirs, in that
+/// order.
+fn delete_fields<'a>(
+    member: &Member,
+    (typed, wrong_name, unproved): (&'a str, Option<&'a str>, Option<Unproved>),
+    ids: [&'a str; 3],
 ) -> Vec<Field<'a>> {
     let (wrong_password, wrong_code) = match unproved {
         Some(Unproved::WrongPassword) => (unproved, None),
         _ => (None, unproved),
     };
+    let [name_id, password_id, code_id] = ids;
     let name = Field::new("Name of the Project", "name", "text", "off")
-        .id("name-to-delete")
+        .id(name_id)
         .value(typed)
         .help("Type it exactly as it is shown above.")
         .problem(wrong_name);
     let password = Field::new("Your password", "password", "password", "current-password")
-        .id("password-to-delete")
+        .id(password_id)
         .problem(wrong_password.map(Unproved::explained));
     let code = Field::new("2FA code", "code", "text", "one-time-code")
-        .id("code-to-delete")
+        .id(code_id)
         .help("From your app, or a recovery code.")
         .problem(wrong_code.map(Unproved::explained));
     let code = member.user.uses_2fa.then_some(code);
@@ -414,9 +428,9 @@ impl List<'_> {
     }
 
     /// When a Project that is pending deletion is purged, and how many days are left until then: "8 Jan 2030, 00:00 UTC
-    /// (7 days left)". `None` once it is due.
+    /// (7 days left)". `None` once it is being purged.
     fn purged(&self, project: &Project) -> Option<String> {
-        let purged_at = project.purged_at()?;
+        let purged_at = project.purged_at?;
         let left = purged_at.duration_since(self.now).as_secs();
         if left <= 0 {
             return None;
@@ -429,6 +443,28 @@ impl List<'_> {
         };
         Some(format!("{} ({days})", date(&purged_at)))
     }
+
+    /// Whether the form to delete `project` permanently is open from the start.
+    fn is_purging(&self, project: &Project) -> bool {
+        self.purging == Some(project.id)
+    }
+
+    /// The fields to delete `project` permanently now, if the Member may.
+    fn purge_fields(&self, project: &Project) -> Option<&[Field<'_>]> {
+        let mut all = self.purge_fields.iter();
+        let found = all.find(|(id, _)| *id == project.id);
+        found.map(|(_, fields)| &fields[..])
+    }
+}
+
+/// The ids of the fields to delete each of `projects` permanently now.
+fn purge_ids(projects: &[Project]) -> Vec<(i64, [String; 3])> {
+    let ids = projects.iter().map(|project| {
+        let id = project.id;
+        let ids = ["name", "password", "code"].map(|field| format!("{field}-to-purge-{id}"));
+        (id, ids)
+    });
+    ids.collect()
 }
 
 /// In seconds.
@@ -451,7 +487,7 @@ pub async fn list(
         "pending" => Shown::PendingDeletion,
         _ => Shown::Active,
     };
-    draw_list(&app, &visit, &member, shown, "", None).await
+    draw_list(&app, &visit, &member, shown, ("", None), None).await
 }
 
 pub async fn create(
@@ -468,20 +504,23 @@ pub async fn create(
         }
         Err(NameError::Problem(problem)) => {
             let shown = Shown::Active;
-            let page = draw_list(&app, &visit, &member, shown, &name, Some(problem)).await?;
+            let refused = (name.as_str(), Some(problem));
+            let page = draw_list(&app, &visit, &member, shown, refused, None).await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
         }
         Err(NameError::Storage(error)) => Err(error.into()),
     }
 }
 
+/// Draws the list, with what was typed to create a Project and what is wrong with it, and what was typed to delete one
+/// permanently if that was refused.
 async fn draw_list(
     app: &App,
     visit: &Visit,
     member: &Member,
     shown: Shown,
-    typed: &str,
-    problem: Option<&str>,
+    (typed, problem): (&str, Option<&str>),
+    purge_refused: Option<PurgeRefused<'_>>,
 ) -> Result<Response, Failure> {
     let all = app.projects.every(&member.organisation).await?;
     let (pending, rest): (Vec<_>, Vec<_>) = all
@@ -495,6 +534,28 @@ async fn draw_list(
         Shown::Archived => &archived,
         Shown::PendingDeletion => &pending,
     };
+    let now = app.clock.now();
+    let may_purge = member.deletes_projects() && shown == Shown::PendingDeletion;
+    let purgeable: Vec<_> = pending
+        .iter()
+        .filter(|project| may_purge && project.is_restorable(now))
+        .cloned()
+        .collect();
+    let ids = purge_ids(&purgeable);
+    let purging = purge_refused.as_ref().map(|refused| refused.project);
+    let purge_fields = ids
+        .iter()
+        .map(|(id, [name, password, code])| {
+            let typed = match &purge_refused {
+                Some(refused) if refused.project == *id => {
+                    (refused.typed, refused.wrong_name, refused.unproved)
+                }
+                _ => ("", None, None),
+            };
+            let fields = delete_fields(member, typed, [name, password, code]);
+            (*id, fields)
+        })
+        .collect();
     let list = List {
         visit,
         member,
@@ -503,9 +564,11 @@ async fn draw_list(
         active: active.len(),
         archived: archived.len(),
         pending: pending.len(),
-        now: app.clock.now(),
+        now,
         fields: name_field(typed, problem),
         is_creating: problem.is_some(),
+        purge_fields,
+        purging,
     };
     frames::signed_in(visit, member, Some(Section::Projects), "Projects", &list)
 }
@@ -671,7 +734,7 @@ pub async fn delete(
 /// Emails every Owner who deleted the Project, and until when it can be restored.
 fn tell_owners(mailer: &Mailer, links: &Links, organisation: &Organisation, deletion: &Deletion) {
     let Deletion { project, owners } = deletion;
-    let (Some(deleted), Some(purged_at)) = (&project.deleted, project.purged_at()) else {
+    let (Some(deleted), Some(purged_at)) = (&project.deleted, project.purged_at) else {
         return;
     };
     let pending = links.with_origin(&links.in_organisation(organisation, PENDING));
@@ -705,8 +768,11 @@ pub async fn restore(
     ProjectId(id): ProjectId,
 ) -> Result<Response, Failure> {
     let project = app.projects.find(&member.organisation, id).await?;
-    let project = project.ok_or(Failure::NotFound)?;
-    // If it was restored meanwhile, or is due to be purged, the list shows it.
+    let pending = app.links.in_organisation(&member.organisation, PENDING);
+    // If it was restored meanwhile, or is being purged or purged, the list shows it.
+    let Some(project) = project else {
+        return Ok(redirect(&pending));
+    };
     let shown = match app.projects.restore(&project, &member).await? {
         true if project.archived.is_some() => "/projects?show=archived",
         true => "/projects",
@@ -717,7 +783,57 @@ pub async fn restore(
     ))
 }
 
-/// The id of a Project in an address, as `{project}`, for the one route that does not open it.
+/// Ends the days in which the Project in the address, which must be pending deletion, can be restored: it is purged now.
+/// Only an Owner does it, with the same confirmation as deleting it.
+pub async fn purge(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    ProjectId(id): ProjectId,
+    Form(DeleteFields {
+        name,
+        password,
+        code,
+    }): Form<DeleteFields>,
+) -> Result<Response, Failure> {
+    let project = app.projects.find(&member.organisation, id).await?;
+    let pending = app.links.in_organisation(&member.organisation, PENDING);
+    // If it was restored meanwhile, or is being purged already, the list shows it.
+    let Some(project) = project.filter(|it| it.is_restorable(app.clock.now())) else {
+        return Ok(redirect(&pending));
+    };
+    let refuse = async |wrong_name, unproved| {
+        let refused = PurgeRefused {
+            project: id,
+            typed: &name,
+            wrong_name,
+            unproved,
+        };
+        let shown = Shown::PendingDeletion;
+        let page = draw_list(&app, &visit, &member, shown, ("", None), Some(refused)).await?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
+    const WRONG_NAME: &str = "Type the name exactly as it is shown.";
+    // Before the password is checked, which takes a while.
+    if name.trim() != project.name {
+        return refuse(Some(WRONG_NAME), None).await;
+    }
+    let proof = match app.people.prove(&member, Typed { password, code }).await {
+        Ok(proof) => proof,
+        Err(ProofError::Unproved(why)) => return refuse(None, Some(why)).await,
+        Err(ProofError::Gone) => return Err(Failure::Forbidden),
+        Err(ProofError::Storage(error)) => return Err(error.into()),
+    };
+    match app.projects.purge_now(&project, &name, proof).await {
+        Ok(_) => Ok(redirect(&pending)),
+        Err(DeleteError::WrongName) => refuse(Some(WRONG_NAME), None).await,
+        Err(DeleteError::Unproved(why)) => refuse(None, Some(why)).await,
+        Err(DeleteError::Forbidden | DeleteError::Gone) => Err(Failure::Forbidden),
+        Err(DeleteError::Storage(error)) => Err(error.into()),
+    }
+}
+
+/// The id of a Project in an address, as `{project}`, for the routes that do not open it.
 pub struct ProjectId(i64);
 
 impl FromRequestParts<App> for ProjectId {
@@ -734,6 +850,8 @@ struct Closed<'a> {
     visit: &'a Visit,
     member: &'a Member,
     project: &'a Project,
+    /// Whether an Owner can still restore it.
+    is_restorable: bool,
 }
 
 /// What every address of a Project that is pending deletion answers, whoever opens it.
@@ -748,6 +866,7 @@ pub async fn closed(app: &App, visit: &Visit, member: &Member, id: i64) -> Respo
         visit,
         member,
         project: &project,
+        is_restorable: project.is_restorable(app.clock.now()),
     };
     let title = format!("{} is pending deletion", project.name);
     match frames::signed_in(visit, member, None, &title, &closed) {
@@ -772,7 +891,8 @@ async fn draw_settings(
     let limit = project.rate_limit.map(|limit| limit.to_string());
     let mut fields = name_field(&project.name, None);
     let mut limit_fields = limit_field(limit.as_deref().unwrap_or_default(), None);
-    let mut delete = delete_fields(member, "", None, None);
+    const IDS: [&str; 3] = ["name-to-delete", "password-to-delete", "code-to-delete"];
+    let mut delete = delete_fields(member, ("", None, None), IDS);
     let mut is_deleting = false;
     match refused {
         Some(Refused::Name(typed, problem)) => fields = name_field(typed, Some(problem)),
@@ -780,7 +900,7 @@ async fn draw_settings(
             limit_fields = limit_field(typed, Some(problem));
         }
         Some(Refused::Delete(typed, wrong_name, unproved)) => {
-            delete = delete_fields(member, typed, wrong_name, unproved);
+            delete = delete_fields(member, (typed, wrong_name, unproved), IDS);
             is_deleting = true;
         }
         None => {}

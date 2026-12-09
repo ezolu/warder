@@ -241,9 +241,10 @@ impl Unsaved {
 }
 
 fn save_one(transaction: &Transaction<'_>, key: Key, quantity: i64) -> rusqlite::Result<()> {
+    // Not for a Project that was purged since.
     let sql = "INSERT INTO losses
             (organisation_id, project_id, lost_by, period_at, category, reason, quantity)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+        SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM projects WHERE id = ?2)
         ON CONFLICT DO UPDATE SET quantity = min(quantity + excluded.quantity, ?8)";
     transaction.prepare_cached(sql)?.execute((
         key.organisation_id,
