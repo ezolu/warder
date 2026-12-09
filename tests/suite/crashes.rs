@@ -819,11 +819,15 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
         if hangs {
             held.push(id);
         }
+        // The receiver answers at once, and the server may have written that down before a change to a file could be
+        // seen, so the moment is when the Notification is gone.
         if round % 3 == 2 {
-            let path = data_dir.join("warder.sqlite3-wal");
-            spawn_blocking(move || wait_for_changes(1, || state(&path)))
-                .await
-                .unwrap();
+            soon(async {
+                while !is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await;
         }
         warder.kill();
     }
