@@ -99,6 +99,37 @@ async fn reads_go_on_while_the_writer_is_busy_and_see_only_what_is_committed() {
 }
 
 #[tokio::test]
+async fn a_write_waits_while_another_connection_writes_and_then_succeeds() {
+    let (data_dir, storage) = open();
+    let other = Connection::open(data_dir.path().join("warder.sqlite3")).unwrap();
+    other
+        .execute_batch(
+            "BEGIN IMMEDIATE;
+            INSERT INTO organisations (name, created_at) VALUES ('First', 0);",
+        )
+        .unwrap();
+    let writing = tokio::spawn({
+        let storage = storage.clone();
+        // Like most work, it reads before it writes.
+        async move {
+            let work = |transaction: &Transaction<'_>| {
+                let before = names(transaction)?;
+                add("Second")(transaction)?;
+                Ok::<_, Error>(before)
+            };
+            storage.write(work).await
+        }
+    });
+    // Long enough for the write to try, and well within its busy timeout.
+    #[expect(clippy::disallowed_methods, reason = "SQLite waits in real time")]
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    other.execute_batch("COMMIT").unwrap();
+
+    assert_eq!(writing.await.unwrap().unwrap(), ["First"]);
+    assert_eq!(storage.read(names).await.unwrap(), ["First", "Second"]);
+}
+
+#[tokio::test]
 async fn a_read_cannot_write() {
     let (_data_dir, storage) = open();
     let error = storage.read(add("Acme")).await.unwrap_err();

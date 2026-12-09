@@ -30,10 +30,13 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
+    time::Duration,
 };
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, hooks::Action, types::Type};
+use rusqlite::{
+    Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, hooks::Action, types::Type,
+};
 use tokio::{
     sync::{Notify, OwnedSemaphorePermit, Semaphore},
     task::{JoinError, spawn_blocking},
@@ -56,6 +59,9 @@ use crate::{
     listening::Listening,
     room::{Room, Sender, Sharing},
 };
+
+/// How long a write waits while another connection writes.
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// How many reads of Logs run at the same time. The page of a search can need two.
 const LOG_READS: usize = 4;
@@ -581,7 +587,12 @@ fn open_writable(path: &Path) -> Result<Connection, Error> {
     if !fs::exists(path).map_err(file_error(path))? {
         create_private(path)?;
     }
-    let connection = Connection::open(path)?;
+    let mut connection = Connection::open(path)?;
+    // Another connection may write for a moment: a checkpoint, a backup, or someone with the sqlite3
+    // shell. A transaction waits for it if it takes the lock as it begins. One that reads first and
+    // then wants to write fails at once instead, whatever the timeout.
+    connection.busy_timeout(BUSY_TIMEOUT)?;
+    connection.set_transaction_behavior(TransactionBehavior::Immediate);
     connection.pragma_update(None, "journal_mode", "WAL")?;
     // Each commit is on disk before it returns.
     connection.pragma_update(None, "synchronous", "FULL")?;
