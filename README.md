@@ -4,7 +4,116 @@ Warder is source-available under the Functional Source License, Version 1.1, MIT
 
 ## Self-hosting
 
-Written with the first release: what to run, how to configure it, how to back it up and how to upgrade.
+Warder is one program with one data directory. It takes Events, Logs and Check-ins from the Sentry SDKs that your applications use already: you only change their DSN. It fits a server with 1 CPU and 512 MB of memory.
+
+### Installing
+
+You need a Linux server, amd64 or arm64, with systemd and curl, as most have. To serve TLS by itself, Warder needs ports 80 and 443 of the server, and a name in DNS that leads there before you install it. Then run, with that name:
+
+```sh
+curl -fsSL https://github.com/ezolu/warder/releases/latest/download/install.sh | BASE_URL=https://errors.example.com sh
+```
+
+It asks for `sudo` if you are not root. There is no Docker. The installer:
+
+- downloads the binary for the server's processor from the latest release, and checks it against the release's `SHA256SUMS`: a binary that does not match changes nothing;
+- installs it as `/usr/local/lib/warder/warder`, with the command `warder` beside your other commands;
+- creates the user `warder`, and the service `warder.service`, which runs as that user in a sandbox: it may bind ports 80 and 443 and write its data directory, `/var/lib/warder`, and nothing else;
+- writes the settings that you gave it to `/etc/warder/warder.env`, starts the service and waits until it listens.
+
+Then open the address at once: whoever opens it first creates the Organisation and becomes its Owner.
+
+The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0`, and `WARDER_RELEASES`, another place with releases in GitHub's layout.
+
+**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. That is also how you update Warder.
+
+**Checking a release by hand.** Each release has the binaries, `install.sh`, `SHA256SUMS` with the checksum of every other file, and `THIRD-PARTY-NOTICES.txt` with the licences of the code that the binaries hold. To check the installer before you run it:
+
+```sh
+curl -fsSLO https://github.com/ezolu/warder/releases/latest/download/install.sh
+curl -fsSLO https://github.com/ezolu/warder/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS && BASE_URL=https://errors.example.com sh install.sh
+```
+
+**Uninstalling** stops the service and removes the program, and keeps the data and the settings, so that installing it again goes on with them:
+
+```sh
+sudo sh /usr/local/lib/warder/install.sh --uninstall
+```
+
+To remove the data, the settings and the user too, add `--remove-data`. Take a backup first if you may want the data again.
+
+### Settings
+
+Each is an environment variable. On an installed server they are in `/etc/warder/warder.env`. `warder --help` lists them too, as flags, except those for email.
+
+| Setting | What it does |
+| --- | --- |
+| `DATA_DIR` | The directory that holds everything Warder stores, which is all that you need to protect. The installer sets it to `/var/lib/warder`. |
+| `BASE_URL` | The address people open, such as `https://errors.example.com`, or `https://example.com/warder` with a path. Forms sent from any other address are refused. If it begins with `https` and `LISTEN_ADDR` is not set, Warder serves TLS itself. |
+| `LISTEN_ADDR` | Where to take plain HTTP, such as `127.0.0.1:3000` behind a proxy. Without it, that is `127.0.0.1:3000`, unless Warder serves TLS itself. |
+| `TLS_LISTEN_ADDR` | Where to take TLS when Warder serves it itself. Default `[::]:443`. |
+| `REDIRECT_LISTEN_ADDR` | Where to take plain HTTP then, which is sent on to `https`. Port 80 of the server must lead here, as the certificate authority asks there. Default `[::]:80`. |
+| `ACME_DIRECTORY` | The certificate authority, whose terms you agree to. Default Let's Encrypt, `https://acme-v02.api.letsencrypt.org/directory`. Warder renews its certificate when the authority advises, or after two thirds of its lifetime. |
+| `CHANNEL_HOSTS` | What Channels may reach besides public addresses over TLS, with spaces in between: a host and port, and after a `=` its private addresses, such as `chat.internal:443=10.0.0.5`. Add `unencrypted` to allow plain connections: `chat.internal:80=10.0.0.5,unencrypted`. |
+| `ONLY_CHANNEL_HOSTS` | `true` lets Channels reach nothing but `CHANNEL_HOSTS`. Default `false`. |
+| `DAILY_BACKUPS` | Whether to take a backup every day into `backups` in the data directory, and keep those of 30 days. Default `true`. |
+| `BACKUP_SPEED` | How many MB a second a backup may write at most, so that it leaves the disk to what SDKs send. `0` is no limit. Default `32`. |
+| `SMTP_ADDRESS` | The mail server for email: Invitations, password resets and Notifications. Without it, Warder sends no email, and an Invitation shows its link to pass on instead. |
+| `SMTP_PORT` | Its port. Default `587`. |
+| `SMTP_SECURITY` | `starttls`, `tls`, or `none` for a mail server nearby without encryption. Default `tls` on port 465, else `starttls`. |
+| `SMTP_USERNAME` | Who to sign in to the mail server as, if it asks. |
+| `SMTP_PASSWORD` | The password for that. Settings for email are only taken from the environment, never as flags, which others on the server could see. |
+| `MAILER_FROM_ADDRESS` | The address that email comes from, such as `warder@example.com`. |
+
+### Behind a proxy
+
+To have your own proxy serve TLS, set `LISTEN_ADDR=127.0.0.1:3000` and `BASE_URL` to the address of the proxy, with a path if Warder is to be under one. The proxy should pass requests to that address as they are, with the path, and:
+
+- take bodies of up to 20 MB, which SDKs may send;
+- not hold back what Warder sends, and keep a connection open for an hour, for the live Stream view of Logs;
+- **never limit the rate of requests to Warder itself, or answer `429` on its behalf.** A `429` without Sentry's `X-Sentry-Rate-Limits` header makes every SDK stop sending everything for a while: every category, Check-ins too, so that Cron Monitors report missed runs. Warder answers its own `429`s with that header, naming only what it refuses.
+
+With nginx, for example:
+
+```nginx
+location /warder/ {
+    proxy_pass http://127.0.0.1:3000;
+    proxy_set_header Host $host;
+    proxy_http_version 1.1;
+    proxy_buffering off;
+    proxy_read_timeout 1h;
+    client_max_body_size 20m;
+}
+```
+
+**Browser applications** send from the pages of your users. Chromium blocks public pages served over plain `http` from sending to a server on a private address, such as one on your own network. Give Warder a public address if a browser application is to reach it.
+
+### Backups and recovery
+
+Warder takes a backup every day into `/var/lib/warder/backups` and keeps those of 30 days. A backup holds everything as it was at one moment, while Warder goes on taking data. To take one now, and to see where it is:
+
+```sh
+sudo warder backup
+```
+
+The `warder` command reaches the running service through the socket in its data directory, and runs as the user `warder`. Copy backups to another server or disk: those on the server are lost with it. A backup holds secrets, such as sessions, DSNs and the private key of the certificate, so keep the copies as safe as the server.
+
+To restore one, here or on a new server with Warder installed, put the backup where the user `warder` can read it, stop the service and restore it. Warder starts with all Notifications muted, so that a copy alerts nobody: resume them in the Organisation's Settings once it is the one in use.
+
+```sh
+sudo systemctl stop warder
+sudo warder restore /var/lib/warder/backups/2026-01-31T03-00-00Z
+sudo systemctl start warder
+```
+
+**If nobody can sign in**, because the only Owner lost their password, print a link through which they set a new one. It works once, within an hour:
+
+```sh
+sudo warder recover owner@example.com
+```
+
+`journalctl -u warder` shows what the service logged.
 
 ## Contributing
 

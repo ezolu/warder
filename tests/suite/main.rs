@@ -19,6 +19,8 @@
 //!   signals, commands and what an idle server does.
 //! - `crashes`: the same, killed at many moments while SDKs send to it.
 //! - `backups`: backups and restoring them, through the built binary, against servers in this process and processes.
+//! - `installing`: the installer of a release, on a clean Linux server with systemd in Docker. Those run only when
+//!   asked.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
@@ -45,6 +47,7 @@ mod expiring;
 mod failing;
 mod finding;
 mod ingest;
+mod installing;
 mod inviting;
 mod issues;
 mod judging;

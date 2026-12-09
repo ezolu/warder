@@ -1,0 +1,112 @@
+# Builds a release, installs it on a clean Linux server with systemd, and publishes it when a version is tagged, such
+# as v1.2.0, which has to be the version in Cargo.toml. A pull request that changes how releases are made builds and
+# tests one too, but nothing in it can publish: only the job `publish` can write, and it runs only for a tag.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .dockerignore
+      - Dockerfile
+      - install.sh
+      - scripts/assemble-release
+      - scripts/build-release
+      - tests/install/**
+      - tests/suite/installing.rs
+      - tests/suite/support/linux.rs
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Each binary is built on its own processor, and the installer is tested with it there.
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The tag is the version in Cargo.toml
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the binary
+        run: scripts/build-release dist ${{ matrix.arch }}
+      - name: Make a release of it
+        run: scripts/assemble-release dist
+      - name: Install it on a clean Linux server
+        run: "cargo test --locked installing:: -- --ignored"
+        env:
+          WARDER_RELEASE: dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: warder-linux-${{ matrix.arch }}
+          path: dist/warder-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  # The binaries that were tested, with the installer, the notices and the checksums of all.
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Licences
+        run: scripts/check-licences
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: warder-linux-*
+          merge-multiple: true
+          path: dist
+      - name: Make the release
+        run: |
+          chmod 755 dist/warder-linux-*
+          scripts/assemble-release dist
+          cd dist && sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: assemble
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: dist
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes

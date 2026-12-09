@@ -55,3 +55,16 @@ jobs:
         run: rustup toolchain install
       - name: Certificates
         run: "cargo test --locked certificates:: -- --ignored"
+
+  # The installer, with a release built as releases are, on a clean Linux server with systemd in Docker.
+  installing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Installing
+        run: "cargo test --locked installing:: -- --ignored"
