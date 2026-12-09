@@ -1,6 +1,7 @@
-# Builds a release, installs it on a clean Linux server with systemd, and publishes it when a version is tagged, such
-# as v1.2.0, which has to be the version in Cargo.toml. A pull request that changes how releases are made builds and
-# tests one too, but nothing in it can publish: only the job `publish` can write, and it runs only for a tag.
+# Builds a release and the image for ONCE from its binaries, installs it on a clean Linux server with systemd, checks the
+# image against ONCE's contract, and publishes both when a version is tagged, such as v1.2.0, which has to be the
+# version in Cargo.toml. A pull request that changes how releases are made builds and tests them too, but nothing in it
+# can publish: only the job `publish` can write, and it runs only for a tag.
 name: release
 
 on:
@@ -12,12 +13,15 @@ on:
       - .dockerignore
       - Dockerfile
       - install.sh
+      - once/**
       - scripts/assemble-release
       - scripts/build-release
       - tests/install/**
       - tests/suite/installing.rs
       - tests/suite/updating.rs
+      - tests/suite/once.rs
       - tests/suite/support/linux.rs
+      - tests/suite/support/once.rs
 
 permissions: {}
 
@@ -26,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Each binary is built on its own processor, and the installer is tested with it there.
+  # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
   build:
     strategy:
       matrix:
@@ -54,14 +58,26 @@ jobs:
         run: scripts/build-release dist ${{ matrix.arch }}
       - name: Make a release of it
         run: scripts/assemble-release dist
-      - name: Install it on a clean Linux server
-        run: "cargo test --locked --test suite -- --ignored installing:: updating::"
+      - name: Install it on a clean Linux server, and check the image for ONCE
+        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"
         env:
           WARDER_RELEASE: dist
+      # The same as the tests built, from the same binary.
+      - name: Build the image for ONCE
+        run: |
+          rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          docker build --platform linux/${{ matrix.arch }} --build-arg "RUST=$rust" --build-context release=dist \
+            --target once --tag warder-once .
+          docker save warder-once --output once-${{ matrix.arch }}.tar
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: warder-linux-${{ matrix.arch }}
           path: dist/warder-linux-${{ matrix.arch }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: once-${{ matrix.arch }}
+          path: once-${{ matrix.arch }}.tar
           if-no-files-found: error
 
   # The binaries that were tested, with the installer, the notices and the checksums of all.
@@ -102,11 +118,32 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: once-*
+          merge-multiple: true
+          path: once
+      # The images that were tested, one for each processor, under one name for both.
+      - name: Publish the image for ONCE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          version="${GITHUB_REF_NAME#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker load --input "once/once-$arch.tar"
+            docker tag warder-once "$image:$version-$arch"
+            docker push "$image:$version-$arch"
+          done
+          docker buildx imagetools create --tag "$image:$version" --tag "$image:latest" \
+            "$image:$version-amd64" "$image:$version-arm64"
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}

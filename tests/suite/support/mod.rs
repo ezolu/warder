@@ -11,6 +11,7 @@ pub mod linux;
 pub mod live;
 pub mod log_files;
 pub mod mail;
+pub mod once;
 pub mod people;
 pub mod process;
 pub mod sdk;

@@ -57,7 +57,7 @@ jobs:
         run: "cargo test --locked certificates:: -- --ignored"
 
   # The installer and the daily update, with a release built as releases are, on a clean Linux server with systemd in
-  # Docker.
+  # Docker, and the image for ONCE, built from that release, against ONCE's contract.
   installing:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -68,4 +68,4 @@ jobs:
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
       - name: Installing
-        run: "cargo test --locked --test suite -- --ignored installing:: updating::"
+        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"

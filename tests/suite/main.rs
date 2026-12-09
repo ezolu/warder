@@ -23,6 +23,7 @@
 //! - `backups`: backups and restoring them, through the built binary, against servers in this process and processes.
 //! - `installing`: the installer of a release, on a clean Linux server with systemd in Docker. Those run only when
 //!   asked.
+//! - `once`: the image for ONCE, against ONCE's contract, with what ONCE does in Docker. Those run only when asked.
 //! - `updating`: the daily update and going back to the version before it, through the built binary and, when asked,
 //!   on such a Linux server.
 
@@ -61,6 +62,7 @@ mod live;
 mod logs;
 mod managing;
 mod muting;
+mod once;
 mod patterns;
 mod process;
 mod projects;

@@ -43,6 +43,23 @@ sudo sh /usr/local/lib/warder/install.sh --uninstall
 
 To remove the data, the settings and the user too, add `--remove-data`. Take a backup first if you may want the data again.
 
+### Installing with ONCE
+
+[ONCE](https://github.com/basecamp/once) runs applications as Docker images, several on one server, and gives them TLS, updates and backups. Each release of Warder has an image for it, for amd64 and arm64, with the same binary as the release. With a name in DNS that leads to the server:
+
+```sh
+once deploy ghcr.io/ezolu/warder:latest --host errors.example.com
+```
+
+Or choose to enter an image in `once`, and enter `ghcr.io/ezolu/warder:latest`. Then open the address, as above.
+
+The image serves plain HTTP on port 80 behind ONCE's proxy, keeps all its data in ONCE's volume, which it sees as `/storage`, and runs as a user of its own, `10001`. ONCE sets `BASE_URL`. So that ONCE does each only once, Warder serves no TLS there, takes no daily backups of its own, and does not update itself; this guide's sections about those are not for the image.
+
+- **Email.** ONCE's email settings are Warder's `SMTP_*` settings below. The mail server must take STARTTLS, or TLS on port 465. Add other settings with `--env`, such as `--env SMTP_SECURITY=tls`.
+- **Updates.** ONCE updates the application every day, unless you turn that off, and when you change its settings. It starts the new version beside the old one, which then hands the data directory over to it: for about a second, until the new one answers `/up`, ONCE's proxy refuses requests. If the new version does not start, the old one takes the data directory back and goes on, and ONCE says that the update failed.
+- **Backups.** ONCE pauses Warder while it copies the volume, so a backup has the data as a crash at that moment would have left it, which Warder starts on as after a crash. Requests wait meanwhile. When `once restore` puts a backup back, Warder checks it before it starts, as it checks its own backups, and starts with all Notifications muted, so that a copy alerts nobody: resume them in the Organisation's Settings once it is the one in use.
+- **Commands** run in the container, such as `once exec errors.example.com warder recover owner@example.com`.
+
 ### Updates
 
 Every day, at a random time in the first hours after midnight, Warder looks for a new release in the same place as the installer did, and checks it against its `SHA256SUMS`. If there is one:

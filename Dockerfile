@@ -19,6 +19,36 @@ FROM scratch AS release
 ARG TARGETARCH
 COPY --from=build /usr/local/bin/warder /warder-linux-${TARGETARCH}
 
+# Warder for ONCE (ADR 0003): the binary of the release, which serves plain HTTP on port 80 behind ONCE's proxy, keeps
+# all it stores in /storage, and runs as a user of its own. ONCE provides TLS, updates and backups, so Warder's daily
+# backups are off, and the update is the installer's, which is not here. ONCE starts a new version beside the old one,
+# which therefore hands the data directory over (TAKE_OVER). The release workflow builds it from the binary that it
+# releases, which takes the place of the stage `release`:
+#   docker build --platform linux/arm64 --build-context release=dist --target once .
+# BusyBox runs ONCE's hook, and `sleep`, which ONCE runs in the container where the hook restores a backup. Alpine also
+# has the certificate authorities that the system trusts, for mail servers and Channels.
+FROM alpine:3.23.8@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2 AS once
+ARG TARGETARCH
+LABEL org.opencontainers.image.title="Warder" \
+      org.opencontainers.image.description="Error tracking for applications that use Sentry's SDKs" \
+      org.opencontainers.image.source="https://github.com/ezolu/warder" \
+      org.opencontainers.image.licenses="FSL-1.1-MIT"
+# A new volume takes the owner of the directory that it is mounted on.
+RUN addgroup -S -g 10001 warder \
+    && adduser -S -D -H -h /storage -u 10001 -G warder warder \
+    && mkdir /storage \
+    && chown warder:warder /storage \
+    && chmod 700 /storage
+COPY --from=release --chmod=755 /warder-linux-${TARGETARCH} /usr/local/bin/warder
+COPY --chmod=755 once/ /hooks/
+ENV DATA_DIR=/storage \
+    LISTEN_ADDR=0.0.0.0:80 \
+    DAILY_BACKUPS=false \
+    TAKE_OVER=true
+USER 10001:10001
+EXPOSE 80
+ENTRYPOINT ["/usr/local/bin/warder"]
+
 # The binary alone in an image, which `tests/suite/budget.rs` runs with limits.
 FROM scratch AS warder
 COPY --from=build /usr/local/bin/warder /warder
