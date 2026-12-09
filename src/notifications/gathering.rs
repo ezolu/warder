@@ -181,7 +181,7 @@ fn add(
     now: i64,
 ) -> rusqlite::Result<()> {
     let mut gathering = main.prepare_cached(
-        "SELECT id FROM notifications WHERE channel_id = ?1 AND due_at > ?2 AND body IS NULL
+        "SELECT id FROM notifications WHERE channel_id = ?1 AND due_at > ?2 AND body IS NULL AND message IS NULL
         ORDER BY is_digest LIMIT 1",
     )?;
     let found: Option<i64> = gathering

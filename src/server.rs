@@ -28,7 +28,7 @@ use crate::{
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
-    extension::Extension,
+    extension::{self, Core, Extension, Jobs, TablesError},
     health::{Health, Taken},
     ingest::{Extended, Ingest},
     keeping::{Disk, Expiring, Keeping},
@@ -103,6 +103,8 @@ pub enum StartError {
     Smtp(#[from] InvalidSmtp),
     #[error(transparent)]
     Storage(#[from] storage::Error),
+    #[error(transparent)]
+    Tables(#[from] TablesError),
 }
 
 /// A running Warder: the same one in the binary and in a test.
@@ -130,6 +132,8 @@ pub struct Server {
     backups: Backups,
     daily_backups: Option<Daily>,
     handing_over: watch::Receiver<bool>,
+    /// The Extension's.
+    jobs: Jobs,
     /// Waits until the Extension is ready, and then opens ingest.
     opening: Option<JoinHandle<()>>,
 }
@@ -165,6 +169,9 @@ impl Server {
             spawn_blocking(move || Storage::open(&data_dir, &clock))
         };
         let storage = opening.await.expect("opening storage panicked")?;
+        if let Some(tables) = config.extension.tables() {
+            extension::tables::migrate(&storage, tables, &clock).await?;
+        }
 
         let base_url = config.base_url;
         let base_url = base_url.unwrap_or_else(|| BaseUrl::of_listener(address));
@@ -189,7 +196,7 @@ impl Server {
             config.backups,
         )
         .await?;
-        let extension = config.extension;
+        let extension = config.extension.clone();
         let losses = Losses::new(
             storage.clone(),
             clock.clone(),
@@ -241,7 +248,16 @@ impl Server {
             mailer.clone(),
         );
         let notifying = Notifying::start(channels.clone()).await?;
-        let purging = Purging::start(projects.clone());
+        let jobs = config.extension.jobs();
+        let core = Core::new(
+            storage.clone(),
+            clock.clone(),
+            channels.clone(),
+            config.extension.clone(),
+            &jobs,
+        );
+        config.extension.start(&core);
+        let purging = Purging::start(projects.clone(), core.clone());
         let expiring = Expiring::start(keeping.clone());
         let health = Health::new(
             storage.clone(),
@@ -259,6 +275,7 @@ impl Server {
             backups: backups.clone(),
             health: Some(health.clone()),
             hand_over: Some(hand_over),
+            core: Some(core.clone()),
         };
         let commands = Socket::open(&config.data_dir, context, clock.clone());
         let commands = commands.map_err(|source| StartError::Socket {
@@ -290,6 +307,7 @@ impl Server {
         let judging = Judging::start(cron_monitors);
         let ending_mutes = EndingMutes::start(issues);
         let daily_backups = backups.start_daily();
+        let jobs = Jobs::start(&core, jobs);
         let (router, routes) = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
@@ -330,6 +348,7 @@ impl Server {
             backups,
             daily_backups,
             handing_over,
+            jobs,
             opening,
         })
     }
@@ -367,8 +386,8 @@ impl Server {
         &self.routes
     }
 
-    /// Takes no more requests and commands, lets those under way and the emails that wait finish for up to
-    /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
+    /// Takes no more requests and commands, lets those under way, the runs of the Extension's jobs and the emails that
+    /// wait finish for up to 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
         if let Some(opening) = self.opening.take() {
@@ -394,7 +413,12 @@ impl Server {
                     let _ = redirects.await;
                 }
             };
-            let _ = tokio::join!(&mut self.http, redirects, self.commands.finish());
+            let _ = tokio::join!(
+                &mut self.http,
+                redirects,
+                self.commands.finish(),
+                self.jobs.finish()
+            );
             // Last, because a request can still have asked for an email.
             if let Some(sending) = &mut self.sending {
                 sending.finish().await;
@@ -409,6 +433,7 @@ impl Server {
                     redirects.abort();
                 }
                 self.commands.abort();
+                self.jobs.abort();
                 if let Some(sending) = &self.sending {
                     sending.abort();
                 }

@@ -22,7 +22,7 @@ use rusqlite::{OptionalExtension, Transaction};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::Projects;
-use crate::{room::Sender, storage};
+use crate::{extension::Core, room::Sender, storage};
 
 /// How long to wait after a Purge failed before it is tried again.
 const RETRY: Duration = Duration::from_secs(10);
@@ -230,9 +230,9 @@ pub struct Purging {
 
 impl Purging {
     /// Starts with those that were due while Warder did not run, or whose Purge it did not finish.
-    pub fn start(projects: Projects) -> Self {
+    pub fn start(projects: Projects, core: Core) -> Self {
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(run(projects, stopping));
+        let task = tokio::spawn(run(projects, core, stopping));
         Self { stop, task }
     }
 
@@ -243,12 +243,12 @@ impl Purging {
     }
 }
 
-async fn run(projects: Projects, mut stopping: oneshot::Receiver<()>) {
+async fn run(projects: Projects, core: Core, mut stopping: oneshot::Receiver<()>) {
     loop {
         let next = tokio::select! {
             biased;
             _ = &mut stopping => return,
-            next = projects.purge_due() => match next {
+            next = projects.purge_due(&core) => match next {
                 Ok(next) => next,
                 Err(error) => {
                     tracing::error!(%error, "a Project could not be purged, and will be tried again");
@@ -279,7 +279,7 @@ struct Due {
 
 impl Projects {
     /// Purges every Project that is due, one after the other. Returns when the next one is due, if any is pending deletion.
-    async fn purge_due(&self) -> Result<Option<Timestamp>, storage::Error> {
+    async fn purge_due(&self, core: &Core) -> Result<Option<Timestamp>, storage::Error> {
         loop {
             let now = self.clock.now().as_millisecond();
             let find = move |main: &Transaction<'_>| {
@@ -302,13 +302,13 @@ impl Projects {
                 Ok::<_, storage::Error>((due, next))
             };
             match self.storage.read(find).await? {
-                (Some(due), _) => self.purge(due).await?,
+                (Some(due), _) => self.purge(due, core).await?,
                 (None, next) => return Ok(next),
             }
         }
     }
 
-    async fn purge(&self, project: Due) -> Result<(), storage::Error> {
+    async fn purge(&self, project: Due, core: &Core) -> Result<(), storage::Error> {
         let Due {
             id,
             organisation_id,
@@ -336,7 +336,8 @@ impl Projects {
                     closed.forget(id);
                 }
             };
-            let step = move |main: &Transaction<'_>| Ok::<_, storage::Error>(step(main, id, now)?);
+            let core = core.clone();
+            let step = move |main: &Transaction<'_>| step(main, id, now, &core);
             if self.storage.write_then(step, forget).await? {
                 break;
             }
@@ -346,9 +347,14 @@ impl Projects {
     }
 }
 
-/// Deletes up to [`BATCH`] rows of `project`, in order. If fewer were left, it also deletes the Project itself, keeps the
-/// row that says that it was purged, and returns `true`.
-fn step(main: &Transaction<'_>, project: i64, now: Timestamp) -> rusqlite::Result<bool> {
+/// Deletes up to [`BATCH`] rows of `project`, in order. If fewer were left, it also has the Extension delete what it keeps
+/// about it, deletes the Project itself, keeps the row that says that it was purged, and returns `true`.
+fn step(
+    main: &Transaction<'_>,
+    project: i64,
+    now: Timestamp,
+    core: &Core,
+) -> Result<bool, storage::Error> {
     let mut left = BATCH;
     left -= events(main, project, left)?;
     for (_, sql) in PARTS {
@@ -379,6 +385,7 @@ fn step(main: &Transaction<'_>, project: i64, now: Timestamp) -> rusqlite::Resul
     if left == 0 {
         return Ok(false);
     }
+    core.purge(main, project, now)?;
     main.execute("DELETE FROM project_keys WHERE project_id = ?1", [project])?;
     main.execute(
         "INSERT INTO purged_projects (id, organisation_id, deleted_at, deleted_by, deleted_by_name, purged_at)

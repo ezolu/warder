@@ -12,7 +12,7 @@ use std::{
 
 use tempfile::TempDir;
 use warder::{
-    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, Tls, Usage,
+    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, StartError, Tls, Usage,
     extension::{Extension, NoExtension},
     storage::{Error, Storage},
 };
@@ -157,6 +157,20 @@ impl TestServer {
         .await
     }
 
+    /// The same, built on the core with `extension`.
+    pub async fn start_with_outbound_and_extension(
+        outbound: Outbound,
+        extension: Arc<dyn Extension>,
+    ) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            extension,
+            ..Host::plain()
+        };
+        Self::start_on(data_dir, clock, None, Vec::new(), None, outbound, host).await
+    }
+
     /// The same, with `mail` to send email through.
     pub async fn start_with_outbound_and_mail(outbound: Outbound, mail: &MailServer) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
@@ -197,6 +211,19 @@ impl TestServer {
         outbound: Outbound,
         host: Host,
     ) -> Self {
+        let started = Self::try_start_on(data_dir, clock, base_url, smtp, tls, outbound, host);
+        started.await.unwrap()
+    }
+
+    async fn try_start_on(
+        data_dir: TempDir,
+        clock: ManualClock,
+        base_url: Option<&'static str>,
+        smtp: Settings,
+        tls: Option<Tls>,
+        outbound: Outbound,
+        host: Host,
+    ) -> Result<Self, StartError> {
         let Host {
             disk,
             daily_backups,
@@ -221,12 +248,12 @@ impl TestServer {
             },
             extension: extension.clone(),
         };
-        let server = Server::start(config, clock.clock()).await.unwrap();
+        let server = Server::start(config, clock.clock()).await?;
         let origin = match base_url {
             Some(url) => url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/"),
             None => format!("http://{}", server.address()),
         };
-        Self {
+        Ok(Self {
             clock,
             disk,
             data_dir,
@@ -238,7 +265,7 @@ impl TestServer {
             outbound,
             daily_backups,
             extension,
-        }
+        })
     }
 
     /// What was answered `200` for, as an Extension reads it.
@@ -368,6 +395,30 @@ impl Stopped {
     /// What its Channels reach from the next start on.
     pub fn with_outbound(self, outbound: Outbound) -> Self {
         Self { outbound, ..self }
+    }
+
+    /// Starts a server again on the same data directory and clock, built on the core with `extension`, and returns why it
+    /// does not start.
+    pub async fn refused_with(self, extension: Arc<dyn Extension>) -> StartError {
+        let host = Host {
+            disk: self.disk,
+            daily_backups: self.daily_backups,
+            extension,
+        };
+        let (base_url, smtp, tls, outbound) = (self.base_url, self.smtp, self.tls, self.outbound);
+        let started = TestServer::try_start_on(
+            self.data_dir,
+            self.clock,
+            base_url,
+            smtp,
+            tls,
+            outbound,
+            host,
+        );
+        match started.await {
+            Ok(_) => panic!("it started"),
+            Err(error) => error,
+        }
     }
 
     /// Starts a server again on the same data directory and clock.

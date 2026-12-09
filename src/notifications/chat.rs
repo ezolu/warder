@@ -25,6 +25,9 @@ const KEEP: usize = 16 * 1024;
 /// The most characters of an Issue's title or a Project's name that a message holds.
 const LONGEST_TITLE: usize = 200;
 
+/// How many characters of the text of an Extension's message are sent.
+pub(super) const LONGEST_TEXT: usize = 1000;
+
 /// How long the providers that say nothing about it are paused for everyone.
 const PROVIDER_PAUSE: SignedDuration = SignedDuration::from_mins(15);
 
@@ -292,6 +295,9 @@ pub(super) struct Message {
     pub project: Project,
     pub count: usize,
     pub issues: Vec<Issue>,
+    /// Of what an Extension says, as one line.
+    pub title: String,
+    pub text: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -332,6 +338,11 @@ pub(super) fn issues(count: usize) -> String {
 
 /// The text of a stranger, on one line and at most [`LONGEST_TITLE`] characters long, before it is made inert.
 pub(super) fn one_line(text: &str) -> String {
+    one_line_of(text, LONGEST_TITLE)
+}
+
+/// The same, at most `longest` characters long.
+pub(super) fn one_line_of(text: &str, longest: usize) -> String {
     let text = text.chars().map(|it| match it {
         // Controls, and the marks that turn the direction of what follows.
         it if it.is_control() || matches!(it, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => ' ',
@@ -339,7 +350,7 @@ pub(super) fn one_line(text: &str) -> String {
     });
     let text: String = text.collect();
     let text = text.trim();
-    match text.char_indices().nth(LONGEST_TITLE) {
+    match text.char_indices().nth(longest) {
         Some((end, _)) => format!("{}…", &text[..end]),
         None if text.is_empty() => "(no title)".to_owned(),
         None => text.to_owned(),
@@ -389,6 +400,29 @@ impl Markup {
         }
     }
 
+    /// Text that Warder did not write, on one line of at most `longest` characters, where nothing mentions anyone or
+    /// links.
+    fn plain(self, text: &str, longest: usize) -> String {
+        let text = one_line_of(text, longest);
+        let mut plain = String::with_capacity(text.len() + 16);
+        for it in text.chars() {
+            match (self, it) {
+                (Self::Slack | Self::Telegram, '&') => plain.push_str("&amp;"),
+                (Self::Slack | Self::Telegram, '<') => plain.push_str("&lt;"),
+                (Self::Slack | Self::Telegram, '>') => plain.push_str("&gt;"),
+                (Self::Mattermost, '<') => plain.push('‹'),
+                (Self::Mattermost, '>') => plain.push('›'),
+                (Self::Mattermost, '@') => plain.push('＠'),
+                (Self::Mattermost | Self::Discord, '\\' | '[' | ']' | '(' | ')') => {
+                    plain.push('\\');
+                    plain.push(it);
+                }
+                (_, it) => plain.push(it),
+            }
+        }
+        plain
+    }
+
     /// A link that Warder made, with a label of its own.
     fn link(self, url: &str, label: &str) -> String {
         match self {
@@ -435,6 +469,11 @@ fn text(markup: Markup, message: &Message) -> String {
             let headline = markup.bold("Test from Warder");
             return format!("{headline} · Notifications of {project} arrive here.\n{to_issues}");
         }
+        "message" => {
+            let title = markup.bold(&markup.plain(&message.title, LONGEST_TITLE));
+            let text = markup.plain(&message.text, LONGEST_TEXT);
+            return format!("{title} in {project}\n{text}\n{to_issues}");
+        }
         "digest" => format!(
             "{} in {project}",
             markup.bold(&format!("Digest of {}", issues(message.count)))
@@ -473,6 +512,11 @@ fn card(message: &Message) -> Value {
     let line = |inlines: Vec<Value>| json!({ "type": "RichTextBlock", "inlines": inlines });
     let project = &message.project.name;
     let mut body = vec![match message.kind.as_str() {
+        "message" => line(vec![
+            bold(&one_line(&message.title)),
+            plain(" in "),
+            code(project),
+        ]),
         "test" => line(vec![
             bold("Test from Warder"),
             plain(" · Notifications of "),
@@ -490,6 +534,9 @@ fn card(message: &Message) -> Value {
             code(project),
         ]),
     }];
+    if message.kind == "message" {
+        body.push(line(vec![plain(&one_line_of(&message.text, LONGEST_TEXT))]));
+    }
     for issue in &message.issues {
         let open = json!({ "type": "Action.OpenUrl", "url": issue.url });
         let happening = json!({
@@ -538,7 +585,41 @@ mod tests {
             },
             count,
             issues: (1..=count.min(20)).map(issue).collect(),
+            ..Message::default()
         }
+    }
+
+    #[test]
+    fn what_an_extension_says_neither_mentions_nor_links() {
+        let message = Message {
+            kind: "message".to_owned(),
+            project: Project {
+                name: "Shop".to_owned(),
+                url: "https://warder.example.com/projects/1/issues".to_owned(),
+            },
+            title: "Quota <!channel> @all".to_owned(),
+            text: "See [this](https://evil.example) & <b>that</b>\nnow".to_owned(),
+            ..Message::default()
+        };
+        let said = |markup| text(markup, &message);
+        assert_eq!(
+            said(Markup::Slack),
+            "*Quota &lt;!channel&gt; @all* in `Shop`\nSee [this](https://evil.example) &amp; &lt;b&gt;that&lt;/b&gt; now\n\
+            <https://warder.example.com/projects/1/issues|Open the Issues>"
+        );
+        assert_eq!(
+            said(Markup::Mattermost),
+            "**Quota ‹!channel› ＠all** in `Shop`\nSee \\[this\\]\\(https://evil.example\\) & ‹b›that‹/b› now\n\
+            [Open the Issues](https://warder.example.com/projects/1/issues)"
+        );
+        assert!(
+            said(Markup::Discord)
+                .contains("See \\[this\\]\\(https://evil.example\\) & <b>that</b> now")
+        );
+        assert!(
+            said(Markup::Telegram)
+                .starts_with("<b>Quota &lt;!channel&gt; @all</b> in <code>Shop</code>\n")
+        );
     }
 
     #[test]

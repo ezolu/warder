@@ -1,9 +1,10 @@
 //! Alert rules, and the Notifications that they send.
 
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 use standardwebhooks::Webhook;
+use warder::extension::Extension;
 
 use crate::support::{
     browser::{Browser, Page},
@@ -37,14 +38,26 @@ impl Team {
 
     /// The same, with `mail` to send email through, if there is one.
     pub async fn start_with(mail: Option<&MailServer>) -> Self {
+        Self::start_on(mail, None).await
+    }
+
+    /// The same, built on the core with `extension`.
+    pub async fn start_with_extension(extension: Arc<dyn Extension>) -> Self {
+        Self::start_on(None, Some(extension)).await
+    }
+
+    async fn start_on(mail: Option<&MailServer>, extension: Option<Arc<dyn Extension>>) -> Self {
         let internet = Internet::new();
         let receiver = internet
             .receiver("hooks.example.com", "93.184.215.14")
             .await;
         let outbound = internet.outbound("", false);
-        let server = match mail {
-            Some(mail) => TestServer::start_with_outbound_and_mail(outbound, mail).await,
-            None => TestServer::start_with_outbound(outbound).await,
+        let server = match (mail, extension) {
+            (Some(mail), _) => TestServer::start_with_outbound_and_mail(outbound, mail).await,
+            (None, Some(extension)) => {
+                TestServer::start_with_outbound_and_extension(outbound, extension).await
+            }
+            (None, None) => TestServer::start_with_outbound(outbound).await,
         };
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);

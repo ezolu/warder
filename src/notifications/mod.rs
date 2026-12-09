@@ -769,6 +769,11 @@ impl Channels {
         Ok(found)
     }
 
+    /// Has the task that sends look again at what waits, as something was put there.
+    pub(crate) fn nudge(&self) {
+        self.places.nudge();
+    }
+
     /// Ends the tests under way of `channels`.
     pub fn interrupt_tests(&self, channels: &[i64]) {
         for channel in channels {
@@ -797,6 +802,34 @@ impl Channels {
         }
         Ok(deleted)
     }
+}
+
+/// Puts `message` of an Extension into the queue of each Channel of `project` that may send, due at `now`. Nothing is put
+/// there while the Operator has muted all Notifications, nor for a Project that is archived, pending deletion or gone.
+/// Returns for how many Channels.
+pub(crate) fn queue_message(
+    main: &Transaction<'_>,
+    project: i64,
+    message: &crate::extension::Message,
+    now: Timestamp,
+) -> rusqlite::Result<usize> {
+    let muted: bool = main.query_row("SELECT muted_at IS NOT NULL FROM notifying", [], |row| {
+        row.get(0)
+    })?;
+    if muted {
+        return Ok(0);
+    }
+    let message = serde_json::json!({ "title": message.title, "text": message.text });
+    main.execute(
+        &format!(
+            "INSERT INTO notifications (organisation_id, project_id, channel_id, is_digest, due_at, message)
+            SELECT channels.organisation_id, channels.project_id, channels.id, 0, ?2, ?3 FROM channels
+            JOIN projects ON projects.id = channels.project_id
+            WHERE channels.project_id = ?1 AND channels.is_on AND {HAS_RECIPIENT}
+                AND projects.archived_at IS NULL AND projects.deleted_at IS NULL"
+        ),
+        (project, now.as_millisecond(), message.to_string()),
+    )
 }
 
 /// Drops what waits to be sent to the Channels of `project`, because it is being archived or deleted: nothing about it is

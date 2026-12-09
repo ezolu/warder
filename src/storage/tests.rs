@@ -631,6 +631,7 @@ const OF_THE_INSTALLATION: &[&str] = &[
     // Receivers, which Channels of any Organisation can share.
     "destinations",
     "downtimes",
+    "extension_migrations",
     "keeping",
     "listening",
     "log_disk_cap_reached",

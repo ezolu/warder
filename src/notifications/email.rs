@@ -26,7 +26,7 @@ use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
     Attempt, Channels, Connection, EmailsMember, Kind, Notification, Outcome, To,
-    chat::{happening, issues, one_line, read},
+    chat::{LONGEST_TEXT, happening, issues, one_line, one_line_of, read},
     destination_key, from_json, to_json,
 };
 use crate::{
@@ -267,6 +267,16 @@ pub(super) fn write(notification: &Notification, to: String) -> Email {
             to,
             subject: format!("Test from Warder for {project}"),
             text: format!("Notifications of {project} arrive here.\n\n{to_issues}"),
+        };
+    }
+    if message.kind == "message" {
+        return Email {
+            to,
+            subject: format!("{} in {project}", one_line(&message.title)),
+            text: format!(
+                "{}\n\n{to_issues}",
+                one_line_of(&message.text, LONGEST_TEXT)
+            ),
         };
     }
     let headline = match message.kind.as_str() {

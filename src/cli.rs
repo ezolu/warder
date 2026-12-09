@@ -8,7 +8,10 @@ use std::{
     sync::Arc,
 };
 
-use clap::{ArgAction, CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
+use clap::{
+    ArgAction, CommandFactory, FromArgMatches, Parser, builder::BoolishValueParser,
+    error::ErrorKind,
+};
 use tokio::{
     signal::unix::{SignalKind, signal},
     task::spawn_blocking,
@@ -149,52 +152,131 @@ pub fn run() -> ExitCode {
 
 /// The same, for a binary built on the core that passes `extension` (ADR 0017).
 pub fn run_with(extension: Arc<dyn Extension>) -> ExitCode {
-    let mut arguments = Arguments::parse();
+    let mut arguments = parse(&extension, env::args_os()).unwrap_or_else(|error| error.exit());
     let Some(data_dir) = arguments.data_dir.clone() else {
-        let missing = "set the data directory with --data-dir or DATA_DIR";
-        let error = Arguments::command().error(ErrorKind::MissingRequiredArgument, missing);
-        error.exit();
+        missing_data_dir().exit();
     };
     let command = arguments.command.take();
-    let is_https = arguments.base_url.as_ref().is_some_and(BaseUrl::is_https);
     // A server that hands the data directory over and takes it back starts again, with the same settings.
-    let config = || {
-        let (listen, tls) = match arguments.listen {
-            Some(listen) => (listen, None),
-            None if is_https => {
-                let tls = Tls {
-                    redirect_from: arguments.redirect_listen,
-                    directory: arguments.acme_directory.clone(),
-                    trusted: None,
-                };
-                (arguments.tls_listen, Some(tls))
-            }
-            None => (PLAIN, None),
-        };
-        Config {
-            data_dir: data_dir.clone(),
-            listen,
-            tls,
-            base_url: arguments.base_url.clone(),
-            // Only the server sends email, and reads the settings for it.
-            smtp: None,
-            outbound: Outbound {
-                hosts: arguments.channel_hosts.clone(),
-                only_listed: arguments.only_channel_hosts,
-                ..Outbound::default()
-            },
-            disk: Arc::new(SystemDisk),
-            backups: BackupSettings {
-                daily: arguments.daily_backups,
-                speed: (arguments.backup_speed > 0.0)
-                    .then_some((arguments.backup_speed * 1e6) as u64),
-            },
-            extension: extension.clone(),
-        }
-    };
+    let config = || config(&arguments, &data_dir, &extension);
     match command {
         Some(command) => run_command(command, config()),
         None => run_server(config, arguments.take_over),
+    }
+}
+
+/// Does what [`run_with`] does for the command in `arguments`, which begin with the name of the program, and returns what
+/// it prints: what the command answers, or `--help`, or as an `Err`, why it was not done. A binary built on the core can
+/// test its commands with it.
+pub async fn run_command_with(
+    extension: Arc<dyn Extension>,
+    arguments: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
+) -> Result<String, String> {
+    let mut arguments = match parse(&extension, arguments) {
+        Ok(arguments) => arguments,
+        Err(help)
+            if matches!(
+                help.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayVersion
+            ) =>
+        {
+            return Ok(help.to_string());
+        }
+        Err(error) => return Err(error.to_string()),
+    };
+    let data_dir = arguments.data_dir.clone();
+    let data_dir = data_dir.ok_or_else(|| missing_data_dir().render().to_string())?;
+    let Some(command) = arguments.command.take() else {
+        return Err("name a command".to_owned());
+    };
+    let config = config(&arguments, &data_dir, &extension);
+    commands::run(command, config)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+fn missing_data_dir() -> clap::Error {
+    let missing = "set the data directory with --data-dir or DATA_DIR";
+    Arguments::command().error(ErrorKind::MissingRequiredArgument, missing)
+}
+
+/// Reads `arguments` with the commands that `extension` adds.
+fn parse(
+    extension: &Arc<dyn Extension>,
+    arguments: impl IntoIterator<Item = impl Into<std::ffi::OsString> + Clone>,
+) -> Result<Arguments, clap::Error> {
+    let added = extension.commands();
+    let mut command = Arguments::command();
+    for info in added {
+        assert!(
+            command.find_subcommand(info.name).is_none(),
+            "the Extension's command {} is one of the core's",
+            info.name
+        );
+        let mut subcommand = clap::Command::new(info.name).about(info.about);
+        for argument in info.arguments {
+            let argument = clap::Arg::new(argument.name)
+                .help(argument.help)
+                .required(true);
+            subcommand = subcommand.arg(argument);
+        }
+        command = command.subcommand(subcommand);
+    }
+    let mut matches = command.try_get_matches_from(arguments)?;
+    let info = match matches.subcommand_name() {
+        Some(name) => added.iter().find(|info| info.name == name),
+        None => None,
+    };
+    // The core's own do not know it.
+    let of_extension = info.and_then(|info| Some((info, matches.remove_subcommand()?.1)));
+    let mut arguments = Arguments::from_arg_matches_mut(&mut matches)?;
+    if let Some((info, mut matches)) = of_extension {
+        let mut given = Vec::new();
+        for argument in info.arguments {
+            let value = matches.remove_one::<String>(argument.name);
+            given.push(value.expect("clap requires each"));
+        }
+        arguments.command = Some(Command::Extension {
+            name: info.name.to_owned(),
+            arguments: given,
+        });
+    }
+    Ok(arguments)
+}
+
+/// The settings of a server or a command, from `arguments`.
+fn config(arguments: &Arguments, data_dir: &Path, extension: &Arc<dyn Extension>) -> Config {
+    let is_https = arguments.base_url.as_ref().is_some_and(BaseUrl::is_https);
+    let (listen, tls) = match arguments.listen {
+        Some(listen) => (listen, None),
+        None if is_https => {
+            let tls = Tls {
+                redirect_from: arguments.redirect_listen,
+                directory: arguments.acme_directory.clone(),
+                trusted: None,
+            };
+            (arguments.tls_listen, Some(tls))
+        }
+        None => (PLAIN, None),
+    };
+    Config {
+        data_dir: data_dir.to_owned(),
+        listen,
+        tls,
+        base_url: arguments.base_url.clone(),
+        // Only the server sends email, and reads the settings for it.
+        smtp: None,
+        outbound: Outbound {
+            hosts: arguments.channel_hosts.clone(),
+            only_listed: arguments.only_channel_hosts,
+            ..Outbound::default()
+        },
+        disk: Arc::new(SystemDisk),
+        backups: BackupSettings {
+            daily: arguments.daily_backups,
+            speed: (arguments.backup_speed > 0.0).then_some((arguments.backup_speed * 1e6) as u64),
+        },
+        extension: extension.clone(),
     }
 }
 

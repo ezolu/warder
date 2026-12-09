@@ -67,6 +67,7 @@ use self::{
 };
 use crate::{
     Clock,
+    extension::tables as extension,
     listening::Listening,
     room::{Room, Sender, Sharing},
     usage::{self, Counts},
@@ -210,9 +211,14 @@ impl Storage {
         let path = data_dir.join(MAIN);
         let mut main = open_writable(&path)?;
         migrations::run(&mut main, migrations::MAIN, clock)?;
+        extension::guard(&mut main)?;
         let history_written = Arc::new(Notify::new());
         tell_about_history(&mut main, history_written.clone())?;
-        let main_readers = Readers::open(4, || open_read_only(&path))?;
+        let main_readers = Readers::open(4, || {
+            let mut reader = open_read_only(&path)?;
+            extension::guard(&mut reader)?;
+            Ok(reader)
+        })?;
         let path = data_dir.join(BACKLOG);
         let backlog = repair::open(&path, clock)?;
         // Processing reads it one batch at a time, and the Operator's page reads what was set aside.
@@ -255,6 +261,15 @@ impl Storage {
             deleting: Arc::default(),
             data_dir: data_dir.to_owned(),
         })))
+    }
+
+    /// The name of every table, index, trigger and view that the core has in the main database. This blocks.
+    pub(crate) fn names_of_the_core(clock: &Clock) -> Result<Vec<String>, Error> {
+        let mut database = Connection::open_in_memory()?;
+        migrations::run(&mut database, migrations::MAIN, clock)?;
+        let mut query = database.prepare("SELECT name FROM sqlite_schema")?;
+        let names = query.query_map([], |row| row.get(0))?;
+        Ok(names.collect::<Result<_, _>>()?)
     }
 
     /// Runs `work` on the writer, in one transaction on the main database.

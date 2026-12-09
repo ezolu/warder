@@ -354,7 +354,8 @@ fn start(
 /// again unchanged.
 fn put_together(main: &Transaction<'_>, channel: i64, now: Timestamp) -> rusqlite::Result<()> {
     let mut query = main.prepare_cached(
-        "SELECT id FROM notifications WHERE channel_id = ?1 AND due_at <= ?2 AND body IS NULL ORDER BY due_at, id",
+        "SELECT id FROM notifications WHERE channel_id = ?1 AND due_at <= ?2 AND body IS NULL AND message IS NULL
+        ORDER BY due_at, id",
     )?;
     let waited = query.query_map((channel, now.as_millisecond()), |row| row.get(0))?;
     let waited: Vec<i64> = waited.collect::<Result<_, _>>()?;
@@ -390,9 +391,9 @@ fn compose(
     notification: i64,
     links: &Links,
 ) -> Result<Option<Notification>, storage::Error> {
-    let (is_digest, project, project_name, organisation) = main.query_row(
+    let (is_digest, project, project_name, organisation, extensions) = main.query_row(
         "SELECT is_digest, projects.id, projects.name, organisations.id, organisations.name,
-            organisations.requires_2fa
+            organisations.requires_2fa, message
         FROM notifications
         JOIN projects ON projects.id = notifications.project_id
         JOIN organisations ON organisations.id = notifications.organisation_id
@@ -409,9 +410,30 @@ fn compose(
                 row.get::<_, i64>(1)?,
                 row.get::<_, String>(2)?,
                 organisation,
+                row.get::<_, Option<String>>(6)?,
             ))
         },
     )?;
+    let link = |address: &str| {
+        let link = links.in_organisation(&organisation, &format!("/projects/{project}/{address}"));
+        links.with_origin(&link)
+    };
+    let project = json!({ "id": project, "name": project_name, "url": link("issues") });
+    if let Some(extensions) = extensions {
+        let said: serde_json::Value = serde_json::from_str(&extensions).unwrap_or_default();
+        let message = Notification::new(&json!({
+            "version": 1,
+            "kind": "message",
+            "project": project,
+            "title": said["title"],
+            "text": said["text"],
+        }));
+        main.execute(
+            "UPDATE notifications SET message_id = ?2, body = ?3 WHERE id = ?1",
+            (notification, &message.id, &message.body),
+        )?;
+        return Ok(Some(message));
+    }
     let mut query = main.prepare_cached(
         "SELECT issues.id, issues.title, happening FROM notified_issues
         JOIN issues ON issues.id = notified_issues.issue_id
@@ -428,10 +450,6 @@ fn compose(
     if issues.is_empty() {
         return Ok(None);
     }
-    let link = |address: &str| {
-        let link = links.in_organisation(&organisation, &format!("/projects/{project}/{address}"));
-        links.with_origin(&link)
-    };
     let named = issues
         .iter()
         .take(MOST_NAMED)
@@ -446,7 +464,7 @@ fn compose(
     let message = Notification::new(&json!({
         "version": 1,
         "kind": if is_digest { "digest" } else { "issues" },
-        "project": { "id": project, "name": project_name, "url": link("issues") },
+        "project": project,
         "count": issues.len(),
         "issues": named.collect::<Vec<_>>(),
     }));

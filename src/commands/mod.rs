@@ -16,6 +16,7 @@ pub use self::socket::Socket;
 use crate::{
     BaseUrl, Clock, Config,
     backups::{self, Backups, Restore},
+    extension::Core,
     health::Health,
     keeping::Keeping,
     links::Links,
@@ -57,6 +58,12 @@ pub enum Command {
     /// and take it back if the new one stops first.
     #[command(hide = true)]
     HandOver,
+    /// One that the binary's Extension adds, with its arguments in their order.
+    #[command(skip)]
+    Extension {
+        name: String,
+        arguments: Vec<String>,
+    },
 }
 
 /// What commands work with.
@@ -69,6 +76,8 @@ pub struct Context {
     pub health: Option<Health>,
     /// Asks the running server to hand the data directory over, if this is that server.
     pub hand_over: Option<watch::Sender<bool>>,
+    /// What an Extension works with, if this is the running server.
+    pub core: Option<Core>,
 }
 
 /// Why a command was not done, in words for the person who typed it.
@@ -151,6 +160,14 @@ impl Command {
                 }
                 None => Err(Error::NotRunning("the data directory".to_owned())),
             },
+            Self::Extension { name, arguments } => match &context.core {
+                Some(core) => {
+                    let core = core.clone();
+                    let answer = core.extension().command(core.clone(), &name, arguments);
+                    answer.await.map_err(Error::Refused)
+                }
+                None => Err(Error::NotRunning("the data directory".to_owned())),
+            },
         }
     }
 }
@@ -173,7 +190,11 @@ pub async fn run(command: Command, config: Config) -> Result<String, Error> {
     };
     match socket::ask(&config.data_dir, &command).await? {
         Some(answer) => answer.map_err(Error::Refused),
-        None if matches!(command, Command::Status | Command::HandOver) => {
+        None if matches!(
+            command,
+            Command::Status | Command::HandOver | Command::Extension { .. }
+        ) =>
+        {
             Err(Error::NotRunning(config.data_dir.display().to_string()))
         }
         None => run_here(command, config).await,
@@ -231,6 +252,7 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
         backups,
         health: None,
         hand_over: None,
+        core: None,
     };
     let result = command.run(&context).await;
     storage.close().await;

@@ -3,13 +3,24 @@
 //!
 //! The trait and what goes with it may change in any release.
 
-use std::{fmt, future::Future, pin::Pin};
+mod handle;
+mod jobs;
+pub(crate) mod tables;
+
+use std::{fmt, future::Future, pin::Pin, sync::Arc};
+
+pub(crate) use self::jobs::Jobs;
+pub use self::{
+    handle::{Change, Core, Message, Reading},
+    jobs::{Job, Next},
+    tables::{Migration, Tables, TablesError},
+};
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
-/// It is one trait for all of them (ADR 0017), and what later becomes of it goes here as well: the tables, commands, jobs
-/// and pages that an Extension adds, and what it puts into the core's pages, are further methods that add nothing by
-/// default; and so are the switch for many Organisations and closing an Organisation.
+/// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
+/// further methods that add nothing by default, and what later becomes of it too, such as the pages that it adds and what
+/// it puts into the core's, the switch for many Organisations and closing an Organisation.
 pub trait Extension: Send + Sync + 'static {
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
@@ -53,7 +64,75 @@ pub trait Extension: Send + Sync + 'static {
         let _ = organisation_id;
         LimitsAnswer::now(Ok(Limits::default()))
     }
+
+    /// The tables that it keeps in the main database, if any. Their migrations run as the server starts, after the
+    /// core's. Its SQL can reach nothing but them, through [`Core`]: an attempt on any other table fails. They may hold the
+    /// core's ids, but not refer to its tables, as SQLite would have to read those. Backups hold them with the rest. Nothing
+    /// of them expires by itself: its jobs delete what it no longer needs, and [`Extension::purge_project`] what it keeps
+    /// about a Project that is purged. By default there are none.
+    fn tables(&self) -> Option<Tables> {
+        None
+    }
+
+    /// The server has opened its storage and run the migrations, and hands over the [`Core`]. It is called once, as the
+    /// server starts, before the jobs start and before the first command. By default it does nothing.
+    fn start(&self, core: &Core) {
+        let _ = core;
+    }
+
+    /// The jobs that it runs in the background. By default there are none.
+    fn jobs(&self) -> Vec<Arc<dyn Job>> {
+        Vec::new()
+    }
+
+    /// The commands that it adds to the command line, which the running server does: they go through its socket, as
+    /// `warder recover` does (ADR 0011). No server has to run to show them in `--help`. By default there are none.
+    fn commands(&self) -> &'static [CommandInfo] {
+        &[]
+    }
+
+    /// Does the command called `name`, one of [`Extension::commands`], with its arguments in their order, and answers what
+    /// to print or, as an `Err`, why it was not done, in words for the person who typed it. It runs on the running server.
+    fn command(&self, core: Core, name: &str, arguments: Vec<String>) -> CommandAnswer {
+        let _ = (core, arguments);
+        let name = name.to_owned();
+        Box::pin(async move { Err(format!("there is no command {name}")) })
+    }
+
+    /// Deletes what it keeps about the Project with the id `project`, which is being purged (ADR 0013), in the
+    /// transaction that deletes the Project's own row: it is gone from then on, and its id is never used again. What it
+    /// keeps after that is its own choice, such as what was counted for a bill. By default it deletes nothing.
+    fn purge_project(
+        &self,
+        change: &Change<'_>,
+        project: i64,
+    ) -> Result<(), crate::storage::Error> {
+        let _ = (change, project);
+        Ok(())
+    }
 }
+
+/// A command that an Extension adds, as `--help` shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct CommandInfo {
+    /// Such as `plan`. It may not be one of the core's.
+    pub name: &'static str,
+    /// What it does, in a line.
+    pub about: &'static str,
+    /// What it takes, in order. Each is required.
+    pub arguments: &'static [Argument],
+}
+
+/// One argument of a [`CommandInfo`].
+#[derive(Clone, Copy, Debug)]
+pub struct Argument {
+    /// Such as `organisation`.
+    pub name: &'static str,
+    pub help: &'static str,
+}
+
+/// What [`Extension::command`] returns: what to print, or why it was not done.
+pub type CommandAnswer = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
 pub use crate::people::Role;
 
