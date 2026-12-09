@@ -82,9 +82,12 @@ impl Team {
 
     /// Sends an Event of a new Issue called `title`, and lets the minute pass after which its Notification is sent.
     pub async fn email_about(&mut self, title: &str) {
+        let due = self.server.clock.now() + MINUTE;
         self.send(title).await;
-        self.until_waiting("1 Notification with 1 Issue waits.")
-            .await;
+        // By when it is due, as one that was sent before is listed until what came of it is stored.
+        let due = due.strftime("%-d %b %Y, %H:%M UTC");
+        let waits = format!("1 Notification with 1 Issue waits. The next is due {due}.");
+        self.until_waiting(&waits).await;
         self.server.clock.advance(MINUTE);
     }
 }
