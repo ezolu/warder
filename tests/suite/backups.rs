@@ -14,6 +14,7 @@ use serde_json::json;
 use tokio::sync::watch;
 
 use crate::support::{
+    PATIENCE,
     browser::{Browser, Page},
     people::{set_up, set_up_in},
     process::{WarderProcess, command},
@@ -485,18 +486,32 @@ async fn all_that_was_answered_before_a_backup_is_restored_once_and_ingest_goes_
 async fn a_backup_under_way_when_the_server_stops_leaves_nothing_behind() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
-    let warder = WarderProcess::start_with(&data_dir, &[("BACKUP_SPEED", "0.2")]);
+    // 10 KB a second.
+    let warder = WarderProcess::start_with(&data_dir, &[("BACKUP_SPEED", "0.01")]);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
-    let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
-    sdk.log(&[now_log("Paid")]).await;
+    create_project(&mut browser, "Checkout").await;
+    // At that speed, the main database alone takes longer than any test waits, so the backup is still under way
+    // whenever the server is told to stop.
+    let main = rusqlite::Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    let size = "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()";
+    let size: i64 = main.query_row(size, [], |row| row.get(0)).unwrap();
+    assert!(size as f64 / 10_000.0 > PATIENCE.as_secs_f64(), "{size}");
+    drop(main);
     let backing_up = {
         let data_dir = data_dir.clone();
         tokio::spawn(async move { command(&data_dir, &["backup"], &[]).await })
     };
     let backups = data_dir.join("backups");
+    // Once it is there, the backup has begun.
+    let has_begun = || {
+        let entries = fs::read_dir(&backups).into_iter().flatten().flatten();
+        entries
+            .into_iter()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".partial"))
+    };
     soon(async {
-        while fs::read_dir(&backups).map_or(0, Iterator::count) == 0 {
+        while !has_begun() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })

@@ -98,8 +98,8 @@ pub struct Copier {
     files: BTreeMap<String, Entry>,
     limits: Limits,
     runtime: Handle,
-    /// When the second in which the speed is counted began, and how much was written in it.
-    second: Option<(Timestamp, u64)>,
+    /// When what was written so far would be done at the speed that is allowed.
+    done_at: Option<Timestamp>,
     /// How much was written since the free space was last asked for.
     since_asked: u64,
     /// The directories that something was put in, which have to be synced once it is.
@@ -114,7 +114,7 @@ impl Copier {
             files: BTreeMap::new(),
             limits,
             runtime: Handle::current(),
-            second: None,
+            done_at: None,
             since_asked: 0,
             touched: BTreeSet::new(),
         };
@@ -292,27 +292,27 @@ impl Copier {
         let Some(speed) = self.limits.speed else {
             return Ok(());
         };
+        // When all that was written could have been at that speed. It may be up to a second ahead.
         let now = self.limits.clock.now();
-        let (started, written) = self.second.get_or_insert((now, 0));
-        let ends = *started + Duration::from_secs(1);
-        if now >= ends {
-            self.second = Some((now, bytes));
-            return Ok(());
-        }
-        *written += bytes;
-        if *written < speed {
+        let takes = Duration::from_secs_f64(bytes as f64 / speed as f64);
+        let done_at = self.done_at.map_or(now, |at| at.max(now)) + takes;
+        self.done_at = Some(done_at);
+        let wait_until = done_at - Duration::from_secs(1);
+        if wait_until <= now {
             return Ok(());
         }
         let clock = self.limits.clock.clone();
         let mut stopping = self.limits.stopping.clone();
         self.runtime.block_on(async move {
             tokio::select! {
-                () = clock.sleep_until(ends) => {}
+                () = clock.sleep_until(wait_until) => {}
                 _ = stopping.wait_for(|is| *is) => {}
             }
         });
-        self.second = None;
-        Ok(())
+        match *self.limits.stopping.borrow() {
+            true => Err(Error::Stopped),
+            false => Ok(()),
+        }
     }
 
     fn check_space(&mut self) -> Result<(), Error> {
