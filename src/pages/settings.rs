@@ -5,7 +5,7 @@ use axum::{Form, extract::State, response::Response};
 use serde::Deserialize;
 
 use super::{
-    App,
+    App, date,
     failure::Failure,
     frames::{self, Section},
     members::PAGE as MEMBERS,
@@ -21,12 +21,20 @@ pub const PAGE: &str = "/organisation/settings";
 /// Where the form about 2FA is sent to.
 pub const TWO_FACTOR: &str = "/organisation/2fa";
 
+/// Where the Operator mutes and resumes all Notifications.
+pub const NOTIFICATIONS: &str = "/organisation/notifications";
+
 /// How many of those without 2FA the page names.
 const MOST_NAMED: usize = 5;
 
 #[derive(Deserialize)]
 pub struct Fields {
     required: bool,
+}
+
+#[derive(Deserialize)]
+pub struct Muting {
+    muted: bool,
 }
 
 #[derive(Template)]
@@ -36,6 +44,8 @@ struct Settings<'a> {
     member: &'a Member,
     tabs: Tabs<'a>,
     members: Vec<Member>,
+    /// Since when all Notifications are muted, if they are.
+    muted_since: Option<jiff::Timestamp>,
 }
 
 /// What the template uses.
@@ -79,6 +89,7 @@ pub async fn page(
             open: Tab::Settings,
         },
         members: app.people.members(&member.organisation).await?,
+        muted_since: app.channels.muted_since(),
     };
     let section = Some(Section::Organisation);
     frames::signed_in(&visit, &member, section, "Settings", &middle)
@@ -90,6 +101,17 @@ pub async fn require_2fa(
     Form(Fields { required }): Form<Fields>,
 ) -> Result<Response, Failure> {
     app.people.require_2fa(&member, required).await?;
+    let page = app.links.in_organisation(&member.organisation, PAGE);
+    Ok(redirect(&page))
+}
+
+/// Only for an Operator, who runs the installation (ADR 0018). In Warder's own binary, each Owner is one.
+pub async fn mute_notifications(
+    State(app): State<App>,
+    member: Member,
+    Form(Muting { muted }): Form<Muting>,
+) -> Result<Response, Failure> {
+    app.channels.mute(&member, muted).await?;
     let page = app.links.in_organisation(&member.organisation, PAGE);
     Ok(redirect(&page))
 }

@@ -136,6 +136,10 @@ _Avoid_: disabled, broken or dead Channel
 One message sent to a Channel.
 _Avoid_: alert (as the message itself)
 
+**Digest**:
+One Notification that holds what waited for a Channel: the rest of an hour after its first three Notifications, or what waited while it was paused.
+_Avoid_: summary, storm
+
 **Recipient**:
 Who an email Channel sends to: a Member, or another email address.
 _Avoid_: subscriber, contact

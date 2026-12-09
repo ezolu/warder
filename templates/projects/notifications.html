@@ -11,8 +11,15 @@
 <p class="banner" data-variant="success" role="status"><b>The Channel was saved.</b></p>
 {%- when News::Done with (Done::Deleted) %}
 <p class="banner" data-variant="success" role="status"><b>The Channel was deleted.</b></p>
+{%- when News::Done with (Done::RuleSaved) %}
+<p class="banner" data-variant="success" role="status"><b>The Alert rule was saved.</b></p>
+{%- when News::Done with (Done::RuleDeleted) %}
+<p class="banner" data-variant="success" role="status"><b>The Alert rule was deleted.</b></p>
 {%- when _ %}
 {%- endmatch %}
+{%- if let Some(since) = muted_since %}
+<p class="banner" data-variant="warning"><b>All Notifications are muted on this server since {{ self::date(since) }}.</b> Nothing is sent, tests neither, until the Operator resumes them. What happens meanwhile is not sent later.</p>
+{%- endif %}
 <div>
 <section class="section-row" aria-labelledby="channels">
 <div>
@@ -43,8 +50,11 @@
 {%- else %}
 <p class="help">Not tested yet.</p>
 {%- endif %}
+{%- if let Some(waiting) = channel.waiting %}
+<p class="help">{{ waiting.notifications }} Notification{% if waiting.notifications != 1 %}s{% endif %} with {{ waiting.issues }} Issue{% if waiting.issues != 1 %}s{% endif %} wait{% if waiting.notifications == 1 %}s{% endif %}. The next is due {{ self::date(waiting.next_at) }}.</p>
+{%- endif %}
 <div class="key-actions">
-{%- if channel.is_on %}
+{%- if channel.is_on && muted_since.is_none() %}
 <form method="post" action="{{ self.manage(channel, "test") }}">
 {{ visit.form_token() }}
 <button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
@@ -53,7 +63,7 @@
 <form method="post" action="{{ self.manage(channel, "state") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="on" value="{{ !channel.is_on }}">
-<button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}">{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
+<button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}"{% if channel.is_on %} title="The Notifications that wait for it are deleted."{% endif %}>{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
 </form>
 <details class="inline"{% if self.is_changing(channel) %} open{% endif %}>
 <summary class="btn" data-variant="secondary" aria-label="Change {{ channel.name }}">Change</summary>
@@ -75,7 +85,7 @@
 <summary class="btn" data-variant="secondary" aria-label="Delete {{ channel.name }}">{{ visit.icon("x") }}Delete</summary>
 <form method="post" action="{{ self.manage(channel, "delete") }}">
 {{ visit.form_token() }}
-<p><b>Nothing more is sent to {{ channel.name }}.</b> Its address and secret are deleted.</p>
+<p><b>Nothing more is sent to {{ channel.name }}.</b> Its address and secret are deleted, and so are the Notifications that wait for it.</p>
 <div><button data-variant="destructive">Delete Channel</button></div>
 </form>
 </details>
@@ -92,6 +102,62 @@
 <div><button>Add Channel</button></div>
 </form>
 </details>
+</div>
+</section>
+<section class="section-row" aria-labelledby="alert-rules">
+<div>
+<h2 id="alert-rules">Alert rules</h2>
+<p class="help">Which happenings send Notifications, and to which Channels. A rule notifies about what happens after it was added. Issues within a minute go out together, and each rule names an Issue at most once in five minutes. After three Notifications in an hour, a Channel gets the rest together at the end of the hour.</p>
+</div>
+<div class="stack">
+{%- if rules.is_empty() %}
+<p>No Alert rules yet.</p>
+{%- else %}
+<ul class="rows">
+{%- for rule in rules %}
+<li>
+<p class="key-text"><b>{{ rule.name }}</b> {% if rule.is_on %}<span class="badge" data-variant="success">On</span>{% else %}<span class="badge" data-variant="warning">Off</span>{% endif %}</p>
+<p class="help">{{ Self::happenings_of(rule) }} to {% if rule.channels.is_empty() %}no Channel: its Channels were deleted. Choose another.{% else %}{{ self.channels_of(rule) }}{% endif %}</p>
+<div class="key-actions">
+<form method="post" action="{{ self.manage_rule(rule, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="{{ !rule.is_on }}">
+<button data-variant="secondary" aria-label="Turn {% if rule.is_on %}off{% else %}on{% endif %} the Alert rule {{ rule.name }}">{% if rule.is_on %}Turn off{% else %}Turn on{% endif %}</button>
+</form>
+<details class="inline"{% if self.is_changing_rule(rule) %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Change the Alert rule {{ rule.name }}">Change</summary>
+<form method="post" action="{{ self.manage_rule(rule, "settings") }}" class="stack">
+{{ visit.form_token() }}
+{%- let typed = RuleTyped::of(rule) %}
+{{ self.rule_fields(Some(rule), typed) }}
+<div><button aria-label="Save Alert rule {{ rule.name }}">Save Alert rule</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Delete the Alert rule {{ rule.name }}">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.manage_rule(rule, "delete") }}">
+{{ visit.form_token() }}
+<p><b>{{ rule.name }} sends nothing more.</b> What it gathered already is still sent.</p>
+<div><button data-variant="destructive" aria-label="Delete Alert rule {{ rule.name }}">Delete Alert rule</button></div>
+</form>
+</details>
+</div>
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if channels.is_empty() %}
+<p class="help">Add a Channel first, for the rules to send to.</p>
+{%- else %}
+<details class="inline"{% if self.is_adding_rule() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add Alert rule</summary>
+<form method="post" action="{{ self.to("alert-rules") }}" class="stack">
+{{ visit.form_token() }}
+{{ self.rule_fields(None, new_rule) }}
+<div><button>Save new Alert rule</button></div>
+</form>
+</details>
+{%- endif %}
 </div>
 </section>
 </div>

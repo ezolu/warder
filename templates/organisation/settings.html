@@ -47,4 +47,31 @@
 {%- endif %}
 </div>
 </section>
+<section class="section-row" aria-labelledby="all-notifications">
+<div>
+<h2 id="all-notifications">Notifications from this server</h2>
+<p class="help">Everything that Alert rules send, in every Project, and the tests of Channels. Only the Operator, who runs the server, can mute them.</p>
+</div>
+<div class="stack">
+{%- if let Some(since) = muted_since %}
+<p><span class="badge" data-variant="warning">Muted</span> since {{ self::date(since) }}. Nothing leaves this server. What happens meanwhile is not sent later, and what waited goes out once they are resumed.</p>
+<form method="post" action="{{ self.to(NOTIFICATIONS) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="muted" value="false">
+<button data-variant="secondary">Resume Notifications</button>
+</form>
+{%- else %}
+<p><span class="badge" data-variant="success">On</span> Alert rules send what they are set to.</p>
+<details class="inline">
+<summary class="btn" data-variant="secondary">Mute all</summary>
+<form method="post" action="{{ self.to(NOTIFICATIONS) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="muted" value="true">
+<p><b>Nothing leaves this server until you resume them</b>, also after a restart. What happens meanwhile is not sent later.</p>
+<div><button data-variant="destructive">Mute all Notifications</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+</section>
 </div>

@@ -553,6 +553,7 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "downtimes",
     "listening",
     "migrations",
+    "notifying",
     "organisations",
     "password_links",
     "recovery_codes",

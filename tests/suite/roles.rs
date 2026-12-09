@@ -40,6 +40,7 @@ const MANAGE_CHANNELS: Who = MANAGE_CRON_MONITORS;
 const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
 const TURN_OFF_2FA: Who = Who::Those("See open Invitations and which Members use 2FA");
 const CHANGE_ORGANISATION: Who = Who::Those("Delete a Project, make or remove Owners, change");
+const RUN_INSTALLATION: Who = Who::Those("Run the installation");
 
 impl Who {
     fn may(self, role: &str) -> bool {
@@ -159,6 +160,18 @@ const CHANNELS: [(&str, &str, Typed); 6] = [
     ("POST /projects/{project}/channels/{channel}/state", "Turn off", &[]),
     ("POST /projects/{project}/channels/{channel}/delete", "Delete Channel", &[]),
 ];
+
+/// What is done with an Alert rule, in the same way, on the same page.
+#[rustfmt::skip]
+const ALERT_RULES: [(&str, &str, Typed); 4] = [
+    ("POST /projects/{project}/alert-rules", "Save new Alert rule", &[("name", "Other")]),
+    ("POST /projects/{project}/alert-rules/{rule}/settings", "Save Alert rule", &[("name", "Changed")]),
+    ("POST /projects/{project}/alert-rules/{rule}/state", "Turn off the Alert rule", &[]),
+    ("POST /projects/{project}/alert-rules/{rule}/delete", "Delete Alert rule", &[]),
+];
+
+/// Where the Operator mutes and resumes all Notifications. [`only_an_operator_mutes_all_notifications`] tries it.
+const MUTE_ALL: &str = "POST /organisation/notifications";
 
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
@@ -302,6 +315,8 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
         .chain(CHANNELS.map(|(route, ..)| (route, MANAGE_CHANNELS)))
+        .chain(ALERT_RULES.map(|(route, ..)| (route, MANAGE_CHANNELS)))
+        .chain([(MUTE_ALL, RUN_INSTALLATION)])
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -660,6 +675,72 @@ async fn each_role_manages_channels_or_does_not_see_them() {
         assert_eq!(page.html.contains("<b>Other</b>"), may, "{role}");
         page.shows("Not tested yet.");
         assert!(!page.html.contains(">Off</span>"), "{role}");
+
         amira.submit(&page, "Delete Channel", &[]).await;
+
+        // The same for an Alert rule, which needs a Channel. With only one, a new rule has it.
+        let channel = add_channel(&mut amira, "Paging").await;
+        let named = [("name", "Rule")];
+        let offered = amira.submit(&channel, "Save new Alert rule", &named).await;
+        offered.shows("The Alert rule was saved.");
+        for (route, button, fields) in ALERT_RULES {
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let form = || form.clone().into_iter().chain(typed(fields));
+            let refused = send(&mut visitor, &sign_in, &action, form()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+
+            let own = browser.open("/account").await;
+            let sent = send(&mut browser, &own, &action, form()).await;
+            let expected = if may { 200 } else { 403 };
+            assert_eq!(sent.status, expected, "{role}: {route}: {}", sent.html);
+        }
+        // Those who may added another, and changed, turned off and deleted the first.
+        let page = amira.open(NOTIFICATIONS).await;
+        let left = if may { "Other" } else { "Rule" };
+        page.shows(&format!(
+            "<b>{left}</b> <span class=\"badge\" data-variant=\"success\">On</span>"
+        ));
+        assert!(!page.html.contains("<b>Changed</b>"), "{role}");
+        let page = amira.submit(&page, "Delete Alert rule", &[]).await;
+        amira.submit(&page, "Delete Channel", &[]).await;
+        let page = amira.open(NOTIFICATIONS).await;
+        page.shows("No Channels yet.");
+        page.shows("No Alert rules yet.");
+    }
+}
+
+#[tokio::test]
+async fn only_an_operator_mutes_all_notifications() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let may = RUN_INSTALLATION.may(role);
+        for (button, muted) in [
+            ("Mute all Notifications", "Muted"),
+            ("Resume Notifications", "On"),
+        ] {
+            let offered = amira.open("/organisation/settings").await;
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), MUTE_ALL);
+            let refused = send(&mut visitor, &sign_in, &action, form.clone()).await;
+            assert_eq!(refused.address, "/sign-in");
+            let own = browser.open("/account").await;
+            let sent = send(&mut browser, &own, &action, form.clone()).await;
+            assert_eq!(sent.status, if may { 200 } else { 403 }, "{role}");
+            if !may {
+                amira.submit(&offered, button, &[]).await;
+            }
+            let page = amira.open("/organisation/settings").await;
+            page.shows(&format!(
+                "data-variant=\"{}\">{muted}</span>",
+                if muted == "On" { "success" } else { "warning" }
+            ));
+        }
     }
 }

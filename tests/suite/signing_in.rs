@@ -407,6 +407,33 @@ async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
         assert_eq!(refused.status, 422);
         pages.push(refused);
     }
+    let fields = [("name", "Paging"), ("channel-1", "on")];
+    let ruled = browser
+        .submit(&tested, "Save new Alert rule", &fields)
+        .await;
+    ruled.shows("The Alert rule was saved.");
+    for button in ["Save new Alert rule", "Save Alert rule"] {
+        let fields = [
+            ("name", ""),
+            ("new_issues", ""),
+            ("regressions", ""),
+            ("ended_mutes", ""),
+        ];
+        let refused = browser.submit(&ruled, button, &fields).await;
+        assert_eq!(refused.status, 422);
+        pages.push(refused);
+    }
+    pages.push(browser.submit(&ruled, "Turn off the Alert rule", &[]).await);
+    let path = settings.address.split("/projects/").next().unwrap();
+    let organisation = browser.open(&format!("{path}/organisation/settings")).await;
+    let muted = browser
+        .submit(&organisation, "Mute all Notifications", &[])
+        .await;
+    pages.push(browser.open(&ruled.address).await);
+    pages.push(browser.submit(&muted, "Resume Notifications", &[]).await);
+    pages.push(muted);
+    pages.push(browser.submit(&ruled, "Delete Alert rule", &[]).await);
+    pages.push(ruled);
     for button in ["Turn off", "Save Channel", "Delete Channel"] {
         pages.push(browser.submit(&tested, button, &[]).await);
     }

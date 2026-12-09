@@ -7,22 +7,15 @@ use std::{
 
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
-use tokio::{
-    sync::{Semaphore, watch},
-    task::AbortHandle,
-};
+use tokio::{sync::watch, task::AbortHandle};
 
 use super::{Channels, Connection, Notification, Outcome, from_json, to_json};
 use crate::{people::Member, projects::Project, storage};
 
-/// How many are sent at the same time. More wait for their turn.
-const MOST_AT_ONCE: usize = 16;
-
 /// The tests under way, at most one for each Channel. A clone has the same.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct Tests {
     under_way: Arc<Mutex<HashMap<i64, UnderWay>>>,
-    places: Arc<Semaphore>,
 }
 
 struct UnderWay {
@@ -31,15 +24,6 @@ struct UnderWay {
     task: AbortHandle,
     /// Closed once it is settled.
     settled: watch::Receiver<()>,
-}
-
-impl Default for Tests {
-    fn default() -> Self {
-        Self {
-            under_way: Arc::default(),
-            places: Arc::new(Semaphore::new(MOST_AT_ONCE)),
-        }
-    }
 }
 
 /// Dropped when a test is settled, in whatever way.
@@ -154,7 +138,7 @@ impl Channels {
                 "UPDATE channels SET test_id = ?2, tested_at = ?3, test_outcome = NULL
                 WHERE id = ?1 AND is_on RETURNING connection",
                 (channel, id, now.as_millisecond()),
-                |row| from_json(row, 0),
+                |row| from_json::<Connection>(row, 0),
             );
             Ok::<_, storage::Error>(started.optional()?.flatten())
         };
@@ -162,11 +146,9 @@ impl Channels {
         let Some(connection) = self.storage.write(start).await? else {
             return Ok(());
         };
-        let place = self.tests.places.acquire().await;
+        let place = self.places.acquire().await;
         let now = self.clock.now();
-        let outcome = match connection {
-            Connection::Webhook(webhook) => webhook.send(&self.connector, notification, now).await,
-        };
+        let outcome = connection.send(&self.connector, notification, now).await;
         drop(place);
         tracing::info!(channel, ?outcome, "tested a Channel");
         self.settle(channel, notification.id.clone(), outcome).await

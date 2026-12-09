@@ -26,11 +26,14 @@ use std::{
     os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     panic::resume_unwind,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, PoisonError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use jiff::{SignedDuration, Timestamp};
-use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, types::Type};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction, hooks::Action, types::Type};
 use tokio::{
     sync::{Notify, OwnedSemaphorePermit, Semaphore},
     task::{JoinError, spawn_blocking},
@@ -137,6 +140,8 @@ struct Inner {
     pattern_counts: Arc<Semaphore>,
     /// Holds a permit if something was saved in the Backlog since anyone last waited for it.
     arrived: Arc<Notify>,
+    /// The same for an entry in the history of an Issue.
+    history_written: Arc<Notify>,
     backlog_rooms: Rooms,
     listening: Listening,
     check_in_turns: Arc<Mutex<Turns>>,
@@ -167,6 +172,8 @@ impl Storage {
         let path = data_dir.join(MAIN);
         let mut main = open_writable(&path)?;
         migrations::run(&mut main, migrations::MAIN, clock)?;
+        let history_written = Arc::new(Notify::new());
+        tell_about_history(&mut main, history_written.clone())?;
         let main_readers = Readers::open(4, || open_read_only(&path))?;
         let path = data_dir.join("backlog.sqlite3");
         let backlog = repair::open(&path, clock)?;
@@ -192,6 +199,7 @@ impl Storage {
             log_reads: Arc::new(Semaphore::new(LOG_READS)),
             pattern_counts: Arc::new(Semaphore::new(1)),
             arrived,
+            history_written,
             backlog_rooms,
             listening,
             check_in_turns: Arc::default(),
@@ -290,6 +298,13 @@ impl Storage {
     /// call. Only processing may wait here, as only one is woken.
     pub(crate) async fn arrived(&self) {
         self.0.arrived.notified().await;
+    }
+
+    /// Returns once an entry was added to the history of an Issue, in whatever way; at once if that happened since the last
+    /// call. Only one may wait here, as only one is woken. It is woken as the entry is committed, so what it then writes
+    /// comes after that.
+    pub(crate) async fn history_written(&self) {
+        self.0.history_written.notified().await;
     }
 
     /// The envelopes in a queue of the Backlog to process next. Organisations take turns, and so do the Projects
@@ -483,6 +498,27 @@ fn change<T, E: From<Error>>(
     transaction.commit().map_err(Error::from)?;
     then(&value);
     Ok(value)
+}
+
+/// Notifies `written` whenever a transaction on `main` that added to `issue_history` commits.
+fn tell_about_history(main: &mut Connection, written: Arc<Notify>) -> Result<(), Error> {
+    let has_added = Arc::new(AtomicBool::new(false));
+    let adds = has_added.clone();
+    main.update_hook(Some(move |action, _: &str, table: &str, _| {
+        if action == Action::SQLITE_INSERT && table == "issue_history" {
+            adds.store(true, Ordering::Relaxed);
+        }
+    }))?;
+    let commits = has_added.clone();
+    main.commit_hook(Some(move || {
+        if commits.swap(false, Ordering::Relaxed) {
+            written.notify_one();
+        }
+        // Lets it commit.
+        false
+    }))?;
+    main.rollback_hook(Some(move || has_added.store(false, Ordering::Relaxed)))?;
+    Ok(())
 }
 
 /// Lets its holder read Logs. Dropping it lets the next one in.

@@ -15,6 +15,7 @@ use tokio::task::{JoinSet, spawn_blocking};
 use crate::support::{
     PATIENCE,
     browser::Browser,
+    internet::{Internet, Received},
     people::set_up_in,
     process::WarderProcess,
     sdk::{
@@ -695,4 +696,170 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
     assert_eq!(count("SELECT count(DISTINCT event_id) FROM set_aside"), BAD);
     assert_eq!(count("SELECT count(*) FROM tries"), 0);
     assert!(warder.stop().status.success());
+}
+
+/// How many rounds the server is killed in while it sends Notifications, and how many new Issues each round has.
+const NOTIFYING_ROUNDS: usize = 9;
+const NEW_ISSUES: usize = 3;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_server_is_killed() {
+    let internet = Internet::new();
+    let mut receiver = internet
+        .receiver_at("127.0.0.1:443", Some("localhost"))
+        .await;
+    let directory = tempfile::tempdir().unwrap();
+    let trusted = directory.path().join("trusted.pem");
+    fs::write(&trusted, internet.trusted()).unwrap();
+    let data_dir = directory.path().join("data");
+    let port = receiver.address.port();
+    let hosts = format!("localhost:{port}=127.0.0.1,::1");
+    let settings = [
+        ("SSL_CERT_FILE", trusted.to_str().unwrap()),
+        ("CHANNEL_HOSTS", hosts.as_str()),
+    ];
+    let start = async |cookies: Option<&Browser>| {
+        let warder = WarderProcess::start_with(&data_dir, &settings);
+        let mut browser = Browser::at(warder.url(""), warder.url(""));
+        if let Some(before) = cookies {
+            browser.cookies = before.cookies.clone();
+        }
+        (warder, browser)
+    };
+    let (warder, browser) = start(None).await;
+    let (mut browser, _) = set_up_in(browser, "").await;
+    create_project(&mut browser, "Shop").await;
+    let page = browser.open("/projects/1/notifications").await;
+    let hook = format!("https://localhost:{port}/in");
+    let fields = [("name", "On call"), ("address", hook.as_str())];
+    let added = browser.submit(&page, "Add Channel", &fields).await;
+    let fields = [("name", "Everything")];
+    let ruled = browser.submit(&added, "Save new Alert rule", &fields).await;
+    ruled.shows("The Alert rule was saved.");
+    warder.kill();
+
+    let main = || Connection::open(data_dir.join("warder.sqlite3")).unwrap();
+    // As if the time had come. The server uses the clock of the system, so a minute would really pass otherwise.
+    let make_due = || {
+        let sql = "UPDATE notifications SET due_at = 0";
+        main().execute(sql, []).unwrap();
+    };
+    let mut received = Vec::new();
+    let mut titles = BTreeSet::new();
+    for round in 0..NOTIFYING_ROUNDS {
+        let (warder, mut browser_now) = start(Some(&browser)).await;
+        let sdk = Sdk::new(&browser_now.open("/projects/1/settings").await);
+        for issue in 0..NEW_ISSUES {
+            let title = format!("Round {round}, Issue {issue}");
+            let event = json!({ "message": title, "fingerprint": [title] });
+            sdk.capture(&event_id(round * 100 + issue + 1), &event)
+                .await;
+            titles.insert(title);
+        }
+        // Once they are in a Notification, they were gathered.
+        let gathered = format!("Round {round}, Issue %");
+        let count = || {
+            let sql = "SELECT count(*) FROM notified_issues JOIN issues ON issues.id = issue_id WHERE title LIKE ?1";
+            main()
+                .query_row(sql, [&gathered], |row| row.get::<_, i64>(0))
+                .unwrap()
+        };
+        let all_gathered = async {
+            while count() < NEW_ISSUES as i64 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        soon(all_gathered).await;
+        warder.kill();
+        make_due();
+
+        // Killed while the receiver holds what it got, right after it got it, or once that was written down.
+        let hangs = round % 3 == 0;
+        receiver.reply(if hangs {
+            ""
+        } else {
+            "HTTP/1.1 204 No Content\r\n\r\n"
+        });
+        let (warder, _) = start(Some(&browser)).await;
+        received.push(receiver.next().await);
+        if round % 3 == 2 {
+            let path = data_dir.join("warder.sqlite3-wal");
+            spawn_blocking(move || wait_for_changes(1, || state(&path)))
+                .await
+                .unwrap();
+        }
+        warder.kill();
+    }
+
+    // Whatever waits goes out now.
+    receiver.reply("HTTP/1.1 204 No Content\r\n\r\n");
+    make_due();
+    let (warder, mut browser) = start(Some(&browser)).await;
+    let mut delivered = Delivered::default();
+    for one in &received {
+        delivered.take(one);
+    }
+    while delivered.seen != titles {
+        delivered.take(&receiver.next().await);
+    }
+    // Nothing is left to send.
+    let empty = || {
+        let sql = "SELECT count(*) FROM notifications";
+        main()
+            .query_row(sql, [], |row| row.get::<_, i64>(0))
+            .unwrap()
+            == 0
+    };
+    soon(async {
+        while !empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await;
+    while !receiver.is_empty() {
+        delivered.take(&receiver.next().await);
+    }
+    // Each Issue is in one Notification, however often that came.
+    let named = delivered
+        .notified
+        .values()
+        .flat_map(|(_, named)| named.iter());
+    let named: Vec<_> = named.collect();
+    let distinct: BTreeSet<_> = named.iter().collect();
+    assert_eq!(distinct.len(), named.len(), "{:?}", delivered.notified);
+    // Those that the receiver held came again.
+    let repeats = delivered.requests - delivered.notified.len();
+    assert!(repeats >= NOTIFYING_ROUNDS / 3, "{repeats}");
+    browser.open("/").await;
+    assert!(warder.stop().status.success());
+}
+
+/// The Notifications that arrived, by id, each with its body and the titles of its Issues.
+#[derive(Default)]
+struct Delivered {
+    notified: BTreeMap<String, (Vec<u8>, BTreeSet<String>)>,
+    /// The titles in all of them.
+    seen: BTreeSet<String>,
+    /// How many requests came, repeats too.
+    requests: usize,
+}
+
+impl Delivered {
+    fn take(&mut self, one: &Received) {
+        self.requests += 1;
+        let id = one.header("webhook-id").to_owned();
+        let body = one.json();
+        let named = body["issues"].as_array().unwrap().iter();
+        let named: BTreeSet<String> = named
+            .map(|issue| issue["title"].as_str().unwrap().to_owned())
+            .collect();
+        self.seen.extend(named.iter().cloned());
+        match self.notified.get(&id) {
+            // A repeat has the same id and body.
+            Some((body, _)) => assert_eq!(body, &one.body, "{id}"),
+            None => {
+                self.notified.insert(id, (one.body.clone(), named));
+            }
+        }
+    }
 }

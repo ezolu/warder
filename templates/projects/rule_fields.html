@@ -1,0 +1,22 @@
+{#- The fields of an Alert rule. Their ids end with `suffix`, so that a page can have them for each rule. -#}
+{{ self.name() }}
+<fieldset class="checks"{% if happenings_problem.is_some() %} aria-describedby="happenings{{ suffix }}-note"{% endif %}>
+<legend>Notify about</legend>
+{%- for (field, label, is_chosen) in self.happenings() %}
+<label><input type="checkbox" id="{{ field }}{{ suffix }}" name="{{ field }}" value="on"{% if is_chosen %} checked{% endif %}>{{ label }}</label>
+{%- endfor %}
+{%- if let Some(problem) = happenings_problem %}
+<p class="field-error" id="happenings{{ suffix }}-note">{{ problem }}</p>
+{%- else %}
+<p class="help">A Mute that ended because its time had come or so many Events arrived. Muted Issues send nothing.</p>
+{%- endif %}
+</fieldset>
+<fieldset class="checks"{% if channels_problem.is_some() %} aria-describedby="channels{{ suffix }}-note"{% endif %}>
+<legend>Send to</legend>
+{%- for channel in channels %}
+<label><input type="checkbox" id="channel-{{ channel.id }}{{ suffix }}" name="channel-{{ channel.id }}" value="on"{% if typed.channels.contains(channel.id) %} checked{% endif %}>{{ channel.name }}</label>
+{%- endfor %}
+{%- if let Some(problem) = channels_problem %}
+<p class="field-error" id="channels{{ suffix }}-note">{{ problem }}</p>
+{%- endif %}
+</fieldset>

@@ -91,6 +91,8 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let manages_channels = Access::Member(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
     let changes_organisation = Access::Member(Role::Owner);
+    // Every Owner is an Operator (ADR 0018).
+    let runs_installation = Access::Member(Role::Owner);
     let before_2fa = Access::BeforeTwoFactor;
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
@@ -264,6 +266,26 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             manages_channels,
             channels::delete,
         )
+        .post(
+            "/projects/{project}/alert-rules",
+            manages_channels,
+            channels::add_rule,
+        )
+        .post(
+            "/projects/{project}/alert-rules/{rule}/settings",
+            manages_channels,
+            channels::change_rule,
+        )
+        .post(
+            "/projects/{project}/alert-rules/{rule}/state",
+            manages_channels,
+            channels::turn_rule,
+        )
+        .post(
+            "/projects/{project}/alert-rules/{rule}/delete",
+            manages_channels,
+            channels::delete_rule,
+        )
         .get(members::PAGE, reads, members::page)
         .post("/members/invitations", manages_members, members::invite)
         .post(
@@ -292,6 +314,11 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             settings::TWO_FACTOR,
             changes_organisation,
             settings::require_2fa,
+        )
+        .post(
+            settings::NOTIFICATIONS,
+            runs_installation,
+            settings::mute_notifications,
         )
         .get(account::PAGE, reads, account::page)
         .post(account::NAME, reads, account::rename)

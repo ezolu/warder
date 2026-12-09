@@ -201,7 +201,8 @@ impl Happening {
         }
     }
 
-    fn stored(column: usize, name: &str) -> rusqlite::Result<Self> {
+    /// Reads what the column `kind` has, in the column with the number `column`.
+    pub(crate) fn stored(column: usize, name: &str) -> rusqlite::Result<Self> {
         let found = Self::ALL.into_iter().find(|it| it.name() == name);
         found.ok_or_else(|| {
             let error = format!("{name} is nothing that happens to an Issue").into();

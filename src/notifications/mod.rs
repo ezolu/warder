@@ -1,15 +1,25 @@
-//! Channels, and the tests that people send to them.
+//! Channels, the Alert rules that send Notifications to them, and the tests that people send.
 //!
 //! What a Channel connects to, with its secrets, is a [`Connection`]. It is read only to send something. A [`Channel`],
 //! which the pages show, has nothing of it.
 
+mod gathering;
+mod rules;
+mod sending;
 mod testing;
 pub mod webhook;
+
+use std::sync::Arc;
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use tokio::sync::{Semaphore, watch};
 
+pub use self::{
+    rules::{AlertRule, Happenings, Saved, Settings},
+    sending::Notifying,
+};
 use self::{
     testing::Tests,
     webhook::{Address, Secret, Webhook},
@@ -30,6 +40,16 @@ pub struct Channel {
     pub is_on: bool,
     /// The last test since it has had this connection.
     pub test: Option<Test>,
+    /// The Notifications that wait for it, if any do.
+    pub waiting: Option<Waiting>,
+}
+
+pub struct Waiting {
+    pub notifications: i64,
+    /// In all of them. One can be in more than one.
+    pub issues: i64,
+    /// When the first of them is due.
+    pub next_at: Timestamp,
 }
 
 pub struct Test {
@@ -54,6 +74,13 @@ pub enum Outcome {
     Failed(Problem),
 }
 
+impl Outcome {
+    /// Whether the receiver took it.
+    pub fn is_delivered(self) -> bool {
+        matches!(self, Self::Answered(200..=299))
+    }
+}
+
 /// How a Channel sends, with its secrets.
 // So it cannot be printed.
 #[derive(Serialize, Deserialize)]
@@ -61,6 +88,23 @@ pub enum Outcome {
 enum Connection {
     Webhook(Webhook),
 }
+
+impl Connection {
+    /// Sends `notification` in one attempt.
+    async fn send(
+        &self,
+        connector: &Connector,
+        notification: &Notification,
+        now: Timestamp,
+    ) -> Outcome {
+        match self {
+            Self::Webhook(webhook) => webhook.send(connector, notification, now).await,
+        }
+    }
+}
+
+/// How many Notifications and tests are sent at the same time. More wait for their turn.
+const MOST_AT_ONCE: usize = 16;
 
 /// One message. Its id and body stay the same however often it is sent, so that a receiver can tell.
 struct Notification {
@@ -87,6 +131,10 @@ pub struct Channels {
     links: Links,
     connector: Connector,
     tests: Tests,
+    /// One for each Notification or test that may be sent now.
+    places: Arc<Semaphore>,
+    /// Since when the Operator has muted all Notifications, if they have. It follows the database.
+    muted: Arc<watch::Sender<Option<Timestamp>>>,
 }
 
 impl Channels {
@@ -94,6 +142,8 @@ impl Channels {
         Self {
             connector: Connector::new(outbound, clock.clone()),
             tests: Tests::default(),
+            places: Arc::new(Semaphore::new(MOST_AT_ONCE)),
+            muted: Arc::default(),
             storage,
             clock,
             links,
@@ -107,8 +157,12 @@ impl Channels {
         let mut under_way = self.tests.under_way();
         let find = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
-                "SELECT id, name, is_on, tested_at, test_outcome FROM channels
-                WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id",
+                "SELECT id, name, is_on, tested_at, test_outcome,
+                    (SELECT count(*) FROM notifications WHERE channel_id = channels.id),
+                    (SELECT count(*) FROM notifications JOIN notified_issues ON notification_id = notifications.id
+                        WHERE channel_id = channels.id),
+                    (SELECT min(due_at) FROM notifications WHERE channel_id = channels.id)
+                FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id",
             )?;
             let channels = query.query_map([project], |row| {
                 let outcome = from_json(row, 4)?;
@@ -118,11 +172,20 @@ impl Channels {
                         state: outcome.map_or(TestState::Interrupted, TestState::Settled),
                     })
                 });
+                let waiting = match row.get::<_, Option<i64>>(7)? {
+                    Some(next_at) => Some(Waiting {
+                        notifications: row.get(5)?,
+                        issues: row.get(6)?,
+                        next_at: timestamp(7, next_at)?,
+                    }),
+                    None => None,
+                };
                 Ok(Channel {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     is_on: row.get(2)?,
                     test: test.transpose()?,
+                    waiting,
                 })
             })?;
             Ok::<_, storage::Error>(channels.collect::<Result<Vec<_>, _>>()?)
@@ -222,7 +285,8 @@ impl Channels {
         Ok(Some(secret))
     }
 
-    /// Turns a Channel on or off. While it is off, nothing is sent to it. Returns whether there is such a Channel.
+    /// Turns a Channel on or off. While it is off, nothing is sent to it, and the Notifications that waited for it are
+    /// deleted. Returns whether there is such a Channel.
     pub async fn turn(
         &self,
         by: &Member,
@@ -233,8 +297,12 @@ impl Channels {
         let project = project.id;
         let turn = move |transaction: &Transaction<'_>| {
             let sql = "UPDATE channels SET is_on = ?3 WHERE id = ?1 AND project_id = ?2";
-            let found = transaction.execute(sql, (channel, project, on))?;
-            Ok::<_, storage::Error>(found == 1)
+            let found = transaction.execute(sql, (channel, project, on))? == 1;
+            if found && !on {
+                let sql = "DELETE FROM notifications WHERE channel_id = ?1";
+                transaction.execute(sql, [channel])?;
+            }
+            Ok::<_, storage::Error>(found)
         };
         let found = self.storage.write(turn).await?;
         if found {

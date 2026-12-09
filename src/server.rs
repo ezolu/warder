@@ -31,7 +31,7 @@ use crate::{
     logs::{Live, Logs},
     losses::{Losses, Saving},
     mailer::{InvalidSmtp, Mailer, Sending, Smtp},
-    notifications::Channels,
+    notifications::{Channels, Notifying},
     outbound::Outbound,
     pages::{self, App},
     people::People,
@@ -112,6 +112,7 @@ pub struct Server {
     saving_losses: Saving,
     sending: Option<Sending>,
     channels: Channels,
+    notifying: Notifying,
 }
 
 impl Server {
@@ -186,6 +187,7 @@ impl Server {
             links.clone(),
             config.outbound,
         );
+        let notifying = Notifying::start(channels.clone()).await?;
         let app = App {
             links,
             channels: channels.clone(),
@@ -241,6 +243,7 @@ impl Server {
             saving_losses,
             sending,
             channels,
+            notifying,
         })
     }
 
@@ -300,6 +303,7 @@ impl Server {
             }
         }
         self.channels.stop();
+        self.notifying.stop().await;
         self.processing.stop().await;
         self.ending_mutes.stop().await;
         self.saving_losses.stop().await;
