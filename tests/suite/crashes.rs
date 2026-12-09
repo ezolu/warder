@@ -739,9 +739,13 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
     warder.kill();
 
     let main = || Connection::open(data_dir.join("warder.sqlite3")).unwrap();
-    // As if the time had come. The server uses the clock of the system, so a minute would really pass otherwise.
+    // As if the time had come, also for the next in the Channel's turn. The server uses the clock of the system, so a
+    // minute would really pass otherwise. What waited a day would be dropped.
     let make_due = || {
-        let sql = "UPDATE notifications SET due_at = 0";
+        let now = jiff::Timestamp::now().as_millisecond();
+        let sql = "UPDATE notifications SET due_at = ?1";
+        main().execute(sql, [now]).unwrap();
+        let sql = "UPDATE channels SET spaced_until = NULL";
         main().execute(sql, []).unwrap();
     };
     let mut received = Vec::new();

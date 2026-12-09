@@ -1,33 +1,33 @@
 //! Sends the Notifications that Alert rules gathered, once they are due, and lets the Operator mute them all.
 //!
 //! One task, [`Notifying`], does it. It wakes when an entry is added to the history of an Issue, when a send ends, when
-//! the mute changes, and when the first Notification is due; otherwise it sleeps. A Notification is deleted once a
-//! receiver took it, so one that was under way when Warder stopped is sent again, with the same id and body.
-
-use std::collections::{HashMap, HashSet};
+//! the mute changes, when a place is given back or a Channel resumes, and when the next thing is due; otherwise it sleeps.
+//! A Notification is deleted once a receiver took it, so one that was under way when Warder stopped is sent again, with the
+//! same id and body. What fails pauses its whole Channel, as `pausing` says, and the others go on.
 
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 use tokio::{
     sync::oneshot,
-    task::{Id, JoinHandle, JoinSet},
+    task::{JoinHandle, JoinSet},
 };
 
-use super::{Channels, Connection, Notification, Outcome, from_json, gathering};
+use super::{
+    Channels, Connection, Notification, from_json, gathering,
+    pausing::{self, Stopped},
+    places::{Places, Ready, Turns},
+};
 use crate::{
     events::State,
     links::Links,
     people::{Member, Organisation},
+    room::Sender,
     storage::{self, timestamp},
 };
 
 /// How many Issues a Notification names. It says how many there were in all.
 const MOST_NAMED: usize = 20;
-
-/// How long a Notification waits after the first attempt that failed. It doubles with each, up to an hour.
-const FIRST_PAUSE: SignedDuration = SignedDuration::from_secs(2);
-const LONGEST_PAUSE: SignedDuration = SignedDuration::from_hours(1);
 
 /// When the database cannot be used, how long until it is tried again.
 const RETRY: SignedDuration = SignedDuration::from_secs(10);
@@ -81,105 +81,234 @@ impl Channels {
         self.storage.write(gather).await
     }
 
-    /// The first Notification of each Channel that is not in `busy`, if it is due, each with its Channel, and when the
-    /// next of the others is due.
-    async fn due(
-        &self,
-        busy: HashSet<i64>,
-    ) -> Result<(Vec<(i64, i64)>, Option<Timestamp>), storage::Error> {
-        let now = self.clock.now();
-        let find = move |transaction: &Transaction<'_>| {
-            // SQLite gives the other columns of the row with the least `due_at`.
-            let mut query = transaction.prepare_cached(
-                "SELECT id, channel_id, min(due_at) FROM notifications GROUP BY channel_id",
-            )?;
-            let first = query.query_map([], |row| {
-                Ok((row.get(0)?, row.get(1)?, timestamp(2, row.get(2)?)?))
-            })?;
-            let (mut due, mut next) = (Vec::new(), None::<Timestamp>);
-            for first in first {
-                let (notification, channel, at) = first?;
-                if busy.contains(&channel) {
-                    continue;
-                }
-                if at <= now {
-                    due.push((notification, channel));
-                } else {
-                    next = Some(next.map_or(at, |next| next.min(at)));
-                }
+    /// What may be sent now, and when the next of the rest is due. Drops what waited for a day first.
+    async fn plan(&self) -> Result<(Vec<Ready>, Option<Timestamp>), storage::Error> {
+        loop {
+            let now = self.clock.now();
+            let places = self.places.clone();
+            let find = move |transaction: &Transaction<'_>| plan(transaction, &places, now);
+            let (ready, next, is_old) = self.storage.read(find).await?;
+            if !is_old {
+                return Ok((ready, next));
             }
-            Ok::<_, storage::Error>((due, next))
-        };
-        self.storage.read(find).await
+            let drop_old = move |transaction: &Transaction<'_>| {
+                Ok::<_, storage::Error>(drop_old(transaction, now)?)
+            };
+            self.storage.write(drop_old).await?;
+        }
     }
 
-    /// Sends the Notification with the id `notification`, once there is a place for it.
-    async fn send(self, notification: i64) -> Result<(), storage::Error> {
-        let Ok(_place) = self.places.clone().acquire_owned().await else {
-            return Ok(());
-        };
-        if self.muted_since().is_some() {
-            return Ok(());
-        }
+    /// Sends the first Notification that is due for `channel`. The caller holds its place.
+    async fn send(&self, channel: i64) -> Result<(), storage::Error> {
         let links = self.links.clone();
-        let start = move |transaction: &Transaction<'_>| start(transaction, notification, &links);
-        let Some((connection, message)) = self.storage.write(start).await? else {
+        let now = self.clock.now();
+        let start = move |transaction: &Transaction<'_>| start(transaction, channel, now, &links);
+        let Some((notification, connection, message)) = self.storage.write(start).await? else {
             return Ok(());
         };
         // The Operator may have muted them meanwhile.
         if self.muted_since().is_some() {
             return Ok(());
         }
-        let now = self.clock.now();
-        let outcome = connection.send(&self.connector, &message, now).await;
-        let id = &message.id;
-        tracing::info!(notification, id, ?outcome, "tried to send a Notification");
+        let attempt = connection
+            .send(&self.connector, &message, self.clock.now())
+            .await;
+        let (id, outcome) = (&message.id, attempt.outcome);
+        tracing::info!(
+            channel,
+            notification,
+            id,
+            ?outcome,
+            "tried to send a Notification"
+        );
         let now = self.clock.now();
         let settle = move |transaction: &Transaction<'_>| {
-            Ok::<_, storage::Error>(settle(transaction, notification, outcome, now)?)
+            if attempt.outcome.is_delivered() {
+                let sql = "DELETE FROM notifications WHERE id = ?1";
+                transaction.execute(sql, [notification])?;
+            }
+            Ok::<_, storage::Error>(pausing::settle(transaction, channel, attempt, false, now)?)
         };
-        self.storage.write(settle).await
+        let stopped = self.storage.write(settle).await?;
+        if let Some(stopped) = stopped {
+            tracing::warn!(channel, "a Channel was stopped");
+            self.tell(&stopped);
+        }
+        Ok(())
+    }
+
+    /// Emails the Owners and Admins that a Channel stopped, if there is a mail server.
+    fn tell(&self, stopped: &Stopped) {
+        let Some(mailer) = &self.mailer else { return };
+        for email in stopped.emails(&self.links) {
+            mailer.send(async { Some(email) });
+        }
     }
 }
 
-/// Starts an attempt to send the Notification with the id `notification`: if it is the first, the Notification gets its
-/// id and its body now. Returns `None` if there is nothing to send, and then it is deleted: if its Channel is off, or if
-/// all of its Issues are muted by now.
+/// What may be sent now: the Channels that are free, whose first Notification is due, and that nothing holds back. Also
+/// when the next of the others is due, and whether anything waited for a day.
+fn plan(
+    main: &Transaction<'_>,
+    places: &Places,
+    now: Timestamp,
+) -> Result<(Vec<Ready>, Option<Timestamp>, bool), storage::Error> {
+    let mut query = main.prepare_cached(
+        "SELECT channels.id, channels.organisation_id, channels.project_id, min(notifications.due_at),
+            channels.stopped_at IS NOT NULL, channels.paused_until, channels.spaced_until,
+            destinations.asked_until, destinations.next_at
+        FROM notifications
+        JOIN channels ON channels.id = notifications.channel_id
+        LEFT JOIN destinations ON destinations.key = channels.destination
+        GROUP BY notifications.channel_id",
+    )?;
+    let rows = query.query_map([], |row| {
+        let channel: i64 = row.get(0)?;
+        let sender = Sender {
+            organisation_id: row.get(1)?,
+            project_id: row.get(2)?,
+        };
+        let due: i64 = row.get(3)?;
+        let is_stopped: bool = row.get(4)?;
+        let spaced = pausing::next_in_turn(row.get(6)?);
+        let waits = [row.get(5)?, spaced, row.get(7)?, row.get(8)?];
+        let ready_at = waits.into_iter().flatten().fold(due, i64::max);
+        Ok((channel, sender, due, is_stopped, ready_at))
+    })?;
+    let (now_ms, day) = (now.as_millisecond(), pausing::DAY.as_millis() as i64);
+    let (mut ready, mut next, mut is_old) = (Vec::new(), None::<i64>, false);
+    for row in rows {
+        let (channel, sender, due, is_stopped, ready_at) = row?;
+        let dropped_at = due + day;
+        if dropped_at <= now_ms {
+            is_old = true;
+            continue;
+        }
+        let at = match (is_stopped, places.is_free(channel)) {
+            (true, _) => dropped_at,
+            // Wakes the task when it ends.
+            (false, false) => continue,
+            (false, true) if ready_at <= now_ms => {
+                let due_at = timestamp(3, due)?;
+                ready.push(Ready {
+                    channel,
+                    sender,
+                    due_at,
+                });
+                continue;
+            }
+            (false, true) => ready_at.min(dropped_at),
+        };
+        next = Some(next.map_or(at, |next| next.min(at)));
+    }
+    let next = next.map(|at| timestamp(0, at)).transpose()?;
+    Ok((ready, next, is_old))
+}
+
+/// Drops the Notifications that waited for a day, and counts them on their Channels.
+fn drop_old(main: &Transaction<'_>, now: Timestamp) -> rusqlite::Result<()> {
+    let before = (now - pausing::DAY).as_millisecond();
+    main.execute(
+        "UPDATE channels SET dropped = dropped + (
+            SELECT count(*) FROM notifications WHERE channel_id = channels.id AND due_at <= ?1
+        )
+        WHERE id IN (SELECT channel_id FROM notifications WHERE due_at <= ?1)",
+        [before],
+    )?;
+    let dropped = main.execute("DELETE FROM notifications WHERE due_at <= ?1", [before])?;
+    tracing::warn!(dropped, "dropped Notifications that waited for a day");
+    Ok(())
+}
+
+/// Starts an attempt to send the first Notification that is due for `channel`, with its id: if it is the first attempt,
+/// the Notification gets its id and its body now. If the Channel sends again after a pause, what waited is put together
+/// first. Returns `None` if there is nothing to send: if its Channel is off, stopped or waits for its turn, or if all of
+/// the Issues are muted by now, and then the Notification is deleted.
 fn start(
     main: &Transaction<'_>,
-    notification: i64,
+    channel: i64,
+    now: Timestamp,
     links: &Links,
-) -> Result<Option<(Connection, Notification)>, storage::Error> {
+) -> Result<Option<(i64, Connection, Notification)>, storage::Error> {
     let found = main
         .query_row(
-            "SELECT message_id, body, channels.is_on, channels.connection
-            FROM notifications JOIN channels ON channels.id = channel_id
-            WHERE notifications.id = ?1",
-            [notification],
+            "SELECT is_on AND stopped_at IS NULL, digest_next, connection FROM channels WHERE id = ?1",
+            [channel],
+            |row| Ok((row.get::<_, bool>(0)?, row.get::<_, bool>(1)?, from_json(row, 2)?)),
+        )
+        .optional()?;
+    let Some((true, digest_next, Some(connection))) = found else {
+        return Ok(None);
+    };
+    if digest_next {
+        put_together(main, channel, now)?;
+        let sql = "UPDATE channels SET digest_next = 0 WHERE id = ?1";
+        main.execute(sql, [channel])?;
+    }
+    let first = main
+        .query_row(
+            "SELECT id, message_id, body FROM notifications WHERE channel_id = ?1 AND due_at <= ?2
+            ORDER BY due_at, id LIMIT 1",
+            (channel, now.as_millisecond()),
             |row| {
-                let message = match (row.get(0)?, row.get(1)?) {
+                let message = match (row.get(1)?, row.get(2)?) {
                     (Some(id), Some(body)) => Some(Notification { id, body }),
                     _ => None,
                 };
-                Ok((message, row.get::<_, bool>(2)?, from_json(row, 3)?))
+                Ok((row.get::<_, i64>(0)?, message))
             },
         )
         .optional()?;
-    let Some((message, is_on, connection)) = found else {
+    let Some((notification, message)) = first else {
         return Ok(None);
     };
-    let message = match (is_on, message) {
-        (false, _) => None,
-        (true, Some(message)) => Some(message),
-        (true, None) => compose(main, notification, links)?,
+    if pausing::take_turn(main, channel, false, now)?.is_some() {
+        return Ok(None);
+    }
+    let message = match message {
+        Some(message) => Some(message),
+        None => compose(main, notification, links)?,
     };
-    let (Some(message), Some(connection)) = (message, connection) else {
+    let Some(message) = message else {
         main.execute("DELETE FROM notifications WHERE id = ?1", [notification])?;
         return Ok(None);
     };
     let sql = "UPDATE notifications SET tries = tries + 1 WHERE id = ?1";
     main.execute(sql, [notification])?;
-    Ok(Some((connection, message)))
+    Ok(Some((notification, connection, message)))
+}
+
+/// Puts the Notifications of `channel` that are due and were never tried into one digest. Those that were tried are sent
+/// again unchanged.
+fn put_together(main: &Transaction<'_>, channel: i64, now: Timestamp) -> rusqlite::Result<()> {
+    let mut query = main.prepare_cached(
+        "SELECT id FROM notifications WHERE channel_id = ?1 AND due_at <= ?2 AND body IS NULL ORDER BY due_at, id",
+    )?;
+    let waited = query.query_map((channel, now.as_millisecond()), |row| row.get(0))?;
+    let waited: Vec<i64> = waited.collect::<Result<_, _>>()?;
+    if waited.len() < 2 {
+        return Ok(());
+    }
+    let waited = serde_json::Value::from(waited).to_string();
+    main.execute(
+        "INSERT INTO notifications (organisation_id, project_id, channel_id, is_digest, due_at)
+        SELECT organisation_id, project_id, channel_id, 1, min(due_at) FROM notifications
+        WHERE id IN (SELECT value FROM json_each(?1))",
+        [&waited],
+    )?;
+    let digest = main.last_insert_rowid();
+    // An Issue that is in more than one keeps what first put it there.
+    main.execute(
+        "INSERT OR IGNORE INTO notified_issues (notification_id, issue_id, organisation_id, happening, history_id)
+        SELECT ?2, issue_id, organisation_id, happening, history_id FROM notified_issues
+        WHERE notification_id IN (SELECT value FROM json_each(?1)) ORDER BY history_id",
+        (&waited, digest),
+    )?;
+    main.execute(
+        "DELETE FROM notifications WHERE id IN (SELECT value FROM json_each(?1))",
+        [&waited],
+    )?;
+    Ok(())
 }
 
 /// Gives the Notification with the id `notification` its id and its body, which never change after this. `None` if all
@@ -256,40 +385,6 @@ fn compose(
     Ok(Some(message))
 }
 
-/// Deletes the Notification with the id `notification` if the receiver took it. If not, it waits a little longer after each
-/// attempt, up to an hour.
-fn settle(
-    main: &Transaction<'_>,
-    notification: i64,
-    outcome: Outcome,
-    now: Timestamp,
-) -> rusqlite::Result<()> {
-    if outcome.is_delivered() {
-        main.execute("DELETE FROM notifications WHERE id = ?1", [notification])?;
-        return Ok(());
-    }
-    let tries: Option<i64> = main
-        .query_row(
-            "SELECT tries FROM notifications WHERE id = ?1",
-            [notification],
-            |row| row.get(0),
-        )
-        .optional()?;
-    let Some(tries) = tries else {
-        return Ok(());
-    };
-    let doublings = u32::try_from(tries.clamp(1, 32) - 1).unwrap_or(0);
-    let pause = FIRST_PAUSE
-        .checked_mul(2_i32.saturating_pow(doublings))
-        .map_or(LONGEST_PAUSE, |pause| pause.min(LONGEST_PAUSE));
-    let due = (now + pause).as_millisecond();
-    main.execute(
-        "UPDATE notifications SET due_at = ?2 WHERE id = ?1",
-        (notification, due),
-    )?;
-    Ok(())
-}
-
 /// The one task that gathers and sends Notifications. It sleeps until the first is due, and has no timer if there is none.
 pub struct Notifying {
     stop: oneshot::Sender<()>,
@@ -316,9 +411,9 @@ impl Notifying {
 
 async fn run(channels: Channels, mut stopping: oneshot::Receiver<()>) {
     let mut muted = channels.muted.subscribe();
+    let mut freed = channels.places.freed();
     let mut sending = JoinSet::new();
-    // The Channel of each send under way.
-    let mut busy: HashMap<Id, i64> = HashMap::new();
+    let mut turns = Turns::default();
     let mut to_gather = true;
     loop {
         let mut wake_at = None;
@@ -336,20 +431,22 @@ async fn run(channels: Channels, mut stopping: oneshot::Receiver<()>) {
             }
         }
         let is_muted = muted.borrow_and_update().is_some();
+        freed.mark_unchanged();
         if !is_muted {
-            match channels.due(busy.values().copied().collect()).await {
-                Ok((due, next)) => {
-                    for (notification, channel) in due {
-                        let clock = channels.clock.clone();
-                        let send = channels.clone().send(notification);
-                        let task = sending.spawn(async move {
-                            if let Err(error) = send.await {
-                                tracing::error!(notification, %error, "a Notification could not be sent, and will be again");
+            match channels.plan().await {
+                Ok((ready, next)) => {
+                    for (ready, place) in channels.places.share(&mut turns, ready) {
+                        let channel = ready.channel;
+                        let channels = channels.clone();
+                        sending.spawn(async move {
+                            if let Err(error) = channels.send(channel).await {
+                                tracing::error!(channel, %error, "a Notification could not be sent, and will be again");
                                 // Its Channel waits meanwhile.
+                                let clock = &channels.clock;
                                 clock.sleep_until(clock.now() + RETRY).await;
                             }
+                            drop(place);
                         });
-                        busy.insert(task.id(), channel);
                     }
                     wake_at = [wake_at, next].into_iter().flatten().min();
                 }
@@ -369,15 +466,10 @@ async fn run(channels: Channels, mut stopping: oneshot::Receiver<()>) {
             biased;
             _ = &mut stopping => break,
             () = channels.storage.history_written() => to_gather = true,
-            // Cannot fail: `channels` holds the sender.
+            // Neither can fail: `channels` holds the senders.
             _ = muted.changed() => {}
-            Some(sent) = sending.join_next_with_id() => {
-                let task = match sent {
-                    Ok((task, ())) => task,
-                    Err(error) => error.id(),
-                };
-                busy.remove(&task);
-            }
+            _ = freed.changed() => {}
+            Some(_) = sending.join_next() => {}
             () = is_due => {}
         }
     }

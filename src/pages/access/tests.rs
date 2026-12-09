@@ -130,7 +130,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         mailer: None,
         clock: clock.clone(),
         links: links.clone(),
-        channels: Channels::new(storage.clone(), clock.clone(), links, outbound),
+        channels: Channels::new(storage.clone(), clock.clone(), links, outbound, None),
         people: people.clone(),
         issues: Issues::new(storage.clone(), clock.clone()),
         logs: Logs::new(storage.clone(), Live::default(), clock.clone()),

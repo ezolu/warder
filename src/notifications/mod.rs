@@ -4,6 +4,8 @@
 //! which the pages show, has nothing of it.
 
 mod gathering;
+mod pausing;
+mod places;
 mod rules;
 mod sending;
 mod testing;
@@ -11,25 +13,29 @@ pub mod webhook;
 
 use std::sync::Arc;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::watch;
 
 pub use self::{
+    pausing::Stop,
     rules::{AlertRule, Happenings, Saved, Settings},
     sending::Notifying,
 };
 use self::{
+    places::Places,
     testing::Tests,
     webhook::{Address, Secret, Webhook},
 };
 use crate::{
     Clock,
     links::Links,
+    mailer::Mailer,
     outbound::{Connector, Outbound, Problem},
     people::{Member, hex},
     projects::Project,
+    room::Sharing,
     storage::{self, Storage, timestamp},
 };
 
@@ -42,6 +48,31 @@ pub struct Channel {
     pub test: Option<Test>,
     /// The Notifications that wait for it, if any do.
     pub waiting: Option<Waiting>,
+    /// Why it does not send now, if anything is in the way.
+    pub held_back: Option<HeldBack>,
+    /// How many Notifications waited a day for it and were dropped, since it was last turned on.
+    pub dropped: i64,
+}
+
+/// Why a Channel that is on does not send.
+pub enum HeldBack {
+    Stopped {
+        at: Timestamp,
+        stop: Stop,
+    },
+    /// After a temporary failure, with what came of the last attempt.
+    Paused {
+        until: Timestamp,
+        after: Outcome,
+    },
+    /// Because the receiver asked to be left alone for so long.
+    Asked {
+        until: Timestamp,
+    },
+    /// It sent 5 quickly, and the next waits for its turn.
+    Spaced {
+        until: Timestamp,
+    },
 }
 
 pub struct Waiting {
@@ -79,6 +110,53 @@ impl Outcome {
     pub fn is_delivered(self) -> bool {
         matches!(self, Self::Answered(200..=299))
     }
+
+    /// What to know about one that was not delivered, and what to do, for a page or an email.
+    pub fn explained(self) -> String {
+        let text = match self {
+            Self::Answered(status @ 300..=399) => {
+                return format!(
+                    "The receiver sent Warder on to another address (status {status}), and Warder does not \
+                    follow. Enter the address that it leads to."
+                );
+            }
+            Self::Answered(status) => {
+                return format!("The receiver refused it with the status {status}.");
+            }
+            Self::Failed(problem) => match problem {
+                Problem::Blocked => {
+                    "The address is blocked, because it is not a public one. The Operator of this server can \
+                    allow it with the setting CHANNEL_HOSTS."
+                }
+                Problem::Unencrypted => {
+                    "Connections without encryption are blocked. Use an address that starts with https. The \
+                    Operator of this server can also allow it with the setting CHANNEL_HOSTS."
+                }
+                Problem::NotListed => {
+                    "The address is blocked, because this server sends only to hosts that are listed. The \
+                    Operator of this server can allow it with the setting CHANNEL_HOSTS."
+                }
+                Problem::NoAddress => "The host in the address was not found.",
+                Problem::NoConnection => "The receiver could not be reached.",
+                Problem::Certificate => {
+                    "The receiver’s certificate is not valid for the host in the address, or this server does \
+                    not trust it."
+                }
+                Problem::NoEncryption => "No encrypted connection to the receiver could be made.",
+                Problem::NoAnswer => "The receiver did not give a valid answer.",
+                Problem::TimeIsUp => "The receiver took longer than 10 seconds.",
+            },
+        };
+        text.to_owned()
+    }
+}
+
+/// What came of one attempt, with what the receiver asked for.
+#[derive(Clone, Copy, Debug)]
+struct Attempt {
+    outcome: Outcome,
+    /// How long it asked to be left alone, if it said.
+    wait: Option<SignedDuration>,
 }
 
 /// How a Channel sends, with its secrets.
@@ -96,15 +174,19 @@ impl Connection {
         connector: &Connector,
         notification: &Notification,
         now: Timestamp,
-    ) -> Outcome {
+    ) -> Attempt {
         match self {
             Self::Webhook(webhook) => webhook.send(connector, notification, now).await,
         }
     }
-}
 
-/// How many Notifications and tests are sent at the same time. More wait for their turn.
-const MOST_AT_ONCE: usize = 16;
+    /// The key of where it sends. Channels with the same one share what the receiver asks for.
+    fn destination(&self) -> String {
+        match self {
+            Self::Webhook(webhook) => webhook.destination(),
+        }
+    }
+}
 
 /// One message. Its id and body stay the same however often it is sent, so that a receiver can tell.
 struct Notification {
@@ -131,18 +213,27 @@ pub struct Channels {
     links: Links,
     connector: Connector,
     tests: Tests,
-    /// One for each Notification or test that may be sent now.
-    places: Arc<Semaphore>,
+    places: Places,
+    /// For the Owners and Admins, when a Channel stops.
+    mailer: Option<Mailer>,
     /// Since when the Operator has muted all Notifications, if they have. It follows the database.
     muted: Arc<watch::Sender<Option<Timestamp>>>,
 }
 
 impl Channels {
-    pub fn new(storage: Storage, clock: Clock, links: Links, outbound: Outbound) -> Self {
+    pub fn new(
+        storage: Storage,
+        clock: Clock,
+        links: Links,
+        outbound: Outbound,
+        mailer: Option<Mailer>,
+    ) -> Self {
         Self {
             connector: Connector::new(outbound, clock.clone()),
             tests: Tests::default(),
-            places: Arc::new(Semaphore::new(MOST_AT_ONCE)),
+            // As ingest shares its room.
+            places: Places::new(Sharing::Projects),
+            mailer,
             muted: Arc::default(),
             storage,
             clock,
@@ -152,7 +243,7 @@ impl Channels {
 
     /// Those of `project`, by name.
     pub async fn all(&self, project: &Project) -> Result<Vec<Channel>, storage::Error> {
-        let project = project.id;
+        let (project, now) = (project.id, self.clock.now());
         // Asked before and after, so that a test that starts or ends meanwhile does not look interrupted.
         let mut under_way = self.tests.under_way();
         let find = move |transaction: &Transaction<'_>| {
@@ -161,7 +252,9 @@ impl Channels {
                     (SELECT count(*) FROM notifications WHERE channel_id = channels.id),
                     (SELECT count(*) FROM notifications JOIN notified_issues ON notification_id = notifications.id
                         WHERE channel_id = channels.id),
-                    (SELECT min(due_at) FROM notifications WHERE channel_id = channels.id)
+                    (SELECT min(due_at) FROM notifications WHERE channel_id = channels.id),
+                    stopped_at, stopped_for, paused_until, failed_with, spaced_until,
+                    (SELECT asked_until FROM destinations WHERE key = destination), dropped
                 FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id",
             )?;
             let channels = query.query_map([project], |row| {
@@ -180,12 +273,19 @@ impl Channels {
                     }),
                     None => None,
                 };
+                let is_on = row.get(2)?;
+                let held_back = match is_on {
+                    true => pausing::held_back(row, 8, now, waiting.is_some())?,
+                    false => None,
+                };
                 Ok(Channel {
                     id: row.get(0)?,
                     name: row.get(1)?,
-                    is_on: row.get(2)?,
+                    is_on,
                     test: test.transpose()?,
                     waiting,
+                    held_back,
+                    dropped: row.get(14)?,
                 })
             })?;
             Ok::<_, storage::Error>(channels.collect::<Result<Vec<_>, _>>()?)
@@ -219,8 +319,15 @@ impl Channels {
         let (organisation, project) = (project.organisation_id, project.id);
         let add = move |transaction: &Transaction<'_>| {
             transaction.execute(
-                "INSERT INTO channels (organisation_id, project_id, name, connection) VALUES (?1, ?2, ?3, ?4)",
-                (organisation, project, name, to_json(&connection)),
+                "INSERT INTO channels (organisation_id, project_id, name, connection, destination)
+                VALUES (?1, ?2, ?3, ?4, ?5)",
+                (
+                    organisation,
+                    project,
+                    name,
+                    to_json(&connection),
+                    connection.destination(),
+                ),
             )?;
             Ok::<_, storage::Error>(transaction.last_insert_rowid())
         };
@@ -286,7 +393,7 @@ impl Channels {
     }
 
     /// Turns a Channel on or off. While it is off, nothing is sent to it, and the Notifications that waited for it are
-    /// deleted. Returns whether there is such a Channel.
+    /// deleted. Turning one on that is on resumes it, if it was stopped. Returns whether there is such a Channel.
     pub async fn turn(
         &self,
         by: &Member,
@@ -296,7 +403,11 @@ impl Channels {
     ) -> Result<bool, storage::Error> {
         let project = project.id;
         let turn = move |transaction: &Transaction<'_>| {
-            let sql = "UPDATE channels SET is_on = ?3 WHERE id = ?1 AND project_id = ?2";
+            // What waited goes out together, after the stop or pause that this ends.
+            let sql = "UPDATE channels SET is_on = ?3, digest_next = failures > 0 OR stopped_at IS NOT NULL,
+                failures = 0, failing_since = NULL, failed_with = NULL, paused_until = NULL, stopped_at = NULL,
+                stopped_for = NULL, dropped = 0
+                WHERE id = ?1 AND project_id = ?2";
             let found = transaction.execute(sql, (channel, project, on))? == 1;
             if found && !on {
                 let sql = "DELETE FROM notifications WHERE channel_id = ?1";
@@ -309,6 +420,7 @@ impl Channels {
             if !on {
                 self.tests.interrupt(channel);
             }
+            self.places.nudge();
             let by = &by.user.email;
             tracing::info!(project, channel, on, by, "turned a Channel on or off");
         }
@@ -354,9 +466,10 @@ fn reconnect(
     let Connection::Webhook(webhook) = &mut connection;
     change(webhook);
     transaction.execute(
-        "UPDATE channels SET connection = ?2, test_id = NULL, tested_at = NULL, test_outcome = NULL
+        "UPDATE channels SET connection = ?2, destination = ?3, test_id = NULL, tested_at = NULL,
+            test_outcome = NULL
         WHERE id = ?1",
-        (channel, to_json(&connection)),
+        (channel, to_json(&connection), connection.destination()),
     )?;
     Ok(true)
 }

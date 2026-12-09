@@ -186,6 +186,7 @@ impl Server {
             clock.clone(),
             links.clone(),
             config.outbound,
+            mailer.clone(),
         );
         let notifying = Notifying::start(channels.clone()).await?;
         let app = App {

@@ -70,6 +70,13 @@ impl TestServer {
         Self::start_on(data_dir, clock, None, Vec::new(), None, outbound).await
     }
 
+    /// The same, with `mail` to send email through.
+    pub async fn start_with_outbound_and_mail(outbound: Outbound, mail: &MailServer) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        Self::start_on(data_dir, clock, None, mail.settings(), None, outbound).await
+    }
+
     async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();

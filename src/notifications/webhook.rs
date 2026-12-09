@@ -3,7 +3,7 @@
 
 use std::str::FromStr;
 
-use aws_lc_rs::hmac;
+use aws_lc_rs::{digest, hmac};
 use axum::{
     body::Bytes,
     http::{HeaderMap, HeaderName, HeaderValue, Request, Uri, header},
@@ -14,8 +14,8 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-use super::{Notification, Outcome};
-use crate::outbound::Connector;
+use super::{Attempt, Notification, Outcome};
+use crate::{outbound::Connector, people::hex};
 
 /// In bytes.
 pub const LONGEST_ADDRESS: usize = 2048;
@@ -105,13 +105,20 @@ pub struct Webhook {
 }
 
 impl Webhook {
+    /// Where it sends, as a key that does not show the address.
+    pub(super) fn destination(&self) -> String {
+        let Address(address) = &self.address;
+        let hash = digest::digest(&digest::SHA256, address.as_str().as_bytes());
+        format!("webhook:{}", hex(hash.as_ref()))
+    }
+
     /// Sends `notification` in one attempt. Each attempt has the same id and body, and a signature with its own time.
     pub(super) async fn send(
         &self,
         connector: &Connector,
         notification: &Notification,
         now: Timestamp,
-    ) -> Outcome {
+    ) -> Attempt {
         let Notification { id, body } = notification;
         let timestamp = now.as_second().to_string();
         let signature = self.secret.sign(id, &timestamp, body.as_bytes());
@@ -132,8 +139,14 @@ impl Webhook {
             .expect("an address can be sent to");
         *request.headers_mut() = headers;
         match connector.send(address, request).await {
-            Ok(status) => Outcome::Answered(status.as_u16()),
-            Err(problem) => Outcome::Failed(problem),
+            Ok(answer) => Attempt {
+                outcome: Outcome::Answered(answer.status.as_u16()),
+                wait: answer.wait,
+            },
+            Err(problem) => Attempt {
+                outcome: Outcome::Failed(problem),
+                wait: None,
+            },
         }
     }
 }

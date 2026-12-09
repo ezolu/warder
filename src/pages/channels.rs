@@ -25,10 +25,9 @@ use super::{
 use crate::{
     links::Link,
     notifications::{
-        AlertRule, Channel, Happenings, Outcome, Saved, Settings, TestState,
+        AlertRule, Channel, Happenings, HeldBack, Saved, Settings, TestState,
         webhook::{Address, LONGEST_ADDRESS, Secret},
     },
-    outbound::Problem,
     people::{LONGEST_NAME, Member, name_problem},
     projects::Project,
 };
@@ -346,47 +345,6 @@ fn draw_fields(
         .iter()
         .map(ToString::to_string)
         .collect()
-}
-
-impl Outcome {
-    /// What to know about a test that was not delivered, and what to do.
-    fn explained(self) -> String {
-        let text = match self {
-            Self::Answered(status @ 300..=399) => {
-                return format!(
-                    "The receiver sent Warder on to another address (status {status}), and Warder does not \
-                    follow. Enter the address that it leads to."
-                );
-            }
-            Self::Answered(status) => {
-                return format!("The receiver refused it with the status {status}.");
-            }
-            Self::Failed(problem) => match problem {
-                Problem::Blocked => {
-                    "The address is blocked, because it is not a public one. The Operator of this server can \
-                    allow it with the setting CHANNEL_HOSTS."
-                }
-                Problem::Unencrypted => {
-                    "Connections without encryption are blocked. Use an address that starts with https. The \
-                    Operator of this server can also allow it with the setting CHANNEL_HOSTS."
-                }
-                Problem::NotListed => {
-                    "The address is blocked, because this server sends only to hosts that are listed. The \
-                    Operator of this server can allow it with the setting CHANNEL_HOSTS."
-                }
-                Problem::NoAddress => "The host in the address was not found.",
-                Problem::NoConnection => "The receiver could not be reached.",
-                Problem::Certificate => {
-                    "The receiver’s certificate is not valid for the host in the address, or this server does \
-                    not trust it."
-                }
-                Problem::NoEncryption => "No encrypted connection to the receiver could be made.",
-                Problem::NoAnswer => "The receiver did not give a valid answer.",
-                Problem::TimeIsUp => "The receiver took longer than 10 seconds.",
-            },
-        };
-        text.to_owned()
-    }
 }
 
 impl Typed {

@@ -550,6 +550,8 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "acme_accounts",
     "address_changes",
     "certificates",
+    // Receivers, which Channels of any Organisation can share.
+    "destinations",
     "downtimes",
     "listening",
     "migrations",

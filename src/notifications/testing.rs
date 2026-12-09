@@ -9,8 +9,13 @@ use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
 use tokio::{sync::watch, task::AbortHandle};
 
-use super::{Channels, Connection, Notification, Outcome, from_json, to_json};
-use crate::{people::Member, projects::Project, storage};
+use super::{Channels, Connection, Notification, from_json, pausing, to_json};
+use crate::{
+    people::Member,
+    projects::Project,
+    room::Sender,
+    storage::{self, timestamp},
+};
 
 /// The tests under way, at most one for each Channel. A clone has the same.
 #[derive(Clone, Default)]
@@ -136,37 +141,63 @@ impl Channels {
         let start = move |transaction: &Transaction<'_>| {
             let started = transaction.query_row(
                 "UPDATE channels SET test_id = ?2, tested_at = ?3, test_outcome = NULL
-                WHERE id = ?1 AND is_on RETURNING connection",
+                WHERE id = ?1 AND is_on RETURNING connection, organisation_id, project_id",
                 (channel, id, now.as_millisecond()),
-                |row| from_json::<Connection>(row, 0),
+                |row| {
+                    let sender = Sender {
+                        organisation_id: row.get(1)?,
+                        project_id: row.get(2)?,
+                    };
+                    Ok(from_json::<Connection>(row, 0)?.map(|it| (it, sender)))
+                },
             );
             Ok::<_, storage::Error>(started.optional()?.flatten())
         };
         // It may just have been turned off or deleted.
-        let Some(connection) = self.storage.write(start).await? else {
+        let Some((connection, sender)) = self.storage.write(start).await? else {
             return Ok(());
         };
-        let place = self.places.acquire().await;
+        // It does not wait for the Channel's own pause or its spacing, but for what the receiver asked. It counts for the
+        // spacing of what follows.
+        let place = loop {
+            let place = self.places.for_test(sender, channel).await;
+            let now = self.clock.now();
+            let take_turn = move |transaction: &Transaction<'_>| {
+                let asked: Option<i64> = transaction.query_row(
+                    "SELECT (SELECT asked_until FROM destinations WHERE key = destination) FROM channels
+                    WHERE id = ?1",
+                    [channel],
+                    |row| row.get(0),
+                )?;
+                if let Some(asked) = asked.filter(|asked| *asked > now.as_millisecond()) {
+                    return Ok(Some(timestamp(0, asked)?));
+                }
+                Ok::<_, storage::Error>(pausing::take_turn(transaction, channel, true, now)?)
+            };
+            match self.storage.write(take_turn).await? {
+                None => break place,
+                Some(until) => {
+                    drop(place);
+                    self.clock.sleep_until(until).await;
+                }
+            }
+        };
         let now = self.clock.now();
-        let outcome = connection.send(&self.connector, notification, now).await;
-        drop(place);
+        let attempt = connection.send(&self.connector, notification, now).await;
+        let outcome = attempt.outcome;
         tracing::info!(channel, ?outcome, "tested a Channel");
-        self.settle(channel, notification.id.clone(), outcome).await
-    }
-
-    async fn settle(
-        &self,
-        channel: i64,
-        id: String,
-        outcome: Outcome,
-    ) -> Result<(), storage::Error> {
+        let (id, now) = (notification.id.clone(), self.clock.now());
         let settle = move |transaction: &Transaction<'_>| {
             // Not if the Channel connects to something else by now.
             let sql = "UPDATE channels SET test_outcome = ?3 WHERE id = ?1 AND test_id = ?2";
-            transaction.execute(sql, (channel, id, to_json(&outcome)))?;
-            Ok(())
+            if transaction.execute(sql, (channel, id, to_json(&outcome)))? == 1 {
+                pausing::settle(transaction, channel, attempt, true, now)?;
+            }
+            Ok::<_, storage::Error>(())
         };
-        self.storage.write(settle).await
+        self.storage.write(settle).await?;
+        drop(place);
+        Ok(())
     }
 
     /// Ends the tests that are under way, because the server is stopping.

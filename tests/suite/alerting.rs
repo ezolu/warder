@@ -8,6 +8,7 @@ use standardwebhooks::Webhook;
 use crate::support::{
     browser::{Browser, Page},
     internet::{Internet, Receiver},
+    mail::MailServer,
     people::set_up,
     sdk::{Sdk, create_project, event_id, open_until_it_shows},
     server::TestServer,
@@ -15,27 +16,36 @@ use crate::support::{
     soon,
 };
 
-const PAGE: &str = "/projects/1/notifications";
-const MINUTE: Duration = Duration::from_secs(60);
+pub const PAGE: &str = "/projects/1/notifications";
+pub const MINUTE: Duration = Duration::from_secs(60);
 
 /// A Project with a webhook Channel, whose receiver the test reads.
-struct Team {
-    server: TestServer,
-    browser: Browser,
-    sdk: Sdk,
-    receiver: Receiver,
-    secret: String,
-    sent: usize,
-    internet: Internet,
+pub struct Team {
+    pub server: TestServer,
+    pub browser: Browser,
+    pub sdk: Sdk,
+    pub receiver: Receiver,
+    pub secret: String,
+    pub sent: usize,
+    pub internet: Internet,
 }
 
 impl Team {
-    async fn start() -> Self {
+    pub async fn start() -> Self {
+        Self::start_with(None).await
+    }
+
+    /// The same, with `mail` to send email through, if there is one.
+    pub async fn start_with(mail: Option<&MailServer>) -> Self {
         let internet = Internet::new();
         let receiver = internet
             .receiver("hooks.example.com", "93.184.215.14")
             .await;
-        let server = TestServer::start_with_outbound(internet.outbound("", false)).await;
+        let outbound = internet.outbound("", false);
+        let server = match mail {
+            Some(mail) => TestServer::start_with_outbound_and_mail(outbound, mail).await,
+            None => TestServer::start_with_outbound(outbound).await,
+        };
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
         let page = browser.open(PAGE).await;
@@ -57,7 +67,7 @@ impl Team {
     }
 
     /// Adds another Channel, called `name`, to a receiver of its own at `host`, which is at `address`.
-    async fn add_channel(&mut self, name: &str, host: &str, address: &str) -> Receiver {
+    pub async fn add_channel(&mut self, name: &str, host: &str, address: &str) -> Receiver {
         let receiver = self.internet.receiver(host, address).await;
         let page = self.browser.open(PAGE).await;
         let address = format!("https://{host}/in");
@@ -68,7 +78,7 @@ impl Team {
     }
 
     /// Adds a rule with what a new one starts with, and `fields`.
-    async fn add_rule(&mut self, name: &str, fields: &[(&str, &str)]) -> Page {
+    pub async fn add_rule(&mut self, name: &str, fields: &[(&str, &str)]) -> Page {
         let page = self.browser.open(PAGE).await;
         let fields = [&[("name", name)], fields].concat();
         let added = self
@@ -80,20 +90,20 @@ impl Team {
     }
 
     /// Sends an Event of the Issue called `title`.
-    async fn send(&mut self, title: &str) {
+    pub async fn send(&mut self, title: &str) {
         self.sent += 1;
         let event = json!({ "message": title, "fingerprint": [title] });
         self.sdk.capture(&event_id(self.sent), &event).await;
     }
 
     /// Waits until the list of all Issues shows `title`.
-    async fn until_listed(&mut self, title: &str) -> Page {
+    pub async fn until_listed(&mut self, title: &str) -> Page {
         let list = "/projects/1/issues?state=all";
         open_until_it_shows(&mut self.browser, list, &format!(">{title}<")).await
     }
 
     /// Waits until the server sleeps until that time of 1 January 2030, in UTC.
-    async fn until_due(&self, time: &str) {
+    pub async fn until_due(&self, time: &str) {
         let due: jiff::Timestamp = format!("2030-01-01T{time}Z").parse().unwrap();
         let is_due = async {
             while !self.server.clock.deadlines().contains(&due) {
@@ -104,7 +114,7 @@ impl Team {
     }
 
     /// Presses `button` on the page of the Issue with the id `issue`, with `fields`.
-    async fn press(&mut self, issue: i64, button: &str, fields: &[(&str, &str)]) -> Page {
+    pub async fn press(&mut self, issue: i64, button: &str, fields: &[(&str, &str)]) -> Page {
         let page = self
             .browser
             .open(&format!("/projects/1/issues/{issue}"))
@@ -115,7 +125,7 @@ impl Team {
     }
 
     /// Waits until the history of the Issue with the id `issue` starts with `entry`.
-    async fn until_history(&mut self, issue: i64, entry: &str) {
+    pub async fn until_history(&mut self, issue: i64, entry: &str) {
         let page = format!("/projects/1/issues/{issue}");
         let is_there = async {
             while !history(&self.browser.open(&page).await)[0].starts_with(entry) {
@@ -126,12 +136,12 @@ impl Team {
     }
 
     /// Waits until the Channels say `waiting` about what waits for them, which shows what was gathered.
-    async fn until_waiting(&mut self, waiting: &str) {
+    pub async fn until_waiting(&mut self, waiting: &str) {
         open_until_it_shows(&mut self.browser, PAGE, waiting).await;
     }
 
     /// Lets time pass until nothing waits any more.
-    async fn until_idle(&self) {
+    pub async fn until_idle(&self) {
         let idle = async {
             while !self.server.clock.deadlines().is_empty() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -141,7 +151,7 @@ impl Team {
     }
 
     /// The next Notification that arrives, which has to be signed.
-    async fn notified(&mut self) -> Value {
+    pub async fn notified(&mut self) -> Value {
         let received = self.receiver.next().await;
         let now = self.server.clock.now().as_second();
         let webhook = Webhook::new(&self.secret).unwrap();
@@ -152,7 +162,7 @@ impl Team {
 }
 
 /// The titles of the Issues in a Notification, each with what happened.
-fn issues(notified: &Value) -> Vec<(String, String)> {
+pub fn issues(notified: &Value) -> Vec<(String, String)> {
     let issues = notified["issues"].as_array().unwrap();
     let issues = issues.iter().map(|issue| {
         let title = issue["title"].as_str().unwrap().to_owned();
@@ -516,35 +526,6 @@ async fn while_the_operator_mutes_notifications_nothing_leaves_also_after_a_rest
     resumed.shows("Alert rules send what they are set to.");
     let new = |title: &str| (title.to_owned(), "new_issue".to_owned());
     assert_eq!(issues(&team.notified().await), [new("Waited")]);
-    team.until_idle().await;
-    assert!(team.receiver.is_empty());
-}
-
-#[tokio::test]
-async fn a_notification_that_fails_is_sent_again_unchanged() {
-    let mut team = Team::start().await;
-    team.add_rule("Everything", &[]).await;
-    team.receiver
-        .reply("HTTP/1.1 503 Service Unavailable\r\ncontent-length: 0\r\n\r\n");
-    team.send("Card declined").await;
-    team.until_listed("Card declined").await;
-    team.until_due("00:01:00").await;
-    team.server.clock.advance(MINUTE);
-    let first = team.receiver.next().await;
-    team.until_due("00:01:02").await;
-    team.server.clock.advance(Duration::from_secs(2));
-    team.receiver.next().await;
-    // Each pause is twice as long as the one before.
-    team.until_due("00:01:06").await;
-    team.receiver.reply("HTTP/1.1 204 No Content\r\n\r\n");
-    team.server.clock.advance(Duration::from_secs(4));
-    let again = team.receiver.next().await;
-    assert_eq!(again.header("webhook-id"), first.header("webhook-id"));
-    assert_eq!(again.body, first.body);
-    assert_ne!(
-        again.header("webhook-timestamp"),
-        first.header("webhook-timestamp")
-    );
     team.until_idle().await;
     assert!(team.receiver.is_empty());
 }

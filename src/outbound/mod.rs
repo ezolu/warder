@@ -20,10 +20,11 @@ use std::{
 
 use axum::{
     body::Bytes,
-    http::{Request, Response, StatusCode},
+    http::{Request, Response, StatusCode, header},
 };
 use http_body_util::Full;
 use hyper::body::Incoming;
+use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -124,6 +125,27 @@ pub enum Problem {
     TimeIsUp,
 }
 
+/// What is read of an answer.
+#[derive(Clone, Copy, Debug)]
+pub struct Answer {
+    pub status: StatusCode,
+    /// How long the receiver asks to be left alone, if it says, and if that is in the future.
+    pub wait: Option<SignedDuration>,
+}
+
+/// What `Retry-After` asks for: a number of seconds, or a time as HTTP writes it (RFC 9110).
+fn wait_asked(value: &[u8], now: Timestamp) -> Option<SignedDuration> {
+    let value = std::str::from_utf8(value).ok()?.trim();
+    let wait = match value.parse::<u32>() {
+        Ok(seconds) => SignedDuration::from_secs(seconds.into()),
+        Err(_) => {
+            let until = jiff::fmt::rfc2822::parse(value).ok()?.timestamp();
+            until.duration_since(now)
+        }
+    };
+    wait.is_positive().then_some(wait)
+}
+
 /// Makes the connections for Channels. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Connector {
@@ -140,18 +162,23 @@ impl Connector {
         Self { outbound, clock }
     }
 
-    /// Sends `request` to `address` in one attempt, and returns the status of the answer. Nothing else of the answer is
-    /// read.
+    /// Sends `request` to `address` in one attempt, and returns the status of the answer and how long the receiver asks
+    /// to wait. Nothing else of the answer is read.
     pub async fn send(
         &self,
         address: &Url,
         request: Request<Full<Bytes>>,
-    ) -> Result<StatusCode, Problem> {
+    ) -> Result<Answer, Problem> {
         let time_is_up = self.clock.sleep_until(self.clock.now() + TIME_TO_SEND);
         let sending = async {
             let stream = self.connect(address).await?;
-            let read_status = async |answer: Response<Incoming>| Ok(answer.status());
-            let sent = http::exchange(stream, request, read_status).await;
+            let read = async |answer: Response<Incoming>| {
+                let wait = answer.headers().get(header::RETRY_AFTER);
+                let wait = wait.and_then(|it| wait_asked(it.as_bytes(), self.clock.now()));
+                let status = answer.status();
+                Ok(Answer { status, wait })
+            };
+            let sent = http::exchange(stream, request, read).await;
             sent.map_err(|_| Problem::NoAnswer)
         };
         tokio::select! {
@@ -247,4 +274,28 @@ impl Connector {
 fn is_about_certificate(error: &io::Error) -> bool {
     let inner = error.get_ref().and_then(|it| it.downcast_ref());
     matches!(inner, Some(rustls::Error::InvalidCertificate(_)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_receiver_asks_to_wait_in_seconds_or_until_a_time() {
+        let now: Timestamp = "2030-01-01T00:00:00Z".parse().unwrap();
+        let asked = |value: &str| wait_asked(value.as_bytes(), now).map(|it| it.as_secs());
+        assert_eq!(asked("120"), Some(120));
+        assert_eq!(asked(" 7 "), Some(7));
+        assert_eq!(asked("Tue, 01 Jan 2030 00:10:00 GMT"), Some(600));
+        for nothing in [
+            "0",
+            "-5",
+            "soon",
+            "",
+            "Mon, 31 Dec 2029 23:00:00 GMT",
+            "99999999999999",
+        ] {
+            assert_eq!(asked(nothing), None, "{nothing}");
+        }
+    }
 }

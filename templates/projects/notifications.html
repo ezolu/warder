@@ -33,7 +33,21 @@
 <ul class="rows">
 {%- for channel in channels %}
 <li>
-<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">Webhook</span> {% if channel.is_on %}<span class="badge" data-variant="success">On</span>{% else %}<span class="badge" data-variant="warning">Off</span>{% endif %}</p>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">Webhook</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+{%- match channel.held_back %}
+{%- when Some(HeldBack::Stopped { at, stop }) %}
+<p class="banner" data-variant="destructive"><b>Stopped {{ self::date(at) }}.</b> {{ stop.explained() }} Nothing is sent to it until it is resumed. What waits for it is kept for a day.</p>
+{%- when Some(HeldBack::Paused { until, after }) %}
+<p class="banner" data-variant="warning"><b>Paused until {{ self::date(until) }}, after a failure.</b> {{ after.explained() }} Then one Notification tests it, and what waited goes out together. A Channel that fails for a day is stopped.</p>
+{%- when Some(HeldBack::Asked { until }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}</b>, as the receiver asked.</p>
+{%- when Some(HeldBack::Spaced { until }) %}
+<p class="help">It sent 5 Notifications in a short time, so the next waits until {{ self::date(until) }}. After 5, a Channel gets one every 10 seconds.</p>
+{%- when None %}
+{%- endmatch %}
+{%- if channel.dropped > 0 %}
+<p class="help">{{ channel.dropped }} Notification{% if channel.dropped != 1 %}s{% endif %} waited a day and {% if channel.dropped == 1 %}was{% else %}were{% endif %} dropped.</p>
+{%- endif %}
 {%- if let Some(test) = channel.test %}
 {%- match test.state %}
 {%- when TestState::UnderWay %}
@@ -58,6 +72,13 @@
 <form method="post" action="{{ self.manage(channel, "test") }}">
 {{ visit.form_token() }}
 <button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
+</form>
+{%- endif %}
+{%- if let Some(HeldBack::Stopped { .. }) = channel.held_back %}
+<form method="post" action="{{ self.manage(channel, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="true">
+<button aria-label="Resume {{ channel.name }}">Resume</button>
 </form>
 {%- endif %}
 <form method="post" action="{{ self.manage(channel, "state") }}">
