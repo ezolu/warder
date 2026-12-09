@@ -113,23 +113,7 @@ impl LinuxServer {
             &format!("--hostname={HOST}"),
             &image,
         ]);
-        // Until it has booted, even if some unit failed, as one that loads modules of the kernel does in a container.
-        // Until systemd answers at all, it is offline, which can be the case just after the container started.
-        let booted = started.root(
-            "timeout 60 sh -c 'until state=$(systemctl is-system-running --wait); \
-            [ \"$state\" = running ] || [ \"$state\" = degraded ]; do sleep 0.1; done'; \
-            systemctl is-system-running",
-        );
-        assert!(
-            ["running", "degraded"].contains(&booted.stdout.trim()),
-            "{}\n{}\n{}",
-            booted.stdout,
-            booted.stderr,
-            started
-                .root("systemctl list-units --no-pager --all; journalctl --no-pager -b")
-                .stdout
-                + &docker(&["inspect", "--format", "{{json .State}}", &started.server])
-        );
+        started.until_booted();
         started.put_release(release, "latest/download");
 
         let trusted = tempfile::NamedTempFile::new().unwrap();
@@ -142,6 +126,34 @@ impl LinuxServer {
         docker(&["cp", trusted.path().to_str().unwrap(), &into]);
         started.must("update-ca-certificates");
         started
+    }
+
+    /// Waits until it has booted, even if some unit failed, as one that loads modules of the kernel does in a
+    /// container. Until systemd answers at all, it is offline, which can be the case just after the container started.
+    fn until_booted(&self) {
+        let booted = self.root(
+            "timeout 60 sh -c 'until state=$(systemctl is-system-running --wait); \
+            [ \"$state\" = running ] || [ \"$state\" = degraded ]; do sleep 0.1; done'; \
+            systemctl is-system-running",
+        );
+        assert!(
+            ["running", "degraded"].contains(&booted.stdout.trim()),
+            "{}\n{}\n{}",
+            booted.stdout,
+            booted.stderr,
+            self.root("systemctl list-units --no-pager --all; journalctl --no-pager -b")
+                .stdout
+                + &docker(&["inspect", "--format", "{{json .State}}", &self.server])
+        );
+    }
+
+    /// Cuts the server off from power, as all its processes are killed at once, and starts it again once it is off.
+    /// Its disk keeps what was written to it.
+    pub fn cut_power(&self) {
+        docker(&["kill", "--signal=KILL", &self.server]);
+        docker(&["wait", &self.server]);
+        docker(&["start", &self.server]);
+        self.until_booted();
     }
 
     /// Puts the files in `directory` where the installer finds those of a release, at `path` in [`RELEASES`].

@@ -292,6 +292,51 @@ async fn an_envelope_waits_until_what_came_of_it_is_written() {
 }
 
 #[tokio::test]
+async fn what_leaves_the_backlog_is_kept_only_while_an_update_is_under_way() {
+    let (data_dir, storage) = open();
+    let kept = || {
+        let backlog = Connection::open(data_dir.path().join("backlog.sqlite3")).unwrap();
+        let sql = "SELECT id FROM kept_while_updating ORDER BY id";
+        let mut query = backlog.prepare(sql).unwrap();
+        let ids = query.query_map([], |row| row.get(0)).unwrap();
+        ids.collect::<Result<Vec<i64>, _>>().unwrap()
+    };
+    let process_next = async |storage: &Storage| {
+        accept(storage, envelope(7)).await.unwrap();
+        let waiting = storage.waiting(QUEUE, BTreeSet::new()).await.unwrap();
+        let id = waiting[0].id;
+        let written = storage.write_processed(vec![id], add("Acme"), |()| {});
+        written.await.unwrap();
+        id
+    };
+    process_next(&storage).await;
+    assert!(kept().is_empty());
+
+    let updating = data_dir.path().join(backlog::UPDATING);
+    fs::write(&updating, "").unwrap();
+    let first = process_next(&storage).await;
+    assert_eq!(kept(), [first]);
+    // Also after a restart, as the new version starts.
+    storage.close().await;
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    let second = process_next(&storage).await;
+    assert_eq!(kept(), [first, second]);
+
+    // Once the update is done, what was kept goes with the next envelope that leaves, or at the next start.
+    fs::remove_file(&updating).unwrap();
+    process_next(&storage).await;
+    assert!(kept().is_empty());
+    fs::write(&updating, "").unwrap();
+    let third = process_next(&storage).await;
+    storage.close().await;
+    assert_eq!(kept(), [third]);
+    fs::remove_file(&updating).unwrap();
+    let storage = Storage::open(data_dir.path(), &clock()).unwrap();
+    assert!(kept().is_empty());
+    storage.close().await;
+}
+
+#[tokio::test]
 async fn an_envelope_that_is_set_aside_gives_back_its_room() {
     let (data_dir, storage) = open();
     accept(&storage, envelope(7)).await.unwrap();

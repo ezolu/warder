@@ -21,18 +21,35 @@ use super::{
 use crate::{
     Clock,
     keeping::SystemDisk,
-    storage::{self, Restoring, Storage},
+    storage::{self, Storage},
 };
 
 /// What was restored.
 #[derive(Debug)]
 pub struct Restored {
     pub taken_at: Timestamp,
+    /// After an update, how many envelopes were taken over from the Backlog that was replaced, or why they could not.
+    pub taken_over: Option<Result<usize, String>>,
+}
+
+/// Why a backup is restored.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Restore {
+    /// The Operator restores it, on this server or another, which may then be a copy of the one in use.
+    Copy,
+    /// An update failed, and goes back to the backup that it took before. It is the same server, which alerts as
+    /// before, and it takes over all that was answered after the backup.
+    AfterUpdate,
 }
 
 /// Restores the backup in the directory `backup` into `data_dir`, in the place of what is there. No server may run on
 /// it. A backup that is damaged or incomplete is refused, and then nothing has changed.
-pub async fn restore(backup: &Path, data_dir: &Path, clock: &Clock) -> Result<Restored, Error> {
+pub async fn restore(
+    backup: &Path,
+    data_dir: &Path,
+    clock: &Clock,
+    why: Restore,
+) -> Result<Restored, Error> {
     let manifest = Manifest::read(backup)?;
     for path in manifest.files.keys() {
         if !may_be_in_a_backup(path) {
@@ -46,7 +63,7 @@ pub async fn restore(backup: &Path, data_dir: &Path, clock: &Clock) -> Result<Re
             return Err(Error::Incomplete(format!("it has no {needed}")));
         }
     }
-    let restoring = Restoring::start(data_dir).map_err(|error| match error {
+    let restoring = storage::Restoring::start(data_dir).map_err(|error| match error {
         storage::Error::InUse(_) => Error::ServerRuns,
         error => error.into(),
     })?;
@@ -54,10 +71,13 @@ pub async fn restore(backup: &Path, data_dir: &Path, clock: &Clock) -> Result<Re
         .taken_at
         .parse()
         .map_err(|error| Error::Damaged(format!("its manifest has no time: {error}")))?;
-    match stage(backup, manifest, &restoring, clock).await {
-        Ok(()) => {
+    match stage(backup, manifest, &restoring, clock, why).await {
+        Ok(taken_over) => {
             restoring.complete()?;
-            Ok(Restored { taken_at })
+            Ok(Restored {
+                taken_at,
+                taken_over,
+            })
         }
         Err(error) => {
             restoring.abandon();
@@ -70,9 +90,10 @@ pub async fn restore(backup: &Path, data_dir: &Path, clock: &Clock) -> Result<Re
 async fn stage(
     backup: &Path,
     manifest: Manifest,
-    restoring: &Restoring,
+    restoring: &storage::Restoring,
     clock: &Clock,
-) -> Result<(), Error> {
+    why: Restore,
+) -> Result<Option<Result<usize, String>>, Error> {
     let staging = restoring.staging();
     let (backup, into) = (backup.to_owned(), staging.clone());
     let (_never, stopping) = watch::channel(false);
@@ -103,6 +124,19 @@ async fn stage(
     });
     finished(copying.await)??;
 
+    let taken_over = match why {
+        Restore::Copy => None,
+        Restore::AfterUpdate => {
+            let (into, from) = (staging.clone(), restoring.data_dir().to_owned());
+            let taking = spawn_blocking(move || take_over(&into, &from));
+            let taken = finished(taking.await)?;
+            if let Err(error) = &taken {
+                tracing::error!(%error, "what arrived after the backup could not be taken over");
+            }
+            Some(taken.map_err(|error| error.to_string()))
+        }
+    };
+
     // Brings it up to this version of Warder.
     let opening = {
         let (staging, clock) = (staging.clone(), clock.clone());
@@ -111,6 +145,9 @@ async fn stage(
     let storage = finished(opening.await)??;
     let now = clock.now().as_millisecond();
     let quiet = move |main: &Transaction<'_>| {
+        if why == Restore::AfterUpdate {
+            return Ok(());
+        }
         main.execute(
             "UPDATE notifying SET muted_at = coalesce(muted_at, ?1)",
             [now],
@@ -124,7 +161,47 @@ async fn stage(
     written?;
     let lock = staging.join("lock");
     fs::remove_file(&lock).map_err(super::copying::file_error(&lock))?;
-    Ok(())
+    Ok(taken_over)
+}
+
+/// Takes the envelopes that arrived after the backup in `staging` over from the Backlog in `data_dir`: those that wait
+/// there, and those that left it while the update was under way, which it kept. Their ids are above all in the backup,
+/// as the ids of envelopes only go up, and they keep them, and so their order. Returns how many there were.
+fn take_over(staging: &Path, data_dir: &Path) -> Result<usize, Error> {
+    let from = data_dir.join("backlog.sqlite3");
+    if !fs::exists(&from).map_err(super::copying::file_error(&from))? {
+        return Ok(0);
+    }
+    let mut into = Connection::open(staging.join("backlog.sqlite3"))?;
+    into.execute("ATTACH DATABASE ?1 AS replaced", [from.to_string_lossy()])?;
+    let transaction = into.transaction()?;
+    let last_id = |database: &str| {
+        let sql = format!(
+            "SELECT coalesce((SELECT seq FROM {database}.sqlite_sequence WHERE name = 'envelopes'), 0)"
+        );
+        transaction.query_row(&sql, [], |row| row.get::<_, i64>(0))
+    };
+    let (since, last) = (last_id("main")?, last_id("replaced")?);
+    let columns = "id, organisation_id, project_id, received_at, event_id, items, is_check_in";
+    let mut sql = format!(
+        "INSERT OR IGNORE INTO main.envelopes ({columns})
+        SELECT {columns} FROM replaced.envelopes WHERE id > ?1"
+    );
+    let has_kept =
+        "SELECT EXISTS (SELECT 1 FROM replaced.sqlite_master WHERE name = 'kept_while_updating')";
+    if transaction.query_row(has_kept, [], |row| row.get(0))? {
+        sql +=
+            &format!(" UNION ALL SELECT {columns} FROM replaced.kept_while_updating WHERE id > ?1");
+    }
+    let taken = transaction.execute(&sql, [since])?;
+    // Ids are never given twice, also those of envelopes that are gone.
+    transaction.execute(
+        "UPDATE main.sqlite_sequence SET seq = max(seq, ?1) WHERE name = 'envelopes'",
+        [last],
+    )?;
+    transaction.commit()?;
+    into.execute("DETACH DATABASE replaced", [])?;
+    Ok(taken)
 }
 
 /// Whether a backup can have a file at `path`, which comes from its manifest: the databases, files of Logs and

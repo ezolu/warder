@@ -176,6 +176,10 @@ _Avoid_: dead letter, quarantine, dropped
 A copy of everything Warder keeps, as it was at one moment, which `warder restore` puts back on the same server or another. A standalone server takes one every day.
 _Avoid_: snapshot, dump, export
 
+**Update**:
+What a standalone server does every day if there is a new release: it takes a Backup, installs the release, and keeps it only if it starts and is well. Otherwise it goes back to the version before, with the data of the Backup and all that arrived after it.
+_Avoid_: upgrade, rollout; rollback for going back (it is not a restore that an Operator chose)
+
 **Stop list**:
 The categories of data Warder tells SDKs to stop sending, because it does not store them.
 _Avoid_: unsupported list, blocklist, denylist

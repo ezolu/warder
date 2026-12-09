@@ -32,7 +32,7 @@ use tokio::{
 };
 
 use self::copying::{Copier, Limits, MANIFEST, file_error, sync_directory};
-pub use self::restore::restore;
+pub use self::restore::{Restore, restore};
 use crate::{
     Clock,
     keeping::{Disk, Keeping},

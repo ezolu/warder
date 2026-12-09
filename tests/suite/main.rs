@@ -21,6 +21,8 @@
 //! - `backups`: backups and restoring them, through the built binary, against servers in this process and processes.
 //! - `installing`: the installer of a release, on a clean Linux server with systemd in Docker. Those run only when
 //!   asked.
+//! - `updating`: the daily update and going back to the version before it, through the built binary and, when asked,
+//!   on such a Linux server.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
@@ -80,4 +82,5 @@ mod timelines;
 mod traces;
 mod triaging;
 mod two_factor;
+mod updating;
 mod waiting;

@@ -25,7 +25,7 @@ Then open the address at once: whoever opens it first creates the Organisation a
 
 The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0`, and `WARDER_RELEASES`, another place with releases in GitHub's layout.
 
-**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. That is also how you update Warder.
+**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. Warder also updates itself, as below.
 
 **Checking a release by hand.** Each release has the binaries, `install.sh`, `SHA256SUMS` with the checksum of every other file, and `THIRD-PARTY-NOTICES.txt` with the licences of the code that the binaries hold. To check the installer before you run it:
 
@@ -42,6 +42,33 @@ sudo sh /usr/local/lib/warder/install.sh --uninstall
 ```
 
 To remove the data, the settings and the user too, add `--remove-data`. Take a backup first if you may want the data again.
+
+### Updates
+
+Every day, at a random time in the first hours after midnight, Warder looks for a new release in the same place as the installer did, and checks it against its `SHA256SUMS`. If there is one:
+
+1. it takes a backup into `/var/lib/warder/backups`, while the server goes on;
+2. it installs the release with its own installer, restarts the service and waits until it listens;
+3. it watches the new version for two minutes: if it stops, or processing is stuck at the end, as `/up` and `sudo warder status` say, the update has failed.
+
+If the new version does not start or is not well, the version before comes back, with its data as in the backup and all that the server took after it: what SDKs sent and Warder answered is never lost, also what the new version took meanwhile. What people changed on the pages while it ran is not kept. Notifications are not muted then, as it is the same server, but a Notification sent while the new version ran may be sent again. A release that failed is not tried again by the daily update. If the update is cut off, as by a loss of power, it goes back in the same way before the service starts again.
+
+The service is stopped only for its restart. `journalctl -u warder-update` shows what each update did, and `systemctl status warder-update` whether the last one failed.
+
+To update now, also to a release that failed before:
+
+```sh
+sudo warder update
+```
+
+To stop the daily updates, and to start them again:
+
+```sh
+sudo systemctl disable --now warder-update.timer
+sudo systemctl enable --now warder-update.timer
+```
+
+Running the installer again leaves them as you set them.
 
 ### Settings
 

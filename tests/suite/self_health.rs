@@ -11,6 +11,7 @@ use crate::support::{
     browser::{Browser, Page},
     get,
     people::{join, set_up},
+    process::command,
     sdk::{Sdk, create_project, envelope, event_id, log, open_until_it_shows},
     server::TestServer,
     soon,
@@ -55,6 +56,10 @@ async fn up_fails_once_nothing_left_the_backlog_for_a_minute_and_recovers_by_its
     let (mut browser, _) = set_up(&server).await;
     let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
     assert_eq!(up(&server).await, (200, "ok\n".to_owned()));
+    // The command says the same, through the socket, for an Operator on the server.
+    let status = command(server.data_dir(), &["status"], &[]).await;
+    assert!(status.status.success(), "{status:?}");
+    assert_eq!(status.stdout, b"Warder runs, and processing gets on.\n");
     server.break_disk();
     sdk.capture(&event_id(1), &json!({ "message": "It broke" }))
         .await;
@@ -71,6 +76,12 @@ async fn up_fails_once_nothing_left_the_backlog_for_a_minute_and_recovers_by_its
     server.clock.advance(SECOND);
     let body = until_up_answers(&server, 503).await;
     assert_eq!(body, "stuck\n");
+    let status = command(server.data_dir(), &["status"], &[]).await;
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    assert_eq!(
+        str::from_utf8(&status.stderr).unwrap(),
+        "error: processing is stuck: nothing has left the Backlog for a minute. Self-health says more\n"
+    );
 
     // Once it has failed again, and waits to try once more.
     until_it_sleeps_until(&server, server.clock.now() + 10 * SECOND).await;
@@ -78,6 +89,22 @@ async fn up_fails_once_nothing_left_the_backlog_for_a_minute_and_recovers_by_its
     server.clock.advance(10 * SECOND);
     open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
     assert_eq!(until_up_answers(&server, 200).await, "ok\n");
+}
+
+#[tokio::test]
+async fn the_status_of_a_server_that_does_not_run_is_that() {
+    let server = TestServer::start().await;
+    let stopped = server.stop().await;
+    let status = command(stopped.data_dir(), &["status"], &[]).await;
+    assert_eq!(status.status.code(), Some(1), "{status:?}");
+    let said = str::from_utf8(&status.stderr).unwrap();
+    assert_eq!(
+        said,
+        format!(
+            "error: no server runs on {}\n",
+            stopped.data_dir().display()
+        )
+    );
 }
 
 #[tokio::test]

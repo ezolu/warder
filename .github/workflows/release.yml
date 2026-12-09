@@ -16,6 +16,7 @@ on:
       - scripts/build-release
       - tests/install/**
       - tests/suite/installing.rs
+      - tests/suite/updating.rs
       - tests/suite/support/linux.rs
 
 permissions: {}
@@ -54,7 +55,7 @@ jobs:
       - name: Make a release of it
         run: scripts/assemble-release dist
       - name: Install it on a clean Linux server
-        run: "cargo test --locked installing:: -- --ignored"
+        run: "cargo test --locked --test suite -- --ignored installing:: updating::"
         env:
           WARDER_RELEASE: dist
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

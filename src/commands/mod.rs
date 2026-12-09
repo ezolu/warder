@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 pub use self::socket::Socket;
 use crate::{
     BaseUrl, Clock, Config,
-    backups::{self, Backups},
+    backups::{self, Backups, Restore},
+    health::Health,
     keeping::Keeping,
     links::Links,
     people::{People, Purpose},
@@ -25,6 +26,9 @@ use crate::{
 #[derive(Debug, Deserialize, Serialize, Subcommand)]
 #[serde(rename_all = "snake_case")]
 pub enum Command {
+    /// Say whether the server runs and is well, as /up does: whether processing gets on with what waits in the
+    /// Backlog. It fails if not.
+    Status,
     /// Print a link through which a User who cannot sign in sets a new password. It works once, for one
     /// hour.
     Recover {
@@ -43,6 +47,10 @@ pub enum Command {
     Restore {
         /// The directory of the backup, as `warder backup` printed it.
         backup: PathBuf,
+        /// Only for the installer's update, which goes back to the backup that it took when the new version failed:
+        /// take over what arrived after it, and leave Notifications as they were.
+        #[arg(long, hide = true)]
+        after_update: bool,
     },
 }
 
@@ -52,8 +60,8 @@ pub struct Context {
     pub people: People,
     pub links: Links,
     pub backups: Backups,
-    /// Whether this is the running server, and not the command by itself.
-    pub server_runs: bool,
+    /// Whether Warder is well, if this is the running server, and not the command by itself.
+    pub health: Option<Health>,
 }
 
 /// Why a command was not done, in words for the person who typed it.
@@ -79,6 +87,12 @@ pub enum Error {
     Unreachable { path: String, source: io::Error },
     #[error("the server did not answer, so it may have stopped. Its log may say more")]
     NoAnswer,
+    #[error("no server runs on {0}")]
+    NotRunning(String),
+    #[error(
+        "processing is stuck: nothing has left the Backlog for a minute. Self-health says more"
+    )]
+    Stuck,
     /// The running server's own words.
     #[error("{0}")]
     Refused(String),
@@ -88,6 +102,11 @@ impl Command {
     /// Does it, and returns what to print.
     async fn run(self, context: &Context) -> Result<String, Error> {
         match self {
+            Self::Status => match &context.health {
+                Some(health) if health.is_stuck() => Err(Error::Stuck),
+                Some(_) => Ok("Warder runs, and processing gets on.".to_owned()),
+                None => Err(Error::NotRunning("the data directory".to_owned())),
+            },
             Self::Recover { email } => {
                 let link = context
                     .people
@@ -97,7 +116,7 @@ impl Command {
                 };
                 let link = context.links.set_password(&token);
                 let link = context.links.with_origin(&link);
-                let first = if context.server_runs {
+                let first = if context.health.is_some() {
                     ""
                 } else {
                     "No server is running, so start it first. If the link does not begin with the address \
@@ -126,7 +145,10 @@ impl Command {
 /// Returns what to print.
 pub async fn run(command: Command, config: Config) -> Result<String, Error> {
     let command = match command {
-        Command::Restore { backup } => return restore(&backup, &config).await,
+        Command::Restore {
+            backup,
+            after_update,
+        } => return restore(&backup, after_update, &config).await,
         // The server's directory is another than the person's.
         Command::Backup {
             directory: Some(directory),
@@ -137,6 +159,9 @@ pub async fn run(command: Command, config: Config) -> Result<String, Error> {
     };
     match socket::ask(&config.data_dir, &command).await? {
         Some(answer) => answer.map_err(Error::Refused),
+        None if matches!(command, Command::Status) => {
+            Err(Error::NotRunning(config.data_dir.display().to_string()))
+        }
         None => run_here(command, config).await,
     }
 }
@@ -175,7 +200,7 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
         people: People::new(storage.clone(), clock),
         links: Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(config.listen))),
         backups,
-        server_runs: false,
+        health: None,
     };
     let result = command.run(&context).await;
     storage.close().await;
@@ -183,13 +208,32 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
 }
 
 /// Restores a backup into the data directory, on which no server may run.
-async fn restore(backup: &std::path::Path, config: &Config) -> Result<String, Error> {
-    let restored = backups::restore(backup, &config.data_dir, &Clock::system()).await;
+async fn restore(
+    backup: &std::path::Path,
+    after_update: bool,
+    config: &Config,
+) -> Result<String, Error> {
+    let why = match after_update {
+        true => Restore::AfterUpdate,
+        false => Restore::Copy,
+    };
+    let restored = backups::restore(backup, &config.data_dir, &Clock::system(), why).await;
     let restored = restored.map_err(Error::Restore)?;
+    let taken_at = restored.taken_at.strftime("%Y-%m-%d %H:%M UTC");
+    if let Some(taken_over) = restored.taken_over {
+        let taken_over = match taken_over {
+            Ok(count) => format!("and took over the {count} envelopes that arrived after it"),
+            Err(error) => format!("but could not take over what arrived after it: {error}"),
+        };
+        return Ok(format!(
+            "Went back to the backup taken {taken_at} in {}, {taken_over}.",
+            config.data_dir.display()
+        ));
+    }
     Ok(format!(
         "Restored the backup taken {} into {}. All Notifications are muted, so that this copy alerts nobody: \
         resume them in the Organisation's Settings once it is the one in use. Start the server now.",
-        restored.taken_at.strftime("%Y-%m-%d %H:%M UTC"),
+        taken_at,
         config.data_dir.display()
     ))
 }

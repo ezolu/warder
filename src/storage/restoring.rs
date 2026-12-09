@@ -74,6 +74,11 @@ impl Restoring {
         })
     }
 
+    /// The data directory, which holds what the restored state replaces until it is complete.
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
+    }
+
     /// Where the restored state goes, by the same names as in the data directory.
     pub fn staging(&self) -> PathBuf {
         self.data_dir.join(STAGING)

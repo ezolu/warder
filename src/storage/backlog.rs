@@ -2,6 +2,8 @@
 
 use std::{
     collections::{BTreeSet, HashMap, VecDeque},
+    fs,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -385,13 +387,14 @@ fn after(
 pub(super) fn remove(
     backlog: &mut Connection,
     envelopes: &[i64],
-    rooms: &Rooms,
-    listening: &Listening,
+    (rooms, listening): (&Rooms, &Listening),
+    updating: &mut Updating,
 ) -> Result<(), Error> {
     let transaction = backlog.transaction()?;
+    let keep = updating.keeps(&transaction)?;
     let mut removed = Vec::new();
     for id in envelopes {
-        removed.extend(delete(&transaction, *id)?);
+        removed.extend(delete(&transaction, *id, keep)?);
     }
     transaction.commit()?;
     for deleted in removed {
@@ -418,9 +421,18 @@ impl Deleted {
     }
 }
 
-/// Deletes an envelope and the count of its tries. Returns the room to give back once that is
-/// committed.
-fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Deleted>> {
+/// Deletes an envelope and the count of its tries, and keeps it as it was if `keep`. Returns the room to give back once
+/// that is committed.
+fn delete(backlog: &Transaction<'_>, id: i64, keep: bool) -> rusqlite::Result<Option<Deleted>> {
+    if keep {
+        let mut copy = backlog.prepare_cached(
+            "INSERT OR IGNORE INTO kept_while_updating
+                (id, organisation_id, project_id, received_at, event_id, items, is_check_in)
+            SELECT id, organisation_id, project_id, received_at, event_id, items, is_check_in
+            FROM envelopes WHERE id = ?1",
+        )?;
+        copy.execute([id])?;
+    }
     backlog
         .prepare_cached("DELETE FROM tries WHERE envelope = ?1")?
         .execute([id])?;
@@ -447,7 +459,8 @@ fn delete(backlog: &Transaction<'_>, id: i64) -> rusqlite::Result<Option<Deleted
 
 /// The tables with what a Project sent, which [`purge`] empties.
 #[cfg(test)]
-pub(super) const OF_A_PROJECT: [&str; 3] = ["envelopes", "tries", "set_aside"];
+pub(super) const OF_A_PROJECT: [&str; 4] =
+    ["envelopes", "tries", "set_aside", "kept_while_updating"];
 
 /// Deletes up to `most` of what `sender` sent: envelopes that wait, with the counts of their tries, and those that were set
 /// aside. Then gives back their room. Returns how many there were: fewer than `most` once none are left.
@@ -455,10 +468,11 @@ pub(super) fn purge(
     backlog: &mut Connection,
     sender: Sender,
     most: usize,
-    rooms: &Rooms,
-    listening: &Listening,
+    (rooms, listening): (&Rooms, &Listening),
+    updating: &mut Updating,
 ) -> Result<usize, Error> {
     let transaction = backlog.transaction()?;
+    let keep = updating.keeps(&transaction)?;
     let ids: Vec<i64> = {
         let mut find = transaction.prepare_cached(
             "SELECT id FROM envelopes
@@ -472,7 +486,7 @@ pub(super) fn purge(
     };
     let mut removed = Vec::new();
     for id in &ids {
-        removed.extend(delete(&transaction, *id)?);
+        removed.extend(delete(&transaction, *id, keep)?);
     }
     let left = most - ids.len();
     let set_aside = transaction.execute(
@@ -484,6 +498,11 @@ pub(super) fn purge(
         // Those of envelopes that are gone.
         transaction.execute(
             "DELETE FROM tries WHERE project_id = ?1",
+            [sender.project_id],
+        )?;
+        // Nothing of it may come back, also if an update goes back to the version before it.
+        transaction.execute(
+            "DELETE FROM kept_while_updating WHERE project_id = ?1",
             [sender.project_id],
         )?;
     }
@@ -511,10 +530,9 @@ pub(crate) enum Failed {
 pub(super) fn count_failure(
     backlog: &mut Connection,
     (id, sender): (i64, Sender),
-    reason: &str,
-    now: Timestamp,
-    rooms: &Rooms,
-    listening: &Listening,
+    (reason, now): (&str, Timestamp),
+    (rooms, listening): (&Rooms, &Listening),
+    updating: &mut Updating,
 ) -> Result<Failed, Error> {
     let transaction = backlog.transaction()?;
     let failed: i64 = transaction.query_row(
@@ -544,7 +562,9 @@ pub(super) fn count_failure(
         )",
         [Envelope::size_with(0) as i64, MOST_ASIDE as i64],
     )?;
-    let deleted = delete(&transaction, id)?;
+    // The version before may be able to process it.
+    let keep = updating.keeps(&transaction)?;
+    let deleted = delete(&transaction, id, keep)?;
     transaction.commit()?;
     if let Some(deleted) = deleted {
         deleted.give_back(rooms);
@@ -615,4 +635,54 @@ pub(super) fn set_aside(backlog: &Connection) -> Result<SetAside, Error> {
 pub(super) fn has_set_aside(backlog: &Connection) -> Result<bool, Error> {
     let sql = "SELECT EXISTS (SELECT 1 FROM set_aside)";
     Ok(backlog.query_row(sql, [], |row| row.get(0))?)
+}
+
+/// The file in the data directory that says that an update is under way.
+pub(super) const UPDATING: &str = "updating";
+
+/// Whether an update is under way, which [`UPDATING`] says. Its installer writes it before it takes the backup that the
+/// update can go back to, and removes it once the new version is kept. Meanwhile, every envelope that leaves the
+/// Backlog is kept as it was, so that the version before can take over all that was answered after that backup.
+pub(super) struct Updating {
+    path: PathBuf,
+    /// Whether anything may have been kept.
+    has_kept: bool,
+}
+
+impl Updating {
+    /// Empties what was kept if no update is under way.
+    pub fn open(data_dir: &Path, backlog: &Connection) -> Result<Self, Error> {
+        let mut updating = Self {
+            path: data_dir.join(UPDATING),
+            has_kept: true,
+        };
+        if !updating.is_under_way() {
+            let sql = "SELECT EXISTS (SELECT 1 FROM kept_while_updating)";
+            let has_kept: bool = backlog.query_row(sql, [], |row| row.get(0))?;
+            if has_kept {
+                backlog.execute("DELETE FROM kept_while_updating", [])?;
+            }
+            updating.has_kept = false;
+        }
+        Ok(updating)
+    }
+
+    fn is_under_way(&self) -> bool {
+        // If that cannot be told, keeping costs only room.
+        fs::exists(&self.path).unwrap_or(true)
+    }
+
+    /// Whether what leaves the Backlog in `transaction` is to be kept. Once no update is under way, it empties what was
+    /// kept in it.
+    fn keeps(&mut self, transaction: &Transaction<'_>) -> rusqlite::Result<bool> {
+        if self.is_under_way() {
+            self.has_kept = true;
+            return Ok(true);
+        }
+        if self.has_kept {
+            transaction.execute("DELETE FROM kept_while_updating", [])?;
+            self.has_kept = false;
+        }
+        Ok(false)
+    }
 }

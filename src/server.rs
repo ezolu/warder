@@ -185,17 +185,6 @@ impl Server {
             clock.clone(),
             taken.clone(),
         );
-        let context = commands::Context {
-            people: people.clone(),
-            links: links.clone(),
-            backups: backups.clone(),
-            server_runs: true,
-        };
-        let commands = Socket::open(&config.data_dir, context, clock.clone());
-        let commands = commands.map_err(|source| StartError::Socket {
-            data_dir: config.data_dir,
-            source,
-        })?;
         let (mailer, sending) = match config.smtp {
             Some(smtp) => {
                 let started = Mailer::start(smtp, links.base(), clock.clone()).await?;
@@ -227,6 +216,17 @@ impl Server {
             backups.clone(),
             taken,
         );
+        let context = commands::Context {
+            people: people.clone(),
+            links: links.clone(),
+            backups: backups.clone(),
+            health: Some(health.clone()),
+        };
+        let commands = Socket::open(&config.data_dir, context, clock.clone());
+        let commands = commands.map_err(|source| StartError::Socket {
+            data_dir: config.data_dir,
+            source,
+        })?;
         let app = App {
             links,
             channels: channels.clone(),

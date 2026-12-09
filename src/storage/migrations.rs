@@ -67,6 +67,7 @@ pub(super) const BACKLOG: &[Migration] = migrations![
     "0002_turns",
     "0003_set_aside",
     "0004_check_ins",
+    "0005_kept_while_updating",
 ];
 
 /// Those of each day of Logs, which [`super::log_files`] runs.

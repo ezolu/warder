@@ -11,7 +11,7 @@ use tokio::sync::{Notify, mpsc, oneshot};
 
 use super::{
     Error, Lock,
-    backlog::{self, Envelope},
+    backlog::{self, Envelope, Updating},
     log_files::OpenLogFiles,
     progress::Progress,
 };
@@ -24,6 +24,7 @@ const SAVED_TOGETHER: usize = 4 * 1024 * 1024;
 pub(super) struct Writable {
     pub main: Connection,
     pub backlog: Connection,
+    pub updating: Updating,
     pub logs: OpenLogFiles,
     /// Let go of last, once the databases are closed.
     pub _lock: Lock,

@@ -58,7 +58,7 @@ pub(crate) use self::{
     writer::EnvelopeRoom,
 };
 use self::{
-    backlog::{Rooms, Turns},
+    backlog::{Rooms, Turns, Updating},
     log_files::OpenLogFiles,
     progress::Progress,
     readers::Readers,
@@ -218,10 +218,12 @@ impl Storage {
         let listening = Listening::new(clock.clone());
         backlog::count(&backlog, &backlog_rooms, &listening)?;
         let progress = Progress::new(&backlog, clock)?;
+        let updating = Updating::open(data_dir, &backlog)?;
         let pins = Pins::default();
         let writable = Writable {
             main,
             backlog,
+            updating,
             logs: OpenLogFiles::new(log_files.clone(), pins.clone()),
             _lock: lock,
         };
@@ -389,7 +391,8 @@ impl Storage {
         let in_transactions = move |writable: &mut Writable| {
             change(&mut writable.main, work, then)?;
             let backlog = &mut writable.backlog;
-            backlog::remove(backlog, &processed, &rooms, &listening)?;
+            let updating = &mut writable.updating;
+            backlog::remove(backlog, &processed, (&rooms, &listening), updating)?;
             progress.left(backlog, &processed);
             Ok(())
         };
@@ -454,7 +457,8 @@ impl Storage {
         let (rooms, listening) = (self.0.backlog_rooms.clone(), self.0.listening.clone());
         let progress = self.0.progress.clone();
         let purge = move |writable: &mut Writable| {
-            let purged = backlog::purge(&mut writable.backlog, sender, most, &rooms, &listening)?;
+            let (backlog, updating) = (&mut writable.backlog, &mut writable.updating);
+            let purged = backlog::purge(backlog, sender, most, (&rooms, &listening), updating)?;
             progress.some_left(&writable.backlog);
             Ok(purged)
         };
@@ -518,7 +522,8 @@ impl Storage {
         let count = move |writable: &mut Writable| {
             let backlog = &mut writable.backlog;
             let failed = (envelope, sender);
-            let failed = backlog::count_failure(backlog, failed, &reason, now, &rooms, &listening)?;
+            let (rooms, updating) = ((&rooms, &listening), &mut writable.updating);
+            let failed = backlog::count_failure(backlog, failed, (&reason, now), rooms, updating)?;
             if let Failed::SetAside(_) = failed {
                 progress.left(backlog, &[envelope]);
             }
