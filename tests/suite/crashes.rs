@@ -899,14 +899,34 @@ impl Delivered {
 }
 
 /// What the Project to purge sends: so many Events, each of its own Issue and with Tags, and so many batches of Logs.
-/// That is more than 10,000 rows, which take more than 20 transactions to delete: about four times what the kills below
-/// let it delete.
+/// That is more than 20,000 rows, which take more than 40 transactions to delete.
 const PURGED_EVENTS: usize = 800;
 const PURGED_LOGS: usize = 20;
 
 /// How long storing all that may take. It is no part of what is tested, and a slow computer needs much longer for it than
 /// for anything that a test waits for.
 const FILLING: Duration = Duration::from_secs(120);
+
+/// When the binary is killed during a Purge.
+#[derive(Clone, Copy)]
+enum Kill {
+    /// Once something below this path has changed, or the main database has after a restart.
+    Changed(&'static str),
+    /// Once no more than so many rows are left, as [`rows_of_events`] counts them.
+    Left(i64),
+}
+
+/// How many rows the Events and Issues have, in the tables that have most of them, the first that the Purge deletes. It
+/// is quick to count, so a kill follows soon after it is low enough.
+fn rows_of_events(main: &Connection) -> i64 {
+    let sql = "SELECT (SELECT count(*) FROM events) + (SELECT count(*) FROM event_tags)
+        + (SELECT count(*) FROM issues) + (SELECT count(*) FROM issue_tags)";
+    main.query_row(sql, [], |row| row.get(0)).unwrap()
+}
+
+fn main_connection(data_dir: &Path) -> Connection {
+    Connection::open(data_dir.join("warder.sqlite3")).unwrap()
+}
 
 /// Whether the server logged `message`.
 fn has_logged(log: &[Value], message: &str) -> bool {
@@ -931,7 +951,9 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         let sdk = checkout.clone();
         sending.spawn(async move {
             let title = format!("Issue {number}");
-            let tags = json!({ "card": "visa", "number": number, "shop": "north" });
+            let tags: serde_json::Map<_, _> = (0..12)
+                .map(|tag| (format!("tag{tag}"), json!(format!("{number}-{tag}"))))
+                .collect();
             let event = json!({ "message": title, "fingerprint": [title], "tags": tags });
             sdk.capture(&event_id(number), &event).await;
         });
@@ -974,6 +996,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
     tokio::time::timeout(FILLING, all_set_aside).await.unwrap();
     let left = left_of(data_dir, 1);
     assert_eq!(left["events"], PURGED_EVENTS as i64, "{left:?}");
+    let filled = rows_of_events(&main_connection(data_dir));
 
     let settings = browser.open("/projects/1/settings").await;
     let typed = [("name", "Checkout"), ("password", PASSWORD)];
@@ -986,24 +1009,27 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         main.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap() > 0
     };
 
-    // Killed while it removes what waits in the Backlog, after its first files are gone, and after so many changes of the
-    // main database by the transactions that delete its rows, from a restart on.
+    // Killed while it removes what waits in the Backlog, after its first files are gone, and once the transactions that
+    // delete its rows have left only so many of them: one kill in each sixth.
     let watched = [
-        ("backlog.sqlite3-wal", 1),
-        ("events", 1),
-        ("logs", 1),
-        ("warder.sqlite3-wal", 1),
-        ("warder.sqlite3-wal", 2),
-        ("warder.sqlite3-wal", 4),
-        ("warder.sqlite3-wal", 6),
-        ("warder.sqlite3-wal", 8),
+        Kill::Changed("backlog.sqlite3-wal"),
+        Kill::Changed("events"),
+        Kill::Changed("logs"),
+        Kill::Left(filled * 5 / 6),
+        Kill::Left(filled * 4 / 6),
+        Kill::Left(filled * 3 / 6),
+        Kill::Left(filled * 2 / 6),
+        Kill::Left(filled / 6),
     ];
     let mut warder = Some(warder);
     let mut interrupted = 0;
     // How much of it was left after each kill.
     let mut left = Vec::new();
-    for (path, times) in watched {
-        let path = data_dir.join(path);
+    for kill in watched {
+        let path = data_dir.join(match kill {
+            Kill::Changed(path) => path,
+            Kill::Left(_) => "warder.sqlite3-wal",
+        });
         let rows = data_dir.join("warder.sqlite3-wal");
         // Its files may be gone already, and then the first transaction that deletes rows is the moment.
         let (running, before, rows) = match warder.take() {
@@ -1025,19 +1051,21 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
             }
         };
         let is_purged_now = is_purged.clone();
+        let main = main_connection(data_dir);
         let watching = spawn_blocking(move || {
             let started = Instant::now();
             // What follows a change comes soon, so it never sleeps.
-            let (mut last, mut changes) = (before, 0);
             for tried in 0_u64.. {
-                let now = state(&path);
-                if now != last {
-                    (last, changes) = (now, changes + 1);
-                }
-                let rows_changed = rows
-                    .as_ref()
-                    .is_some_and(|(before, rows)| *rows != path && state(rows) != *before);
-                if changes >= times || rows_changed {
+                let has_come = match kill {
+                    Kill::Changed(_) => {
+                        state(&path) != before
+                            || rows
+                                .as_ref()
+                                .is_some_and(|(before, rows)| state(rows) != *before)
+                    }
+                    Kill::Left(most) => rows_of_events(&main) <= most,
+                };
+                if has_come {
                     return;
                 }
                 if tried % 1000 == 0 && is_purged_now() {
@@ -1051,12 +1079,14 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         if has_logged(&exited.log, "purging a Project") && !is_purged() {
             interrupted += 1;
         }
-        left.push(left_of(data_dir, 1).values().sum::<i64>());
+        left.push(rows_of_events(&main_connection(data_dir)));
     }
-    // Every kill came in the middle of it, and some after transactions that deleted rows.
+    // Every kill came in the middle of it, each later one after more transactions that deleted rows.
     assert_eq!(interrupted, watched.len(), "{left:?}");
-    let deleted = left.windows(2).filter(|pair| pair[1] < pair[0]).count();
-    assert!(deleted >= 3, "{left:?}");
+    assert!(
+        left[3..].windows(2).all(|pair| pair[1] < pair[0]),
+        "{left:?}"
+    );
 
     let warder = WarderProcess::start(data_dir);
     let mut after = Browser::at(warder.url(""), warder.url(""));
