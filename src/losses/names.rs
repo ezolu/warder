@@ -60,6 +60,7 @@ named! {
     /// Why Warder refused something. The name is also what SDKs are told. The words follow what was
     /// refused: "5 Events over the Rate limit".
     Reason: &'static str {
+        Archived = "project_archived", "while the Project was archived";
         RateLimit = "rate_limit", "over the Rate limit";
         CheckInLimit = "check_in_limit", "over the limit of 3,000 a minute";
         TooLarge = "too_large", "too large";

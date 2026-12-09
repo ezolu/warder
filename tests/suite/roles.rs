@@ -4,7 +4,7 @@
 //! The rights are those of the table in ADR 0010, which the test reads. A new address goes into [`pages`], or into
 //! [`STEPS`] if a form is sent to it, with the line of that table that it falls under.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
@@ -87,6 +87,8 @@ const STEPS: &[Step] = &[
     ("POST /projects/{project}/keys/{key}/rotate", RUN_PROJECTS, SETTINGS, "Rotate key", &[]),
     ("POST /projects/{project}/keys/{key}/revoke", RUN_PROJECTS, SETTINGS, "Revoke key", &[]),
     ("POST /projects/{project}/keys", RUN_PROJECTS, SETTINGS, "Create key", &[]),
+    ("POST /projects/{project}/archive", RUN_PROJECTS, SETTINGS, "Archive Project", &[]),
+    ("POST /projects/{project}/unarchive", RUN_PROJECTS, SETTINGS, "Unarchive Project", &[]),
     ("POST /issues", READ, ALL_ISSUES, "Search", &[("q", "broke")]),
     ("POST /projects/{project}/issues", READ, ISSUES, "Search", &[("q", "broke")]),
     ("POST /issues/state", WORK, ALL_ISSUES, "Resolve selected", &[("issue", "1:1")]),
@@ -745,4 +747,162 @@ async fn only_an_operator_mutes_all_notifications() {
             ));
         }
     }
+}
+
+/// What a form sends, by name.
+type Fields = Vec<(String, String)>;
+
+/// What only reads, although a form is sent to it.
+const SEARCHES: [&str; 2] = [
+    "POST /projects/{project}/issues",
+    "POST /projects/{project}/logs",
+];
+
+/// Where a Project is archived and unarchived.
+const ARCHIVING: [&str; 2] = [
+    "POST /projects/{project}/archive",
+    "POST /projects/{project}/unarchive",
+];
+
+#[tokio::test]
+async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_would() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
+    let event = json!({ "message": "It broke", "release": "1.0.0" });
+    sdk.capture(&event_id(1), &event).await;
+    sdk.log(&[log(0.0, "The card was declined")]).await;
+    let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
+    sdk.check_in(&json!({ "monitor_slug": "backup", "status": "ok", "monitor_config": schedule }))
+        .await;
+    open_until_it_shows(&mut amira, "/projects/1/cron-monitors", "backup").await;
+    let pages = pages(&server, &mut amira).await;
+    let notifications = amira.open(NOTIFICATIONS).await;
+    let named = [("name", "Rule")];
+    let rule = amira
+        .submit(&notifications, "Save new Alert rule", &named)
+        .await;
+    rule.shows("The Alert rule was saved.");
+    for button in ["Add Label", "Save search"] {
+        do_as_owner(&mut amira, button).await;
+    }
+    let routes = server.routes();
+
+    // Every form that changes the Project or what it holds, as an Owner has it before.
+    let mut forms: Vec<(&str, String, Fields)> = Vec::new();
+    let of_project = STEPS.iter().filter(|step| step.0.contains("{project}"));
+    for (route, _, address, button, fields) in
+        of_project.filter(|step| !SEARCHES.contains(&step.0) && !ARCHIVING.contains(&step.0))
+    {
+        let page = amira.open(address).await;
+        if forms.iter().any(|form| form.0 == *route) {
+            continue;
+        }
+        // Only offered without an active key.
+        let (action, form) = match page.offers(button) {
+            true => page.form(button),
+            false => (
+                route.replace("POST ", "").replace("{project}", "1"),
+                BTreeMap::new(),
+            ),
+        };
+        forms.push((
+            *route,
+            action,
+            form.into_iter().chain(typed(fields)).collect(),
+        ));
+    }
+    for (route, button, fields) in CRON_MONITORS {
+        let on = match button {
+            "Create Cron Monitor" => "/projects/1/cron-monitors/new",
+            _ => "/projects/1/cron-monitors/1",
+        };
+        let (action, form) = amira.open(on).await.form(button);
+        forms.push((
+            route,
+            action,
+            form.into_iter().chain(typed(fields)).collect(),
+        ));
+    }
+    for (route, button, fields) in CHANNELS.iter().chain(&ALERT_RULES) {
+        let (action, form) = amira.open(NOTIFICATIONS).await.form(button);
+        forms.push((
+            *route,
+            action,
+            form.into_iter().chain(typed(fields)).collect(),
+        ));
+    }
+    let refused: BTreeSet<&str> = forms.iter().map(|form| form.0).collect();
+    let answered = routes.iter().map(String::as_str);
+    let left_out: Vec<_> = answered
+        .filter(|route| route.starts_with("POST /projects/{project}/"))
+        .filter(|route| !refused.contains(route))
+        .filter(|route| !SEARCHES.contains(route) && !ARCHIVING.contains(route))
+        .collect();
+    assert!(
+        left_out.is_empty(),
+        "say here whether {left_out:?} changes a Project"
+    );
+
+    let settings = amira.open(SETTINGS).await;
+    let archived = amira.submit(&settings, "Archive Project", &[]).await;
+    archived.shows("Archived on");
+    let mut viewer = join(&server, &mut amira, ("Vera", "vera@example.com"), "viewer").await;
+    for (route, action, form) in forms {
+        let own = amira.open("/account").await;
+        let answer = send(&mut amira, &own, &action, form).await;
+        assert_eq!(answer.status, 409, "{route}");
+        assert!(
+            answer.html.contains("<h1>This Project is archived</h1>"),
+            "{route}"
+        );
+    }
+    let new = amira.open("/projects/1/cron-monitors/new").await;
+    assert_eq!(new.status, 409);
+
+    // It can still be read, and nothing offers what would be refused.
+    let reads = pages
+        .iter()
+        .filter(|(route, ..)| route.contains("{project}"));
+    for (route, _, address) in reads.filter(|(route, ..)| !route.ends_with("/new")) {
+        let route = *route;
+        for (browser, may) in [
+            (&mut amira, true),
+            (
+                &mut viewer,
+                route != "GET /projects/{project}/notifications",
+            ),
+        ] {
+            let answer = browser.request_live(address).await;
+            let expected = if may { 200 } else { 403 };
+            assert_eq!(answer.status().as_u16(), expected, "{route}");
+            let kind = answer.headers().get("content-type");
+            if !may || !kind.is_some_and(|it| it.to_str().unwrap().starts_with("text/html")) {
+                continue;
+            }
+            let page = browser.open(address).await;
+            page.shows("Archived on");
+            for tag in page.tags() {
+                let (method, leads_to) = match tag.name.as_str() {
+                    "a" => ("GET", tag.attributes.get("href")),
+                    "form" => ("POST", tag.attributes.get("action")),
+                    _ => continue,
+                };
+                if let Some(leads_to) = leads_to.filter(|it| it.starts_with("/projects/1/")) {
+                    let offered = route_of(routes, method, leads_to);
+                    let is_refused = refused.contains(offered)
+                        || offered == "GET /projects/{project}/cron-monitors/new"
+                        || offered == ARCHIVING[0];
+                    assert!(!is_refused, "{offered} on {address}");
+                }
+            }
+        }
+    }
+
+    let settings = amira.open(SETTINGS).await;
+    let unarchived = amira.submit(&settings, "Unarchive Project", &[]).await;
+    let renamed = amira
+        .submit(&unarchived, "Save name", &[("name", "Till")])
+        .await;
+    renamed.shows("<h1>Till settings</h1>");
 }

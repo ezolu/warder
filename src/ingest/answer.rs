@@ -22,10 +22,23 @@ const ERROR: HeaderName = HeaderName::from_static("x-sentry-error");
 /// a `429` or a `Retry-After` without this header.
 const RATE_LIMITS: HeaderName = HeaderName::from_static("x-sentry-rate-limits");
 
-/// What Warder does not store, for a day. It must never name `error`, `default`, `log_item`,
-/// `log_byte` or `monitor`. [`super::envelope::is_stopped`] knows the items that belong to it.
-const STOP_LIST: &str = "86400:transaction;span;replay;profile;profile_chunk;profile_chunk_ui;\
-    metric_bucket;metric;trace_metric;session;attachment;feedback:organization:unsupported";
+/// The categories of what Warder does not store. They must never include `error`, `default`, `log_item`, `log_byte` or
+/// `monitor`. [`super::envelope::is_stopped`] knows the items that belong to them.
+macro_rules! stopped {
+    () => {
+        "transaction;span;replay;profile;profile_chunk;profile_chunk_ui;metric_bucket;metric;trace_metric;session;\
+        attachment;feedback"
+    };
+}
+
+/// What Warder does not store, for a day.
+const STOP_LIST: &str = concat!("86400:", stopped!(), ":organization:unsupported");
+
+/// Every category that SDKs know, for a Project that takes nothing (ADR 0012).
+const EVERY_CATEGORY: &str = concat!("error;default;log_item;log_byte;monitor;", stopped!());
+
+/// How long an SDK is told to wait when its Project is archived, in seconds.
+const ARCHIVED_FOR: u32 = 60 * 60;
 
 /// A browser lets scripts on any site read every answer, and these headers in it.
 const FOR_SCRIPTS: [(HeaderName, HeaderValue); 2] = [
@@ -77,6 +90,8 @@ pub enum Refusal {
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
+    /// The Project is archived, so nothing is taken. SDKs are told to wait an hour.
+    Archived,
 }
 
 impl Refusal {
@@ -145,6 +160,10 @@ impl Refusal {
             Self::NotSaved => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "what was sent could not be saved",
+            ),
+            Self::Archived => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "the Project is archived, and takes nothing until it is unarchived",
             ),
         }
     }
@@ -260,6 +279,12 @@ impl IntoResponse for Outcome {
             error = Some([(ERROR, why)]);
         }
         let mut limits = Vec::new();
+        let mut wait = self.limits.iter().map(|limit| limit.seconds).max();
+        if let Some(Refusal::Archived) = self.refusal {
+            let reason = Reason::Archived.name();
+            limits.push(format!("{ARCHIVED_FOR}:{EVERY_CATEGORY}:project:{reason}"));
+            wait = Some(ARCHIVED_FOR);
+        }
         for limit in &self.limits {
             let (seconds, reason) = (limit.seconds, limit.reason.name());
             limits.push(format!("{seconds}:{}:project:{reason}", limit.categories()));
@@ -270,7 +295,6 @@ impl IntoResponse for Outcome {
         }
         let limits = (!limits.is_empty()).then(|| [(RATE_LIMITS, limits.join(","))]);
         // For whatever does not know the header above. The Stop list is no reason to wait.
-        let wait = self.limits.iter().map(|limit| limit.seconds).max();
         let wait = wait.map(|seconds| [(header::RETRY_AFTER, seconds.to_string())]);
         let allow = match self.refusal {
             Some(Refusal::Method) => Some([(header::ALLOW, "POST, OPTIONS")]),

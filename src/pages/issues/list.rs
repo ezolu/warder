@@ -557,7 +557,8 @@ pub async fn draw(
         Said::Done(done) => Some(Results::new(app, visit, member, &projects, done).await?),
         _ => None,
     };
-    let selecting = match member.works_issues() {
+    let is_archived = project.is_some_and(|project| project.archived.is_some());
+    let selecting = match member.works_issues() && !is_archived {
         true => {
             let again = match said {
                 Said::Again(again) => Some(again),

@@ -9,7 +9,7 @@ use std::str::FromStr;
 use askama::Template;
 use axum::{
     Form,
-    extract::{FromRequestParts, RawPathParams, State},
+    extract::{FromRequestParts, Query, RawPathParams, State},
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
@@ -27,6 +27,7 @@ use super::{
 };
 use crate::{
     events::{EventId, hex_id},
+    links::Link,
     losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
     people::{LONGEST_NAME, Member, Role},
     projects::{Key, NameError, Project},
@@ -37,7 +38,7 @@ use crate::{
 /// if the Member's Organisation has no such Project. The route must ask for a Role.
 pub struct OpenProject {
     pub project: Project,
-    /// Every Project of the Organisation, this one too, for the switcher.
+    /// Every Project of the Organisation that is not archived, for the switcher.
     pub all: Vec<Project>,
     /// What Warder refused of it lately. The frame says so on each of its pages.
     pub refused: Vec<Loss<Reason>>,
@@ -49,15 +50,27 @@ impl FromRequestParts<App> for OpenProject {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
         let id: i64 = id_in_address(parts, app, "project").await?;
         let member = Member::from_request_parts(parts, app).await?;
-        let all = app.projects.all(&member.organisation).await?;
-        let project = all.iter().find(|project| project.id == id).cloned();
+        let project = app.projects.find(&member.organisation, id).await?;
         let project = project.ok_or(Failure::NotFound)?;
+        let all = app.projects.all(&member.organisation).await?;
         let refused = app.losses.refused_lately(&project).await?;
         Ok(Self {
             project,
             all,
             refused,
         })
+    }
+}
+
+impl OpenProject {
+    /// What a view across Projects shows from one of its pages, such as the Logs of a trace: those that are not archived,
+    /// and this one, also if it is.
+    pub fn and_others(&self) -> Vec<Project> {
+        let mut all = self.all.clone();
+        if self.project.archived.is_some() {
+            all.push(self.project.clone());
+        }
+        all
     }
 }
 
@@ -253,12 +266,30 @@ pub fn first<'a>(visit: &'a Visit, member: &'a Member) -> FirstProject<'a> {
     }
 }
 
+/// Which Projects the list shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    Active,
+    Archived,
+}
+
+/// The same, as `show` in the address of the list. Anything else than `archived` is the active ones.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct Showing {
+    show: String,
+}
+
 #[derive(Template)]
 #[template(path = "projects/list.html")]
 struct List<'a> {
     visit: &'a Visit,
     member: &'a Member,
+    shown: Shown,
+    /// Those that are shown.
     projects: &'a [Project],
+    active: usize,
+    archived: usize,
     fields: [Field<'a>; 1],
     /// Whether the form to create one is open from the start.
     is_creating: bool,
@@ -271,6 +302,8 @@ struct Settings<'a> {
     member: &'a Member,
     project: &'a Project,
     tabs: Tabs<'a>,
+    /// Whether the Member may change the settings now: not while the Project is archived.
+    may_change: bool,
     fields: [Field<'a>; 1],
     limit_fields: [Field<'a>; 1],
     /// `None` without an active key.
@@ -301,12 +334,41 @@ enum Refused<'a> {
     RateLimit(&'a str, &'a str),
 }
 
+impl List<'_> {
+    /// The choices of what to show, each with its name, how many there are, its link, and whether it is shown.
+    fn choices(&self) -> [(&'static str, usize, Link, bool); 2] {
+        let link = |address| {
+            let links = &self.visit.links;
+            links.in_organisation(&self.member.organisation, address)
+        };
+        [
+            (
+                "Active",
+                self.active,
+                link("/projects"),
+                self.shown == Shown::Active,
+            ),
+            (
+                "Archived",
+                self.archived,
+                link("/projects?show=archived"),
+                self.shown == Shown::Archived,
+            ),
+        ]
+    }
+}
+
 pub async fn list(
     State(app): State<App>,
     visit: Visit,
     member: Member,
+    Query(Showing { show }): Query<Showing>,
 ) -> Result<Response, Failure> {
-    draw_list(&app, &visit, &member, "", None).await
+    let shown = match show.as_str() {
+        "archived" => Shown::Archived,
+        _ => Shown::Active,
+    };
+    draw_list(&app, &visit, &member, shown, "", None).await
 }
 
 pub async fn create(
@@ -322,7 +384,8 @@ pub async fn create(
             Ok(redirect(&settings))
         }
         Err(NameError::Problem(problem)) => {
-            let page = draw_list(&app, &visit, &member, &name, Some(problem)).await?;
+            let shown = Shown::Active;
+            let page = draw_list(&app, &visit, &member, shown, &name, Some(problem)).await?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
         }
         Err(NameError::Storage(error)) => Err(error.into()),
@@ -333,14 +396,25 @@ async fn draw_list(
     app: &App,
     visit: &Visit,
     member: &Member,
+    shown: Shown,
     typed: &str,
     problem: Option<&str>,
 ) -> Result<Response, Failure> {
-    let projects = &app.projects.all(&member.organisation).await?;
+    let all = app.projects.with_archived(&member.organisation).await?;
+    let (archived, active): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|project| project.archived.is_some());
+    let projects = match shown {
+        Shown::Active => &active,
+        Shown::Archived => &archived,
+    };
     let list = List {
         visit,
         member,
+        shown,
         projects,
+        active: active.len(),
+        archived: archived.len(),
         fields: name_field(typed, problem),
         is_creating: problem.is_some(),
     };
@@ -426,6 +500,28 @@ pub async fn revoke_key(
     Ok(back_to_settings(&app, &member, &open))
 }
 
+pub async fn archive(
+    State(app): State<App>,
+    member: Member,
+    open: OpenProject,
+) -> Result<Response, Failure> {
+    let (cron_monitors, channels) = (&app.cron_monitors, &app.channels);
+    let archiving = app
+        .projects
+        .archive(&open.project, &member, cron_monitors, channels);
+    archiving.await?;
+    Ok(back_to_settings(&app, &member, &open))
+}
+
+pub async fn unarchive(
+    State(app): State<App>,
+    member: Member,
+    open: OpenProject,
+) -> Result<Response, Failure> {
+    app.projects.unarchive(&open.project, &member).await?;
+    Ok(back_to_settings(&app, &member, &open))
+}
+
 fn back_to_settings(app: &App, member: &Member, open: &OpenProject) -> Response {
     let address = open.project.address("settings");
     redirect(&app.links.in_organisation(&member.organisation, &address))
@@ -462,6 +558,7 @@ async fn draw_settings(
             project,
             open: Tab::Settings,
         },
+        may_change: member.runs_projects() && project.archived.is_none(),
         fields,
         limit_fields,
         dsn: dsn.as_deref(),

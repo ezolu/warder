@@ -1,4 +1,5 @@
-{#- Nothing here may come from a Channel's connection, but a secret that was just made. -#}
+{#- Nothing here may come from a Channel's connection, but a secret that was just made. While the Project is archived,
+    nothing is offered: the routes refuse it. -#}
 <header class="page-header"><h1>{{ project.name }} Notifications</h1></header>
 {{ tabs }}
 {%- match news %}
@@ -80,6 +81,7 @@
 {%- if let Some(waiting) = channel.waiting %}
 <p class="help">{{ waiting.notifications }} Notification{% if waiting.notifications != 1 %}s{% endif %} with {{ waiting.issues }} Issue{% if waiting.issues != 1 %}s{% endif %} wait{% if waiting.notifications == 1 %}s{% endif %}. The next is due {{ self::date(waiting.next_at) }}.</p>
 {%- endif %}
+{%- if may_change %}
 <div class="key-actions">
 {%- if channel.is_on && muted_since.is_none() && !self.lacks_recipient(channel) %}
 <form method="post" action="{{ self.manage(channel, "test") }}">
@@ -127,10 +129,12 @@
 </form>
 </details>
 </div>
+{%- endif %}
 </li>
 {%- endfor %}
 </ul>
 {%- endif %}
+{%- if may_change %}
 <div class="key-actions">
 {%- for kind in Self::kinds() %}
 <details class="inline"{% if self.is_adding(kind) %} open{% endif %}>
@@ -144,6 +148,7 @@
 </details>
 {%- endfor %}
 </div>
+{%- endif %}
 </div>
 </section>
 <section class="section-row" aria-labelledby="alert-rules">
@@ -160,6 +165,7 @@
 <li>
 <p class="key-text"><b>{{ rule.name }}</b> {% if rule.is_on %}<span class="badge" data-variant="success">On</span>{% else %}<span class="badge" data-variant="warning">Off</span>{% endif %}</p>
 <p class="help">{{ Self::happenings_of(rule) }} to {% if rule.channels.is_empty() %}no Channel: its Channels were deleted. Choose another.{% else %}{{ self.channels_of(rule) }}{% endif %}</p>
+{%- if may_change %}
 <div class="key-actions">
 <form method="post" action="{{ self.manage_rule(rule, "state") }}">
 {{ visit.form_token() }}
@@ -184,11 +190,13 @@
 </form>
 </details>
 </div>
+{%- endif %}
 </li>
 {%- endfor %}
 </ul>
 {%- endif %}
-{%- if channels.is_empty() %}
+{%- if !may_change %}
+{%- else if channels.is_empty() %}
 <p class="help">Add a Channel first, for the rules to send to.</p>
 {%- else %}
 <details class="inline"{% if self.is_adding_rule() %} open{% endif %}>

@@ -143,7 +143,7 @@ impl Beside {
             app: app.clone(),
             staying: Staying::new(app, visit, member).ok_or(Failure::Forbidden)?,
             member: member.clone(),
-            projects: open.all.clone(),
+            projects: open.and_others(),
             project_id: open.project.id,
             trace,
             moment,

@@ -138,6 +138,41 @@ impl CronMonitors {
         Ok(self.manage(project, id, delete).await?.is_some())
     }
 
+    /// Expects no more runs in any Environment of the Cron Monitors of `project`, and resolves their open Issues, as if
+    /// `member` stopped each of them. This is a part of archiving the Project, in its transaction. After the commit,
+    /// [`CronMonitors::changed`] has to be told what this returns.
+    pub fn stop_all(
+        &self,
+        main: &Transaction<'_>,
+        project: i64,
+        member: &Member,
+    ) -> Result<Changed, storage::Error> {
+        let stop_all = |main: &Transaction<'_>| {
+            let now = self.clock.now();
+            let due_until = self.storage.listening().recorded_until(project).min(now);
+            let sql = "SELECT cron_environments.id, cron_monitor_id FROM cron_environments
+                JOIN cron_monitors ON cron_monitors.id = cron_monitor_id
+                WHERE project_id = ?1 ORDER BY cron_environments.id";
+            let mut query = main.prepare_cached(sql)?;
+            let found = query.query_map([project], |row| Ok((row.get(0)?, row.get(1)?)))?;
+            for (environment, monitor) in found.collect::<Result<Vec<(i64, i64)>, _>>()? {
+                let Some(monitor) = find(main, project, monitor)? else {
+                    continue;
+                };
+                let mut environment = Expecting::read(main, environment)?;
+                environment.catch_up(main, &monitor, due_until)?;
+                if environment.next_at.is_some() {
+                    environment.stop(main, &monitor, member, now)?;
+                    let by = (member, now);
+                    events::resolve_unwatched(main, environment.id, Unwatched::Stopped, by)?;
+                }
+            }
+            Ok(())
+        };
+        let ((), changed) = self.change(main, stop_all)?;
+        Ok(changed)
+    }
+
     /// Does `work` with the one of `project` with the id `id`, and lets the timer follow. Returns `None` if there is none.
     async fn manage<T: Send + 'static>(
         &self,

@@ -1,4 +1,5 @@
-{#- `runs_projects` only hides what the Role cannot do. The routes refuse it. -#}
+{#- `runs_projects` and `may_change` only hide what the Role cannot do, or nobody can while the Project is archived. The
+    routes refuse it. -#}
 <header class="page-header"><h1>{{ project.name }} settings</h1></header>
 {{ tabs }}
 <div>
@@ -7,7 +8,7 @@
 <h2 id="general">General</h2>
 <p class="help">The name shows on the Projects page and in the Project switcher.</p>
 </div>
-{%- if member.runs_projects() %}
+{%- if may_change %}
 <form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}">
 {{ visit.form_token() }}
 {%- for field in fields %}
@@ -27,7 +28,7 @@
 {%- if let Some(dsn) = dsn %}
 <div class="stack">
 <pre class="snippet"><code>{{ dsn }}</code></pre>
-<p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.</p>
+<p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.{% if project.archived.is_some() %} It is kept while the Project is archived, and whatever is sent to it is refused.{% endif %}</p>
 </div>
 {%- else %}
 <p class="banner" data-variant="warning"><b>No active key.</b> Without one there is no DSN, and everything sent to this Project is refused.{% if !member.runs_projects() %} An Owner or Admin can create one.{% endif %}</p>
@@ -67,7 +68,7 @@
 <h2 id="rate-limit">Rate limit</h2>
 <p class="help">The most Events this Project may send in a minute. Warder refuses the rest. Logs and Check-ins are still taken.</p>
 </div>
-{%- if member.runs_projects() %}
+{%- if may_change %}
 <form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("rate-limit")) }}">
 {{ visit.form_token() }}
 {%- for field in limit_fields %}
@@ -88,7 +89,7 @@
 <p class="help">The DSN holds the active key. Revoked ones stay listed, so you can tell which one an old deploy used.</p>
 </div>
 <div class="stack">
-{%- if dsn.is_none() %}
+{%- if dsn.is_none() && may_change %}
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("keys")) }}">
 {{ visit.form_token() }}
 <button>{{ visit.icon("plus") }}Create key</button>
@@ -100,7 +101,7 @@
 <p class="key-text"><code>{{ key.public_key }}</code>
 {%- if key.revoked_at.is_some() %}<span class="badge">Revoked</span>{% else %}<span class="badge" data-variant="success">Active</span>{% endif %}</p>
 <p class="help">Created {{ self::date(key.created_at) }}.{% if let Some(revoked_at) = key.revoked_at %} Revoked {{ self::date(revoked_at) }}.{% endif %}</p>
-{%- if key.revoked_at.is_none() %}
+{%- if key.revoked_at.is_none() && may_change %}
 <div class="key-actions">
 <details class="inline">
 <summary class="btn" data-variant="secondary">{{ visit.icon("refresh-cw") }}Rotate</summary>
@@ -124,6 +125,43 @@
 {%- endfor %}
 </ul>
 </div>
+</section>
+{%- endif %}
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="archive">
+{%- if project.archived.is_some() %}
+<div>
+<h2 id="archive">Unarchive</h2>
+<p class="help">Lets the Project take data again, with the same DSN.</p>
+</div>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("archive") }}Unarchive</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("unarchive")) }}">
+{{ visit.form_token() }}
+<p>Applications resume sending within the hour, with the same DSN. Each Cron Monitor waits for its first Check-in before it expects runs again.</p>
+<div><button>Unarchive Project</button></div>
+</form>
+</details>
+{%- else %}
+<div>
+<h2 id="archive">Archive</h2>
+<p class="help">For an application that is retired. It stops new data and makes the Project read-only. You can unarchive it at any time.</p>
+</div>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("archive") }}Archive</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("archive")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>It takes no new Events, Logs or Check-ins, and sends no Notifications. Those that wait are dropped.</li>
+<li>It leaves the Dashboard and every list of all Projects. Everyone can still read it, and nobody can change it.</li>
+<li>Its Cron Monitors stop expecting runs, and their open Issues are resolved.</li>
+<li><b>Its data still expires</b>, as in any Project.</li>
+<li>The DSN is kept. After unarchiving, applications resume within the hour.</li>
+</ul>
+<div><button>Archive Project</button></div>
+</form>
+</details>
+{%- endif %}
 </section>
 {%- endif %}
 </div>

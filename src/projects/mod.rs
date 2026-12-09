@@ -1,6 +1,7 @@
 //! Projects, and the public keys in their DSNs.
 
 mod active_keys;
+mod archiving;
 mod rate_limits;
 
 use jiff::Timestamp;
@@ -9,6 +10,7 @@ use rusqlite::{OptionalExtension, Transaction};
 pub use self::rate_limits::OverLimit;
 use self::{
     active_keys::{ActiveKey, ActiveKeys},
+    archiving::ArchivedIds,
     rate_limits::RateLimits,
 };
 use crate::{
@@ -24,6 +26,18 @@ pub struct Project {
     pub name: String,
     /// The most Events it may send in a minute.
     pub rate_limit: Option<u32>,
+    /// `None` while it is active.
+    pub archived: Option<Archived>,
+}
+
+/// When a Project was archived, and by whom.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Archived {
+    pub at: Timestamp,
+    /// The name that they have now, or had when they left.
+    pub by: String,
+    /// Whether they have left the Organisation.
+    pub by_former: bool,
 }
 
 /// A public key of a Project. At most one at a time is active, and that one is in its DSN.
@@ -60,6 +74,33 @@ pub struct Projects {
     clock: Clock,
     active_keys: ActiveKeys,
     rate_limits: RateLimits,
+    archived: ArchivedIds,
+}
+
+/// What [`read_project`] reads, from `projects`.
+const PROJECT: &str =
+    "SELECT projects.id, projects.organisation_id, projects.name, rate_limit, archived_at,
+        coalesce(users.name, archived_by_name), users.id IS NULL
+    FROM projects
+    LEFT JOIN members ON members.id = archived_by
+    LEFT JOIN users ON users.id = members.user_id";
+
+fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
+    let archived = match row.get::<_, Option<i64>>(4)? {
+        Some(at) => Some(Archived {
+            at: timestamp(4, at)?,
+            by: row.get(5)?,
+            by_former: row.get(6)?,
+        }),
+        None => None,
+    };
+    Ok(Project {
+        id: row.get(0)?,
+        organisation_id: row.get(1)?,
+        name: row.get(2)?,
+        rate_limit: row.get(3)?,
+        archived,
+    })
 }
 
 impl Projects {
@@ -69,14 +110,16 @@ impl Projects {
         let of_limits = clock.clone();
         let load = |transaction: &Transaction<'_>| {
             let rate_limits = RateLimits::load(transaction, of_limits)?;
-            Ok::<_, storage::Error>((active_keys::load(transaction)?, rate_limits))
+            let archived = ArchivedIds::load(transaction)?;
+            Ok::<_, storage::Error>((active_keys::load(transaction)?, rate_limits, archived))
         };
-        let (active_keys, rate_limits) = storage.read(load).await?;
+        let (active_keys, rate_limits, archived) = storage.read(load).await?;
         Ok(Self {
             storage,
             clock,
             active_keys,
             rate_limits,
+            archived,
         })
     }
 
@@ -104,23 +147,44 @@ impl Projects {
         self.rate_limits.take(project, 1)
     }
 
-    /// Every Project of `organisation`, by name.
+    /// Every Project of `organisation` that is not archived, by name. Whatever shows more than one Project shows these.
     pub async fn all(&self, organisation: &Organisation) -> Result<Vec<Project>, storage::Error> {
+        let mut all = self.with_archived(organisation).await?;
+        all.retain(|project| project.archived.is_none());
+        Ok(all)
+    }
+
+    /// Every Project of `organisation`, archived ones too, by name.
+    pub async fn with_archived(
+        &self,
+        organisation: &Organisation,
+    ) -> Result<Vec<Project>, storage::Error> {
         let organisation = organisation.id;
         let find = move |transaction: &Transaction<'_>| {
-            let mut query = transaction.prepare_cached(
-                "SELECT id, organisation_id, name, rate_limit FROM projects
-                WHERE organisation_id = ?1 ORDER BY name COLLATE NOCASE, id",
-            )?;
-            let projects = query.query_map([organisation], |row| {
-                Ok(Project {
-                    id: row.get(0)?,
-                    organisation_id: row.get(1)?,
-                    name: row.get(2)?,
-                    rate_limit: row.get(3)?,
-                })
-            })?;
+            let sql = format!(
+                "{PROJECT} WHERE projects.organisation_id = ?1
+                ORDER BY projects.name COLLATE NOCASE, projects.id"
+            );
+            let mut query = transaction.prepare_cached(&sql)?;
+            let projects = query.query_map([organisation], read_project)?;
             Ok(projects.collect::<Result<_, _>>()?)
+        };
+        self.storage.read(find).await
+    }
+
+    /// The Project of `organisation` with the id `id`, also if it is archived.
+    pub async fn find(
+        &self,
+        organisation: &Organisation,
+        id: i64,
+    ) -> Result<Option<Project>, storage::Error> {
+        let organisation = organisation.id;
+        let find = move |transaction: &Transaction<'_>| {
+            let sql = format!("{PROJECT} WHERE projects.id = ?1 AND projects.organisation_id = ?2");
+            let mut query = transaction.prepare_cached(&sql)?;
+            Ok(query
+                .query_row([id, organisation], read_project)
+                .optional()?)
         };
         self.storage.read(find).await
     }
@@ -140,6 +204,7 @@ impl Projects {
                 organisation_id,
                 name,
                 rate_limit: None,
+                archived: None,
             };
             add_key(transaction, &project, now)?;
             let key = active_key(transaction, &project)?;

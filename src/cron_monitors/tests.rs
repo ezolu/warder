@@ -32,6 +32,7 @@ async fn open() -> (TempDir, Storage, Project) {
         organisation_id: 1,
         name: "Shop".to_owned(),
         rate_limit: None,
+        archived: None,
     };
     (data_dir, storage, project)
 }

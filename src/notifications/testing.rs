@@ -136,7 +136,9 @@ impl Channels {
         let start = move |transaction: &Transaction<'_>| {
             let started = transaction.query_row(
                 "UPDATE channels SET test_id = ?2, tested_at = ?3, test_outcome = NULL
-                WHERE id = ?1 AND is_on RETURNING connection, organisation_id, project_id",
+                WHERE id = ?1 AND is_on
+                    AND (SELECT archived_at FROM projects WHERE projects.id = project_id) IS NULL
+                RETURNING connection, organisation_id, project_id",
                 (channel, id, now.as_millisecond()),
                 |row| {
                     let sender = Sender {
@@ -157,7 +159,7 @@ impl Channels {
             }
             Ok::<_, storage::Error>(Some((connection, sender)))
         };
-        // It may just have been turned off or deleted.
+        // It may just have been turned off or deleted, or its Project archived.
         let Some((connection, sender)) = self.storage.write(start).await? else {
             return Ok(());
         };

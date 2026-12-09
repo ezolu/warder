@@ -52,6 +52,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0027_alert_rules",
     "0028_failing_channels",
     "0029_email_channels",
+    "0030_archived_projects",
 ];
 
 /// The Backlog's.

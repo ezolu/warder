@@ -692,6 +692,19 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let refused = open_until_it_shows(&mut browser, &address, "1 Event too large").await;
     let settings = format!("{path}/projects/1/settings");
     let dropped = open_until_it_shows(&mut browser, &settings, "2 Events").await;
+    let projects = browser.open(&format!("{path}/projects")).await;
+    let old = browser
+        .submit(&projects, "Create Project", &[("name", "Old")])
+        .await;
+    let archived = browser.submit(&old, "Archive Project", &[]).await;
+    archived.shows("Archived on");
+    let not_renamed = browser.submit(&old, "Save name", &[("name", "New")]).await;
+    assert_eq!(not_renamed.status, 409);
+    let all_archived = browser
+        .open(&format!("{path}/projects?show=archived"))
+        .await;
+    let archived_issues = browser.open(&format!("{path}/projects/2/issues")).await;
+    scheduled.extend([archived, not_renamed, all_archived, archived_issues]);
     let without_key = browser.submit(&project, "Revoke key", &[]).await;
     let link = recovery_link(server.data_dir(), "amira@example.com").await;
     let password = visitor.open(link.strip_prefix(server.origin()).unwrap());

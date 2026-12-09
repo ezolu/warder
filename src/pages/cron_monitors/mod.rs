@@ -167,8 +167,9 @@ impl WithoutSdk {
 }
 
 impl Member {
-    fn manages_cron_monitors(&self) -> bool {
-        self.role >= Role::Admin
+    /// Whether they manage the Cron Monitors of `project`, which nobody does while it is archived.
+    fn manages_cron_monitors(&self, project: &Project) -> bool {
+        self.role >= Role::Admin && project.archived.is_none()
     }
 }
 
@@ -267,7 +268,7 @@ impl Monitor<'_> {
         let when = monitor.schedule.shown();
         let setting = |name, value, code, (called, inputs): (_, &'static [Input])| {
             let is_set_by_code = monitor.set_by_code.has(code);
-            let is_editable = self.member.manages_cron_monitors() && !is_set_by_code;
+            let is_editable = self.member.manages_cron_monitors(self.project) && !is_set_by_code;
             Setting {
                 name,
                 value,

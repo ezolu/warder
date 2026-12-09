@@ -4,7 +4,7 @@
 <p class="muted">Every Member sees every Project.</p>
 </div>
 </header>
-{%- if projects.is_empty() %}
+{%- if active + archived == 0 %}
 {% include "projects/first.html" %}
 {%- else %}
 {%- if member.runs_projects() %}
@@ -13,9 +13,23 @@
 {% include "projects/create.html" %}
 </details>
 {%- endif %}
+<nav class="segmented" aria-label="Show">
+{%- for (shown, count, link, is_this) in self.choices() %}
+<a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }} {{ count }}</a>
+{%- endfor %}
+</nav>
+{%- if projects.is_empty() %}
+<p class="muted">{% if shown == Shown::Archived %}No archived Projects.{% else %}No active Projects.{% endif %}</p>
+{%- else %}
 <ul class="rows">
 {%- for project in projects %}
+{%- if let Some(archived) = project.archived %}
+<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}"><b>{{ project.name }}</b></a>
+<p class="help">Archived {{ self::date(archived.at) }} by {{ archived.by }}{% if archived.by_former %} (former Member){% endif %}. Read-only; its data still expires.</p></li>
+{%- else %}
 <li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}"><b>{{ project.name }}</b></a></li>
+{%- endif %}
 {%- endfor %}
 </ul>
+{%- endif %}
 {%- endif %}

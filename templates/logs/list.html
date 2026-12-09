@@ -74,7 +74,7 @@
 {%- if self.is_open(saved) %}
 <div class="log-ranges">
 <p class="saved-as">Saved as <b>{{ saved.name }}</b></p>
-{%- if member.saves_searches() %}
+{%- if saves_searches %}
 <details class="inline">
 <summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Delete</summary>
 <form method="post" action="{{ self.delete(saved) }}">

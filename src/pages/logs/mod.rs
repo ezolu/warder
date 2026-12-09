@@ -68,6 +68,8 @@ struct List<'a> {
     saved: &'a [SavedSearch],
     /// This search, as it would be saved. `None` if it has a mistake.
     kept: Option<Kept>,
+    /// Whether the Member may save and delete searches here: not those of an Archived Project.
+    saves_searches: bool,
     can_save: bool,
     /// For the name of one to save.
     name: [Field<'a>; 1],
@@ -331,6 +333,8 @@ async fn draw_list(
         visit.links.in_organisation(&member.organisation, &address)
     };
     let is_complete = search.is_some() && period.is_some();
+    let is_archived = project.is_some_and(|project| project.archived.is_some());
+    let saves_searches = member.saves_searches() && !is_archived;
     let (mut result, mut patterns, mut stream) = (None, None, None);
     match (search, period) {
         (Some(search), Some(period)) if view == View::Patterns => {
@@ -447,7 +451,8 @@ async fn draw_list(
         ]),
         saved: &saved,
         kept: asked.kept(),
-        can_save: is_complete && member.saves_searches(),
+        saves_searches,
+        can_save: is_complete && saves_searches,
         name: focus_on_problem([Field::new("Save this search as", "name", "text", "off")
             .value(refused.as_ref().map_or("", |refused| refused.name))
             .longest(LONGEST_NAME)
@@ -522,12 +527,13 @@ pub async fn log(
     });
     let trace = match log.trace_id {
         Some(trace) => {
-            let found = app.issues.in_trace(&open.all, trace).await?;
+            let projects = open.and_others();
+            let found = app.issues.in_trace(&projects, trace).await?;
             let moment = log.happened_at;
             Some(OfTrace::new(
                 &visit.links,
                 &member,
-                &open.all,
+                &projects,
                 (trace, moment),
                 found,
             ))

@@ -8,7 +8,7 @@ use std::mem;
 use axum::{
     Router,
     body::{Body, Bytes, to_bytes},
-    extract::{Request, State},
+    extract::{FromRequestParts, RawPathParams, Request, State},
     handler::Handler,
     http::{HeaderMap, Method, Uri, header, request::Parts},
     middleware::{self, Next},
@@ -40,6 +40,9 @@ pub enum Access {
     BeforeTwoFactor,
     /// A Member with this Role or one above it. The handler can ask for the `Member`.
     Member(Role),
+    /// The same, for what changes the Project named `{project}` in the address, or what it holds. It is refused while the
+    /// Project is archived (ADR 0012).
+    ChangesProject(Role),
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.
     OutsideCall,
@@ -210,10 +213,15 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
             return Err(redirect(&two_factor::then(&app.links, &visit.here)));
         }
-        if let Access::Member(needed) = access
+        if let Access::Member(needed) | Access::ChangesProject(needed) = access
             && member.as_ref().is_none_or(|member| member.role < needed)
         {
             return Err(Failure::Forbidden.into_response());
+        }
+        if let (Access::ChangesProject(_), Some(member)) = (access, &member)
+            && is_archived(app, &mut parts, member).await
+        {
+            return Err(Failure::Archived.into_response());
         }
         if let Some(member) = member {
             parts.extensions.insert(member);
@@ -225,6 +233,18 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         body = Body::from(form);
     }
     Ok(Request::from_parts(parts, body))
+}
+
+/// Whether the Project in the address is one of the Member's Organisation, and archived. It is answered from memory.
+async fn is_archived(app: &App, parts: &mut Parts, member: &Member) -> bool {
+    let parameters = RawPathParams::from_request_parts(parts, app).await;
+    let Ok(parameters) = parameters else {
+        return false;
+    };
+    let mut parameters = parameters.iter();
+    let project = parameters.find(|(name, _)| *name == "project");
+    let project = project.and_then(|(_, id)| id.parse().ok());
+    project.is_some_and(|project| app.projects.is_archived_in(&member.organisation, project))
 }
 
 /// Asks again whether a Member may see what they opened. An answer that goes on needs this, because the check

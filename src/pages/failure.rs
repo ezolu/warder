@@ -28,6 +28,8 @@ pub enum Failure {
     AddressLinkEnded,
     /// Another User has the email address.
     AddressTaken,
+    /// What it would change belongs to an Archived Project.
+    Archived,
     /// It was logged where it happened.
     Internal,
 }
@@ -38,7 +40,7 @@ impl Failure {
             Self::NotFound => StatusCode::NOT_FOUND,
             Self::Forbidden | Self::StaleForm | Self::WrongOrigin => StatusCode::FORBIDDEN,
             Self::FormTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            Self::SetupClosed | Self::AddressTaken => StatusCode::CONFLICT,
+            Self::SetupClosed | Self::AddressTaken | Self::Archived => StatusCode::CONFLICT,
             Self::LinkEnded | Self::InvitationEnded | Self::AddressLinkEnded => StatusCode::GONE,
             Self::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         }
@@ -53,6 +55,7 @@ impl Failure {
             Self::LinkEnded | Self::AddressLinkEnded => "This link does not work any more",
             Self::InvitationEnded => "This Invitation does not work any more",
             Self::AddressTaken => "Someone else signs in with this address",
+            Self::Archived => "This Project is archived",
             Self::Internal => "Something went wrong",
         }
     }
@@ -93,6 +96,9 @@ impl Failure {
             Self::AddressTaken => {
                 "Nothing was changed, and you sign in with the same address as before. You can \
                 choose another one on your Account."
+            }
+            Self::Archived => {
+                "Nothing was changed. It can only be read until an Owner or Admin unarchives it in its settings."
             }
             Self::Internal => "Try again in a moment. The server's log says more.",
         };

@@ -147,7 +147,7 @@
 {%- endfor %}
 </dl>
 </section>
-{%- if member.manages_cron_monitors() %}
+{%- if member.manages_cron_monitors(project) %}
 <div class="stack">
 {%- if let Some((environment, _)) = open %}
 {%- if environment.next_at.is_some() %}

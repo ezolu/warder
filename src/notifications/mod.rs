@@ -769,6 +769,13 @@ impl Channels {
         Ok(found)
     }
 
+    /// Ends the tests under way of `channels`.
+    pub fn interrupt_tests(&self, channels: &[i64]) {
+        for channel in channels {
+            self.tests.interrupt(*channel);
+        }
+    }
+
     /// Returns whether there was such a Channel.
     pub async fn delete(
         &self,
@@ -790,6 +797,16 @@ impl Channels {
         }
         Ok(deleted)
     }
+}
+
+/// Drops what waits to be sent to the Channels of `project`, because it is being archived: nothing about it is sent later.
+/// Returns the ids of its Channels, whose tests [`Channels::interrupt_tests`] ends after the commit.
+pub fn drop_waiting(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Vec<i64>> {
+    main.prepare_cached("DELETE FROM notifications WHERE project_id = ?1")?
+        .execute([project])?;
+    let mut query = main.prepare_cached("SELECT id FROM channels WHERE project_id = ?1")?;
+    let channels = query.query_map([project], |row| row.get(0))?;
+    channels.collect()
 }
 
 /// Who an email Channel sends to, from the columns from `first` on: `recipient_member`, `recipient_name`,

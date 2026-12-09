@@ -330,6 +330,8 @@ struct Notifications<'a> {
     /// What a new rule starts with.
     new_rule: RuleTyped,
     news: News,
+    /// Whether anything here can be changed: not while the Project is archived.
+    may_change: bool,
 }
 
 /// What the template uses.
@@ -750,6 +752,7 @@ async fn draw(
         muted_since: app.channels.muted_since(),
         new_rule,
         news,
+        may_change: project.archived.is_none(),
     };
     let title = format!("{} Notifications", project.name);
     let section = Some(Section::ProjectSettings(open));

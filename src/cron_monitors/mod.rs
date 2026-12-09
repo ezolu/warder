@@ -225,7 +225,7 @@ pub struct CronMonitors {
 }
 
 /// What is to be done once something was judged or recorded.
-struct Changed {
+pub struct Changed {
     stored: Vec<(i64, Period)>,
     next_due: Option<Timestamp>,
 }
@@ -304,7 +304,7 @@ impl CronMonitors {
     }
 
     /// This runs after the commit.
-    fn changed(&self, changed: &Changed) {
+    pub fn changed(&self, changed: &Changed) {
         self.storage.listening().forget_refused(&changed.stored);
         let next = changed.next_due;
         self.next_due

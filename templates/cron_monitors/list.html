@@ -4,7 +4,7 @@
 <h1>Cron Monitors</h1>
 <p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
 </div>
-{%- if member.manages_cron_monitors() %}
+{%- if member.manages_cron_monitors(project) %}
 <a class="btn" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>
 {%- endif %}
 </header>
@@ -80,7 +80,7 @@
 <h2 id="empty">No failures in the last 24 hours</h2>
 {%- else if is_first_page %}
 <h2 id="empty">No Cron Monitors yet</h2>
-<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors() %}create one{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
+<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors(project) %}create one{% else if project.archived.is_some() %}an Owner or Admin can create one once the Project is unarchived{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
 <a class="btn" data-variant="secondary" href="{{ self.to("settings") }}">Open the DSN</a>
 {%- else %}
 <h2 id="empty">No more Cron Monitors</h2>

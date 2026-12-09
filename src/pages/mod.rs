@@ -87,8 +87,13 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
-    let manages_cron_monitors = Access::Member(Role::Admin);
     let manages_channels = Access::Member(Role::Admin);
+    // What changes one Project or what it holds, which nobody may while it is archived (ADR 0012).
+    let saves_searches_of_project = Access::ChangesProject(Role::Contributor);
+    let works_issues_of_project = Access::ChangesProject(Role::Contributor);
+    let changes_project = Access::ChangesProject(Role::Admin);
+    let manages_cron_monitors = Access::ChangesProject(Role::Admin);
+    let manages_channels_of_project = Access::ChangesProject(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
     let changes_organisation = Access::Member(Role::Owner);
     // Every Owner is an Operator (ADR 0018).
@@ -111,23 +116,23 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .post("/projects/{project}/issues", reads, issues::list::search)
         .post(
             "/projects/{project}/issues/state",
-            works_issues,
+            works_issues_of_project,
             issues::selecting::act_on_those_of_project,
         )
         .get("/projects/{project}/issues/{issue}", reads, issues::issue)
         .post(
             "/projects/{project}/issues/{issue}/state",
-            works_issues,
+            works_issues_of_project,
             issues::acting::act,
         )
         .post(
             "/projects/{project}/issues/{issue}/labels",
-            works_issues,
+            works_issues_of_project,
             issues::labels::add,
         )
         .post(
             "/projects/{project}/issues/{issue}/labels/{label}/remove",
-            works_issues,
+            works_issues_of_project,
             issues::labels::remove,
         )
         .get(
@@ -155,12 +160,12 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         )
         .post(
             "/projects/{project}/logs/saved",
-            saves_searches,
+            saves_searches_of_project,
             logs::saved::save,
         )
         .post(
             "/projects/{project}/logs/saved/{saved}/delete",
-            saves_searches,
+            saves_searches_of_project,
             logs::saved::delete,
         )
         .get("/logs/live", reads, logs::live::of_all)
@@ -208,28 +213,38 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(
             "/projects/{project}/settings",
-            runs_projects,
+            changes_project,
             projects::rename,
         )
         .post(
             "/projects/{project}/rate-limit",
-            runs_projects,
+            changes_project,
             projects::set_rate_limit,
         )
         .post(
             "/projects/{project}/keys",
-            runs_projects,
+            changes_project,
             projects::create_key,
         )
         .post(
             "/projects/{project}/keys/{key}/rotate",
-            runs_projects,
+            changes_project,
             projects::rotate_key,
         )
         .post(
             "/projects/{project}/keys/{key}/revoke",
-            runs_projects,
+            changes_project,
             projects::revoke_key,
+        )
+        .post(
+            "/projects/{project}/archive",
+            runs_projects,
+            projects::archive,
+        )
+        .post(
+            "/projects/{project}/unarchive",
+            runs_projects,
+            projects::unarchive,
         )
         .get(
             "/projects/{project}/notifications",
@@ -238,52 +253,52 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         )
         .post(
             "/projects/{project}/channels",
-            manages_channels,
+            manages_channels_of_project,
             channels::add,
         )
         .post(
             "/projects/{project}/channels/{channel}/settings",
-            manages_channels,
+            manages_channels_of_project,
             channels::change,
         )
         .post(
             "/projects/{project}/channels/{channel}/secret",
-            manages_channels,
+            manages_channels_of_project,
             channels::renew_secret,
         )
         .post(
             "/projects/{project}/channels/{channel}/test",
-            manages_channels,
+            manages_channels_of_project,
             channels::test,
         )
         .post(
             "/projects/{project}/channels/{channel}/state",
-            manages_channels,
+            manages_channels_of_project,
             channels::turn,
         )
         .post(
             "/projects/{project}/channels/{channel}/delete",
-            manages_channels,
+            manages_channels_of_project,
             channels::delete,
         )
         .post(
             "/projects/{project}/alert-rules",
-            manages_channels,
+            manages_channels_of_project,
             channels::add_rule,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/settings",
-            manages_channels,
+            manages_channels_of_project,
             channels::change_rule,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/state",
-            manages_channels,
+            manages_channels_of_project,
             channels::turn_rule,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/delete",
-            manages_channels,
+            manages_channels_of_project,
             channels::delete_rule,
         )
         .get(members::PAGE, reads, members::page)

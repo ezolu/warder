@@ -69,7 +69,7 @@ impl Labels {
             let address = project.address(&format!("issues/{}/labels{below}", issue.id));
             visit.links.in_organisation(&member.organisation, &address)
         };
-        let adding = match member.works_issues() {
+        let adding = match member.works_issues_of(project) {
             true => {
                 let all = app.issues.labels(&member.organisation).await?;
                 let others = all.into_iter().filter(|it| !issue.labels.contains(it));

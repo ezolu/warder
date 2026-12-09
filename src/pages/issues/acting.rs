@@ -195,6 +195,11 @@ impl Member {
     pub(in crate::pages) fn works_issues(&self) -> bool {
         self.role >= Role::Contributor
     }
+
+    /// The same for the Issues of `project`, which nobody works while it is archived.
+    pub(in crate::pages) fn works_issues_of(&self, project: &Project) -> bool {
+        self.works_issues() && project.archived.is_none()
+    }
 }
 
 /// What has become of an Issue, and the forms to change that. Those that would change nothing are not there.
@@ -230,7 +235,7 @@ impl Actions {
         refused: Option<&Refused>,
     ) -> Result<Self, Failure> {
         let to = project.address(&format!("issues/{}/state", issue.id));
-        let releases = match member.works_issues() {
+        let releases = match member.works_issues_of(project) {
             true if issue.job.is_some() => Some(Vec::new()),
             true => Some(app.issues.releases(project.id).await?),
             false => None,
