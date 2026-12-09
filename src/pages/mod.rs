@@ -348,7 +348,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             manages_members,
             members::turn_off_2fa,
         )
-        .get(settings::PAGE, changes_organisation, settings::page)
+        .get(settings::PAGE, Access::OwnerOrOperator, settings::page)
         .post(
             settings::TWO_FACTOR,
             changes_organisation,

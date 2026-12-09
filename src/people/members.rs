@@ -70,7 +70,7 @@ impl People {
         let list = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
                 "SELECT members.id, users.name, users.email, members.role,
-                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id)
+                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id), users.id
                 FROM members JOIN users ON users.id = members.user_id
                 WHERE members.organisation_id = ?1
                 ORDER BY users.name COLLATE NOCASE, members.id",
@@ -79,6 +79,7 @@ impl People {
                 Ok(Member {
                     id: row.get(0)?,
                     user: User {
+                        id: row.get(5)?,
                         name: row.get(1)?,
                         email: row.get(2)?,
                         uses_2fa: row.get(4)?,

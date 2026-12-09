@@ -219,7 +219,7 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
         }
     };
     let context = Context {
-        people: People::new(storage.clone(), clock),
+        people: People::new(storage.clone(), clock, config.extension.clone()),
         links: Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(config.listen))),
         backups,
         health: None,

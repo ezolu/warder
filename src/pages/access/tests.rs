@@ -12,6 +12,7 @@ use crate::{
     backups::Backups,
     cron_monitors::CronMonitors,
     events::Issues,
+    extension::NoExtension,
     health::{Health, Taken},
     ingest::{Extended, Ingest},
     keeping::{Keeping, SystemDisk},
@@ -122,7 +123,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let data_dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock();
     let storage = Storage::open(data_dir.path(), &clock).unwrap();
-    let people = People::new(storage.clone(), clock.clone());
+    let people = People::new(storage.clone(), clock.clone(), Arc::new(NoExtension));
     let projects = Projects::load(storage.clone(), clock.clone());
     let projects = projects.await.unwrap();
     let disk = Arc::new(SystemDisk);

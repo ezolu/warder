@@ -169,7 +169,7 @@ impl Server {
         let base_url = config.base_url;
         let base_url = base_url.unwrap_or_else(|| BaseUrl::of_listener(address));
         let links = Links::new(base_url.clone());
-        let people = People::new(storage.clone(), clock.clone());
+        let people = People::new(storage.clone(), clock.clone(), config.extension.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let data_dir = config.data_dir.clone();
         let disk = config.disk.clone();

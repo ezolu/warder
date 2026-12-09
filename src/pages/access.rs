@@ -50,6 +50,8 @@ pub enum Access {
     RestoresProject(Role),
     /// A Member who is an Operator, for what is the installation's (ADR 0018). [`People::is_operator`] says who is.
     Operator,
+    /// An Owner or an Operator, for a page that has something for each, and shows each only theirs.
+    OwnerOrOperator,
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.
     OutsideCall,
@@ -237,11 +239,16 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         {
             return Err(Failure::Forbidden.into_response());
         }
-        if let Access::Operator = access
-            && !member
+        let is_operator = |member: &Member| app.people.is_operator(member);
+        let is_owner = |member: &Member| member.role == Role::Owner;
+        let may = match access {
+            Access::Operator => member.as_ref().is_some_and(is_operator),
+            Access::OwnerOrOperator => member
                 .as_ref()
-                .is_some_and(|member| app.people.is_operator(member))
-        {
+                .is_some_and(|it| is_owner(it) || is_operator(it)),
+            _ => true,
+        };
+        if !may {
             return Err(Failure::Forbidden.into_response());
         }
         if let (Some((_, Closed::Archived)), Access::ChangesProject(_)) = (closed, access) {

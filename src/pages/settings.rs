@@ -1,4 +1,5 @@
-//! The settings of the Organisation, which its Owners change.
+//! The settings of the Organisation, which its Owners change, and those of the installation, which its Operators change
+//! (ADR 0018). Each sees only theirs.
 
 use askama::Template;
 use axum::{
@@ -19,7 +20,11 @@ use super::{
     redirect,
     visit::Visit,
 };
-use crate::{keeping::Settings as KeepingSettings, links::Link, people::Member};
+use crate::{
+    keeping::Settings as KeepingSettings,
+    links::Link,
+    people::{Member, Role},
+};
 
 /// The address of the page.
 pub const PAGE: &str = "/organisation/settings";
@@ -78,6 +83,10 @@ struct Settings<'a> {
     member: &'a Member,
     tabs: Tabs<'a>,
     members: Vec<Member>,
+    /// Whether the Member is an Owner, who changes what is the Organisation's.
+    is_owner: bool,
+    /// Whether the Member is an Operator, who changes what is the installation's.
+    is_operator: bool,
     /// Since when all Notifications are muted, if they are.
     muted_since: Option<jiff::Timestamp>,
     /// For an Operator, the fields of the Retention periods and of the limits that protect the disk.
@@ -145,7 +154,8 @@ async fn draw(
         ),
         _ => ([&shown[2][..], &shown[3][..]], [None; 2]),
     };
-    let keeping = app.people.is_operator(member).then(|| {
+    let is_operator = app.people.is_operator(member);
+    let keeping = is_operator.then(|| {
         let retention = focus_on_problem([
             Field::new("Events, in days", "event_days", "text", "off")
                 .value(retention[0])
@@ -177,9 +187,11 @@ async fn draw(
         tabs: Tabs {
             visit,
             member,
-            is_operator: app.people.is_operator(member),
+            is_operator,
             open: Tab::Settings,
         },
+        is_owner: member.role == Role::Owner,
+        is_operator,
         members: app.people.members(&member.organisation).await?,
         muted_since: app.channels.muted_since(),
         keeping,

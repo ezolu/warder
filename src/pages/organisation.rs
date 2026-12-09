@@ -21,6 +21,8 @@ enum Needed {
     Role(Role),
     /// One of the Operator area (ADR 0018).
     Operator,
+    /// One with something for each.
+    OwnerOrOperator,
 }
 
 impl Tab {
@@ -30,7 +32,7 @@ impl Tab {
     fn details(self) -> (&'static str, &'static str, Needed) {
         match self {
             Self::Members => ("Members", members::PAGE, Needed::Role(Role::Viewer)),
-            Self::Settings => ("Settings", settings::PAGE, Needed::Role(Role::Owner)),
+            Self::Settings => ("Settings", settings::PAGE, Needed::OwnerOrOperator),
             Self::SelfHealth => ("Self-health", self_health::PAGE, Needed::Operator),
         }
     }
@@ -59,6 +61,7 @@ impl Tabs<'_> {
             let may = match needed {
                 Needed::Role(role) => self.member.role >= role,
                 Needed::Operator => self.is_operator,
+                Needed::OwnerOrOperator => self.member.role == Role::Owner || self.is_operator,
             };
             may.then_some((name, link, tab == self.open))
         })

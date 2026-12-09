@@ -1,13 +1,14 @@
 <header class="page-header">
 <div>
 <h1>Settings</h1>
-<p class="muted">For all of {{ member.organisation.name }}. Only Owners can change them.</p>
+<p class="muted">For all of {{ member.organisation.name }}.{% if is_owner %} Only Owners can change those of the Organisation.{% endif %}</p>
 </div>
 </header>
 {{ tabs }}
 {%- let without = self.without_2fa().count() %}
 {%- let using = members.len() - without %}
 <div>
+{%- if is_owner %}
 <section class="section-row" aria-labelledby="two-factor">
 <div>
 <h2 id="two-factor">Two-factor sign-in</h2>
@@ -47,6 +48,8 @@
 {%- endif %}
 </div>
 </section>
+{%- endif %}
+{%- if is_operator %}
 <section class="section-row" aria-labelledby="all-notifications">
 <div>
 <h2 id="all-notifications">Notifications from this server</h2>
@@ -74,6 +77,7 @@
 {%- endif %}
 </div>
 </section>
+{%- endif %}
 {%- if let Some((retention, disk)) = keeping %}
 <section class="section-row" aria-labelledby="retention">
 <div>

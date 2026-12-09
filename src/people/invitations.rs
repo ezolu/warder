@@ -13,9 +13,15 @@ use super::{
     password_problem, role,
     sending::{BeingSent, Delivery},
 };
-use crate::storage::{self, timestamp};
+use crate::{
+    extension::Limits,
+    storage::{self, timestamp},
+};
 
 const LASTS: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// The time in which an Extension can limit how many Invitations an Organisation makes (ADR 0017).
+const LIMITED_PER: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// An Invitation that can still be used.
 pub struct Invitation {
@@ -54,6 +60,10 @@ pub enum InviteError {
     Forbidden,
     /// It was used or revoked, or has expired.
     Gone,
+    /// The Organisation has made as many Invitations and new links in 24 hours as an Extension allows it.
+    OverLimit(u32),
+    /// The Organisation's limits cannot be read now.
+    TryAgain,
     Storage(storage::Error),
 }
 
@@ -136,6 +146,7 @@ impl People {
         if let Some(problem) = email_problem(&email) {
             return Err(InviteError::Problem(problem));
         }
+        let limits = self.limits_of(inviter).await?;
         let link = self.new_link(way);
         let create = {
             let (email, inviter) = (email.clone(), inviter.clone());
@@ -167,6 +178,7 @@ impl People {
                     let problem = "This address has an open Invitation. You find it below.";
                     return Err(InviteError::Problem(problem));
                 }
+                made(transaction, organisation, now, limits)?;
                 transaction.execute(
                     "INSERT INTO invitations (organisation_id, email, role, inviter, inviter_name,
                         token_hash, delivery, expires_at)
@@ -198,14 +210,17 @@ impl People {
         invitation: i64,
         way: Way,
     ) -> Result<Invited, InviteError> {
+        let limits = self.limits_of(inviter).await?;
         let link = self.new_link(way);
         let find = self.find_open(inviter, invitation);
         let change = {
             let (token, delivery) = (link.token.stored_for_link(), link.delivery());
             let inviter = inviter.clone();
-            let expires_at = (self.clock.now() + LASTS).as_millisecond();
+            let now = self.clock.now();
+            let expires_at = (now + LASTS).as_millisecond();
             move |transaction: &Transaction<'_>| {
                 let email = find(transaction)?;
+                made(transaction, inviter.organisation.id, now, limits)?;
                 transaction.execute(
                     "UPDATE invitations SET token_hash = ?2, delivery = ?3, expires_at = ?4,
                         inviter = ?5, inviter_name = ?6
@@ -315,6 +330,15 @@ impl People {
         Ok(token)
     }
 
+    /// The limits of the Organisation of `member`, as an Extension says. Asked before the writer is, as answering may
+    /// take a while, or read the Extension's own tables.
+    async fn limits_of(&self, member: &Member) -> Result<Limits, InviteError> {
+        let organisation = member.organisation.id;
+        let answer = self.extension.limits(organisation);
+        let limits = answer.within(&self.clock, organisation).await;
+        limits.map_err(|_| InviteError::TryAgain)
+    }
+
     fn new_link(&self, way: Way) -> NewLink {
         let token = Token::random();
         // Before it is stored, so that nobody sees it as lost.
@@ -378,6 +402,33 @@ impl People {
             found.optional()
         }
     }
+}
+
+/// Notes, as part of a write, that `organisation` makes an Invitation or a new link for one at `now`, unless it has made
+/// as many in the 24 hours before as `limits` allow.
+fn made(
+    transaction: &Transaction<'_>,
+    organisation: i64,
+    now: Timestamp,
+    limits: Limits,
+) -> Result<(), InviteError> {
+    let since = (now - LIMITED_PER).as_millisecond();
+    transaction.execute(
+        "DELETE FROM invitations_made WHERE organisation_id = ?1 AND made_at <= ?2",
+        (organisation, since),
+    )?;
+    if let Some(most) = limits.invitations_a_day {
+        let sql = "SELECT count(*) FROM invitations_made WHERE organisation_id = ?1";
+        let made: i64 = transaction.query_row(sql, [organisation], |row| row.get(0))?;
+        if made >= i64::from(most) {
+            return Err(InviteError::OverLimit(most));
+        }
+    }
+    transaction.execute(
+        "INSERT INTO invitations_made (organisation_id, made_at) VALUES (?1, ?2)",
+        (organisation, now.as_millisecond()),
+    )?;
+    Ok(())
 }
 
 /// A link before it is stored.

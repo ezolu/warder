@@ -59,6 +59,7 @@ mod inviting;
 mod issues;
 mod judging;
 mod labelling;
+mod limiting;
 mod live;
 mod logs;
 mod managing;

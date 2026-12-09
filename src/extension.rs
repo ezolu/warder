@@ -7,10 +7,9 @@ use std::{fmt, future::Future, pin::Pin};
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
-/// It is one trait for all of them (ADR 0017), and what later becomes of it goes here as well: an Organisation's limits
-/// and who is an Operator are further questions with defaults; the tables, commands, jobs and pages that an Extension
-/// adds, and what it puts into the core's pages, are further methods that add nothing by default; and so are the switch
-/// for many Organisations and closing an Organisation.
+/// It is one trait for all of them (ADR 0017), and what later becomes of it goes here as well: the tables, commands, jobs
+/// and pages that an Extension adds, and what it puts into the core's pages, are further methods that add nothing by
+/// default; and so are the switch for many Organisations and closing an Organisation.
 pub trait Extension: Send + Sync + 'static {
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
@@ -33,6 +32,118 @@ pub trait Extension: Send + Sync + 'static {
     /// and shows it later with the words that this has for that name; one that is not here is not shown.
     fn reasons(&self) -> &'static [Reason] {
         &[]
+    }
+
+    /// Is `member` an Operator, who runs the installation (ADR 0018)? It is asked at each request to what is the
+    /// Operator's, and wherever a page shows or hides it. It is an ordinary call: answer from memory. It may not wait,
+    /// use the disk or the network, or fail. By default, every Owner is one.
+    fn is_operator(&self, member: &Member) -> bool {
+        member.role == Role::Owner
+    }
+
+    /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
+    /// runs, for each Organisation, and at each Invitation and each new link for one. It never asks while it holds the
+    /// writer, so the answer may read the Extension's own tables.
+    ///
+    /// This call itself returns at once; any work goes into the future of [`LimitsAnswer::when`]. An answer that has not
+    /// come within [`LIMITS_WAIT`], or is [`Unreadable`], means that the limits cannot be read: the Organisation's expiry
+    /// is skipped until the next run, never run with the installation's Retention periods, and an Invitation is refused
+    /// with "try again". By default every limit is the installation's, and there is none on Invitations or recipients.
+    fn limits(&self, organisation_id: i64) -> LimitsAnswer {
+        let _ = organisation_id;
+        LimitsAnswer::now(Ok(Limits::default()))
+    }
+}
+
+pub use crate::people::Role;
+
+/// Who is asked about in [`Extension::is_operator`]: a User as a Member of one Organisation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub user_id: i64,
+    pub organisation_id: i64,
+    pub role: Role,
+}
+
+/// An Organisation's limits. `None` is the installation's setting, or no limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// How many whole days Events are kept after the day on which they arrived, with the runs of Cron Monitors and the
+    /// counts of what SDKs dropped. From 1 to 3,650; a number outside is taken as the nearest of those.
+    pub event_days: Option<u32>,
+    /// The same for Logs.
+    pub log_days: Option<u32>,
+    /// How many Invitations, and new links for one, the Organisation may make in 24 hours.
+    pub invitations_a_day: Option<u32>,
+    /// How many addresses its email Channels may send to (ADR 0023).
+    pub email_recipients: Option<u32>,
+}
+
+/// The limits cannot be read now. Say why in the Extension's own log; the core logs only that it happened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Unreadable;
+
+/// How long the core waits for an answer of [`Extension::limits`] before it takes the limits as unreadable.
+pub const LIMITS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// What [`Extension::limits`] returns.
+pub struct LimitsAnswer(Answering);
+
+enum Answering {
+    Now(Result<Limits, Unreadable>),
+    Later(Pin<Box<dyn Future<Output = Result<Limits, Unreadable>> + Send>>),
+}
+
+impl LimitsAnswer {
+    pub fn now(limits: Result<Limits, Unreadable>) -> Self {
+        Self(Answering::Now(limits))
+    }
+
+    /// Answered once `answer` has finished.
+    pub fn when(answer: impl Future<Output = Result<Limits, Unreadable>> + Send + 'static) -> Self {
+        Self(Answering::Later(Box::pin(answer)))
+    }
+
+    /// Waits for the answer for up to [`LIMITS_WAIT`] of `clock`.
+    pub(crate) async fn within(
+        self,
+        clock: &crate::Clock,
+        organisation_id: i64,
+    ) -> Result<Limits, Unreadable> {
+        let answered = match self.0 {
+            Answering::Now(limits) => limits,
+            Answering::Later(answer) => {
+                let deadline = clock.now() + LIMITS_WAIT;
+                tokio::select! {
+                    biased;
+                    limits = answer => limits,
+                    () = clock.sleep_until(deadline) => {
+                        tracing::warn!(organisation = organisation_id, "the Extension did not say the limits of an Organisation in time");
+                        return Err(Unreadable);
+                    }
+                }
+            }
+        };
+        if answered.is_err() {
+            tracing::warn!(
+                organisation = organisation_id,
+                "the Extension could not say the limits of an Organisation"
+            );
+        }
+        answered.map(Limits::checked)
+    }
+}
+
+impl Limits {
+    /// The same, with the Retention periods between 1 and 3,650 days.
+    fn checked(self) -> Self {
+        let days =
+            |days: Option<u32>| days.map(|days| days.clamp(1, crate::keeping::Settings::MOST_DAYS));
+        Self {
+            event_days: days(self.event_days),
+            log_days: days(self.log_days),
+            ..self
+        }
     }
 }
 

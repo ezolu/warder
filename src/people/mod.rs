@@ -50,6 +50,7 @@ use self::{
 };
 use crate::{
     Clock,
+    extension::{self, Extension},
     storage::{self, Storage, timestamp},
 };
 
@@ -115,6 +116,7 @@ pub struct Organisation {
 /// A person's sign-in.
 #[derive(Clone, Debug)]
 pub struct User {
+    pub id: i64,
     pub name: String,
     pub email: String,
     pub uses_2fa: bool,
@@ -191,6 +193,7 @@ pub struct People {
     under_way: UnderWay,
     half_signed_in: HalfSignedIn,
     guesses: Guesses,
+    extension: Arc<dyn Extension>,
 }
 
 /// What the right password leads to. The token takes the place of the browser's.
@@ -201,7 +204,7 @@ pub enum GavePassword {
 }
 
 impl People {
-    pub fn new(storage: Storage, clock: Clock) -> Self {
+    pub fn new(storage: Storage, clock: Clock, extension: Arc<dyn Extension>) -> Self {
         let passwords = Passwords::new();
         Self {
             storage,
@@ -211,13 +214,18 @@ impl People {
             under_way: UnderWay::default(),
             half_signed_in: HalfSignedIn::default(),
             guesses: Guesses::default(),
+            extension,
         }
     }
 
     /// Whether `member` is an Operator, who runs the installation (ADR 0018). Everything that is the Operator's asks this,
-    /// and nothing else. In Warder's own binary, every Owner is one.
+    /// and nothing else, so that an Extension can answer it. In Warder's own binary, every Owner is one.
     pub fn is_operator(&self, member: &Member) -> bool {
-        member.role == Role::Owner
+        self.extension.is_operator(&extension::Member {
+            user_id: member.user.id,
+            organisation_id: member.organisation.id,
+            role: member.role,
+        })
     }
 
     /// Runs `work` as [`Storage::write`] does. Everything that could end a session, or change who is a Member
@@ -364,7 +372,7 @@ impl People {
                 "SELECT users.name, users.email, members.role,
                     organisations.id, organisations.name, sessions.expires_at, members.id,
                     EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id),
-                    organisations.requires_2fa
+                    organisations.requires_2fa, users.id
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 LEFT JOIN members ON members.user_id = users.id
@@ -378,6 +386,7 @@ impl People {
                     Some(id) => Some(Member {
                         id,
                         user: User {
+                            id: row.get(9)?,
                             name: row.get(0)?,
                             email: row.get(1)?,
                             uses_2fa: row.get(7)?,

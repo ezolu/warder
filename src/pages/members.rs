@@ -80,6 +80,8 @@ struct Members<'a> {
     just_without_2fa: Option<i64>,
     /// The only Owner was to be one no longer.
     needs_owner: bool,
+    /// Why a new link for an Invitation was not made.
+    not_renewed: Option<&'a str>,
     /// The Channels that email a Member, or one who was.
     emailing: Vec<EmailsMember>,
 }
@@ -88,14 +90,16 @@ struct Inviting<'a> {
     open: Vec<Invitation>,
     email: &'a str,
     role: Role,
-    problem: Option<&'static str>,
+    problem: Option<&'a str>,
 }
 
 /// What the page shows beside the lists.
 enum News<'a> {
     None,
     /// An Invitation that was not made.
-    Refused(&'a str, Role, &'static str),
+    Refused(&'a str, Role, &'a str),
+    /// A new link that was not made, and why.
+    NotRenewed(&'a str),
     NewLink(&'a str, &'a str),
     /// The Invitation with this id, whatever has become of its email.
     JustSent(i64),
@@ -283,14 +287,30 @@ pub async fn invite(
 ) -> Result<Response, Failure> {
     // The page offers nothing else.
     let role = Role::parse(&role).ok_or(Failure::NotFound)?;
-    match app.people.invite(&member, &email, role, way(&app)).await {
-        Ok(invited) => deliver(&app, &visit, &member, invited).await,
-        Err(InviteError::Problem(problem)) => {
-            let news = News::Refused(&email, role, problem);
-            let page = draw(&app, &visit, &member, news).await?;
-            Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
-        }
-        Err(error) => Err(error.into()),
+    let problem = match app.people.invite(&member, &email, role, way(&app)).await {
+        Ok(invited) => return deliver(&app, &visit, &member, invited).await,
+        Err(InviteError::Problem(problem)) => problem.to_owned(),
+        Err(error) => limited(error)?,
+    };
+    let news = News::Refused(&email, role, &problem);
+    let page = draw(&app, &visit, &member, news).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+}
+
+/// What to tell someone whose Invitation or new link was not made because of the Organisation's limits.
+fn limited(error: InviteError) -> Result<String, Failure> {
+    match error {
+        InviteError::OverLimit(most) => Ok(format!(
+            "This Organisation may make {} in 24 hours, and has made them. Try again later.",
+            match most {
+                1 => "1 Invitation".to_owned(),
+                most => format!("{most} Invitations"),
+            }
+        )),
+        InviteError::TryAgain => Ok(
+            "The limits of this Organisation could not be read. Try again in a minute.".to_owned(),
+        ),
+        error => Err(error.into()),
     }
 }
 
@@ -300,8 +320,16 @@ pub async fn resend(
     member: Member,
     InvitationId(invitation): InvitationId,
 ) -> Result<Response, Failure> {
-    let inviting = app.people.invite_again(&member, invitation, way(&app));
-    deliver(&app, &visit, &member, inviting.await?).await
+    let why = match app
+        .people
+        .invite_again(&member, invitation, way(&app))
+        .await
+    {
+        Ok(invited) => return deliver(&app, &visit, &member, invited).await,
+        Err(error) => limited(error)?,
+    };
+    let page = draw(&app, &visit, &member, News::NotRenewed(&why)).await?;
+    Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 
 pub async fn revoke(
@@ -411,6 +439,7 @@ impl From<InviteError> for Failure {
         match error {
             InviteError::Forbidden => Self::Forbidden,
             InviteError::Problem(_) | InviteError::Gone => Self::NotFound,
+            InviteError::OverLimit(_) | InviteError::TryAgain => Self::Forbidden,
             InviteError::Storage(error) => error.into(),
         }
     }
@@ -505,7 +534,7 @@ async fn draw(
 ) -> Result<Response, Failure> {
     let (mut new_link, mut just_sent) = (None, None);
     let (mut just_changed, mut just_removed, mut needs_owner) = (None, None, false);
-    let mut just_without_2fa = None;
+    let (mut just_without_2fa, mut not_renewed) = (None, None);
     let (mut email, mut role, mut problem) = ("", Role::Contributor, None);
     match news {
         News::None => {}
@@ -516,6 +545,7 @@ async fn draw(
         News::JustRemoved(id) => just_removed = Some(id),
         News::JustWithout2fa(id) => just_without_2fa = Some(id),
         News::NeedsOwner => needs_owner = true,
+        News::NotRenewed(why) => not_renewed = Some(why),
     }
     let inviting = if member.invites() {
         Some(Inviting {
@@ -545,6 +575,7 @@ async fn draw(
         just_removed,
         just_without_2fa,
         needs_owner,
+        not_renewed,
         emailing: match member.role >= Role::Admin {
             true => app.channels.emailing_members(&member.organisation).await?,
             false => Vec::new(),

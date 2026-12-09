@@ -9,6 +9,9 @@
 {%- if needs_owner %}
 <p class="banner" data-variant="destructive" role="alert"><b>Nothing was changed, because the Organisation needs an Owner.</b> Make someone else an Owner first.</p>
 {%- endif %}
+{%- if let Some(why) = not_renewed %}
+<p class="banner" data-variant="destructive" role="alert"><b>No new link was made.</b> {{ why }}</p>
+{%- endif %}
 {%- if let Some(changed) = self.changed() %}
 <p class="banner" data-variant="success" role="status"><b>{% if self.is_own(changed) %}You are{% else %}{{ changed.user.name }} is{% endif %} now {{ changed.role.with_article() }}.</b> {{ changed.role.explained() }}</p>
 {%- endif %}
