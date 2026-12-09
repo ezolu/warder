@@ -7,11 +7,21 @@ use rusqlite::Transaction;
 pub(crate) const EXPIRED: &str = "DELETE FROM runs WHERE id IN (
     SELECT id FROM runs WHERE cron_environment_id = ?1 AND started_at < ?2 LIMIT ?3)";
 
-/// Deletes up to `most` runs that started before `before`, in milliseconds since 1970, with their judgements, an
-/// Environment after the other. Returns how many it deleted: fewer than `most` once none are left.
-pub fn expire(main: &Transaction<'_>, before: i64, most: usize) -> rusqlite::Result<usize> {
-    let mut environments = main.prepare_cached("SELECT id FROM cron_environments")?;
-    let environments = environments.query_map([], |row| row.get::<_, i64>(0))?;
+/// The Environments of the Cron Monitors of the Project `?1`.
+const ENVIRONMENTS: &str = "SELECT cron_environments.id FROM cron_environments
+    JOIN cron_monitors ON cron_monitors.id = cron_environments.cron_monitor_id
+    WHERE cron_monitors.project_id = ?1";
+
+/// Deletes up to `most` runs of `project` that started before `before`, in milliseconds since 1970, with their
+/// judgements, an Environment after the other. Returns how many it deleted: fewer than `most` once none are left.
+pub fn expire(
+    main: &Transaction<'_>,
+    project: i64,
+    before: i64,
+    most: usize,
+) -> rusqlite::Result<usize> {
+    let mut environments = main.prepare_cached(ENVIRONMENTS)?;
+    let environments = environments.query_map([project], |row| row.get::<_, i64>(0))?;
     let environments: Vec<i64> = environments.collect::<Result<_, _>>()?;
     let mut delete = main.prepare_cached(EXPIRED)?;
     let mut deleted = 0;
@@ -24,11 +34,12 @@ pub fn expire(main: &Transaction<'_>, before: i64, most: usize) -> rusqlite::Res
     Ok(deleted)
 }
 
-/// When the run that started first began, in milliseconds since 1970.
-pub fn oldest(main: &Transaction<'_>) -> rusqlite::Result<Option<i64>> {
-    main.prepare_cached(
-        "SELECT min((SELECT min(started_at) FROM runs WHERE cron_environment_id = cron_environments.id))
-        FROM cron_environments",
-    )?
-    .query_row([], |row| row.get(0))
+/// When the run of `project` that started first began, in milliseconds since 1970.
+pub fn oldest(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Option<i64>> {
+    let sql = format!(
+        "SELECT min((SELECT min(started_at) FROM runs WHERE cron_environment_id = environments.id))
+        FROM ({ENVIRONMENTS}) AS environments"
+    );
+    main.prepare_cached(&sql)?
+        .query_row([project], |row| row.get(0))
 }

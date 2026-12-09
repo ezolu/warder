@@ -201,7 +201,14 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
     let base_url = config.base_url;
     let (disk, data_dir) = (config.disk.clone(), config.data_dir.clone());
     let loading = async {
-        let keeping = Keeping::load(storage.clone(), clock.clone(), disk.clone(), data_dir).await?;
+        let keeping = Keeping::load(
+            storage.clone(),
+            clock.clone(),
+            disk.clone(),
+            data_dir,
+            config.extension.clone(),
+        )
+        .await?;
         let backups = Backups::load(
             storage.clone(),
             clock.clone(),

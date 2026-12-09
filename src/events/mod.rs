@@ -26,7 +26,7 @@ use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
-    expiry::{expire, forget_names, oldest},
+    expiry::{expire, forget_names, oldest, oldest_name},
     failures::{
         Failure, Job, Watched, issue_of, next_place, rename_job, resolve_recovered,
         resolve_unwatched, store_failure,

@@ -30,7 +30,7 @@ async fn pass(server: &TestServer, days: u32) -> Browser {
 }
 
 /// Opens `address` until it answers `status`.
-async fn until_status(browser: &mut Browser, address: &str, status: u16) {
+pub async fn until_status(browser: &mut Browser, address: &str, status: u16) {
     let answers = async {
         while browser.open(address).await.status != status {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -104,7 +104,7 @@ async fn an_issue_keeps_its_title_counts_and_state_once_its_events_expire_and_a_
 }
 
 /// The files of a Project's Logs, with what SQLite keeps beside them.
-fn log_files(data_dir: &Path) -> Vec<String> {
+pub fn log_files(data_dir: &Path) -> Vec<String> {
     let Ok(files) = fs::read_dir(data_dir.join("logs")) else {
         return Vec::new();
     };

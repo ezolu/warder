@@ -1,7 +1,7 @@
 //! Takes what was accepted out of the Backlog, and stores the Check-ins, Events and Logs in it.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     panic::resume_unwind,
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
@@ -238,13 +238,17 @@ impl Rounds {
         let queue = *queue;
         let readable = waiting.into_iter().map(|one| Ok((one.id, one.envelope?)));
         let readable = readable
-            .collect::<Result<_, _>>()
+            .collect::<Result<Vec<_>, _>>()
             .map_err(Error::Unreadable)?;
         let now = self.clock.now();
         if queue == Queue::CheckIns {
+            let organisations = organisations_of(&readable);
             caught(record(self.cron_monitors.clone(), readable)).await?;
             // Their runs follow the Events' Retention period.
-            self.keeping.stored(Stored::Events, Day::of(now));
+            for organisation in organisations {
+                self.keeping
+                    .stored(organisation, Stored::Events, Day::of(now));
+            }
             return Ok(());
         }
         let processing = process(
@@ -282,8 +286,9 @@ impl Rounds {
                 tracing::error!(project, %error, "an envelope failed too often, and was set aside");
                 // It was counted as taken in its hour.
                 if let Ok(envelope) = &envelope.envelope {
-                    self.keeping
-                        .stored(Stored::Taken, Day::of(envelope.received_at));
+                    let (organisation, day) =
+                        (sender.organisation_id, Day::of(envelope.received_at));
+                    self.keeping.stored(organisation, Stored::Taken, day);
                 }
                 self.expires_at = Some(self.expires_at.map_or(until, |first| first.min(until)));
             }
@@ -356,6 +361,7 @@ async fn process(
     now: Timestamp,
 ) -> Result<(), Error> {
     let ids = waiting.iter().map(|(id, _)| *id).collect();
+    let organisations = organisations_of(&waiting);
     // What was taken is counted by the hour as the envelopes leave the Backlog.
     let first_received = waiting.iter().map(|(_, it)| it.received_at).min();
     let find_known = move |main: &Transaction<'_>| {
@@ -377,19 +383,29 @@ async fn process(
     };
     let first_log_day = logs.first_day();
     logs.store(&storage, &live).await?;
+    let stored = |what, day| {
+        for &organisation in &organisations {
+            keeping.stored(organisation, what, day);
+        }
+    };
     if let Some(day) = first_log_day {
-        keeping.stored(Stored::Logs, day);
+        stored(Stored::Logs, day);
     }
     let first_arrival = events.iter().map(NewEvent::received_at).min();
     let store = move |main: &Transaction<'_>| events::store(main, &events, now);
     storage.write_processed(ids, store, |_| {}).await?;
     if let Some(arrival) = first_arrival {
-        keeping.stored(Stored::Events, Day::of(arrival));
+        stored(Stored::Events, Day::of(arrival));
     }
     if let Some(received_at) = first_received {
-        keeping.stored(Stored::Taken, Day::of(received_at));
+        stored(Stored::Taken, Day::of(received_at));
     }
     Ok(())
+}
+
+/// The Organisations that sent `waiting`, each once.
+fn organisations_of(waiting: &[(i64, Arc<Envelope>)]) -> BTreeSet<i64> {
+    waiting.iter().map(|(_, it)| it.organisation_id).collect()
 }
 
 /// Reads what is in the envelopes, and saves the payloads of the Events. Those of the envelopes in `known`

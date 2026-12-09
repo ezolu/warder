@@ -104,6 +104,14 @@ impl LimitsAnswer {
         Self(Answering::Later(Box::pin(answer)))
     }
 
+    /// The answer, if it is there without waiting.
+    pub(crate) fn at_once(self) -> Result<Result<Limits, Unreadable>, Self> {
+        match self.0 {
+            Answering::Now(limits) => Ok(limits.map(Limits::checked)),
+            later => Err(Self(later)),
+        }
+    }
+
     /// Waits for the answer for up to [`LIMITS_WAIT`] of `clock`.
     pub(crate) async fn within(
         self,

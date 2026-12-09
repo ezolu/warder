@@ -173,7 +173,14 @@ impl Server {
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let data_dir = config.data_dir.clone();
         let disk = config.disk.clone();
-        let keeping = Keeping::load(storage.clone(), clock.clone(), config.disk, data_dir).await?;
+        let keeping = Keeping::load(
+            storage.clone(),
+            clock.clone(),
+            config.disk,
+            data_dir,
+            config.extension.clone(),
+        )
+        .await?;
         let backups = Backups::load(
             storage.clone(),
             clock.clone(),

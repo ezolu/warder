@@ -119,12 +119,12 @@ pub fn forget(main: &Transaction<'_>, file: LogFile, most: usize) -> Result<usiz
     Ok(deleted + main.prepare_cached(sql)?.execute((project_id, start))?)
 }
 
-/// The days of Logs before `before` that have counts, by the number of their last batch that was counted.
-pub fn counted_before(main: &Transaction<'_>, before: Day) -> Result<Vec<LogFile>, Error> {
+/// The days of Logs that have counts, by the number of their last batch that was counted, the oldest first.
+pub fn days_counted(main: &Transaction<'_>) -> Result<Vec<LogFile>, Error> {
     let mut query = main.prepare_cached(
-        "SELECT project_id, day_at FROM counted_logs WHERE day_at < ?1 ORDER BY day_at, project_id",
+        "SELECT project_id, day_at FROM counted_logs ORDER BY day_at, project_id",
     )?;
-    let found = query.query_map([before.start_in_milliseconds()], |row| {
+    let found = query.query_map([], |row| {
         let day_at = row.get::<_, i64>(1)?;
         let day = timestamp(1, day_at).map(Day::of)?;
         Ok(LogFile {
@@ -133,16 +133,6 @@ pub fn counted_before(main: &Transaction<'_>, before: Day) -> Result<Vec<LogFile
         })
     })?;
     Ok(found.collect::<Result<_, _>>()?)
-}
-
-/// The first day of Logs that has counts, if any has.
-pub fn first_counted(main: &Transaction<'_>) -> Result<Option<Day>, Error> {
-    let sql = "SELECT min(day_at) FROM counted_logs";
-    let first: Option<i64> = main.prepare_cached(sql)?.query_row([], |row| row.get(0))?;
-    Ok(first
-        .map(|day_at| timestamp(0, day_at))
-        .transpose()?
-        .map(Day::of))
 }
 
 /// Adds the counts of some files, each with the Organisation that it belongs to.

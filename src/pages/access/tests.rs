@@ -128,7 +128,13 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let projects = projects.await.unwrap();
     let disk = Arc::new(SystemDisk);
     let data = data_dir.path().to_owned();
-    let keeping = Keeping::load(storage.clone(), clock.clone(), disk.clone(), data);
+    let keeping = Keeping::load(
+        storage.clone(),
+        clock.clone(),
+        disk.clone(),
+        data,
+        Arc::new(NoExtension),
+    );
     let keeping = keeping.await.unwrap();
     let settings = BackupSettings {
         daily: false,

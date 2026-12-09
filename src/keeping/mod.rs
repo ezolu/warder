@@ -1,5 +1,5 @@
 //! How long data is kept, and the limits that protect the server's disk (ADRs 0008, 0014 and 0018). The Operator sets
-//! both.
+//! both, and an Extension can set other Retention periods for each Organisation (ADR 0017).
 //!
 //! Events are kept for their Retention period, and so are runs and the counts of what SDKs dropped. Logs are kept for
 //! theirs, in whole days. One task, [`Expiring`], deletes what is older, in small steps between which the writer saves
@@ -10,6 +10,7 @@ mod disk;
 mod expiring;
 
 use std::{
+    collections::HashMap,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
@@ -25,6 +26,7 @@ pub use self::{
 };
 use crate::{
     Clock,
+    extension::{Extension, Limits},
     storage::{self, Day, Storage},
     usage,
 };
@@ -64,6 +66,22 @@ impl Default for Settings {
 impl Settings {
     /// The most days that data may be kept.
     pub const MOST_DAYS: u32 = 3650;
+
+    /// The Retention periods of an Organisation that an Extension gave `limits`, or the installation's.
+    fn periods(&self, limits: Option<Limits>) -> Periods {
+        let limits = limits.unwrap_or_default();
+        Periods {
+            event_days: limits.event_days.unwrap_or(self.event_days),
+            log_days: limits.log_days.unwrap_or(self.log_days),
+        }
+    }
+}
+
+/// How many whole days the data of one Organisation is kept.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Periods {
+    event_days: u32,
+    log_days: u32,
 }
 
 /// When a limit was found reached.
@@ -107,6 +125,10 @@ struct Inner {
     cap_checked_at: Mutex<Option<Timestamp>>,
     /// Holds a permit once the next expiry may be due sooner.
     sooner: Notify,
+    extension: Arc<dyn Extension>,
+    /// What the Extension last said of the limits of each Organisation that it was asked about, or `None` if they could
+    /// not be read. Expiry asks again each time it runs; this only says when it is due.
+    limits: Mutex<HashMap<i64, Option<Limits>>>,
 }
 
 impl Keeping {
@@ -116,6 +138,7 @@ impl Keeping {
         clock: Clock,
         disk: Arc<dyn Disk>,
         data_dir: PathBuf,
+        extension: Arc<dyn Extension>,
     ) -> Result<Self, storage::Error> {
         let read = |main: &Transaction<'_>| {
             let reached = main
@@ -139,6 +162,8 @@ impl Keeping {
             due: Mutex::new(Some(now)),
             cap_checked_at: Mutex::default(),
             sooner: Notify::new(),
+            extension,
+            limits: Mutex::default(),
         })))
     }
 
@@ -225,13 +250,14 @@ impl Keeping {
         *lock(&self.0.cap_reached_at)
     }
 
-    /// Something was stored whose day is `day`. It expires once its Retention period is over, and Logs can be over the
-    /// Log disk cap sooner.
-    pub fn stored(&self, what: Stored, day: Day) {
+    /// Something of `organisation` was stored whose day is `day`. It expires once its Retention period is over, and Logs
+    /// can be over the Log disk cap sooner.
+    pub fn stored(&self, organisation: i64, what: Stored, day: Day) {
         let settings = self.settings();
+        let periods = settings.periods(self.last_limits(organisation));
         let days = match what {
-            Stored::Events => settings.event_days,
-            Stored::Logs => settings.log_days,
+            Stored::Events => periods.event_days,
+            Stored::Logs => periods.log_days,
             Stored::Taken => usage::DAYS_OF_HOURS,
         };
         let mut due = expires(day, days);
@@ -242,6 +268,23 @@ impl Keeping {
             due = due.min(cap_due);
         }
         self.due_by(due);
+    }
+
+    /// What the Extension last said of the limits of `organisation`. If it was never asked, it is asked now, and if it
+    /// cannot answer at once, expiry is due now to ask it.
+    fn last_limits(&self, organisation: i64) -> Option<Limits> {
+        if let Some(limits) = lock(&self.0.limits).get(&organisation) {
+            return *limits;
+        }
+        let limits = match self.0.extension.limits(organisation).at_once() {
+            Ok(limits) => limits.ok(),
+            Err(_later) => {
+                self.due_by(self.0.clock.now());
+                None
+            }
+        };
+        lock(&self.0.limits).insert(organisation, limits);
+        limits
     }
 
     /// The next expiry is due by `time` at the latest.

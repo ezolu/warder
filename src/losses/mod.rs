@@ -6,7 +6,7 @@
 mod names;
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, PoisonError},
     time::Duration,
 };
@@ -276,41 +276,52 @@ impl Losses {
             }
             Ok::<_, storage::Error>(())
         };
-        let dropped = counts.keys().filter(|key| key.lost_by == LostBy::Sdk);
-        let first = dropped.map(|key| key.period_at).min();
+        // The first period of each Organisation.
+        let mut first: BTreeMap<i64, i64> = BTreeMap::new();
+        for key in counts.keys().filter(|key| key.lost_by == LostBy::Sdk) {
+            let at = first.entry(key.organisation_id).or_insert(key.period_at);
+            *at = (*at).min(key.period_at);
+        }
         let saved = self.storage.write(save).await;
-        match (&saved, first) {
-            (Err(_), _) => self.unsaved.add(counts),
-            (Ok(()), Some(first)) => {
-                // They follow the Events' Retention period.
-                let first = Timestamp::from_millisecond(first).unwrap_or(Timestamp::MIN);
-                self.keeping.stored(Stored::Events, Day::of(first));
+        match &saved {
+            Err(_) => self.unsaved.add(counts),
+            Ok(()) => {
+                for (organisation, first) in first {
+                    // They follow the Events' Retention period.
+                    let first = Timestamp::from_millisecond(first).unwrap_or(Timestamp::MIN);
+                    self.keeping
+                        .stored(organisation, Stored::Events, Day::of(first));
+                }
             }
-            (Ok(()), None) => {}
         }
         saved
     }
 }
 
-/// Deletes the counts of `?1` from before `?2`, at most `?3` of them.
+/// Deletes the counts of what SDKs dropped for the Project `?1` from before `?2`, at most `?3` of them.
 pub(crate) const EXPIRED_DROPPED: &str =
     "DELETE FROM losses WHERE (project_id, lost_by, period_at, category, reason) IN (
         SELECT project_id, lost_by, period_at, category, reason FROM losses
-        WHERE lost_by = ?1 AND period_at < ?2 LIMIT ?3)";
+        WHERE project_id = ?1 AND lost_by = 'sdk' AND period_at < ?2 LIMIT ?3)";
 
-/// Deletes up to `most` of the counts of what SDKs dropped from before `before`, in milliseconds since 1970. They follow
-/// the Events' Retention period (ADR 0008). Returns how many it deleted: fewer than `most` once none are left.
-pub fn expire_dropped(main: &Transaction<'_>, before: i64, most: usize) -> rusqlite::Result<usize> {
-    let sdk = LostBy::Sdk.name();
+/// Deletes up to `most` of the counts of what SDKs dropped for `project` from before `before`, in milliseconds since
+/// 1970. They follow the Events' Retention period (ADR 0008). Returns how many it deleted: fewer than `most` once none
+/// are left.
+pub fn expire_dropped(
+    main: &Transaction<'_>,
+    project: i64,
+    before: i64,
+    most: usize,
+) -> rusqlite::Result<usize> {
     main.prepare_cached(EXPIRED_DROPPED)?
-        .execute((sdk, before, most as i64))
+        .execute((project, before, most as i64))
 }
 
-/// When the first period began of which the SDKs' drops are counted, in milliseconds since 1970.
-pub fn oldest_dropped(main: &Transaction<'_>) -> rusqlite::Result<Option<i64>> {
-    let sql = "SELECT min(period_at) FROM losses WHERE lost_by = ?1";
+/// When the first period began of which the SDKs' drops are counted for `project`, in milliseconds since 1970.
+pub fn oldest_dropped(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Option<i64>> {
+    let sql = "SELECT min(period_at) FROM losses WHERE project_id = ?1 AND lost_by = ?2";
     main.prepare_cached(sql)?
-        .query_row([LostBy::Sdk.name()], |row| row.get(0))
+        .query_row((project, LostBy::Sdk.name()), |row| row.get(0))
 }
 
 impl Unsaved {

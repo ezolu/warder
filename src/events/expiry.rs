@@ -33,22 +33,30 @@ pub fn expire(
     Ok(events.len())
 }
 
-/// Deletes up to `most` of the names of Environments that no Event has brought since before `before`, so that the filters
-/// stop offering them. Returns how many it deleted.
-pub fn forget_names(main: &Transaction<'_>, before: i64, most: usize) -> rusqlite::Result<usize> {
-    let sql = "DELETE FROM event_names WHERE id IN (SELECT id FROM event_names WHERE seen_at < ?1 LIMIT ?2)";
-    main.prepare_cached(sql)?.execute((before, most as i64))
+/// Deletes up to `most` of the names of Environments of `project` that no Event has brought since before `before`, so
+/// that the filters stop offering them. Returns how many it deleted.
+pub fn forget_names(
+    main: &Transaction<'_>,
+    project: i64,
+    before: i64,
+    most: usize,
+) -> rusqlite::Result<usize> {
+    let sql = "DELETE FROM event_names WHERE id IN (
+        SELECT id FROM event_names WHERE project_id = ?1 AND seen_at < ?2 LIMIT ?3)";
+    main.prepare_cached(sql)?
+        .execute((project, before, most as i64))
 }
 
-/// When the Event that arrived first of those that are kept arrived, or the oldest name was last seen, in milliseconds
-/// since 1970, of the Projects that are not being purged at `now`.
-pub fn oldest(main: &Transaction<'_>, now: i64) -> rusqlite::Result<Option<i64>> {
-    main.prepare_cached(
-        "SELECT min(oldest) FROM (
-            SELECT (SELECT min(received_at) FROM events WHERE project_id = projects.id) AS oldest
-            FROM projects WHERE purge_from IS NULL OR purge_from > ?1
-            UNION ALL SELECT min(seen_at) FROM event_names
-        )",
-    )?
-    .query_row([now], |row| row.get(0))
+/// When the Event of `project` that arrived first of those that are kept arrived, in milliseconds since 1970.
+pub fn oldest(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Option<i64>> {
+    let sql = "SELECT min(received_at) FROM events WHERE project_id = ?1";
+    main.prepare_cached(sql)?
+        .query_row([project], |row| row.get(0))
+}
+
+/// When the oldest name of an Environment of `project` was last seen, in milliseconds since 1970.
+pub fn oldest_name(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Option<i64>> {
+    let sql = "SELECT min(seen_at) FROM event_names WHERE project_id = ?1";
+    main.prepare_cached(sql)?
+        .query_row([project], |row| row.get(0))
 }

@@ -40,7 +40,7 @@ async fn what_expires_is_found_by_an_index() {
         let queries: [(&str, &str); 4] = [
             (events::expiry::EXPIRED, "INDEX events_by_arrival"),
             (cron_monitors::expiry::EXPIRED, "INDEX runs_by_start"),
-            (losses::EXPIRED_DROPPED, "INDEX losses_by_period"),
+            (losses::EXPIRED_DROPPED, "PRIMARY KEY"),
             (usage::EXPIRED, "PRIMARY KEY"),
         ];
         for (sql, index) in queries {
