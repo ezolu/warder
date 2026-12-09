@@ -130,8 +130,9 @@ fn record(
     if environment.stopped_at.is_some_and(|stopped| now < stopped) {
         // It is from before that, and only the next one starts it again.
         environment.expect(main, &monitor, None)?;
-    } else if is_archived(main, environment.project_id)? {
-        // It arrived before the Project was archived. Only one after unarchiving starts it again (ADR 0012).
+    } else if is_closed(main, environment.project_id)? {
+        // It arrived before the Project was archived or deleted. Only one after unarchiving or restoring it starts it
+        // again (ADRs 0012 and 0013).
         environment.expect(main, &monitor, None)?;
     } else if environment.next_at.is_none() {
         let next = monitor.times().and_then(|times| times.next(now));
@@ -463,8 +464,9 @@ fn find_run(
     Ok(found.optional()?)
 }
 
-/// Whether the Project with the id `project` is archived.
-fn is_archived(main: &Transaction<'_>, project: i64) -> rusqlite::Result<bool> {
-    let sql = "SELECT 1 FROM projects WHERE id = ?1 AND archived_at IS NOT NULL";
+/// Whether the Project with the id `project` is archived or pending deletion.
+fn is_closed(main: &Transaction<'_>, project: i64) -> rusqlite::Result<bool> {
+    let sql = "SELECT 1 FROM projects
+        WHERE id = ?1 AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)";
     main.prepare_cached(sql)?.exists([project])
 }

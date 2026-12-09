@@ -13,6 +13,7 @@ use axum::{
     http::{StatusCode, request::Parts},
     response::{IntoResponse, Response},
 };
+use jiff::Timestamp;
 use serde::Deserialize;
 
 use self::snippets::Snippet;
@@ -27,10 +28,11 @@ use super::{
 };
 use crate::{
     events::{EventId, hex_id},
-    links::Link,
+    links::{Link, Links},
     losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
-    people::{LONGEST_NAME, Member, Role},
-    projects::{Key, NameError, Project},
+    mailer::{Email, Mailer},
+    people::{LONGEST_NAME, Member, Organisation, ProofError, Role, Typed, Unproved},
+    projects::{DeleteError, Deletion, Key, NameError, PENDING_FOR, Project},
     storage::Day,
 };
 
@@ -52,6 +54,10 @@ impl FromRequestParts<App> for OpenProject {
         let member = Member::from_request_parts(parts, app).await?;
         let project = app.projects.find(&member.organisation, id).await?;
         let project = project.ok_or(Failure::NotFound)?;
+        // The check in front of the route has drawn the closed page already, unless it was deleted just now.
+        if project.deleted.is_some() {
+            return Err(Failure::NotFound);
+        }
         let all = app.projects.all(&member.organisation).await?;
         let refused = app.losses.refused_lately(&project).await?;
         Ok(Self {
@@ -232,6 +238,10 @@ impl Member {
     fn runs_projects(&self) -> bool {
         self.role >= Role::Admin
     }
+
+    fn deletes_projects(&self) -> bool {
+        self.role >= Role::Owner
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -271,9 +281,10 @@ pub fn first<'a>(visit: &'a Visit, member: &'a Member) -> FirstProject<'a> {
 enum Shown {
     Active,
     Archived,
+    PendingDeletion,
 }
 
-/// The same, as `show` in the address of the list. Anything else than `archived` is the active ones.
+/// The same, as `show` in the address of the list: `archived` or `pending`. Anything else is the active ones.
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Showing {
@@ -290,6 +301,8 @@ struct List<'a> {
     projects: &'a [Project],
     active: usize,
     archived: usize,
+    pending: usize,
+    now: Timestamp,
     fields: [Field<'a>; 1],
     /// Whether the form to create one is open from the start.
     is_creating: bool,
@@ -306,6 +319,14 @@ struct Settings<'a> {
     may_change: bool,
     fields: [Field<'a>; 1],
     limit_fields: [Field<'a>; 1],
+    /// Those to delete it, for an Owner.
+    delete_fields: Vec<Field<'a>>,
+    /// Whether the form to delete it is open from the start, because it was refused.
+    is_deleting: bool,
+    /// When it would be purged if it were deleted now.
+    purged_at: Timestamp,
+    /// Whether the Owners are emailed when it is deleted.
+    can_email: bool,
     /// `None` without an active key.
     dsn: Option<&'a str>,
     snippets: Vec<Snippet>,
@@ -332,11 +353,40 @@ fn limit_field<'a>(typed: &'a str, problem: Option<&'a str>) -> [Field<'a>; 1] {
 enum Refused<'a> {
     Name(&'a str, &'a str),
     RateLimit(&'a str, &'a str),
+    /// The name typed to delete it, with what is wrong with it or with the proof.
+    Delete(&'a str, Option<&'a str>, Option<Unproved>),
+}
+
+/// The fields to delete a Project: its name, the password, and a code if the Member uses 2FA.
+fn delete_fields<'a>(
+    member: &Member,
+    typed: &'a str,
+    wrong_name: Option<&'a str>,
+    unproved: Option<Unproved>,
+) -> Vec<Field<'a>> {
+    let (wrong_password, wrong_code) = match unproved {
+        Some(Unproved::WrongPassword) => (unproved, None),
+        _ => (None, unproved),
+    };
+    let name = Field::new("Name of the Project", "name", "text", "off")
+        .id("name-to-delete")
+        .value(typed)
+        .help("Type it exactly as it is shown above.")
+        .problem(wrong_name);
+    let password = Field::new("Your password", "password", "password", "current-password")
+        .id("password-to-delete")
+        .problem(wrong_password.map(Unproved::explained));
+    let code = Field::new("2FA code", "code", "text", "one-time-code")
+        .id("code-to-delete")
+        .help("From your app, or a recovery code.")
+        .problem(wrong_code.map(Unproved::explained));
+    let code = member.user.uses_2fa.then_some(code);
+    focus_on_problem([name, password].into_iter().chain(code).collect())
 }
 
 impl List<'_> {
     /// The choices of what to show, each with its name, how many there are, its link, and whether it is shown.
-    fn choices(&self) -> [(&'static str, usize, Link, bool); 2] {
+    fn choices(&self) -> [(&'static str, usize, Link, bool); 3] {
         let link = |address| {
             let links = &self.visit.links;
             links.in_organisation(&self.member.organisation, address)
@@ -354,9 +404,41 @@ impl List<'_> {
                 link("/projects?show=archived"),
                 self.shown == Shown::Archived,
             ),
+            (
+                "Pending deletion",
+                self.pending,
+                link(PENDING),
+                self.shown == Shown::PendingDeletion,
+            ),
         ]
     }
+
+    /// When a Project that is pending deletion is purged, and how many days are left until then: "8 Jan 2030, 00:00 UTC
+    /// (7 days left)". `None` once it is due.
+    fn purged(&self, project: &Project) -> Option<String> {
+        let purged_at = project.purged_at()?;
+        let left = purged_at.duration_since(self.now).as_secs();
+        if left <= 0 {
+            return None;
+        }
+        let days = (left + DAY - 1) / DAY;
+        let days = if days == 1 {
+            "1 day left".to_owned()
+        } else {
+            format!("{days} days left")
+        };
+        Some(format!("{} ({days})", date(&purged_at)))
+    }
 }
+
+/// In seconds.
+const DAY: i64 = 24 * 60 * 60;
+
+/// How many days a deleted Project is pending deletion.
+const PENDING_DAYS: i64 = PENDING_FOR.as_hours() / 24;
+
+/// The address of the list of the Projects that are pending deletion.
+const PENDING: &str = "/projects?show=pending";
 
 pub async fn list(
     State(app): State<App>,
@@ -366,6 +448,7 @@ pub async fn list(
 ) -> Result<Response, Failure> {
     let shown = match show.as_str() {
         "archived" => Shown::Archived,
+        "pending" => Shown::PendingDeletion,
         _ => Shown::Active,
     };
     draw_list(&app, &visit, &member, shown, "", None).await
@@ -400,13 +483,17 @@ async fn draw_list(
     typed: &str,
     problem: Option<&str>,
 ) -> Result<Response, Failure> {
-    let all = app.projects.with_archived(&member.organisation).await?;
-    let (archived, active): (Vec<_>, Vec<_>) = all
+    let all = app.projects.every(&member.organisation).await?;
+    let (pending, rest): (Vec<_>, Vec<_>) = all
+        .into_iter()
+        .partition(|project| project.deleted.is_some());
+    let (archived, active): (Vec<_>, Vec<_>) = rest
         .into_iter()
         .partition(|project| project.archived.is_some());
     let projects = match shown {
         Shown::Active => &active,
         Shown::Archived => &archived,
+        Shown::PendingDeletion => &pending,
     };
     let list = List {
         visit,
@@ -415,6 +502,8 @@ async fn draw_list(
         projects,
         active: active.len(),
         archived: archived.len(),
+        pending: pending.len(),
+        now: app.clock.now(),
         fields: name_field(typed, problem),
         is_creating: problem.is_some(),
     };
@@ -522,6 +611,151 @@ pub async fn unarchive(
     Ok(back_to_settings(&app, &member, &open))
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct DeleteFields {
+    name: String,
+    password: String,
+    code: String,
+}
+
+pub async fn delete(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    open: OpenProject,
+    Form(DeleteFields {
+        name,
+        password,
+        code,
+    }): Form<DeleteFields>,
+) -> Result<Response, Failure> {
+    let refuse = async |wrong_name, unproved| {
+        let refused = Some(Refused::Delete(&name, wrong_name, unproved));
+        let page = draw_settings(&app, &visit, &member, &open, refused).await?;
+        Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
+    };
+    const WRONG_NAME: &str = "Type the name exactly as it is shown.";
+    // Before the password is checked, which takes a while.
+    if name.trim() != open.project.name {
+        return refuse(Some(WRONG_NAME), None).await;
+    }
+    let proof = match app.people.prove(&member, Typed { password, code }).await {
+        Ok(proof) => proof,
+        Err(ProofError::Unproved(why)) => return refuse(None, Some(why)).await,
+        Err(ProofError::Gone) => return Err(Failure::Forbidden),
+        Err(ProofError::Storage(error)) => return Err(error.into()),
+    };
+    let (mailer, links) = (app.mailer.clone(), app.links.clone());
+    let organisation = member.organisation.clone();
+    let tell = move |deletion: &Deletion| {
+        if let Some(mailer) = mailer {
+            tell_owners(&mailer, &links, &organisation, deletion);
+        }
+    };
+    let services = (&app.cron_monitors, &app.channels);
+    let deleting = app
+        .projects
+        .delete(&open.project, &name, proof, services, tell);
+    match deleting.await {
+        Ok(_) => Ok(redirect(
+            &app.links.in_organisation(&member.organisation, PENDING),
+        )),
+        Err(DeleteError::WrongName) => refuse(Some(WRONG_NAME), None).await,
+        Err(DeleteError::Unproved(why)) => refuse(None, Some(why)).await,
+        Err(DeleteError::Forbidden | DeleteError::Gone) => Err(Failure::Forbidden),
+        Err(DeleteError::Storage(error)) => Err(error.into()),
+    }
+}
+
+/// Emails every Owner who deleted the Project, and until when it can be restored.
+fn tell_owners(mailer: &Mailer, links: &Links, organisation: &Organisation, deletion: &Deletion) {
+    let Deletion { project, owners } = deletion;
+    let (Some(deleted), Some(purged_at)) = (&project.deleted, project.purged_at()) else {
+        return;
+    };
+    let pending = links.with_origin(&links.in_organisation(organisation, PENDING));
+    let (by, name, last_day) = (&deleted.by, &project.name, purged_at.strftime("%-d %b %Y"));
+    let text = format!(
+        "{by} deleted the Project {name} of {} on {}.\n\n\
+        Its pages are closed, and it takes no new data. Any Owner can restore it as it was, with the same DSN, \
+        until {}. That is the last day; then it is purged for good.\n\n\
+        To restore it, open the Projects that are pending deletion:\n\
+        {pending}\n",
+        organisation.name,
+        date(&deleted.at),
+        date(&purged_at),
+    );
+    let subject = format!("{by} deleted the Project {name}; it can be restored until {last_day}");
+    for to in owners {
+        let email = Email {
+            to: to.clone(),
+            subject: subject.clone(),
+            text: text.clone(),
+        };
+        mailer.send(async { Some(email) });
+    }
+}
+
+/// The Project in the address, which must be pending deletion, and only an Owner restores it. Every other page of it
+/// is closed (ADR 0013).
+pub async fn restore(
+    State(app): State<App>,
+    member: Member,
+    ProjectId(id): ProjectId,
+) -> Result<Response, Failure> {
+    let project = app.projects.find(&member.organisation, id).await?;
+    let project = project.ok_or(Failure::NotFound)?;
+    // If it was restored meanwhile, or is due to be purged, the list shows it.
+    let shown = match app.projects.restore(&project, &member).await? {
+        true if project.archived.is_some() => "/projects?show=archived",
+        true => "/projects",
+        false => PENDING,
+    };
+    Ok(redirect(
+        &app.links.in_organisation(&member.organisation, shown),
+    ))
+}
+
+/// The id of a Project in an address, as `{project}`, for the one route that does not open it.
+pub struct ProjectId(i64);
+
+impl FromRequestParts<App> for ProjectId {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
+        id_in_address(parts, app, "project").await.map(Self)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "projects/closed.html")]
+struct Closed<'a> {
+    visit: &'a Visit,
+    member: &'a Member,
+    project: &'a Project,
+}
+
+/// What every address of a Project that is pending deletion answers, whoever opens it.
+pub async fn closed(app: &App, visit: &Visit, member: &Member, id: i64) -> Response {
+    let found = app.projects.find(&member.organisation, id).await;
+    let project = match found {
+        Ok(Some(project)) if project.deleted.is_some() => project,
+        Ok(_) => return Failure::NotFound.into_response(),
+        Err(error) => return Failure::from(error).into_response(),
+    };
+    let closed = Closed {
+        visit,
+        member,
+        project: &project,
+    };
+    let title = format!("{} is pending deletion", project.name);
+    match frames::signed_in(visit, member, None, &title, &closed) {
+        Ok(page) => (StatusCode::NOT_FOUND, page).into_response(),
+        Err(failure) => failure.into_response(),
+    }
+}
+
 fn back_to_settings(app: &App, member: &Member, open: &OpenProject) -> Response {
     let address = open.project.address("settings");
     redirect(&app.links.in_organisation(&member.organisation, &address))
@@ -538,10 +772,16 @@ async fn draw_settings(
     let limit = project.rate_limit.map(|limit| limit.to_string());
     let mut fields = name_field(&project.name, None);
     let mut limit_fields = limit_field(limit.as_deref().unwrap_or_default(), None);
+    let mut delete = delete_fields(member, "", None, None);
+    let mut is_deleting = false;
     match refused {
         Some(Refused::Name(typed, problem)) => fields = name_field(typed, Some(problem)),
         Some(Refused::RateLimit(typed, problem)) => {
             limit_fields = limit_field(typed, Some(problem));
+        }
+        Some(Refused::Delete(typed, wrong_name, unproved)) => {
+            delete = delete_fields(member, typed, wrong_name, unproved);
+            is_deleting = true;
         }
         None => {}
     }
@@ -561,6 +801,10 @@ async fn draw_settings(
         may_change: member.runs_projects() && project.archived.is_none(),
         fields,
         limit_fields,
+        delete_fields: delete,
+        is_deleting,
+        purged_at: app.clock.now() + PENDING_FOR,
+        can_email: app.mailer.is_some(),
         dsn: dsn.as_deref(),
         snippets: dsn.as_deref().map(snippets::all).unwrap_or_default(),
         keys,

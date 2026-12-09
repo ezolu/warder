@@ -70,6 +70,7 @@ const ISSUES: &str = "/projects/1/issues?state=all";
 const LOGS: &str = "/projects/1/logs?q=card";
 const SETTINGS: &str = "/projects/1/settings";
 const NOTIFICATIONS: &str = "/projects/1/notifications";
+const PENDING: &str = "/projects?show=pending";
 
 /// What someone types: the names of the fields, and their values.
 type Typed = &'static [(&'static str, &'static str)];
@@ -89,6 +90,9 @@ const STEPS: &[Step] = &[
     ("POST /projects/{project}/keys", RUN_PROJECTS, SETTINGS, "Create key", &[]),
     ("POST /projects/{project}/archive", RUN_PROJECTS, SETTINGS, "Archive Project", &[]),
     ("POST /projects/{project}/unarchive", RUN_PROJECTS, SETTINGS, "Unarchive Project", &[]),
+    ("POST /projects/{project}/delete", CHANGE_ORGANISATION, SETTINGS, "Delete Project",
+        &[("name", "Shop"), ("password", PASSWORD)]),
+    ("POST /projects/{project}/restore", CHANGE_ORGANISATION, PENDING, "Restore", &[]),
     ("POST /issues", READ, ALL_ISSUES, "Search", &[("q", "broke")]),
     ("POST /projects/{project}/issues", READ, ISSUES, "Search", &[("q", "broke")]),
     ("POST /issues/state", WORK, ALL_ISSUES, "Resolve selected", &[("issue", "1:1")]),
@@ -758,47 +762,34 @@ const SEARCHES: [&str; 2] = [
     "POST /projects/{project}/logs",
 ];
 
-/// Where a Project is archived and unarchived.
-const ARCHIVING: [&str; 2] = [
+/// Where a Project is archived and unarchived, deleted and restored.
+const ARCHIVING: [&str; 4] = [
     "POST /projects/{project}/archive",
     "POST /projects/{project}/unarchive",
+    "POST /projects/{project}/delete",
+    "POST /projects/{project}/restore",
 ];
 
-#[tokio::test]
-async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_would() {
-    let server = TestServer::start().await;
-    let (mut amira, _) = set_up(&server).await;
-    let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
-    let event = json!({ "message": "It broke", "release": "1.0.0" });
-    sdk.capture(&event_id(1), &event).await;
-    sdk.log(&[log(0.0, "The card was declined")]).await;
-    let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
-    sdk.check_in(&json!({ "monitor_slug": "backup", "status": "ok", "monitor_config": schedule }))
-        .await;
-    open_until_it_shows(&mut amira, "/projects/1/cron-monitors", "backup").await;
-    let pages = pages(&server, &mut amira).await;
-    let notifications = amira.open(NOTIFICATIONS).await;
-    let named = [("name", "Rule")];
-    let rule = amira
-        .submit(&notifications, "Save new Alert rule", &named)
-        .await;
-    rule.shows("The Alert rule was saved.");
-    for button in ["Add Label", "Save search"] {
-        do_as_owner(&mut amira, button).await;
-    }
-    let routes = server.routes();
+/// The one address of a Project that is open while it is pending deletion.
+const RESTORE: &str = "POST /projects/{project}/restore";
 
-    // Every form that changes the Project or what it holds, as an Owner has it before.
+/// Every form sent to an address of Project 1 but those in `left_out`, as `owner` has it now: its route, its action and
+/// what it sends. Fails if an address of a Project is neither among them nor left out.
+async fn forms_of_project(
+    owner: &mut Browser,
+    routes: &[String],
+    left_out: &[&str],
+) -> Vec<(&'static str, String, Fields)> {
+    let amira = owner;
     let mut forms: Vec<(&str, String, Fields)> = Vec::new();
     let of_project = STEPS.iter().filter(|step| step.0.contains("{project}"));
-    for (route, _, address, button, fields) in
-        of_project.filter(|step| !SEARCHES.contains(&step.0) && !ARCHIVING.contains(&step.0))
+    for (route, _, address, button, fields) in of_project.filter(|step| !left_out.contains(&step.0))
     {
         let page = amira.open(address).await;
         if forms.iter().any(|form| form.0 == *route) {
             continue;
         }
-        // Only offered without an active key.
+        // Only offered without an active key, or while it is archived.
         let (action, form) = match page.offers(button) {
             true => page.form(button),
             false => (
@@ -832,17 +823,50 @@ async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_wou
             form.into_iter().chain(typed(fields)).collect(),
         ));
     }
-    let refused: BTreeSet<&str> = forms.iter().map(|form| form.0).collect();
+    let found: BTreeSet<&str> = forms.iter().map(|form| form.0).collect();
     let answered = routes.iter().map(String::as_str);
-    let left_out: Vec<_> = answered
+    let unsaid: Vec<_> = answered
         .filter(|route| route.starts_with("POST /projects/{project}/"))
-        .filter(|route| !refused.contains(route))
-        .filter(|route| !SEARCHES.contains(route) && !ARCHIVING.contains(route))
+        .filter(|route| !found.contains(route) && !left_out.contains(route))
         .collect();
-    assert!(
-        left_out.is_empty(),
-        "say here whether {left_out:?} changes a Project"
-    );
+    assert!(unsaid.is_empty(), "say here what {unsaid:?} does");
+    forms
+}
+
+/// Sets up Project 1 with something on every page, as Amira, and returns her browser and those pages.
+async fn filled(server: &TestServer) -> (Browser, Vec<(&'static str, Who, String)>) {
+    let (mut amira, _) = set_up(server).await;
+    let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
+    let event = json!({ "message": "It broke", "release": "1.0.0" });
+    sdk.capture(&event_id(1), &event).await;
+    sdk.log(&[log(0.0, "The card was declined")]).await;
+    let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
+    sdk.check_in(&json!({ "monitor_slug": "backup", "status": "ok", "monitor_config": schedule }))
+        .await;
+    open_until_it_shows(&mut amira, "/projects/1/cron-monitors", "backup").await;
+    let pages = pages(server, &mut amira).await;
+    let notifications = amira.open(NOTIFICATIONS).await;
+    let named = [("name", "Rule")];
+    let rule = amira
+        .submit(&notifications, "Save new Alert rule", &named)
+        .await;
+    rule.shows("The Alert rule was saved.");
+    for button in ["Add Label", "Save search"] {
+        do_as_owner(&mut amira, button).await;
+    }
+    (amira, pages)
+}
+
+#[tokio::test]
+async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_would() {
+    let server = TestServer::start().await;
+    let (mut amira, pages) = filled(&server).await;
+    let routes = server.routes();
+
+    // Every form that changes the Project or what it holds, as an Owner has it before.
+    let left_out: Vec<_> = SEARCHES.iter().chain(&ARCHIVING).copied().collect();
+    let forms = forms_of_project(&mut amira, routes, &left_out).await;
+    let refused: BTreeSet<&str> = forms.iter().map(|form| form.0).collect();
 
     let settings = amira.open(SETTINGS).await;
     let archived = amira.submit(&settings, "Archive Project", &[]).await;
@@ -905,4 +929,85 @@ async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_wou
         .submit(&unarchived, "Save name", &[("name", "Till")])
         .await;
     renamed.shows("<h1>Till settings</h1>");
+}
+
+#[tokio::test]
+async fn nobody_opens_a_project_pending_deletion_but_an_owner_restores_it() {
+    let server = TestServer::start().await;
+    let (mut amira, pages) = filled(&server).await;
+    let routes = server.routes();
+    // Every form sent to it, as an Owner has it before.
+    let forms = forms_of_project(&mut amira, routes, &[RESTORE]).await;
+    let mut people = Vec::new();
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let browser = join(&server, &mut amira, (role, &email), &stored).await;
+        people.push((role, browser));
+    }
+
+    let settings = amira.open(SETTINGS).await;
+    let typed = [("name", "Shop"), ("password", PASSWORD)];
+    let deleted = amira.submit(&settings, "Delete Project", &typed).await;
+    deleted.shows("Deleted by Amira Khan");
+    let addresses = pages
+        .iter()
+        .filter(|(route, ..)| route.contains("{project}"));
+    for (route, _, address) in addresses {
+        for (role, browser) in &mut people {
+            let page = browser.open(address).await;
+            assert_eq!(page.status, 404, "{role}: {route}");
+            assert!(
+                page.html
+                    .contains("<h1 id=\"closed\">Shop is pending deletion</h1>"),
+                "{role}: {route}: {}",
+                page.html
+            );
+            assert!(!page.html.contains("It broke"), "{role}: {route}");
+            assert_eq!(page.offers("Restore Project"), *role == "Owner", "{role}");
+            for tag in page.tags() {
+                let (method, leads_to) = match tag.name.as_str() {
+                    "a" => ("GET", tag.attributes.get("href")),
+                    "form" => ("POST", tag.attributes.get("action")),
+                    _ => continue,
+                };
+                if let Some(leads_to) = leads_to.filter(|it| it.starts_with("/projects/1/")) {
+                    assert_eq!(route_of(routes, method, leads_to), RESTORE, "{role}");
+                }
+            }
+        }
+    }
+    let searches = SEARCHES
+        .iter()
+        .map(|route| (*route, route.replace("POST ", "").replace("{project}", "1")));
+    let searches = searches.map(|(route, action)| (route, action, Fields::new()));
+    for (route, action, form) in forms.into_iter().chain(searches) {
+        let own = amira.open("/account").await;
+        let answer = send(&mut amira, &own, &action, form).await;
+        assert_eq!(answer.status, 404, "{route}");
+        assert!(answer.html.contains("Shop is pending deletion"), "{route}");
+    }
+    let pending = amira.open(PENDING).await;
+    pending.shows("Deleted by Amira Khan");
+
+    // Only an Owner restores it, and then everything is there again.
+    let (action, form) = pending.form("Restore");
+    for (role, browser) in &mut people {
+        let own = browser.open(PENDING).await;
+        assert_eq!(own.offers("Restore"), *role == "Owner", "{role}");
+        if *role != "Owner" {
+            let refused = send(browser, &own, &action, form.clone()).await;
+            assert_eq!(refused.status, 403, "{role}");
+        }
+    }
+    assert_eq!(amira.open(SETTINGS).await.status, 404);
+    let restored = amira.submit(&pending, "Restore", &[]).await;
+    restored.shows("Shop");
+    for (route, _, address) in pages
+        .iter()
+        .filter(|(route, ..)| route.contains("{project}"))
+    {
+        let answer = amira.request_live(address).await;
+        assert_eq!(answer.status().as_u16(), 200, "{route}");
+    }
 }

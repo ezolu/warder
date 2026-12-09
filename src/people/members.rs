@@ -221,11 +221,11 @@ impl People {
 }
 
 /// A Member, as they are in this transaction.
-pub(super) struct Found {
+pub struct Found {
     member: i64,
-    pub user: i64,
-    pub email: String,
-    pub password_hash: String,
+    pub(super) user: i64,
+    pub(super) email: String,
+    pub(super) password_hash: String,
     role: Role,
 }
 
@@ -253,6 +253,10 @@ pub(super) fn find(
 }
 
 impl Found {
+    pub fn role(&self) -> Role {
+        self.role
+    }
+
     fn is_last_owner(
         &self,
         transaction: &Transaction<'_>,

@@ -2,16 +2,22 @@
 
 mod active_keys;
 mod archiving;
+mod closed;
+mod deleting;
 mod rate_limits;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
 
-pub use self::rate_limits::OverLimit;
 use self::{
     active_keys::{ActiveKey, ActiveKeys},
-    archiving::ArchivedIds,
+    closed::ClosedIds,
     rate_limits::RateLimits,
+};
+pub use self::{
+    closed::Closed,
+    deleting::{DeleteError, Deletion},
+    rate_limits::OverLimit,
 };
 use crate::{
     Clock,
@@ -26,18 +32,32 @@ pub struct Project {
     pub name: String,
     /// The most Events it may send in a minute.
     pub rate_limit: Option<u32>,
-    /// `None` while it is active.
-    pub archived: Option<Archived>,
+    /// `None` while it is active. It stays while the Project is pending deletion, so that it returns as it was.
+    pub archived: Option<Done>,
+    /// `None` unless it is pending deletion.
+    pub deleted: Option<Done>,
 }
 
-/// When a Project was archived, and by whom.
+/// When a Project was archived or deleted, and by whom.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Archived {
+pub struct Done {
     pub at: Timestamp,
     /// The name that they have now, or had when they left.
     pub by: String,
     /// Whether they have left the Organisation.
     pub by_former: bool,
+}
+
+/// How long a deleted Project is pending deletion, during which an Owner can restore it (ADR 0013).
+pub const PENDING_FOR: SignedDuration = SignedDuration::from_hours(7 * 24);
+
+impl Project {
+    /// When it is purged, if it is pending deletion. Until then it can be restored.
+    pub fn purged_at(&self) -> Option<Timestamp> {
+        self.deleted
+            .as_ref()
+            .map(|deleted| deleted.at + PENDING_FOR)
+    }
 }
 
 /// A public key of a Project. At most one at a time is active, and that one is in its DSN.
@@ -74,32 +94,35 @@ pub struct Projects {
     clock: Clock,
     active_keys: ActiveKeys,
     rate_limits: RateLimits,
-    archived: ArchivedIds,
+    closed: ClosedIds,
 }
 
 /// What [`read_project`] reads, from `projects`.
-const PROJECT: &str =
-    "SELECT projects.id, projects.organisation_id, projects.name, rate_limit, archived_at,
-        coalesce(users.name, archived_by_name), users.id IS NULL
+const PROJECT: &str = "SELECT projects.id, projects.organisation_id, projects.name, rate_limit,
+        archived_at, coalesce(archiver.name, archived_by_name), archiver.id IS NULL,
+        deleted_at, coalesce(deleter.name, deleted_by_name), deleter.id IS NULL
     FROM projects
-    LEFT JOIN members ON members.id = archived_by
-    LEFT JOIN users ON users.id = members.user_id";
+    LEFT JOIN members AS archived_by ON archived_by.id = projects.archived_by
+    LEFT JOIN users AS archiver ON archiver.id = archived_by.user_id
+    LEFT JOIN members AS deleted_by ON deleted_by.id = projects.deleted_by
+    LEFT JOIN users AS deleter ON deleter.id = deleted_by.user_id";
 
 fn read_project(row: &rusqlite::Row<'_>) -> rusqlite::Result<Project> {
-    let archived = match row.get::<_, Option<i64>>(4)? {
-        Some(at) => Some(Archived {
-            at: timestamp(4, at)?,
-            by: row.get(5)?,
-            by_former: row.get(6)?,
-        }),
-        None => None,
+    let done = |first: usize| match row.get::<_, Option<i64>>(first)? {
+        Some(at) => Ok(Some(Done {
+            at: timestamp(first, at)?,
+            by: row.get(first + 1)?,
+            by_former: row.get(first + 2)?,
+        })),
+        None => Ok::<_, rusqlite::Error>(None),
     };
     Ok(Project {
         id: row.get(0)?,
         organisation_id: row.get(1)?,
         name: row.get(2)?,
         rate_limit: row.get(3)?,
-        archived,
+        archived: done(4)?,
+        deleted: done(7)?,
     })
 }
 
@@ -110,16 +133,16 @@ impl Projects {
         let of_limits = clock.clone();
         let load = |transaction: &Transaction<'_>| {
             let rate_limits = RateLimits::load(transaction, of_limits)?;
-            let archived = ArchivedIds::load(transaction)?;
-            Ok::<_, storage::Error>((active_keys::load(transaction)?, rate_limits, archived))
+            let closed = ClosedIds::load(transaction)?;
+            Ok::<_, storage::Error>((active_keys::load(transaction)?, rate_limits, closed))
         };
-        let (active_keys, rate_limits, archived) = storage.read(load).await?;
+        let (active_keys, rate_limits, closed) = storage.read(load).await?;
         Ok(Self {
             storage,
             clock,
             active_keys,
             rate_limits,
-            archived,
+            closed,
         })
     }
 
@@ -147,18 +170,16 @@ impl Projects {
         self.rate_limits.take(project, 1)
     }
 
-    /// Every Project of `organisation` that is not archived, by name. Whatever shows more than one Project shows these.
+    /// Every Project of `organisation` that is active, by name: neither archived nor pending deletion. Whatever shows more
+    /// than one Project shows these.
     pub async fn all(&self, organisation: &Organisation) -> Result<Vec<Project>, storage::Error> {
-        let mut all = self.with_archived(organisation).await?;
-        all.retain(|project| project.archived.is_none());
+        let mut all = self.every(organisation).await?;
+        all.retain(|project| project.archived.is_none() && project.deleted.is_none());
         Ok(all)
     }
 
-    /// Every Project of `organisation`, archived ones too, by name.
-    pub async fn with_archived(
-        &self,
-        organisation: &Organisation,
-    ) -> Result<Vec<Project>, storage::Error> {
+    /// Every Project of `organisation`, archived ones and those pending deletion too, by name.
+    pub async fn every(&self, organisation: &Organisation) -> Result<Vec<Project>, storage::Error> {
         let organisation = organisation.id;
         let find = move |transaction: &Transaction<'_>| {
             let sql = format!(
@@ -172,21 +193,15 @@ impl Projects {
         self.storage.read(find).await
     }
 
-    /// The Project of `organisation` with the id `id`, also if it is archived.
+    /// The Project of `organisation` with the id `id`, also if it is archived or pending deletion.
     pub async fn find(
         &self,
         organisation: &Organisation,
         id: i64,
     ) -> Result<Option<Project>, storage::Error> {
         let organisation = organisation.id;
-        let find = move |transaction: &Transaction<'_>| {
-            let sql = format!("{PROJECT} WHERE projects.id = ?1 AND projects.organisation_id = ?2");
-            let mut query = transaction.prepare_cached(&sql)?;
-            Ok(query
-                .query_row([id, organisation], read_project)
-                .optional()?)
-        };
-        self.storage.read(find).await
+        let read = move |transaction: &Transaction<'_>| Ok(find(transaction, organisation, id)?);
+        self.storage.read(read).await
     }
 
     /// Creates a Project with an active key, and returns its id.
@@ -205,6 +220,7 @@ impl Projects {
                 name,
                 rate_limit: None,
                 archived: None,
+                deleted: None,
             };
             add_key(transaction, &project, now)?;
             let key = active_key(transaction, &project)?;
@@ -318,6 +334,17 @@ impl Projects {
         let hold = move |key: &Option<ActiveKey>| active_keys.set(id, key.clone());
         self.storage.write_then(change, hold).await.map(drop)
     }
+}
+
+/// The Project of the Organisation with the id `organisation` with the id `id`, in whatever state.
+fn find(
+    transaction: &Transaction<'_>,
+    organisation: i64,
+    id: i64,
+) -> rusqlite::Result<Option<Project>> {
+    let sql = format!("{PROJECT} WHERE projects.id = ?1 AND projects.organisation_id = ?2");
+    let mut query = transaction.prepare_cached(&sql)?;
+    query.query_row([id, organisation], read_project).optional()
 }
 
 fn checked(name: &str) -> Result<String, NameError> {

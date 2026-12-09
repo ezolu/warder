@@ -441,6 +441,7 @@ impl Channels {
     }
 
     /// The Channels of `organisation` that email a Member, or one who was, by the names of their Projects and their own.
+    /// Those of a Project that is pending deletion are left out, as nobody can open it.
     pub async fn emailing_members(
         &self,
         organisation: &Organisation,
@@ -451,6 +452,7 @@ impl Channels {
                 "SELECT channels.recipient_member, channels.name, projects.id, projects.name
                 FROM channels JOIN projects ON projects.id = channels.project_id
                 WHERE channels.organisation_id = ?1 AND channels.recipient_member IS NOT NULL
+                    AND projects.deleted_at IS NULL
                 ORDER BY projects.name COLLATE NOCASE, channels.name COLLATE NOCASE, channels.id",
             )?;
             let found = query.query_map([organisation], |row| {

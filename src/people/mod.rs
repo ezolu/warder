@@ -34,7 +34,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
 pub use self::{
-    account::{AccountError, Typed, Unproved},
+    account::{AccountError, Proof, ProofError, Typed, Unproved},
     address_changes::{AddressChange, AwaitedChange, MoveError},
     invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},

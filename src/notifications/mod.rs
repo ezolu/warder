@@ -799,7 +799,8 @@ impl Channels {
     }
 }
 
-/// Drops what waits to be sent to the Channels of `project`, because it is being archived: nothing about it is sent later.
+/// Drops what waits to be sent to the Channels of `project`, because it is being archived or deleted: nothing about it is
+/// sent later.
 /// Returns the ids of its Channels, whose tests [`Channels::interrupt_tests`] ends after the commit.
 pub fn drop_waiting(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Vec<i64>> {
     main.prepare_cached("DELETE FROM notifications WHERE project_id = ?1")?

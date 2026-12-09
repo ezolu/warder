@@ -31,7 +31,7 @@ use crate::{
     listening::Period,
     logs,
     losses::{Kind, Loss, Losses, Reason},
-    projects::{OverLimit, Projects},
+    projects::{Closed, OverLimit, Projects},
     room::{Held, NoRoom, Patience, Room, Sender, Sharing},
     storage::{Envelope, EnvelopeRoom, Queue, Storage},
 };
@@ -258,9 +258,9 @@ impl Ingest {
                 self.sender(project, dsn.ok_or(Refusal::Key)?.username())?
             }
         };
-        if self.projects.is_archived(sender.project_id) {
+        if let Some(closed) = self.projects.closed(sender.project_id) {
             drop(arrival);
-            return Err(self.refuse_archived(sender, &mut body).await);
+            return Err(self.refuse_closed(sender, closed, &mut body).await);
         }
         let arrival = arrival.unwrap_or_else(|| arrive(sender));
         let arrived_at = arrival.at();
@@ -301,9 +301,9 @@ impl Ingest {
         let received_at = self.clock.now();
         let key = key_of_request(parts).ok_or(Refusal::Key)?;
         let sender = self.sender(project, &key)?;
-        if self.projects.is_archived(sender.project_id) {
-            self.count_refused(sender, Kind::Events, Reason::Archived, 1);
-            return Err(Refusal::Archived);
+        if let Some(closed) = self.projects.closed(sender.project_id) {
+            self.count_refused(sender, Kind::Events, closed.reason(), 1);
+            return Err(Refusal::Closed(closed));
         }
         if let Err(over) = self.projects.check_rate_limit(sender.project_id) {
             return Ok(self.over_rate_limit(sender, over).into());
@@ -561,9 +561,9 @@ impl Ingest {
         query: &str,
     ) -> Result<Outcome, Refusal> {
         let sender = self.sender(project, key)?;
-        if self.projects.is_archived(sender.project_id) {
-            self.count_refused(sender, Kind::CheckIns, Reason::Archived, 1);
-            return Err(Refusal::Archived);
+        if let Some(closed) = self.projects.closed(sender.project_id) {
+            self.count_refused(sender, Kind::CheckIns, closed.reason(), 1);
+            return Err(Refusal::Closed(closed));
         }
         let arrival = self.storage.listening().arrive(sender.project_id);
         let arrived_at = arrival.at();
@@ -656,9 +656,9 @@ impl Ingest {
         }
     }
 
-    /// Refuses all of an envelope to an Archived Project. Its items are read only to count what they hold, and dropped as
-    /// they are read.
-    async fn refuse_archived(&self, sender: Sender, body: &mut Body<'_>) -> Refusal {
+    /// Refuses all of an envelope to a Project that is archived or pending deletion. Its items are read only to count what
+    /// they hold, and dropped as they are read.
+    async fn refuse_closed(&self, sender: Sender, closed: Closed, body: &mut Body<'_>) -> Refusal {
         let mut payload = Vec::new();
         // Whatever is wrong with the rest, it is refused anyway.
         while body.skip_line_breaks().await.is_ok()
@@ -672,13 +672,13 @@ impl Ingest {
                 _ => None,
             };
             if let Some((kind, quantity)) = kind {
-                self.count_refused(sender, kind, Reason::Archived, quantity);
+                self.count_refused(sender, kind, closed.reason(), quantity);
             }
             if body.read(item.end(), 0, &mut payload).await.is_err() {
                 break;
             }
         }
-        Refusal::Archived
+        Refusal::Closed(closed)
     }
 
     /// Returns once what is kept is safely on disk.

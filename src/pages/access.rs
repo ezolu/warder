@@ -18,10 +18,11 @@ use axum::{
 use jiff::Timestamp;
 use url::form_urlencoded;
 
-use super::{App, failure::Failure, frames, redirect, sign_in, two_factor, visit::Visit};
+use super::{App, failure::Failure, frames, projects, redirect, sign_in, two_factor, visit::Visit};
 use crate::{
     Clock,
     people::{Member, People, Role, Token},
+    projects::Closed,
 };
 
 /// The name of the field that holds each form's token.
@@ -43,6 +44,10 @@ pub enum Access {
     /// The same, for what changes the Project named `{project}` in the address, or what it holds. It is refused while the
     /// Project is archived (ADR 0012).
     ChangesProject(Role),
+    /// The same, for the one address of the Project named `{project}` that stays open while it is pending deletion: the
+    /// one that restores it. Every other address with a `{project}` answers with the page that says it is closed
+    /// (ADR 0013).
+    RestoresProject(Role),
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.
     OutsideCall,
@@ -213,14 +218,24 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
             return Err(redirect(&two_factor::then(&app.links, &visit.here)));
         }
-        if let Access::Member(needed) | Access::ChangesProject(needed) = access
+        let closed = match &member {
+            Some(member) => closed_project(app, &mut parts, member).await,
+            None => None,
+        };
+        // Whatever their Role, so that nobody learns of it more than that (ADR 0013).
+        if let (Some((project, Closed::PendingDeletion)), Some(member)) = (closed, &member)
+            && !matches!(access, Access::RestoresProject(_))
+        {
+            return Err(projects::closed(app, &visit, member, project).await);
+        }
+        if let Access::Member(needed)
+        | Access::ChangesProject(needed)
+        | Access::RestoresProject(needed) = access
             && member.as_ref().is_none_or(|member| member.role < needed)
         {
             return Err(Failure::Forbidden.into_response());
         }
-        if let (Access::ChangesProject(_), Some(member)) = (access, &member)
-            && is_archived(app, &mut parts, member).await
-        {
+        if let (Some((_, Closed::Archived)), Access::ChangesProject(_)) = (closed, access) {
             return Err(Failure::Archived.into_response());
         }
         if let Some(member) = member {
@@ -235,16 +250,15 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
     Ok(Request::from_parts(parts, body))
 }
 
-/// Whether the Project in the address is one of the Member's Organisation, and archived. It is answered from memory.
-async fn is_archived(app: &App, parts: &mut Parts, member: &Member) -> bool {
-    let parameters = RawPathParams::from_request_parts(parts, app).await;
-    let Ok(parameters) = parameters else {
-        return false;
-    };
+/// The Project in the address, if it is one of the Member's Organisation and archived or pending deletion. It is answered
+/// from memory.
+async fn closed_project(app: &App, parts: &mut Parts, member: &Member) -> Option<(i64, Closed)> {
+    let parameters = RawPathParams::from_request_parts(parts, app).await.ok()?;
     let mut parameters = parameters.iter();
     let project = parameters.find(|(name, _)| *name == "project");
-    let project = project.and_then(|(_, id)| id.parse().ok());
-    project.is_some_and(|project| app.projects.is_archived_in(&member.organisation, project))
+    let project = project.and_then(|(_, id)| id.parse().ok())?;
+    let closed = app.projects.closed_in(&member.organisation, project)?;
+    Some((project, closed))
 }
 
 /// Asks again whether a Member may see what they opened. An answer that goes on needs this, because the check

@@ -43,6 +43,7 @@ async fn open() -> (TempDir, Storage, [Project; 2]) {
         name: name.to_owned(),
         rate_limit: None,
         archived: None,
+        deleted: None,
     });
     (data_dir, storage, projects)
 }

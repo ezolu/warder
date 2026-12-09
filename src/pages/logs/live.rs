@@ -30,7 +30,7 @@ use crate::{
         visit::Visit,
     },
     people::Member,
-    projects::Project,
+    projects::{Closed, Project},
 };
 
 /// The time from one message with new Logs to the next. What arrives meanwhile comes together, so that a burst
@@ -203,6 +203,12 @@ impl Stream {
             };
             // They may have lost access while it was read.
             if self.unsent != SIGN_OF_LIFE && !self.staying.is_allowed().await {
+                return None;
+            }
+            // Nothing of a Project that is pending deletion is shown to anyone (ADR 0013).
+            if let Some(project) = &self.reading.project
+                && self.reading.app.projects.closed(project.id) == Some(Closed::PendingDeletion)
+            {
                 return None;
             }
         }

@@ -42,7 +42,7 @@ pub enum AccountError {
 }
 
 /// Why someone has not proved that it is them.
-pub(super) enum ProofError {
+pub enum ProofError {
     Unproved(Unproved),
     Gone,
     Storage(storage::Error),
@@ -61,7 +61,7 @@ impl From<ProofError> for AccountError {
 
 /// That a Member has just given their password. It counts only together with [`Proof::holder`], in the transaction
 /// that makes the change: the password may have changed while it was being checked, and a code is used up there.
-pub(super) struct Proof {
+pub struct Proof {
     member: Member,
     /// The hash that the password was checked against.
     checked: String,
@@ -69,6 +69,11 @@ pub(super) struct Proof {
 }
 
 impl Proof {
+    /// Who gave it, as they were when they signed in.
+    pub fn member(&self) -> &Member {
+        &self.member
+    }
+
     /// The Member who gave it, as they are in this transaction. Call it once, because a code works once.
     pub fn holder(&self, transaction: &Transaction<'_>) -> Result<Found, ProofError> {
         let found = find(transaction, &self.member.organisation, self.member.id)?;
@@ -83,7 +88,7 @@ impl Proof {
 
 impl People {
     /// Checks whether the password is that of `member`. [`Proof::holder`] checks the code.
-    pub(super) async fn prove(
+    pub async fn prove(
         &self,
         member: &Member,
         Typed { password, code }: Typed,

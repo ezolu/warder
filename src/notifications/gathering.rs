@@ -69,8 +69,9 @@ struct Entry {
     alerted: Option<Alerted>,
     is_muted: bool,
     happened_at: i64,
-    /// Whether its Project is archived by now. Nothing about one is sent, also not once it is unarchived (ADR 0012).
-    is_archived: bool,
+    /// Whether its Project is archived or pending deletion by now. Nothing about one is sent, also not once it is
+    /// unarchived or restored (ADRs 0012 and 0013).
+    is_closed: bool,
 }
 
 /// Gathers what was added to the history since the last time, unless the Operator has muted all Notifications: then it is
@@ -83,7 +84,8 @@ pub(super) fn gather(
     let after: i64 = main.query_row("SELECT read_history FROM notifying", [], |row| row.get(0))?;
     let mut query = main.prepare_cached(
         "SELECT entry.id, entry.organisation_id, issues.project_id, entry.issue_id, kind, state,
-            entry.happened_at, projects.archived_at IS NOT NULL
+            entry.happened_at,
+            projects.archived_at IS NOT NULL OR projects.deleted_at IS NOT NULL
         FROM issue_history AS entry
         JOIN issues ON issues.id = entry.issue_id
         JOIN projects ON projects.id = issues.project_id
@@ -99,7 +101,7 @@ pub(super) fn gather(
             alerted: Alerted::of(happening),
             is_muted: row.get::<_, String>(5)? == State::Muted.name(),
             happened_at: row.get(6)?,
-            is_archived: row.get(7)?,
+            is_closed: row.get(7)?,
         })
     })?;
     let entries: Vec<Entry> = entries.collect::<Result<_, _>>()?;
@@ -113,7 +115,7 @@ pub(super) fn gather(
             // An Issue that is muted by now sends nothing.
             if let Some(alerted) = entry.alerted
                 && !entry.is_muted
-                && !entry.is_archived
+                && !entry.is_closed
             {
                 alert(main, entry, alerted, now)?;
             }

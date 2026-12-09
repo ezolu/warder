@@ -12,6 +12,7 @@ use crate::{
     cron_monitors::Mistake,
     losses::{Kind, Reason},
     people::hex,
+    projects::Closed,
 };
 
 /// Where SDKs look for what was wrong.
@@ -37,7 +38,7 @@ const STOP_LIST: &str = concat!("86400:", stopped!(), ":organization:unsupported
 /// Every category that SDKs know, for a Project that takes nothing (ADR 0012).
 const EVERY_CATEGORY: &str = concat!("error;default;log_item;log_byte;monitor;", stopped!());
 
-/// How long an SDK is told to wait when its Project is archived, in seconds.
+/// How long an SDK is told to wait when its Project is archived or pending deletion, in seconds.
 const ARCHIVED_FOR: u32 = 60 * 60;
 
 /// A browser lets scripts on any site read every answer, and these headers in it.
@@ -90,8 +91,18 @@ pub enum Refusal {
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
-    /// The Project is archived, so nothing is taken. SDKs are told to wait an hour.
-    Archived,
+    /// The Project is archived or pending deletion, so nothing is taken. SDKs are told to wait an hour.
+    Closed(Closed),
+}
+
+impl Closed {
+    /// Why something sent to such a Project was refused, which SDKs are told too.
+    pub fn reason(self) -> Reason {
+        match self {
+            Self::Archived => Reason::Archived,
+            Self::PendingDeletion => Reason::PendingDeletion,
+        }
+    }
 }
 
 impl Refusal {
@@ -161,9 +172,13 @@ impl Refusal {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "what was sent could not be saved",
             ),
-            Self::Archived => (
+            Self::Closed(Closed::Archived) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "the Project is archived, and takes nothing until it is unarchived",
+            ),
+            Self::Closed(Closed::PendingDeletion) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "the Project is pending deletion, and takes nothing unless it is restored",
             ),
         }
     }
@@ -280,8 +295,8 @@ impl IntoResponse for Outcome {
         }
         let mut limits = Vec::new();
         let mut wait = self.limits.iter().map(|limit| limit.seconds).max();
-        if let Some(Refusal::Archived) = self.refusal {
-            let reason = Reason::Archived.name();
+        if let Some(Refusal::Closed(closed)) = self.refusal {
+            let reason = closed.reason().name();
             limits.push(format!("{ARCHIVED_FOR}:{EVERY_CATEGORY}:project:{reason}"));
             wait = Some(ARCHIVED_FOR);
         }

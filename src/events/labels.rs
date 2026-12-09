@@ -42,7 +42,8 @@ impl Issues {
         self.storage.read(find).await
     }
 
-    /// The same, each with how many Issues have it.
+    /// The same, each with how many Issues have it. Those of a Project that is pending deletion do not count, as nobody
+    /// can open them.
     pub async fn counted_labels(
         &self,
         organisation: &Organisation,
@@ -50,7 +51,11 @@ impl Issues {
         let organisation = organisation.id;
         let find = move |main: &Transaction<'_>| {
             let mut query = main.prepare_cached(
-                "SELECT id, name, (SELECT count(*) FROM issue_labels WHERE label_id = labels.id)
+                "SELECT id, name, (
+                    SELECT count(*) FROM issue_labels
+                    JOIN projects ON projects.id = issue_labels.project_id
+                    WHERE label_id = labels.id AND projects.deleted_at IS NULL
+                )
                 FROM labels WHERE organisation_id = ?1 ORDER BY folded",
             )?;
             let labels = query.query_map([organisation], |row| Ok((label(row)?, row.get(2)?)))?;

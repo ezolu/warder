@@ -33,6 +33,7 @@ async fn open() -> (TempDir, Storage, Project) {
         name: "Shop".to_owned(),
         rate_limit: None,
         archived: None,
+        deleted: None,
     };
     (data_dir, storage, project)
 }

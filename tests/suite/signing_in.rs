@@ -704,7 +704,23 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         .open(&format!("{path}/projects?show=archived"))
         .await;
     let archived_issues = browser.open(&format!("{path}/projects/2/issues")).await;
-    scheduled.extend([archived, not_renamed, all_archived, archived_issues]);
+    let typed = [("name", "Wrong"), ("password", PASSWORD)];
+    let not_deleted = browser.submit(&archived, "Delete Project", &typed).await;
+    assert_eq!(not_deleted.status, 422);
+    let typed = [("name", "Old"), ("password", PASSWORD)];
+    let pending = browser.submit(&archived, "Delete Project", &typed).await;
+    pending.shows("Restore");
+    let closed = browser.open(&format!("{path}/projects/2/issues")).await;
+    assert_eq!(closed.status, 404);
+    scheduled.extend([
+        archived,
+        not_renamed,
+        all_archived,
+        archived_issues,
+        not_deleted,
+        pending,
+        closed,
+    ]);
     let without_key = browser.submit(&project, "Revoke key", &[]).await;
     let link = recovery_link(server.data_dir(), "amira@example.com").await;
     let password = visitor.open(link.strip_prefix(server.origin()).unwrap());

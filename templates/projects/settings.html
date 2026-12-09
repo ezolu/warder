@@ -164,4 +164,35 @@
 {%- endif %}
 </section>
 {%- endif %}
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="delete">
+<div>
+<h2 id="delete">Delete</h2>
+<p class="help">Closes it now, and purges it after {{ PENDING_DAYS }} days. An Owner can restore it until then.</p>
+</div>
+{%- if member.deletes_projects() %}
+<details class="inline"{% if is_deleting %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("trash") }}Delete</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("delete")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>Its pages close now for everyone, and it takes no new Events, Logs or Check-ins. Its Cron Monitors stop expecting runs, and what waits to be sent to its Channels is dropped.</li>
+<li>Any Owner can restore it as it was, with the same DSN, until <b>{{ self::date(purged_at) }}</b>. Then it is purged for good.</li>
+<li><b>Disk space is freed only by the Purge.</b> Backups keep it longer: each one made before the Purge holds it until the backup expires.</li>
+{%- if can_email %}
+<li>Every Owner is emailed.</li>
+{%- endif %}
+</ul>
+<p>To confirm, type <b>{{ project.name }}</b> and your password.</p>
+{%- for field in delete_fields %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Delete Project</button></div>
+</form>
+</details>
+{%- else %}
+<p class="muted">Only an Owner can delete a Project.</p>
+{%- endif %}
+</section>
+{%- endif %}
 </div>
