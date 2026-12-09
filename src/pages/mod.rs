@@ -21,9 +21,12 @@ mod members;
 mod organisation;
 mod password;
 mod projects;
+mod settings;
 mod setup;
 mod sign_in;
+mod sign_in_code;
 mod theme;
+mod two_factor;
 mod visit;
 
 use std::time::Duration;
@@ -79,6 +82,8 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
+    let changes_organisation = Access::Member(Role::Owner);
+    let before_2fa = Access::BeforeTwoFactor;
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
         .get("/assets/{name}", Access::Anyone, assets::serve)
@@ -199,6 +204,17 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             members::change_role,
         )
         .post("/members/{member}/remove", manages_members, members::remove)
+        .post(
+            "/members/{member}/2fa/off",
+            manages_members,
+            members::turn_off_2fa,
+        )
+        .get(settings::PAGE, changes_organisation, settings::page)
+        .post(
+            settings::TWO_FACTOR,
+            changes_organisation,
+            settings::require_2fa,
+        )
         .get(account::PAGE, reads, account::page)
         .post(account::NAME, reads, account::rename)
         .post(account::PASSWORD, reads, account::change_password)
@@ -206,18 +222,24 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .get("/account/email/{link}", reads, address::page)
         .post("/account/email/{link}", reads, address::submit)
         .post(account::LEAVE, reads, account::leave)
+        .get(two_factor::PAGE, before_2fa, two_factor::page)
+        .post(two_factor::PAGE, before_2fa, two_factor::turn_on)
+        .post(account::NEW_CODES, reads, account::renew_codes)
+        .post(account::TURN_OFF_2FA, reads, account::turn_off_2fa)
         .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)
         .get("/sign-in", Access::Anyone, sign_in::page)
         .post("/sign-in", Access::Anyone, sign_in::submit)
+        .get(sign_in_code::PAGE, Access::Anyone, sign_in_code::page)
+        .post(sign_in_code::PAGE, Access::Anyone, sign_in_code::submit)
         .get("/password", Access::Anyone, password::forgot)
         .post("/password", Access::Anyone, password::send_link)
         .get("/password/{link}", Access::Anyone, password::page)
         .post("/password/{link}", Access::Anyone, password::submit)
         .get("/invitations/{link}", Access::Anyone, joining::page)
         .post("/invitations/{link}", Access::Anyone, joining::submit)
-        .post("/sign-out", Access::SignedIn, sign_in::sign_out)
+        .post("/sign-out", before_2fa, sign_in::sign_out)
         .post("/theme", Access::Anyone, theme::choose);
     let added = routes.added().to_vec();
     let router = routes

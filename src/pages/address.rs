@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use super::{
     App,
-    account::{self, News, PAGE as ACCOUNT, WRONG_PASSWORD},
+    account::{self, Asking, News, PAGE as ACCOUNT},
     failure::Failure,
     frames, redirect,
     visit::Visit,
@@ -20,7 +20,7 @@ use super::{
 use crate::{
     links::{Link, Links},
     mailer::Email,
-    people::{AccountError, AddressChange, Member, MoveError, People, Token},
+    people::{AccountError, AddressChange, Member, MoveError, People, Token, Typed},
 };
 
 #[derive(Default, Deserialize)]
@@ -28,6 +28,7 @@ use crate::{
 pub struct Fields {
     email: String,
     password: String,
+    code: String,
 }
 
 #[derive(Template)]
@@ -44,17 +45,23 @@ pub async fn ask(
     State(app): State<App>,
     visit: Visit,
     member: Member,
-    Form(Fields { email, password }): Form<Fields>,
+    Form(typed): Form<Fields>,
 ) -> Result<Response, Failure> {
     let Some(mailer) = &app.mailer else {
         // The page says why.
         return Ok(redirect(&app.links.of_installation(ACCOUNT)));
     };
+    let Fields {
+        email,
+        password,
+        code,
+    } = typed;
     let mut news = News {
         email: Some(&email),
         ..News::default()
     };
-    match app.people.ask_to_move(&member, &email, password).await {
+    let typed = Typed { password, code };
+    match app.people.ask_to_move(&member, &email, typed).await {
         Ok((token, mut being_sent)) => {
             let settled = being_sent.settled();
             let people = app.people.clone();
@@ -66,7 +73,7 @@ pub async fn ask(
             return Ok(redirect(&app.links.of_installation(ACCOUNT)));
         }
         Err(AccountError::Problem(problem)) => news.email_problem = Some(problem),
-        Err(AccountError::WrongPassword) => news.password_to_move = Some(WRONG_PASSWORD),
+        Err(AccountError::Unproved(why)) => news.unproved = Some((Asking::Address, why)),
         Err(error) => return account::otherwise(&app, error),
     }
     account::refuse(&app, &visit, &member, news).await

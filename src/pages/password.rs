@@ -186,6 +186,9 @@ async fn draw(
         fields,
     };
     let effect = match found.purpose {
+        Purpose::Recovery if found.uses_2fa => {
+            "This signs you in here, and out everywhere else. It also turns off your 2FA."
+        }
         Purpose::Recovery => "This signs you in here, and out everywhere else.",
         Purpose::Reset => "This signs you out everywhere.",
     };

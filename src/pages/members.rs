@@ -44,6 +44,8 @@ pub struct Asked {
     changed: Option<String>,
     /// The Member who was just removed.
     removed: Option<String>,
+    /// The Member whose 2FA was just turned off.
+    without_2fa: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -74,6 +76,7 @@ struct Members<'a> {
     just_sent: Option<i64>,
     just_changed: Option<i64>,
     just_removed: Option<i64>,
+    just_without_2fa: Option<i64>,
     /// The only Owner was to be one no longer.
     needs_owner: bool,
 }
@@ -97,6 +100,8 @@ enum News<'a> {
     JustChanged(i64),
     /// There is no Member with this id any more.
     JustRemoved(i64),
+    /// The 2FA of the Member with this id was turned off.
+    JustWithout2fa(i64),
     /// The only Owner was to be one no longer.
     NeedsOwner,
 }
@@ -171,6 +176,17 @@ impl Members<'_> {
         members.find(|listed| Some(listed.id) == self.just_changed)
     }
 
+    /// The Member whose 2FA was just turned off, if it still is.
+    fn lost_2fa(&self) -> Option<&Member> {
+        let mut without = self.members.iter().filter(|it| !it.user.uses_2fa);
+        without.find(|listed| self.sees_2fa() && Some(listed.id) == self.just_without_2fa)
+    }
+
+    /// Whether the Member may see who uses 2FA.
+    fn sees_2fa(&self) -> bool {
+        self.member.role >= Role::Admin
+    }
+
     /// Whether the one who was just removed is really not there.
     fn was_removed(&self) -> bool {
         let is_there = |id| self.members.iter().any(|listed| listed.id == id);
@@ -227,6 +243,8 @@ pub async fn page(
         News::JustChanged(member)
     } else if let Some(member) = id(asked.removed) {
         News::JustRemoved(member)
+    } else if let Some(member) = id(asked.without_2fa) {
+        News::JustWithout2fa(member)
     } else {
         News::None
     };
@@ -318,6 +336,17 @@ pub async fn remove(
     .await
 }
 
+pub async fn turn_off_2fa(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    MemberId(other): MemberId,
+) -> Result<Response, Failure> {
+    let turning_off = app.people.turn_off_2fa_of(&member, other).await;
+    let news = format!("without_2fa={other}");
+    managed(&app, &visit, &member, turning_off, &news).await
+}
+
 /// Leads back to the list, which says what `news` tells it, or says why nothing was changed.
 async fn managed(
     app: &App,
@@ -337,9 +366,19 @@ async fn managed(
             Ok((StatusCode::CONFLICT, page).into_response())
         }
         Err(ManageError::Oneself) => Ok(redirect(&app.links.of_installation(ACCOUNT))),
-        Err(ManageError::Forbidden) => Err(Failure::Forbidden),
-        Err(ManageError::Gone) => Err(Failure::NotFound),
-        Err(ManageError::Storage(error)) => Err(error.into()),
+        Err(error) => Err(error.into()),
+    }
+}
+
+impl From<ManageError> for Failure {
+    fn from(error: ManageError) -> Self {
+        match error {
+            ManageError::Forbidden | ManageError::LastOwner | ManageError::Oneself => {
+                Self::Forbidden
+            }
+            ManageError::Gone => Self::NotFound,
+            ManageError::Storage(error) => error.into(),
+        }
     }
 }
 
@@ -442,6 +481,7 @@ async fn draw(
 ) -> Result<Response, Failure> {
     let (mut new_link, mut just_sent) = (None, None);
     let (mut just_changed, mut just_removed, mut needs_owner) = (None, None, false);
+    let mut just_without_2fa = None;
     let (mut email, mut role, mut problem) = ("", Role::Contributor, None);
     match news {
         News::None => {}
@@ -450,6 +490,7 @@ async fn draw(
         News::JustSent(id) => just_sent = Some(id),
         News::JustChanged(id) => just_changed = Some(id),
         News::JustRemoved(id) => just_removed = Some(id),
+        News::JustWithout2fa(id) => just_without_2fa = Some(id),
         News::NeedsOwner => needs_owner = true,
     }
     let inviting = if member.invites() {
@@ -477,6 +518,7 @@ async fn draw(
         just_sent,
         just_changed,
         just_removed,
+        just_without_2fa,
         needs_owner,
     };
     let section = Some(Section::Organisation);

@@ -1,6 +1,6 @@
 //! How a User comes to sign in with another email address (ADR 0010).
 //!
-//! They ask for it with their password, and a link goes to the new address. It works once and for an hour, and only for
+//! They ask for it with their password, and a code if they use 2FA, and a link goes to the new address. It works once and for an hour, and only for
 //! the User who asked, signed in: whoever reads the mail at an address that was mistyped must not be able to make it
 //! theirs, and then reset the password. Opening the link changes nothing, because programs that check links open them too.
 //!
@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
-    AccountError, Member, People, Purpose, Token, email_problem, normal_email,
+    AccountError, Member, People, Purpose, Token, Typed, email_problem, normal_email,
     sending::{BeingSent, Delivery},
 };
 use crate::storage::{self, timestamp};
@@ -50,12 +50,12 @@ pub enum MoveError {
 from_storage!(MoveError);
 
 impl People {
-    /// Makes a link for `member` to move to the address `email`, if `password` is theirs. The one before stops working.
+    /// Makes a link for `member` to move to the address `email`, if what they `typed` is right. The one before stops working.
     pub async fn ask_to_move(
         &self,
         member: &Member,
         email: &str,
-        password: String,
+        typed: Typed,
     ) -> Result<(Token, BeingSent), AccountError> {
         let email = normal_email(email);
         if let Some(problem) = email_problem(&email) {
@@ -64,7 +64,7 @@ impl People {
         if email == member.user.email {
             return Err(AccountError::Problem("This is your address already."));
         }
-        let proof = self.prove(member, password).await?;
+        let proof = self.prove(member, typed).await?;
         let token = Token::random();
         // Before it is stored, so that nobody sees it as lost.
         let being_sent = self.under_way.add(&token);

@@ -2,7 +2,7 @@
 
 use askama::{Template, filters::HtmlSafe};
 
-use super::{members, visit::Visit};
+use super::{members, settings, visit::Visit};
 use crate::{
     links::Link,
     people::{Member, Role},
@@ -12,15 +12,17 @@ use crate::{
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tab {
     Members,
+    Settings,
 }
 
 impl Tab {
-    const ALL: [Self; 1] = [Self::Members];
+    const ALL: [Self; 2] = [Self::Members, Self::Settings];
 
     /// Its name, its address and the lowest Role that may open it. This only hides the tab. The route refuses it.
     fn details(self) -> (&'static str, &'static str, Role) {
         match self {
             Self::Members => ("Members", members::PAGE, Role::Viewer),
+            Self::Settings => ("Settings", settings::PAGE, Role::Owner),
         }
     }
 }

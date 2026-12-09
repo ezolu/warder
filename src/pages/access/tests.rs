@@ -22,7 +22,7 @@ use crate::{
 
 const ADDRESSES: [(&str, Access); 6] = [
     ("/anyone", Access::Anyone),
-    ("/signed-in", Access::SignedIn),
+    ("/signed-in", Access::BeforeTwoFactor),
     ("/viewer", Access::Member(Role::Viewer)),
     ("/contributor", Access::Member(Role::Contributor)),
     ("/admin", Access::Member(Role::Admin)),

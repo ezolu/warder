@@ -288,10 +288,10 @@ async fn every_member_sees_the_members_and_only_owners_and_admins_the_invitation
     invite(&mut ada, HANA, "viewer").await;
 
     let everyone = [
-        ("Ada", "Admin ada@example.com"),
-        ("Amira Khan", "Owner amira@example.com"),
-        ("Colin", "Contributor colin@example.com"),
-        ("Vera &#60;3", "Viewer vera@example.com"),
+        ("Ada", "Admin", "ada@example.com"),
+        ("Amira Khan", "Owner", "amira@example.com"),
+        ("Colin", "Contributor", "colin@example.com"),
+        ("Vera &#60;3", "Viewer", "vera@example.com"),
     ];
     let browsers = [
         (ada, "Ada", true),
@@ -300,13 +300,15 @@ async fn every_member_sees_the_members_and_only_owners_and_admins_the_invitation
         (vera, "Vera &#60;3", false),
     ];
     for (mut browser, own, sees) in browsers {
-        let expected = everyone.map(|(name, rest)| {
+        let expected = everyone.map(|(name, role, email)| {
             let you = if name == own { " (you)" } else { "" };
             let only_owner =
                 " The only Owner. Make someone else an Owner before you step down or leave.";
             let is_told = name == own && own == "Amira Khan";
             let note = if is_told { only_owner } else { "" };
-            format!("{name}{you} {rest}{note}")
+            // Only those who see the Invitations see this too.
+            let two_factor = if sees { " No 2FA" } else { "" };
+            format!("{name}{you} {role}{two_factor} {email}{note}")
         });
         // Also if they know the address that leads there after an Invitation.
         for address in ["/members", "/members?invited=5", "/members?invited=x"] {

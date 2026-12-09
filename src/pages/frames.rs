@@ -173,7 +173,9 @@ pub fn split(
 pub fn failure(visit: &Visit, failure: Failure) -> Response {
     let title = failure.title();
     let explanation = failure.explanation(visit.links.base().origin());
-    let drawn = match visit.member() {
+    // Whoever still has to set up 2FA can open nothing in the rail.
+    let member = visit.member().filter(|member| !member.must_set_up_2fa());
+    let drawn = match member {
         Some(member) => {
             let heading = Some((title, explanation.as_str()));
             let middle = FailureText { visit, heading };

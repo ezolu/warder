@@ -541,7 +541,9 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "migrations",
     "organisations",
     "password_links",
+    "recovery_codes",
     "sessions",
+    "two_factor",
     "users",
 ];
 

@@ -9,9 +9,10 @@ use std::collections::BTreeSet;
 use serde_json::json;
 
 use crate::support::{
+    authenticator::{Authenticator, set_up_2fa},
     browser::{Browser, Page},
     mail::MailServer,
-    people::{PASSWORD, accept, invite, join, set_up, shown_link, sign_in},
+    people::{PASSWORD, accept, invite, join, row_of, set_up, shown_link, sign_in},
     process::recovery_link,
     sdk::{Sdk, create_project, event_id, log, open_until_it_shows},
     server::TestServer,
@@ -35,6 +36,8 @@ const SEE_MEMBERS: Who = Who::Those("See the list of Members");
 const WORK: Who = Who::Those("Resolve, Mute and Label Issues; save searches");
 const RUN_PROJECTS: Who = Who::Those("Create Projects, change their settings, rotate and revoke");
 const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
+const TURN_OFF_2FA: Who = Who::Those("See open Invitations and which Members use 2FA");
+const CHANGE_ORGANISATION: Who = Who::Those("Delete a Project, make or remove Owners, change");
 
 impl Who {
     fn may(self, role: &str) -> bool {
@@ -120,6 +123,18 @@ const ADDRESS: [&str; 3] = [
     "POST /account/email/{link}",
 ];
 
+/// Addresses for 2FA that need a password or a code of the moment. [`each_role_uses_2fa_and_some_manage_it`] tries them.
+#[rustfmt::skip]
+const TWO_FACTOR: [(&str, Who); 7] = [
+    ("GET /sign-in/code", Who::Anyone),
+    ("POST /sign-in/code", Who::Anyone),
+    ("POST /account/2fa", Who::EveryMember),
+    ("POST /account/2fa/codes", Who::EveryMember),
+    ("POST /account/2fa/off", Who::EveryMember),
+    ("POST /members/{member}/2fa/off", TURN_OFF_2FA),
+    ("POST /organisation/2fa", CHANGE_ORGANISATION),
+];
+
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
 const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
@@ -170,7 +185,9 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /projects/{project}/logs/live", READ, live),
         ("GET /projects/{project}/logs/{day}/{log}", READ, logs.logs()[0].link.clone()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
+        ("GET /organisation/settings", CHANGE_ORGANISATION, "/organisation/settings".to_owned()),
         ("GET /account", Who::EveryMember, "/account".to_owned()),
+        ("GET /account/2fa", Who::EveryMember, "/account/2fa".to_owned()),
     ]
 }
 
@@ -240,6 +257,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
         .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
+        .chain(TWO_FACTOR)
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -428,5 +446,80 @@ async fn each_role_changes_their_own_address() {
         moved.shows(&format!("Your address is now {new}."));
         moved.shows(&format!("<span>{role}</span>"));
         assert_eq!(mail.next().await.recipient, email);
+    }
+}
+
+#[tokio::test]
+async fn each_role_uses_2fa_and_some_manage_it() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    set_up_2fa(&mut amira, &server).await;
+    let mut visitor = Browser::new(&server);
+    let own = visitor.open("/sign-in").await;
+    let [asked, enter, own_steps @ .., manage, require] = TWO_FACTOR;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let mut codes = Vec::new();
+        for (route, _) in own_steps {
+            let (address, button) = match route {
+                "POST /account/2fa" => ("/account/2fa", "Turn on 2FA"),
+                "POST /account/2fa/codes" => ("/account", "Make new codes"),
+                _ => ("/account", "Turn off 2FA"),
+            };
+            let page = browser.open(address).await;
+            let (action, form) = page.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let refused = send(&mut visitor, &own, &action, form).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+            let code = match codes.pop() {
+                Some(code) => code,
+                None => Authenticator::scan(&page).code(&server),
+            };
+            let typed = [("password", PASSWORD), ("code", &*code)];
+            let done = browser.submit(&page, button, &typed).await;
+            assert_eq!(done.status, 200, "{role}: {route}: {}", done.html);
+            if let Some(shown) = done.code().first() {
+                codes = shown.lines().map(str::to_owned).collect();
+            }
+        }
+
+        let (_, codes) = set_up_2fa(&mut browser, &server).await;
+        let (mut again, page) = sign_in(&server, &email).await;
+        assert_eq!(route_of(server.routes(), "GET", &page.address), asked.0);
+        let (action, _) = page.form("Sign in");
+        assert_eq!(route_of(server.routes(), "POST", &action), enter.0);
+        let signed_in = again.submit(&page, "Sign in", &[("code", &codes[0])]).await;
+        signed_in.shows("<h1>Dashboard</h1>");
+
+        let aaron = "aaron@example.com";
+        let mut aarons = join(&server, &mut amira, ("Aaron", aaron), "viewer").await;
+        set_up_2fa(&mut aarons, &server).await;
+        let members = amira.open("/members").await;
+        let of_aaron = row_of(&members, aaron);
+        let settings = amira.open("/organisation/settings").await;
+        for ((route, who), page, button) in [
+            (manage, &of_aaron, "Turn off 2FA"),
+            (require, &settings, "Require 2FA"),
+        ] {
+            let (action, form) = page.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let refused = send(&mut visitor, &own, &action, form.clone()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+            let page = browser.open("/account").await;
+            let sent = send(&mut browser, &page, &action, form).await;
+            let expected = if who.may(role) { 200 } else { 403 };
+            assert_eq!(sent.status, expected, "{role}: {route}");
+            let members = amira.open("/members").await;
+            let uses_2fa = row_of(&members, aaron).html.contains(">2FA on<");
+            assert_eq!(uses_2fa, !manage.1.may(role), "{role}");
+        }
+        let settings = amira.open("/organisation/settings").await;
+        let is_required = settings.offers("Stop requiring 2FA");
+        assert_eq!(is_required, require.1.may(role), "{role}");
+        let members = amira.open("/members").await;
+        let of_aaron = row_of(&members, aaron);
+        amira.submit(&of_aaron, "Remove Member", &[]).await;
     }
 }

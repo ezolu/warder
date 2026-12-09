@@ -12,22 +12,28 @@ use super::{
     App,
     failure::Failure,
     field::{Field, focus_on_problem},
-    frames, redirect,
-    visit::{Visit, end_session, start_session},
+    frames, redirect, sign_in_code,
+    visit::{Visit, end_session, replace_token, start_session},
 };
-use crate::links::{Link, Links};
+use crate::{
+    links::{Link, Links},
+    people::GavePassword,
+};
 
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Asked {
     /// Where to go after signing in.
     next: String,
-    /// What has just happened, if it is [`RESET`] or [`LEFT`].
+    /// What has just happened, if it is [`RESET`], [`LEFT`] or [`AGAIN`].
     after: String,
 }
 
+const PAGE: &str = "/sign-in";
+
 const RESET: &str = "reset";
 const LEFT: &str = "left";
+const AGAIN: &str = "again";
 
 /// Why the page to sign in is shown.
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +41,8 @@ enum Why {
     Opened,
     PasswordReset,
     Left,
+    /// The code for 2FA came too late.
+    Again,
     WrongPassword,
 }
 
@@ -53,17 +61,32 @@ struct SignInForm<'a> {
     next: &'a str,
     after_reset: bool,
     after_leaving: bool,
+    is_again: bool,
     can_reset: bool,
     fields: [Field<'a>; 2],
 }
 
 /// The page to sign in, which leads on to `address`.
 pub fn then(links: &Links, address: &str) -> Link {
-    if address == "/" {
-        return links.of_installation("/sign-in");
+    leading_to(links, PAGE, &[("next", address)])
+}
+
+/// The same, for someone who gave the password but not the code for 2FA in time.
+pub fn again(links: &Links, address: &str) -> Link {
+    leading_to(links, PAGE, &[("next", address), ("after", AGAIN)])
+}
+
+/// `page` with what is `asked` of it. What is empty is left out, and so is `/`, where everything leads anyway.
+pub fn leading_to(links: &Links, page: &str, asked: &[(&str, &str)]) -> Link {
+    let asked = asked
+        .iter()
+        .filter(|(_, value)| !matches!(*value, "" | "/"));
+    let mut query = form_urlencoded::Serializer::new(String::new());
+    let query = query.extend_pairs(asked).finish();
+    if query.is_empty() {
+        return links.of_installation(page);
     }
-    let next: String = form_urlencoded::byte_serialize(address.as_bytes()).collect();
-    links.of_installation(&format!("/sign-in?next={next}"))
+    links.of_installation(&format!("{page}?{query}"))
 }
 
 /// The page to sign in, for someone who has just set a new password.
@@ -87,6 +110,7 @@ pub async fn page(
     let why = match asked.after.as_str() {
         RESET => Why::PasswordReset,
         LEFT => Why::Left,
+        AGAIN => Why::Again,
         _ => Why::Opened,
     };
     let fields = Fields {
@@ -103,12 +127,19 @@ pub async fn submit(
 ) -> Result<Response, Failure> {
     let password = std::mem::take(&mut fields.password);
     let signed_in = app.people.sign_in(&fields.email, password, &visit.token);
-    let Some(token) = signed_in.await? else {
-        return draw(&app, &visit, &fields, Why::WrongPassword).await;
-    };
-    let mut response = redirect(&visit.link_back(&fields.next));
-    start_session(&app.links, &mut response, &token);
-    Ok(response)
+    match signed_in.await? {
+        None => draw(&app, &visit, &fields, Why::WrongPassword).await,
+        Some(GavePassword::SignedIn(token)) => {
+            let mut response = redirect(&visit.link_back(&fields.next));
+            start_session(&app.links, &mut response, &token);
+            Ok(response)
+        }
+        Some(GavePassword::NeedsCode(token)) => {
+            let mut response = redirect(&sign_in_code::then(&app.links, &fields.next));
+            replace_token(&app.links, &mut response, &token);
+            Ok(response)
+        }
+    }
 }
 
 async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Response, Failure> {
@@ -122,6 +153,7 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
         next: &typed.next,
         after_reset: why == Why::PasswordReset,
         after_leaving: why == Why::Left,
+        is_again: why == Why::Again,
         can_reset: app.mailer.is_some(),
         fields: focus_on_problem([
             Field::new("Email", "email", "email", "username").value(&typed.email),

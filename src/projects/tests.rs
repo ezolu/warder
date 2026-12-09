@@ -25,6 +25,7 @@ async fn add_organisation(storage: &Storage) -> Organisation {
         Ok::<_, storage::Error>(transaction.last_insert_rowid())
     };
     Organisation {
+        requires_2fa: false,
         id: storage.write(add).await.unwrap(),
         name: "Acme".to_owned(),
     }

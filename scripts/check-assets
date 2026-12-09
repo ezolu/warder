@@ -29,6 +29,7 @@ PAIRS = [
     ("success-soft-foreground", ["success-soft"], TEXT),
     ("warning-soft-foreground", ["warning-soft"], TEXT),
     ("destructive-soft-foreground", ["destructive-soft"], TEXT),
+    ("qr-dark", ["qr"], TEXT),
     ("input", SURFACES, LINE),
     ("ring", SURFACES, LINE),
 ]

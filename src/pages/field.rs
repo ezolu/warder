@@ -93,6 +93,12 @@ impl<'a> Field<'a> {
         Self { is_fixed, ..self }
     }
 
+    /// Puts the cursor there. Only for a page that has nothing else to do.
+    pub fn focused(self) -> Self {
+        let has_focus = true;
+        Self { has_focus, ..self }
+    }
+
     pub fn help(self, help: &'a str) -> Self {
         Self { help, ..self }
     }
@@ -103,8 +109,9 @@ impl<'a> Field<'a> {
 }
 
 /// Puts the cursor into the first field that has a problem.
-pub fn focus_on_problem<const N: usize>(mut fields: [Field<'_>; N]) -> [Field<'_>; N] {
-    if let Some(field) = fields.iter_mut().find(|field| field.problem.is_some()) {
+pub fn focus_on_problem<'a, F: AsMut<[Field<'a>]>>(mut fields: F) -> F {
+    let mut all = fields.as_mut().iter_mut();
+    if let Some(field) = all.find(|field| field.problem.is_some()) {
         field.has_focus = true;
     }
     fields

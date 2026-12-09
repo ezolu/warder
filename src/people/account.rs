@@ -1,5 +1,5 @@
-//! What a User changes about themselves: their name and their password. Also how they prove with their password that
-//! it is them, for whatever asks for that.
+//! What a User changes about themselves: their name and their password. Also how they prove that it is them, for whatever
+//! asks for that: with their password, and with a code if they use 2FA.
 
 use rusqlite::Transaction;
 
@@ -8,14 +8,34 @@ use super::{
     address_changes::end_address_changes,
     members::{Found, find},
     name_problem, password_problem,
+    two_factor::TypedCode,
 };
 use crate::storage;
+
+/// What is wrong with what someone typed to prove that it is them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unproved {
+    WrongPassword,
+    /// Also if they typed none.
+    WrongCode,
+    /// It was right, but each code works once.
+    UsedCode,
+    /// There were so many wrong ones that this was not even looked at.
+    TooManyCodes,
+}
+
+/// What someone typed to prove that it is them.
+pub struct Typed {
+    pub password: String,
+    /// From their app, or a recovery code. It only matters if they use 2FA.
+    pub code: String,
+}
 
 /// Why something about oneself was not changed.
 pub enum AccountError {
     /// What is wrong with the new name, password or address, in words for the person who typed it.
     Problem(&'static str),
-    WrongPassword,
+    Unproved(Unproved),
     /// Someone has just removed them.
     Gone,
     Storage(storage::Error),
@@ -23,7 +43,7 @@ pub enum AccountError {
 
 /// Why someone has not proved that it is them.
 pub(super) enum ProofError {
-    WrongPassword,
+    Unproved(Unproved),
     Gone,
     Storage(storage::Error),
 }
@@ -32,7 +52,7 @@ from_storage!(AccountError, ProofError);
 impl From<ProofError> for AccountError {
     fn from(error: ProofError) -> Self {
         match error {
-            ProofError::WrongPassword => Self::WrongPassword,
+            ProofError::Unproved(why) => Self::Unproved(why),
             ProofError::Gone => Self::Gone,
             ProofError::Storage(error) => Self::Storage(error),
         }
@@ -40,34 +60,36 @@ impl From<ProofError> for AccountError {
 }
 
 /// That a Member has just given their password. It counts only together with [`Proof::holder`], in the transaction
-/// that makes the change: the password may have changed while it was being checked.
+/// that makes the change: the password may have changed while it was being checked, and a code is used up there.
 pub(super) struct Proof {
     member: Member,
     /// The hash that the password was checked against.
     checked: String,
+    code: TypedCode,
 }
 
 impl Proof {
-    /// The Member who gave it, as they are in this transaction.
+    /// The Member who gave it, as they are in this transaction. Call it once, because a code works once.
     pub fn holder(&self, transaction: &Transaction<'_>) -> Result<Found, ProofError> {
         let found = find(transaction, &self.member.organisation, self.member.id)?;
         let found = found.ok_or(ProofError::Gone)?;
         if found.password_hash != self.checked {
-            return Err(ProofError::WrongPassword);
+            return Err(ProofError::Unproved(Unproved::WrongPassword));
         }
+        self.code.check(transaction, found.user)?;
         Ok(found)
     }
 }
 
 impl People {
-    /// Checks whether `password` is that of `member`.
+    /// Checks whether the password is that of `member`. [`Proof::holder`] checks the code.
     pub(super) async fn prove(
         &self,
         member: &Member,
-        password: String,
+        Typed { password, code }: Typed,
     ) -> Result<Proof, ProofError> {
         if password.len() > LONGEST_PASSWORD {
-            return Err(ProofError::WrongPassword);
+            return Err(ProofError::Unproved(Unproved::WrongPassword));
         }
         let look_up = {
             let member = member.clone();
@@ -79,10 +101,13 @@ impl People {
         let checked = self.storage.read(look_up).await?.password_hash;
         let is_right = self.passwords.is_right(password, Some(checked.clone()));
         if !is_right.await {
-            return Err(ProofError::WrongPassword);
+            return Err(ProofError::Unproved(Unproved::WrongPassword));
         }
-        let member = member.clone();
-        Ok(Proof { member, checked })
+        Ok(Proof {
+            member: member.clone(),
+            checked,
+            code: self.typed_code(&code),
+        })
     }
 
     /// Gives `member` the name `name`, from now on and on what they did before.
@@ -102,14 +127,14 @@ impl People {
         self.storage.write(change).await
     }
 
-    /// Gives `member` the password `new`, if `current` is theirs. It ends all their sessions and links, and signs them in
+    /// Gives `member` the password `new`, if `current` is right. It ends all their sessions and links, and signs them in
     /// again.
     ///
     /// `previous` is the browser's token until now, and the returned one takes its place.
     pub async fn change_password(
         &self,
         member: &Member,
-        current: String,
+        current: Typed,
         new: String,
         previous: &Token,
     ) -> Result<Token, AccountError> {

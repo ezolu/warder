@@ -5,6 +5,7 @@ use std::{fs, time::Duration};
 use serde_json::json;
 
 use crate::support::{
+    authenticator::{Authenticator, recovery_codes, set_up_2fa},
     browser::{Browser, Page},
     get,
     mail::MailServer,
@@ -333,6 +334,7 @@ async fn the_data_directory_holds_neither_the_password_nor_a_token_nor_a_link() 
     let links = [link, shown_link(&server, &invited)];
     let [link, invitation] = links.map(|it| it.rsplit_once('/').unwrap().1.to_owned());
     assert_eq!((link.len(), invitation.len()), (64, 64));
+    let (_, recovery_codes) = set_up_2fa(&mut browser, &server).await;
 
     let mut stored = Vec::new();
     for entry in fs::read_dir(server.data_dir()).unwrap() {
@@ -350,6 +352,9 @@ async fn the_data_directory_holds_neither_the_password_nor_a_token_nor_a_link() 
     assert!(holds("amira@example.com"));
     assert!(holds("$argon2id$v=19$m=19456,t=2,p=1$"));
     assert!(!holds(PASSWORD));
+    for code in recovery_codes {
+        assert!(!holds(&code) && !holds(&code.replace('-', "")));
+    }
     let bytes = |text: &str| -> Vec<u8> {
         let pairs = text.as_bytes().chunks(2);
         let pairs = pairs.map(|pair| std::str::from_utf8(pair).unwrap());
@@ -590,8 +595,10 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         pages.push(visitor.submit(&invitation, "Join", &[]).await);
         assert_eq!(pages[pages.len() - 1].status, 422);
         let fields = [("name", "Hana"), ("password", PASSWORD)];
-        visitor.clone().submit(&invitation, "Join", &fields).await;
+        let mut hana = visitor.clone();
+        hana.submit(&invitation, "Join", &fields).await;
         pages.push(invitation);
+        pages.extend(pages_about_2fa(server, &mut browser, Some(hana)).await);
         let only_owner = browser.open(&format!("{path}/account")).await;
         only_owner.shows("You are the only Owner");
         let two_members = browser.open(&format!("{path}/members")).await;
@@ -623,6 +630,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         pages.push(changed);
     }
     if let Some(mail) = mail {
+        pages.extend(pages_about_2fa(server, &mut browser, None).await);
         for (email, status) in [("", 422), ("amira@example.org", 200)] {
             let fields = [("email", email), ("password", PASSWORD)];
             let account = browser.open(&format!("{path}/account")).await;
@@ -708,6 +716,67 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         wrong,
         dashboard,
     ]);
+    pages
+}
+
+/// Those that 2FA adds or changes, for Amira, who uses `amira`, and for another Owner if there is one. Hers is off again at
+/// the end.
+async fn pages_about_2fa(
+    server: &TestServer,
+    amira: &mut Browser,
+    other: Option<Browser>,
+) -> Vec<Page> {
+    let path = server.base_path();
+    let settings = format!("{path}/organisation/settings");
+    let optional = amira.open(&settings).await;
+    let by_choice = amira.open(&format!("{path}/account/2fa")).await;
+    amira.submit(&optional, "Require 2FA", &[]).await;
+    let must = amira.open(&format!("{path}/projects")).await;
+    must.shows("requires 2FA");
+    let nowhere = amira.open(&format!("{path}/nothing")).await;
+    let wrong = amira.submit(&must, "Turn on 2FA", &[]).await;
+    assert_eq!(wrong.status, 422);
+    let fields = [("code", &*Authenticator::scan(&must).code(server))];
+    let codes = amira.submit(&must, "Turn on 2FA", &fields).await;
+    let recovery = recovery_codes(&codes);
+    let required = amira.open(&settings).await;
+    let mut pages = Vec::new();
+    let account = amira.open(&format!("{path}/account")).await;
+    for button in ["Make new codes", "Turn off 2FA", "Change password"] {
+        let fields = [
+            ("password", PASSWORD),
+            ("current_password", PASSWORD),
+            ("new_password", PASSWORD),
+        ];
+        let refused = amira.submit(&account, button, &fields).await;
+        assert_eq!(refused.status, 422);
+        pages.push(refused);
+    }
+    if let Some(mut other) = other {
+        set_up_2fa(&mut other, server).await;
+        let members = amira.open(&format!("{path}/members")).await;
+        let turned_off = amira.submit(&members, "Turn off 2FA", &[]).await;
+        turned_off.shows("They have to set up 2FA again");
+        pages.extend([members, turned_off]);
+    }
+
+    let mut visitor = Browser::new(server);
+    let sign_in = visitor.open(&format!("{path}/sign-in")).await;
+    let challenge = visitor.submit(&sign_in, "Sign in", &SIGN_IN).await;
+    let with_recovery = challenge.link("Use a recovery code").unwrap();
+    let with_recovery = visitor.open(&with_recovery).await;
+    let wrong_code = visitor.submit(&with_recovery, "Sign in", &[]).await;
+    assert_eq!(wrong_code.status, 422);
+    let again = visitor.open(&format!("{path}/sign-in?after=again")).await;
+    again.shows("Start again");
+
+    let not_required = amira.submit(&required, "Stop requiring 2FA", &[]).await;
+    let fields = [("password", PASSWORD), ("code", &*recovery[0])];
+    let off = amira.submit(&account, "Turn off 2FA", &fields).await;
+    off.shows("2FA is off.");
+    pages.extend([optional, by_choice, must, nowhere, wrong, codes, required]);
+    pages.extend([account, challenge, with_recovery, wrong_code, again]);
+    pages.extend([not_required, off]);
     pages
 }
 

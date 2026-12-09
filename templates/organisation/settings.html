@@ -1,0 +1,50 @@
+<header class="page-header">
+<div>
+<h1>Settings</h1>
+<p class="muted">For all of {{ member.organisation.name }}. Only Owners can change them.</p>
+</div>
+</header>
+{{ tabs }}
+{%- let without = self.without_2fa().count() %}
+{%- let using = members.len() - without %}
+<div>
+<section class="section-row" aria-labelledby="two-factor">
+<div>
+<h2 id="two-factor">Two-factor sign-in</h2>
+<p class="help">2FA: a code from an authenticator app when someone signs in.</p>
+</div>
+<div class="stack">
+{%- if member.organisation.requires_2fa %}
+<p><span class="badge" data-variant="success">Required</span> for every Member.</p>
+{%- if without == 0 %}
+<p>Everyone uses it.</p>
+{%- else %}
+<p>{% if without == 1 %}1 Member still has{% else %}{{ without }} Members still have{% endif %} to set it up: {{ self.names_without_2fa() }}. They can do nothing else until then. <a href="{{ self.to(MEMBERS) }}">See all Members</a></p>
+{%- endif %}
+<form method="post" action="{{ self.to(TWO_FACTOR) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="required" value="false">
+<button data-variant="secondary">Stop requiring 2FA</button>
+</form>
+{%- else %}
+<p><span class="badge">Optional</span> {% if using == 0 %}None{% else %}{{ using }}{% endif %} of {{ members.len() }} Member{% if members.len() != 1 %}s{% endif %} use{% if using < 2 %}s{% endif %} it.</p>
+<details class="inline">
+<summary class="btn" data-variant="secondary">Require it</summary>
+<form method="post" action="{{ self.to(TWO_FACTOR) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="required" value="true">
+{%- if without == 0 %}
+<p>Everyone uses it already. Whoever joins has to set it up first.</p>
+{%- else %}
+<p><b>{{ self.names_without_2fa() }} {% if without == 1 %}has{% else %}have{% endif %} no 2FA.</b> At their next request they are sent to set it up, and can do nothing else until they have. Nobody is removed.</p>
+{%- endif %}
+{%- if !member.user.uses_2fa %}
+<p>You have none yourself, so you are sent there at once.</p>
+{%- endif %}
+<div><button>Require 2FA</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+</section>
+</div>

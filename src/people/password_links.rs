@@ -7,7 +7,10 @@ use std::time::Duration;
 
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
-use super::{People, Role, Token, account::replace_password, normal_email, password_problem};
+use super::{
+    People, Role, Token, account::replace_password, normal_email, password_problem,
+    two_factor::turn_off,
+};
 use crate::storage;
 
 const LASTS: Duration = Duration::from_secs(60 * 60);
@@ -19,8 +22,8 @@ const MOST_RESETS: i64 = 5;
 /// What a link was made for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
-    /// Someone who runs the server asked for it there (ADR 0011). It also makes the User an Owner if
-    /// their Organisation has none.
+    /// Someone who runs the server asked for it there (ADR 0011). It also turns off the User's 2FA, and makes
+    /// them an Owner if their Organisation has none.
     Recovery,
     /// Someone asked for it on the page to sign in, and it was emailed to the User. It changes the password
     /// and nothing else, so the User then signs in like anyone.
@@ -64,6 +67,7 @@ pub struct PasswordLink {
     user: i64,
     pub email: String,
     pub purpose: Purpose,
+    pub uses_2fa: bool,
 }
 
 impl People {
@@ -135,7 +139,7 @@ impl People {
     }
 
     /// Uses up the link with the token `link`: sets the User's password, ends all their sessions and
-    /// other links, and signs them in if the link was for [`Purpose::Recovery`].
+    /// other links, and does what else its [`Purpose`] says. One for [`Purpose::Recovery`] signs them in.
     ///
     /// `previous` is the browser's token until now. If one is returned, it takes its place.
     pub async fn set_password(
@@ -160,6 +164,7 @@ impl People {
             replace_password(transaction, user, &password_hash)?;
             let (became_owner, token) = match found.purpose {
                 Purpose::Recovery => {
+                    turn_off(transaction, user)?;
                     let became_owner = become_missing_owner(transaction, user)?;
                     (became_owner, Some(sign_in(transaction, user)?))
                 }
@@ -188,7 +193,8 @@ impl People {
         let now = self.clock.now().as_millisecond();
         move |transaction| {
             let found = transaction.query_row(
-                "SELECT users.id, users.email, password_links.purpose
+                "SELECT users.id, users.email, password_links.purpose,
+                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id)
                 FROM password_links
                 JOIN users ON users.id = password_links.user_id
                 WHERE password_links.token_hash = ?1 AND password_links.expires_at > ?2",
@@ -198,6 +204,7 @@ impl People {
                         user: row.get(0)?,
                         email: row.get(1)?,
                         purpose: purpose(row, 2)?,
+                        uses_2fa: row.get(3)?,
                     })
                 },
             );

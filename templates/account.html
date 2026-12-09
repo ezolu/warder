@@ -10,6 +10,8 @@
 <p class="banner" data-variant="success" role="status"><b>Your password was changed.</b> You are signed in here, and signed out everywhere else.</p>
 {%- else if news.changed == "email" %}
 <p class="banner" data-variant="success" role="status"><b>Your address is now {{ member.user.email }}.</b> Sign in with it from now on.</p>
+{%- else if news.changed == "2fa" && two_factor.is_none() %}
+<p class="banner" data-variant="success" role="status"><b>2FA is off.</b> You sign in with only your password, and your recovery codes no longer work.</p>
 {%- endif %}
 <div>
 <section class="section-row" aria-labelledby="own-name">
@@ -75,6 +77,44 @@
 <div><button data-variant="secondary">Change password</button></div>
 </form>
 </section>
+<section class="section-row" aria-labelledby="two-factor">
+<div>
+<h2 id="two-factor">Two-factor sign-in</h2>
+<p class="help">2FA: a code from an authenticator app when you sign in.</p>
+</div>
+<div class="stack">
+{%- if let Some(two_factor) = two_factor %}
+<p><span class="badge" data-variant="success">On</span> since {{ self::date(two_factor.since) }}. {{ two_factor.codes_left }} of {{ RECOVERY_CODES }} recovery codes left.</p>
+<div class="key-actions">
+<details class="inline"{% if self.is_refused(Asking::NewCodes) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("refresh-cw") }}New recovery codes</summary>
+<form method="post" action="{{ visit.links.of_installation(NEW_CODES) }}">
+{{ visit.form_token() }}
+<p>Your old codes stop working at once.</p>
+{%- for field in self.proof(Asking::NewCodes) %}
+{{ field }}
+{%- endfor %}
+<div><button>Make new codes</button></div>
+</form>
+</details>
+<details class="inline"{% if self.is_refused(Asking::TurningOff) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">Turn off</summary>
+<form method="post" action="{{ visit.links.of_installation(TURN_OFF_2FA) }}">
+{{ visit.form_token() }}
+<p>{% if member.organisation.requires_2fa %}{{ member.organisation.name }} requires 2FA, so you then have to set it up again before anything else, such as on a new device.{% else %}You will sign in with only your password.{% endif %}</p>
+{%- for field in self.proof(Asking::TurningOff) %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Turn off 2FA</button></div>
+</form>
+</details>
+</div>
+{%- else %}
+<p><span class="badge" data-variant="warning">Off</span> Anyone with your password can sign in.</p>
+<p><a class="btn" data-variant="secondary" href="{{ visit.links.of_installation(SET_UP_2FA) }}">Set up 2FA</a></p>
+{%- endif %}
+</div>
+</section>
 <section class="section-row" aria-labelledby="leave">
 <div>
 <h2 id="leave">Leave {{ member.organisation.name }}</h2>
@@ -85,12 +125,12 @@
 {%- if is_last_owner %}
 <p>You are the only Owner, so you cannot leave. <a href="{{ visit.links.in_organisation(member.organisation, MEMBERS) }}">Make someone else an Owner</a> first.</p>
 {%- else %}
-<details class="inline"{% if news.leaving.is_some() %} open{% endif %}>
+<details class="inline"{% if self.is_refused(Asking::Leaving) %} open{% endif %}>
 <summary class="btn" data-variant="secondary">{{ visit.icon("log-out") }}Leave</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
 <p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.</p>
-{%- for field in self.proof_to_leave() %}
+{%- for field in self.proof(Asking::Leaving) %}
 {{ field }}
 {%- endfor %}
 <div><button data-variant="destructive">Leave Organisation</button></div>

@@ -18,7 +18,7 @@ use axum::{
 use jiff::Timestamp;
 use url::form_urlencoded;
 
-use super::{App, failure::Failure, frames, redirect, sign_in, visit::Visit};
+use super::{App, failure::Failure, frames, redirect, sign_in, two_factor, visit::Visit};
 use crate::{
     Clock,
     people::{Member, People, Role, Token},
@@ -35,8 +35,9 @@ const LARGEST_FORM: usize = 64 * 1024;
 pub enum Access {
     /// Anyone, signed in or not.
     Anyone,
-    /// Any User who is signed in.
-    SignedIn,
+    /// Any User who is signed in, also one whose Organisation requires 2FA and who still has to set it up. Only for
+    /// doing that and for signing out: every other rule sends them to set it up first.
+    BeforeTwoFactor,
     /// A Member with this Role or one above it. The handler can ask for the `Member`.
     Member(Role),
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
@@ -204,10 +205,17 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         let Some(session) = &visit.session else {
             return Err(redirect(&sign_in::then(&app.links, &visit.here)));
         };
-        if let Access::Member(needed) = access {
-            let member = session.member.clone();
-            let member = member.filter(|member| member.role >= needed);
-            let member = member.ok_or_else(|| Failure::Forbidden.into_response())?;
+        let member = session.member.clone();
+        let is_exempt = matches!(access, Access::BeforeTwoFactor);
+        if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
+            return Err(redirect(&two_factor::then(&app.links, &visit.here)));
+        }
+        if let Access::Member(needed) = access
+            && member.as_ref().is_none_or(|member| member.role < needed)
+        {
+            return Err(Failure::Forbidden.into_response());
+        }
+        if let Some(member) = member {
             parts.extensions.insert(member);
         }
         parts.extensions.insert(visit);
@@ -245,8 +253,8 @@ impl Staying {
         })
     }
 
-    /// Returns once the session has ended, or they are no longer a Member with the same Role. With another
-    /// Role, the browser has to ask anew. This sleeps until there was a change, or the session expires.
+    /// Returns once the session has ended, or they are no longer a Member with the same Role, or have to set
+    /// up 2FA first. With another Role, the browser has to ask anew. This sleeps until there was a change, or the session expires.
     pub async fn ended(&mut self) {
         let expires_at = self.expires_at;
         let clock = self.clock.clone();
@@ -280,7 +288,9 @@ impl Staying {
         };
         let member = session.and_then(|session| session.member);
         let is_same = member.is_some_and(|member| {
-            member.organisation.id == self.member.organisation.id && member.role == self.member.role
+            member.organisation.id == self.member.organisation.id
+                && member.role == self.member.role
+                && !member.must_set_up_2fa()
         });
         if is_same {
             self.allowed_at = Some(count);

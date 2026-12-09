@@ -1,3 +1,4 @@
+pub mod authenticator;
 pub mod authority;
 pub mod browser;
 pub mod captures;

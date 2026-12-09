@@ -12,6 +12,9 @@
 {%- if let Some(changed) = self.changed() %}
 <p class="banner" data-variant="success" role="status"><b>{% if self.is_own(changed) %}You are{% else %}{{ changed.user.name }} is{% endif %} now {{ changed.role.with_article() }}.</b> {{ changed.role.explained() }}</p>
 {%- endif %}
+{%- if let Some(listed) = self.lost_2fa() %}
+<p class="banner" data-variant="success" role="status"><b>{{ listed.user.name }} now signs in with only their password.</b> {% if listed.must_set_up_2fa() %}They have to set up 2FA again before anything else.{% else %}They can set up 2FA again on their Account.{% endif %}</p>
+{%- endif %}
 {%- if self.was_removed() %}
 <p class="banner" data-variant="success" role="status"><b>The Member was removed.</b> They were signed out everywhere, and their sign-in was deleted.</p>
 {%- endif %}
@@ -64,7 +67,8 @@
 <ul class="rows">
 {%- for listed in members %}
 <li>
-<p class="key-text"><b>{{ listed.user.name }}</b>{% if self.is_own(listed) %} <span class="muted">(you)</span>{% endif %} <span class="badge">{{ listed.role.name() }}</span></p>
+<p class="key-text"><b>{{ listed.user.name }}</b>{% if self.is_own(listed) %} <span class="muted">(you)</span>{% endif %} <span class="badge">{{ listed.role.name() }}</span>
+{%- if self.sees_2fa() %} {% if listed.user.uses_2fa %}<span class="badge" data-variant="success">2FA on</span>{% else %}<span class="badge" data-variant="warning">No 2FA</span>{% endif %}{% endif %}</p>
 <p class="help">{{ listed.user.email }}</p>
 {%- if self.is_own(listed) && self.is_only_owner(listed) %}
 <p class="help">The only Owner. Make someone else an Owner before you step down or leave.</p>
@@ -109,6 +113,16 @@
 <input type="hidden" name="role" value="{{ Role::Owner.stored() }}">
 <p><b>They can do everything you can, including removing you.</b> You stay an Owner. To hand over, step down or leave afterwards.</p>
 <div><button>Make Owner</button></div>
+</form>
+</details>
+{%- endif %}
+{%- if listed.user.uses_2fa %}
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Turn off the 2FA of {{ listed.user.name }}">Turn off 2FA</summary>
+<form method="post" action="{{ self.manage(listed, "2fa/off") }}">
+{{ visit.form_token() }}
+<p><b>They sign in with only their password until they set it up again.</b> Do this when they have lost their device and their recovery codes, and make sure that it is really them who asks.</p>
+<div><button data-variant="destructive">Turn off 2FA</button></div>
 </form>
 </details>
 {%- endif %}

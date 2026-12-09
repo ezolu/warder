@@ -5,7 +5,12 @@
 
 use rusqlite::{OptionalExtension, Transaction};
 
-use super::{Member, Organisation, People, Role, User, account::ProofError, role};
+use super::{
+    Member, Organisation, People, Role, User,
+    account::{ProofError, Typed, Unproved},
+    role,
+    two_factor::turn_off,
+};
 use crate::storage;
 
 /// Why a Member was not changed.
@@ -16,14 +21,15 @@ pub enum ManageError {
     Gone,
     /// The Organisation would have no Owner.
     LastOwner,
-    /// Nobody removes themselves. They leave, which asks for their password.
+    /// Nobody removes themselves or turns off their own 2FA like this. They do it on their Account, which asks for their
+    /// password.
     Oneself,
     Storage(storage::Error),
 }
 
 /// Why a Member could not leave.
 pub enum LeaveError {
-    WrongPassword,
+    Unproved(Unproved),
     /// Someone has just removed them.
     Gone,
     /// The Organisation would have no Owner.
@@ -35,7 +41,7 @@ from_storage!(ManageError, LeaveError);
 impl From<ProofError> for LeaveError {
     fn from(error: ProofError) -> Self {
         match error {
-            ProofError::WrongPassword => Self::WrongPassword,
+            ProofError::Unproved(why) => Self::Unproved(why),
             ProofError::Gone => Self::Gone,
             ProofError::Storage(error) => Self::Storage(error),
         }
@@ -44,7 +50,7 @@ impl From<ProofError> for LeaveError {
 
 impl Role {
     /// Whether a Member with this Role has a say about those with the Role `other`: may invite them, change such an
-    /// Invitation, give that Role to a Member and take it away, and remove them.
+    /// Invitation, give that Role to a Member and take it away, turn off their 2FA, and remove them.
     pub fn may_manage(self, other: Self) -> bool {
         match self {
             Self::Owner => true,
@@ -63,7 +69,8 @@ impl People {
         let organisation = organisation.clone();
         let list = move |transaction: &Transaction<'_>| {
             let mut query = transaction.prepare_cached(
-                "SELECT members.id, users.name, users.email, members.role
+                "SELECT members.id, users.name, users.email, members.role,
+                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id)
                 FROM members JOIN users ON users.id = members.user_id
                 WHERE members.organisation_id = ?1
                 ORDER BY users.name COLLATE NOCASE, members.id",
@@ -74,6 +81,7 @@ impl People {
                     user: User {
                         name: row.get(1)?,
                         email: row.get(2)?,
+                        uses_2fa: row.get(4)?,
                     },
                     organisation: organisation.clone(),
                     role: role(row, 3)?,
@@ -139,6 +147,47 @@ impl People {
         Ok(())
     }
 
+    /// Turns off the 2FA of the Member with the id `member`, who may have lost their device, as `by` asked for.
+    pub async fn turn_off_2fa_of(&self, by: &Member, member: i64) -> Result<(), ManageError> {
+        if member == by.id {
+            return Err(ManageError::Oneself);
+        }
+        let asker = by.clone();
+        let change = move |transaction: &Transaction<'_>| {
+            let own = find(transaction, &asker.organisation, asker.id)?;
+            let own = own.ok_or(ManageError::Forbidden)?.role;
+            let found = find(transaction, &asker.organisation, member)?;
+            let found = found.ok_or(ManageError::Gone)?;
+            if !own.may_manage(found.role) {
+                return Err(ManageError::Forbidden);
+            }
+            Ok(turn_off(transaction, found.user)?.then_some(found.email))
+        };
+        // It may have been off already.
+        if let Some(email) = self.write(change).await? {
+            tracing::info!(email, by = by.user.email, "turned off the 2FA of a Member");
+        }
+        Ok(())
+    }
+
+    /// Requires 2FA of every Member of the Organisation of `by`, an Owner, or no longer does.
+    pub async fn require_2fa(&self, by: &Member, required: bool) -> Result<(), ManageError> {
+        let asker = by.clone();
+        let change = move |transaction: &Transaction<'_>| {
+            let own = find(transaction, &asker.organisation, asker.id)?;
+            if own.is_none_or(|own| own.role != Role::Owner) {
+                return Err(ManageError::Forbidden);
+            }
+            let sql = "UPDATE organisations SET requires_2fa = ?2 WHERE id = ?1";
+            transaction.execute(sql, (asker.organisation.id, required))?;
+            Ok(())
+        };
+        self.write(change).await?;
+        let by = &by.user.email;
+        tracing::info!(by, required, "changed whether every Member needs 2FA");
+        Ok(())
+    }
+
     /// Whether `member` is the only Owner, who cannot leave.
     pub async fn is_last_owner(&self, member: &Member) -> Result<bool, storage::Error> {
         let member = member.clone();
@@ -152,9 +201,9 @@ impl People {
         self.storage.read(ask).await
     }
 
-    /// Lets `member` leave, if `password` is theirs.
-    pub async fn leave(&self, member: &Member, password: String) -> Result<(), LeaveError> {
-        let proof = self.prove(member, password).await?;
+    /// Lets `member` leave, if what they `typed` is right.
+    pub async fn leave(&self, member: &Member, typed: Typed) -> Result<(), LeaveError> {
+        let proof = self.prove(member, typed).await?;
         let organisation = member.organisation.clone();
         let leave = move |transaction: &Transaction<'_>| {
             let found = proof.holder(transaction)?;

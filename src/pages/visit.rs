@@ -71,13 +71,7 @@ impl Visit {
     /// Gives a browser without a token the one that the forms on this page were made for.
     pub fn keep_token(&self, response: &mut Response) {
         if !self.has_token {
-            set_cookie(
-                &self.links,
-                response,
-                SESSION_COOKIE,
-                self.token.secret(),
-                None,
-            );
+            replace_token(&self.links, response, &self.token);
         }
     }
 }
@@ -93,7 +87,7 @@ impl FromRequestParts<App> for Visit {
     }
 }
 
-/// The Member who sent the request. There is one only where the route asks for a Role.
+/// The Member who sent the request. There is always one where the route asks for a Role.
 impl FromRequestParts<App> for Member {
     type Rejection = Failure;
 
@@ -106,6 +100,11 @@ impl FromRequestParts<App> for Member {
 pub fn start_session(links: &Links, response: &mut Response, token: &Token) {
     let age = Some(SESSION.as_secs());
     set_cookie(links, response, SESSION_COOKIE, token.secret(), age);
+}
+
+/// Makes `token` this browser's until it is closed, without a session.
+pub fn replace_token(links: &Links, response: &mut Response, token: &Token) {
+    set_cookie(links, response, SESSION_COOKIE, token.secret(), None);
 }
 
 pub fn end_session(links: &Links, response: &mut Response) {

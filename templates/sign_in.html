@@ -4,6 +4,9 @@
 {%- if after_leaving %}
 <p class="banner" data-variant="success" role="status"><b>You have left.</b> Your sign-in was deleted. To come back, ask an Owner or Admin for an Invitation.</p>
 {%- endif %}
+{%- if is_again %}
+<p class="banner" data-variant="info" role="status"><b>Start again with your password.</b> The code has to follow within 10 minutes.</p>
+{%- endif %}
 <form class="stack" method="post" action="{{ visit.links.of_installation("/sign-in") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="next" value="{{ next }}">

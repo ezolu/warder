@@ -41,6 +41,10 @@
   --destructive-soft: light-dark(#fee2e2, #3b1111);
   --destructive-soft-foreground: light-dark(#7f1d1d, #fecaca);
 
+  /* A QR code. Cameras want it dark on light, whatever the theme. */
+  --qr: light-dark(#ffffff, #ffffff);
+  --qr-dark: light-dark(#000000, #000000);
+
   --shadow: light-dark(#00000040, #000000a0);
   --backdrop: light-dark(#00000080, #00000080);
 
@@ -409,6 +413,10 @@ details > .crumbs { margin-top: .5rem; }
 .banner > .snippet { color: var(--foreground); }
 .snippet.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 .snippet code { user-select: all; -webkit-user-select: all; }
+
+/* What an authenticator app scans, and the ten codes for when that is lost. */
+.qr { width: 13rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--qr); fill: var(--qr-dark); }
+.recovery-codes > code { display: block; columns: 2; font-size: 1rem; line-height: 1.75; }
 
 /* One of several texts: a <label> with a radio button, then what it shows, and so on. The labels
    stand together in front, and only what follows the chosen one shows. */

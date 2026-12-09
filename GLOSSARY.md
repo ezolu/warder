@@ -186,6 +186,14 @@ _Avoid_: disabled, suspended or archived Organisation
 A person who can sign in to Warder: a name, an email address, a password and, if set up, 2FA.
 _Avoid_: account, login
 
+**2FA**:
+A second proof when a User signs in or confirms something: a code from an authenticator app, or a Recovery code. An Owner can require it of every Member.
+_Avoid_: MFA, two-step verification, OTP
+
+**Recovery code**:
+One of ten codes that a User keeps for when they have lost their authenticator app. Each works once.
+_Avoid_: backup code (a backup is of the server), recovery link (that is from `warder recover`)
+
 **Member**:
 A User's place in the Organisation, with one Role.
 _Avoid_: user (for the membership), seat

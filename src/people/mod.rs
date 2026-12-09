@@ -25,6 +25,7 @@ mod password;
 mod password_links;
 mod sending;
 mod token;
+mod two_factor;
 
 use std::{sync::Arc, time::Duration};
 
@@ -33,15 +34,20 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
 pub use self::{
-    account::AccountError,
+    account::{AccountError, Typed, Unproved},
     address_changes::{AddressChange, AwaitedChange, MoveError},
     invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},
     password_links::{Purpose, SetPasswordError},
     sending::Delivery,
     token::{Token, hex},
+    two_factor::{CodeError, Key, RECOVERY_CODES, TwoFactor},
 };
-use self::{password::Passwords, sending::UnderWay};
+use self::{
+    password::Passwords,
+    sending::UnderWay,
+    two_factor::{Guesses, HalfSignedIn},
+};
 use crate::{
     Clock,
     storage::{self, Storage, timestamp},
@@ -102,6 +108,8 @@ impl Role {
 pub struct Organisation {
     pub id: i64,
     pub name: String,
+    /// Whether every Member needs 2FA.
+    pub requires_2fa: bool,
 }
 
 /// A person's sign-in.
@@ -109,6 +117,7 @@ pub struct Organisation {
 pub struct User {
     pub name: String,
     pub email: String,
+    pub uses_2fa: bool,
 }
 
 /// A User's place in an Organisation.
@@ -119,6 +128,13 @@ pub struct Member {
     pub user: User,
     pub organisation: Organisation,
     pub role: Role,
+}
+
+impl Member {
+    /// Whether they have to set up 2FA before they may do anything else.
+    pub fn must_set_up_2fa(&self) -> bool {
+        self.organisation.requires_2fa && !self.user.uses_2fa
+    }
 }
 
 /// A User who is signed in, as they are at this request.
@@ -173,6 +189,15 @@ pub struct People {
     /// How many writes there were. See [`People::changes`].
     changes: Arc<watch::Sender<u64>>,
     under_way: UnderWay,
+    half_signed_in: HalfSignedIn,
+    guesses: Guesses,
+}
+
+/// What the right password leads to. The token takes the place of the browser's.
+pub enum GavePassword {
+    SignedIn(Token),
+    /// They use 2FA, and [`People::sign_in_with_code`] has to follow. Until then the token opens nothing.
+    NeedsCode(Token),
 }
 
 impl People {
@@ -184,11 +209,13 @@ impl People {
             passwords,
             changes: Arc::default(),
             under_way: UnderWay::default(),
+            half_signed_in: HalfSignedIn::default(),
+            guesses: Guesses::default(),
         }
     }
 
     /// Runs `work` as [`Storage::write`] does. Everything that could end a session, or change who is a Member
-    /// with which Role, has to be written with this.
+    /// with which Role, or who has to set up 2FA, has to be written with this.
     async fn write<T, E>(
         &self,
         work: impl FnOnce(&Transaction<'_>) -> Result<T, E> + Send + 'static,
@@ -202,7 +229,8 @@ impl People {
         self.storage.write_then(work, tell).await
     }
 
-    /// A number that changes whenever a session may have ended, or a Member or their Role may have changed.
+    /// A number that changes whenever a session may have ended, or a Member, their Role or whether they
+    /// have to set up 2FA may have changed.
     /// Whoever was let in and stays can wait for that, and ask again.
     pub fn changes(&self) -> watch::Receiver<u64> {
         self.changes.subscribe()
@@ -250,15 +278,15 @@ impl People {
         self.write(create).await
     }
 
-    /// Signs a User in, or returns `None` if the email address or the password is wrong.
+    /// Signs a User in, or asks for a code if they use 2FA. Returns `None` if the email address or the password is wrong.
     ///
-    /// `previous` is the browser's token until now, and the returned one takes its place.
+    /// `previous` is the browser's token until now.
     pub async fn sign_in(
         &self,
         email: &str,
         password: String,
         previous: &Token,
-    ) -> Result<Option<Token>, storage::Error> {
+    ) -> Result<Option<GavePassword>, storage::Error> {
         if password.len() > LONGEST_PASSWORD {
             return Ok(None);
         }
@@ -274,17 +302,25 @@ impl People {
             return Ok(None);
         };
         let sign_in = self.sign_in_to(previous);
+        let (half_signed_in, now) = (self.half_signed_in.clone(), self.clock.now());
+        let previous = previous.stored();
         let start = move |transaction: &Transaction<'_>| {
             // The User may have gone, or changed their password, while it was being checked.
-            let unchanged = transaction.query_row(
-                "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)",
-                (user, checked),
+            let found = transaction.query_row(
+                "SELECT EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id)
+                FROM users WHERE id = ?1 AND password_hash = ?2",
+                (user, &checked),
                 |row| row.get(0),
-            )?;
-            Ok::<_, storage::Error>(if unchanged {
-                Some(sign_in(transaction, user)?)
-            } else {
-                None
+            );
+            Ok::<_, storage::Error>(match found.optional()? {
+                None => None,
+                Some(false) => Some(GavePassword::SignedIn(sign_in(transaction, user)?)),
+                Some(true) => {
+                    let sql = "DELETE FROM sessions WHERE token_hash = ?1";
+                    transaction.execute(sql, [previous])?;
+                    let token = half_signed_in.add(user, checked, now);
+                    Some(GavePassword::NeedsCode(token))
+                }
             })
         };
         self.write(start).await
@@ -320,7 +356,9 @@ impl People {
             // With several Organisations, this would be the one they joined first.
             let mut query = transaction.prepare_cached(
                 "SELECT users.name, users.email, members.role,
-                    organisations.id, organisations.name, sessions.expires_at, members.id
+                    organisations.id, organisations.name, sessions.expires_at, members.id,
+                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id),
+                    organisations.requires_2fa
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
                 LEFT JOIN members ON members.user_id = users.id
@@ -336,10 +374,12 @@ impl People {
                         user: User {
                             name: row.get(0)?,
                             email: row.get(1)?,
+                            uses_2fa: row.get(7)?,
                         },
                         organisation: Organisation {
                             id: row.get(3)?,
                             name: row.get(4)?,
+                            requires_2fa: row.get(8)?,
                         },
                         role: role(row, 2)?,
                     }),
@@ -386,11 +426,12 @@ impl Setup {
 }
 
 fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, storage::Error> {
-    let sql = "SELECT id, name FROM organisations ORDER BY id LIMIT 1";
+    let sql = "SELECT id, name, requires_2fa FROM organisations ORDER BY id LIMIT 1";
     let found = transaction.query_row(sql, [], |row| {
         Ok(Organisation {
             id: row.get(0)?,
             name: row.get(1)?,
+            requires_2fa: row.get(2)?,
         })
     });
     Ok(found.optional()?)
