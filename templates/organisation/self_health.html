@@ -86,6 +86,17 @@
 </div>
 <p>{{ self.memory() }}</p>
 </section>
+<section class="section-row" aria-labelledby="backups">
+<div>
+<h2 id="backups">Backups</h2>
+<p class="help">Each holds all that Warder keeps. <code>warder restore</code> puts one back while the server is stopped, also on another server, which then starts with all Notifications muted.</p>
+</div>
+<ul class="rows">
+{%- for line in self.backups() %}
+<li><p>{{ line }}</p></li>
+{%- endfor %}
+</ul>
+</section>
 <section class="section-row" aria-labelledby="notifications">
 <div>
 <h2 id="notifications">Notifications</h2>

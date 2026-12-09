@@ -580,6 +580,7 @@ async fn other_work_does_not_wait_until_all_envelopes_are_saved() {
 const OF_THE_INSTALLATION: &[&str] = &[
     "acme_accounts",
     "address_changes",
+    "backups",
     "certificates",
     // Receivers, which Channels of any Organisation can share.
     "destinations",

@@ -18,6 +18,7 @@
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, commands and what an idle server does.
 //! - `crashes`: the same, killed at many moments while SDKs send to it.
+//! - `backups`: backups and restoring them, through the built binary, against servers in this process and processes.
 
 // Tests wait for real processes and sockets, so they may use real time.
 #![allow(clippy::disallowed_methods)]
@@ -25,6 +26,7 @@
 mod account;
 mod alerting;
 mod archiving;
+mod backups;
 mod budget;
 mod captures;
 mod certificates;

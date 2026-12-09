@@ -8,11 +8,12 @@ use std::{
     sync::Arc,
 };
 
-use clap::{CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
+use clap::{ArgAction, CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    AcmeDirectory, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp, SystemDisk, Tls,
+    AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp,
+    SystemDisk, Tls,
     commands::{self, Command},
 };
 
@@ -104,6 +105,23 @@ struct Arguments {
         global = true
     )]
     only_channel_hosts: bool,
+
+    /// Whether to take a backup every day into the directory backups in the data directory, and keep those of
+    /// the last 30 days. Set it to false where something else takes backups, as ONCE does.
+    #[arg(
+        long,
+        env = "DAILY_BACKUPS",
+        default_value_t = true,
+        action = ArgAction::Set,
+        value_parser = BoolishValueParser::new(),
+        global = true
+    )]
+    daily_backups: bool,
+
+    /// How many MB a second a backup may write at most, so that it leaves the disk to what SDKs send, such as 32
+    /// or 0.5. 0 is no limit.
+    #[arg(long, env = "BACKUP_SPEED", default_value_t = 32.0, global = true)]
+    backup_speed: f64,
 }
 
 /// Reads the arguments and the environment, and does the command that they name. If there is none, it
@@ -141,6 +159,10 @@ pub fn run() -> ExitCode {
             ..Outbound::default()
         },
         disk: Arc::new(SystemDisk),
+        backups: BackupSettings {
+            daily: arguments.daily_backups,
+            speed: (arguments.backup_speed > 0.0).then_some((arguments.backup_speed * 1e6) as u64),
+        },
     };
     match arguments.command {
         Some(command) => run_command(command, config),

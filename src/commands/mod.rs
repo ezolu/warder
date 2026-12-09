@@ -6,7 +6,7 @@
 
 mod socket;
 
-use std::io;
+use std::{io, path::PathBuf};
 
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use serde::{Deserialize, Serialize};
 pub use self::socket::Socket;
 use crate::{
     BaseUrl, Clock, Config,
+    backups::{self, Backups},
+    keeping::Keeping,
     links::Links,
     people::{People, Purpose},
     storage::{self, Storage},
@@ -29,6 +31,19 @@ pub enum Command {
         /// The User's email address.
         email: String,
     },
+    /// Take a backup of everything in the data directory while the server goes on, and print where it is. Those
+    /// that the server takes every day are in the directory `backups` there.
+    Backup {
+        /// The directory to put it in, as a new directory of its own. The server must be able to write there.
+        /// [default: the directory backups in the data directory, where backups older than 30 days are deleted]
+        directory: Option<PathBuf>,
+    },
+    /// Restore a backup into the data directory, in the place of what it holds, or into an empty one on another
+    /// server. Stop the server first. It starts with all Notifications muted.
+    Restore {
+        /// The directory of the backup, as `warder backup` printed it.
+        backup: PathBuf,
+    },
 }
 
 /// What commands work with.
@@ -36,6 +51,7 @@ pub enum Command {
 pub struct Context {
     pub people: People,
     pub links: Links,
+    pub backups: Backups,
     /// Whether this is the running server, and not the command by itself.
     pub server_runs: bool,
 }
@@ -49,6 +65,10 @@ pub enum Error {
     Runtime(#[from] io::Error),
     #[error(transparent)]
     Storage(#[from] storage::Error),
+    #[error("the backup failed: {0}")]
+    Backup(backups::Error),
+    #[error("the backup was not restored: {0}")]
+    Restore(backups::Error),
     #[error("there is no data of Warder in {0}")]
     NoData(String),
     #[error(
@@ -87,6 +107,17 @@ impl Command {
                     "{first}Open this link within one hour to set a new password. It works once.\n{link}"
                 ))
             }
+            Self::Backup { directory } => {
+                let taken = context.backups.take(directory).await;
+                let taken = taken.map_err(Error::Backup)?;
+                Ok(format!(
+                    "Took a backup of {} files with {} MB to {}.",
+                    taken.files,
+                    taken.bytes.div_ceil(1_000_000),
+                    taken.path.display()
+                ))
+            }
+            Self::Restore { .. } => Err(Error::Restore(backups::Error::ServerRuns)),
         }
     }
 }
@@ -94,6 +125,16 @@ impl Command {
 /// Has `command` done by the server that runs on the data directory, or does it here if none does.
 /// Returns what to print.
 pub async fn run(command: Command, config: Config) -> Result<String, Error> {
+    let command = match command {
+        Command::Restore { backup } => return restore(&backup, &config).await,
+        // The server's directory is another than the person's.
+        Command::Backup {
+            directory: Some(directory),
+        } => Command::Backup {
+            directory: Some(std::path::absolute(directory)?),
+        },
+        command => command,
+    };
     match socket::ask(&config.data_dir, &command).await? {
         Some(answer) => answer.map_err(Error::Refused),
         None => run_here(command, config).await,
@@ -111,12 +152,44 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
         error => error.into(),
     })?;
     let base_url = config.base_url;
+    let (disk, data_dir) = (config.disk.clone(), config.data_dir.clone());
+    let loading = async {
+        let keeping = Keeping::load(storage.clone(), clock.clone(), disk.clone(), data_dir).await?;
+        let backups = Backups::load(
+            storage.clone(),
+            clock.clone(),
+            keeping,
+            disk,
+            config.backups,
+        );
+        backups.await
+    };
+    let backups = match loading.await {
+        Ok(backups) => backups,
+        Err(error) => {
+            storage.close().await;
+            return Err(error.into());
+        }
+    };
     let context = Context {
         people: People::new(storage.clone(), clock),
         links: Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(config.listen))),
+        backups,
         server_runs: false,
     };
     let result = command.run(&context).await;
     storage.close().await;
     result
+}
+
+/// Restores a backup into the data directory, on which no server may run.
+async fn restore(backup: &std::path::Path, config: &Config) -> Result<String, Error> {
+    let restored = backups::restore(backup, &config.data_dir, &Clock::system()).await;
+    let restored = restored.map_err(Error::Restore)?;
+    Ok(format!(
+        "Restored the backup taken {} into {}. All Notifications are muted, so that this copy alerts nobody: \
+        resume them in the Organisation's Settings once it is the one in use. Start the server now.",
+        restored.taken_at.strftime("%Y-%m-%d %H:%M UTC"),
+        config.data_dir.display()
+    ))
 }

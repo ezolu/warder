@@ -8,7 +8,8 @@ use tokio::net::TcpListener;
 
 use super::{Access, Routes};
 use crate::{
-    ManualClock,
+    BackupSettings, ManualClock,
+    backups::Backups,
     cron_monitors::CronMonitors,
     events::Issues,
     health::{Health, Taken},
@@ -126,8 +127,20 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let projects = projects.await.unwrap();
     let disk = Arc::new(SystemDisk);
     let data = data_dir.path().to_owned();
-    let keeping = Keeping::load(storage.clone(), clock.clone(), disk, data);
+    let keeping = Keeping::load(storage.clone(), clock.clone(), disk.clone(), data);
     let keeping = keeping.await.unwrap();
+    let settings = BackupSettings {
+        daily: false,
+        speed: None,
+    };
+    let backups = Backups::load(
+        storage.clone(),
+        clock.clone(),
+        keeping.clone(),
+        disk,
+        settings,
+    );
+    let backups = backups.await.unwrap();
     let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let links = Links::new(base);
@@ -146,6 +159,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         keeping.clone(),
         losses.clone(),
         channels.clone(),
+        backups,
         taken.clone(),
     );
     let server = serve(App {

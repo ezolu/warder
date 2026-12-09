@@ -24,6 +24,7 @@ use tokio::{
 
 use crate::{
     BaseUrl, Clock,
+    backups::{self, Backups, Daily},
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
@@ -65,6 +66,8 @@ pub struct Config {
     pub outbound: Outbound,
     /// What says how much room is left on the disk of the data directory.
     pub disk: Arc<dyn Disk>,
+    /// Whether the server takes a backup every day, and how fast backups may write.
+    pub backups: backups::Settings,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -120,6 +123,8 @@ pub struct Server {
     sending: Option<Sending>,
     channels: Channels,
     notifying: Notifying,
+    backups: Backups,
+    daily_backups: Option<Daily>,
 }
 
 impl Server {
@@ -160,7 +165,16 @@ impl Server {
         let people = People::new(storage.clone(), clock.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let data_dir = config.data_dir.clone();
+        let disk = config.disk.clone();
         let keeping = Keeping::load(storage.clone(), clock.clone(), config.disk, data_dir).await?;
+        let backups = Backups::load(
+            storage.clone(),
+            clock.clone(),
+            keeping.clone(),
+            disk,
+            config.backups,
+        )
+        .await?;
         let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
         let taken = Taken::default();
         let ingest = Ingest::new(
@@ -174,6 +188,7 @@ impl Server {
         let context = commands::Context {
             people: people.clone(),
             links: links.clone(),
+            backups: backups.clone(),
             server_runs: true,
         };
         let commands = Socket::open(&config.data_dir, context, clock.clone());
@@ -209,6 +224,7 @@ impl Server {
             keeping.clone(),
             losses.clone(),
             channels.clone(),
+            backups.clone(),
             taken,
         );
         let app = App {
@@ -235,6 +251,7 @@ impl Server {
         );
         let judging = Judging::start(cron_monitors);
         let ending_mutes = EndingMutes::start(issues);
+        let daily_backups = backups.start_daily();
         let (router, routes) = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
@@ -272,6 +289,8 @@ impl Server {
             sending,
             channels,
             notifying,
+            backups,
+            daily_backups,
         })
     }
 
@@ -295,6 +314,11 @@ impl Server {
     /// 5 seconds, and closes the data directory. What is not processed by then waits in the Backlog.
     pub async fn stop(mut self) {
         let give_up_at = self.clock.now() + TIME_TO_FINISH;
+        // A backup under way ends at once and leaves nothing behind. Another can be taken after the start.
+        self.backups.stop().await;
+        if let Some(daily) = self.daily_backups.take() {
+            daily.stopped().await;
+        }
         // Before it takes no more Check-ins, so that nothing is missed because of that.
         self.storage.listening().stop();
         self.judging.stop().await;

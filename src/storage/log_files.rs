@@ -18,7 +18,7 @@ use std::{
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
 use rusqlite::{Connection, ErrorCode, Transaction};
 
-use super::{Error, MAIN, file_error, migrations, open_read_only, open_writable};
+use super::{Error, MAIN, file_error, migrations, open_read_only, open_writable, snapshot::Pins};
 use crate::Clock;
 
 /// How many files the writer keeps open, each with up to [`WRITER_CACHE`] in memory. Opening one and
@@ -116,7 +116,7 @@ impl LogFiles {
         create().map_err(file_error(&self.0))
     }
 
-    fn path(&self, LogFile { project_id, day }: LogFile) -> PathBuf {
+    pub(super) fn path(&self, LogFile { project_id, day }: LogFile) -> PathBuf {
         self.0.join(format!("p{project_id}-d{day}.sqlite3"))
     }
 
@@ -328,12 +328,14 @@ pub(super) struct OpenLogFiles {
     files: LogFiles,
     /// The latest at the end.
     open: VecDeque<(LogFile, Connection)>,
+    /// What a backup under way needs to see as it was before the writer writes to it.
+    pins: Pins,
 }
 
 impl OpenLogFiles {
-    pub fn new(files: LogFiles) -> Self {
+    pub fn new(files: LogFiles, pins: Pins) -> Self {
         let open = VecDeque::new();
-        Self { files, open }
+        Self { files, open, pins }
     }
 
     /// Closes the connections to the files of `project`.
@@ -348,6 +350,7 @@ impl OpenLogFiles {
 
     /// The connection to `file`. If there is no such file, it is created and keeps `dictionary`.
     pub fn connect(&mut self, file: LogFile, dictionary: &[u8]) -> Result<&mut Connection, Error> {
+        self.pins.before_writing(file);
         let found = self.open.iter().position(|(open, _)| *open == file);
         let connection = match found.and_then(|position| self.open.remove(position)) {
             Some((_, connection)) => connection,

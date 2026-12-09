@@ -18,6 +18,8 @@ mod payloads;
 mod progress;
 mod readers;
 mod repair;
+mod restoring;
+mod snapshot;
 mod writer;
 
 use std::{
@@ -39,7 +41,10 @@ use rusqlite::{
     Connection, ErrorCode, OpenFlags, Transaction, TransactionBehavior, hooks::Action, types::Type,
 };
 use tokio::{
-    sync::{Notify, OwnedRwLockReadGuard, OwnedSemaphorePermit, RwLock, Semaphore},
+    sync::{
+        Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, OwnedSemaphorePermit, RwLock,
+        Semaphore,
+    },
     task::{JoinError, spawn_blocking},
 };
 
@@ -48,6 +53,8 @@ pub(crate) use self::{
     log_files::{Day, LogFile, LogFiles, TimeLimit},
     payloads::Payloads,
     progress::Oldest,
+    restoring::Restoring,
+    snapshot::Snapshot,
     writer::EnvelopeRoom,
 };
 use self::{
@@ -55,6 +62,7 @@ use self::{
     log_files::OpenLogFiles,
     progress::Progress,
     readers::Readers,
+    snapshot::Pins,
     writer::{Writable, Writer},
 };
 use crate::{
@@ -87,6 +95,11 @@ pub enum Error {
     NotSaved,
     #[error("storage is closed, because the server is stopping")]
     Closed,
+    #[error(
+        "{} holds other files than Warder's data. Give an empty directory or one that Warder has used",
+        .0.display()
+    )]
+    NotWarders(PathBuf),
 }
 
 impl Error {
@@ -128,7 +141,8 @@ impl Error {
             | Self::InUse(_)
             | Self::UnknownMigration(_)
             | Self::NotSaved
-            | Self::Closed => false,
+            | Self::Closed
+            | Self::NotWarders(_) => false,
         }
     }
 }
@@ -158,11 +172,18 @@ struct Inner {
     /// Read for each round of processing, from what it reads in the Backlog to what it stores.
     rounds: Arc<RwLock<()>>,
     progress: Progress,
+    /// What a backup under way still has to see of the files of Logs as they were.
+    pins: Pins,
+    /// Read while files are deleted, and written while a backup reads them.
+    deleting: Arc<RwLock<()>>,
     data_dir: PathBuf,
 }
 
 /// The main database, in the data directory.
 const MAIN: &str = "warder.sqlite3";
+
+/// The Backlog, beside it.
+const BACKLOG: &str = "backlog.sqlite3";
 
 impl Storage {
     /// Whether `data_dir` is one that Warder has used.
@@ -180,6 +201,7 @@ impl Storage {
             .create(data_dir)
             .map_err(file_error(data_dir))?;
         let lock = lock(data_dir)?;
+        restoring::finish(data_dir)?;
         let log_files = LogFiles::new(data_dir);
 
         let path = data_dir.join(MAIN);
@@ -188,7 +210,7 @@ impl Storage {
         let history_written = Arc::new(Notify::new());
         tell_about_history(&mut main, history_written.clone())?;
         let main_readers = Readers::open(4, || open_read_only(&path))?;
-        let path = data_dir.join("backlog.sqlite3");
+        let path = data_dir.join(BACKLOG);
         let backlog = repair::open(&path, clock)?;
         // Processing reads it one batch at a time, and the Operator's page reads what was set aside.
         let backlog_readers = Readers::open(2, || open_read_only(&path))?;
@@ -196,10 +218,11 @@ impl Storage {
         let listening = Listening::new(clock.clone());
         backlog::count(&backlog, &backlog_rooms, &listening)?;
         let progress = Progress::new(&backlog, clock)?;
+        let pins = Pins::default();
         let writable = Writable {
             main,
             backlog,
-            logs: OpenLogFiles::new(log_files.clone()),
+            logs: OpenLogFiles::new(log_files.clone(), pins.clone()),
             _lock: lock,
         };
         let arrived = Arc::new(Notify::new());
@@ -221,6 +244,8 @@ impl Storage {
             turns: Arc::default(),
             rounds: Arc::default(),
             progress,
+            pins,
+            deleting: Arc::default(),
             data_dir: data_dir.to_owned(),
         })))
     }
@@ -439,6 +464,7 @@ impl Storage {
     /// Deletes the files of `project`: the payloads of its Events and its Logs. The writer only closes those that it has
     /// open, and the rest is done beside it. Nothing may write to them any more.
     pub(crate) async fn purge_files(&self, project: i64) -> Result<(), Error> {
+        let _deleting = self.deleting().await;
         self.0
             .writer
             .run(move |writable: &mut Writable| writable.logs.close(project))
@@ -454,6 +480,7 @@ impl Storage {
     /// Deletes the payloads of `project` that arrived before `day`, a directory of a day at a time. Those of an Event that
     /// was set aside, and has no row, go with them.
     pub(crate) async fn expire_payloads(&self, project: i64, day: Day) -> Result<(), Error> {
+        let _deleting = self.deleting().await;
         let payloads = self.0.payloads.clone();
         let deleting = spawn_blocking(move || payloads.delete_days_before(project, day));
         finished(deleting.await)
@@ -468,6 +495,7 @@ impl Storage {
     /// Deletes `file`, with what SQLite keeps beside it. The writer does it, so that nothing is written to it meanwhile,
     /// and a batch of Logs for its day that comes later starts a new one.
     pub(crate) async fn delete_log_file(&self, file: LogFile) -> Result<(), Error> {
+        let _deleting = self.deleting().await;
         let log_files = self.0.log_files.clone();
         let delete = move |writable: &mut Writable| {
             writable.logs.close_file(file);
@@ -604,6 +632,43 @@ impl Storage {
 
     pub(crate) fn payloads(&self) -> &Payloads {
         &self.0.payloads
+    }
+
+    /// Waits while a backup reads the files, and lets none start until the guard is dropped.
+    async fn deleting(&self) -> OwnedRwLockReadGuard<()> {
+        self.0.deleting.clone().read_owned().await
+    }
+
+    /// Holds every database as it is now, for a backup, and lets no file be deleted until the snapshot is dropped. The
+    /// writer only starts the read transactions, and goes on at once.
+    pub(crate) async fn snapshot(&self) -> Result<Snapshot, Error> {
+        let no_deleting: OwnedRwLockWriteGuard<()> = self.0.deleting.clone().write_owned().await;
+        let (data_dir, pins, log_files) = (
+            self.0.data_dir.clone(),
+            self.0.pins.clone(),
+            self.0.log_files.clone(),
+        );
+        let hold = move |_: &mut Writable| {
+            let main = open_read_only(&data_dir.join(MAIN))?;
+            snapshot::hold_database(&main)?;
+            let backlog = open_read_only(&data_dir.join(BACKLOG))?;
+            snapshot::hold_database(&backlog)?;
+            let files = log_files.on_disk()?.into_iter().map(|(file, _)| file);
+            pins.start(log_files, files.collect());
+            Ok::<_, Error>((main, backlog))
+        };
+        let (main, backlog) = self.0.writer.run(hold).await??;
+        Ok(Snapshot::new(
+            main,
+            backlog,
+            self.0.pins.clone(),
+            no_deleting,
+        ))
+    }
+
+    /// The directory that it is in.
+    pub(crate) fn data_dir(&self) -> &Path {
+        &self.0.data_dir
     }
 
     /// Finishes the writes already asked for, refuses any more, and closes every database. Then

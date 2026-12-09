@@ -12,7 +12,7 @@ use std::{
 
 use tempfile::TempDir;
 use warder::{
-    Config, Disk, ManualClock, Outbound, Server, Smtp, Tls,
+    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, Tls,
     storage::{Error, Storage},
 };
 
@@ -31,6 +31,7 @@ pub struct TestServer {
     smtp: Settings,
     tls: Option<Tls>,
     outbound: Outbound,
+    daily_backups: bool,
 }
 
 /// Those for email, by their names in the environment.
@@ -57,6 +58,27 @@ impl TestServer {
         Self::start_new(Some(base_url), Vec::new()).await
     }
 
+    /// The same, on `data_dir`, which may hold what another left.
+    pub async fn start_in(data_dir: TempDir) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let host = Host {
+            disk: TestDisk::plenty(),
+            daily_backups: false,
+        };
+        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
+    }
+
+    /// The same as [`TestServer::start`], with a backup every day, as a standalone server takes them.
+    pub async fn start_with_daily_backups() -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            disk: TestDisk::plenty(),
+            daily_backups: true,
+        };
+        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
+    }
+
     /// The same, at another time, in seconds since 1970.
     pub async fn start_when(now: f64) -> Self {
         let now = jiff::SignedDuration::from_secs_f64(now);
@@ -69,7 +91,7 @@ impl TestServer {
             Vec::new(),
             None,
             nowhere(),
-            TestDisk::plenty(),
+            Host::plain(),
         )
         .await
     }
@@ -86,7 +108,7 @@ impl TestServer {
             Vec::new(),
             tls,
             nowhere(),
-            TestDisk::plenty(),
+            Host::plain(),
         )
         .await
     }
@@ -102,7 +124,7 @@ impl TestServer {
             Vec::new(),
             None,
             outbound,
-            TestDisk::plenty(),
+            Host::plain(),
         )
         .await
     }
@@ -118,7 +140,7 @@ impl TestServer {
             mail.settings(),
             None,
             outbound,
-            TestDisk::plenty(),
+            Host::plain(),
         )
         .await
     }
@@ -133,7 +155,7 @@ impl TestServer {
             smtp,
             None,
             nowhere(),
-            TestDisk::plenty(),
+            Host::plain(),
         )
         .await
     }
@@ -145,8 +167,12 @@ impl TestServer {
         smtp: Settings,
         tls: Option<Tls>,
         outbound: Outbound,
-        disk: Arc<TestDisk>,
+        host: Host,
     ) -> Self {
+        let Host {
+            disk,
+            daily_backups,
+        } = host;
         let setting = |name: &str| {
             let mut settings = smtp.iter();
             settings.find_map(|(it, value)| (*it == name).then(|| value.clone()))
@@ -159,6 +185,11 @@ impl TestServer {
             smtp: Smtp::from_settings(setting).unwrap(),
             outbound: outbound.clone(),
             disk: disk.clone(),
+            // Time stands still, so a backup may write as fast as it can.
+            backups: BackupSettings {
+                daily: daily_backups,
+                speed: None,
+            },
         };
         let server = Server::start(config, clock.clock()).await.unwrap();
         let origin = match base_url {
@@ -175,6 +206,7 @@ impl TestServer {
             smtp,
             tls,
             outbound,
+            daily_backups,
         }
     }
 
@@ -243,6 +275,7 @@ impl TestServer {
             smtp: self.smtp,
             tls: self.tls,
             outbound: self.outbound,
+            daily_backups: self.daily_backups,
         }
     }
 }
@@ -274,6 +307,7 @@ pub struct Stopped {
     smtp: Settings,
     tls: Option<Tls>,
     outbound: Outbound,
+    daily_backups: bool,
 }
 
 impl Stopped {
@@ -307,7 +341,26 @@ impl Stopped {
             ..
         } = self;
         let (base_url, smtp, tls) = (self.base_url, self.smtp, self.tls);
-        TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound, disk).await
+        let host = Host {
+            disk,
+            daily_backups: self.daily_backups,
+        };
+        TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound, host).await
+    }
+}
+
+/// What a server has of the machine that it runs on, which stays the same over a restart.
+struct Host {
+    disk: Arc<TestDisk>,
+    daily_backups: bool,
+}
+
+impl Host {
+    fn plain() -> Self {
+        Self {
+            disk: TestDisk::plenty(),
+            daily_backups: false,
+        }
     }
 }
 

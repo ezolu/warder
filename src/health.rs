@@ -14,6 +14,7 @@ use rusqlite::{OptionalExtension, Transaction};
 
 use crate::{
     Clock,
+    backups::{self, Backups},
     keeping::{Keeping, Reached},
     losses::{Loss, Losses, Reason},
     notifications::{Channels, ServerHeldBack},
@@ -47,6 +48,7 @@ pub struct Health {
     keeping: Keeping,
     losses: Losses,
     channels: Channels,
+    backups: Backups,
     taken: Taken,
 }
 
@@ -150,6 +152,7 @@ pub struct Report {
     pub memory: Option<u64>,
     pub muted_since: Option<Timestamp>,
     pub notifications: ServerHeldBack,
+    pub backups: backups::Report,
     /// What of it needs attention, the most urgent first.
     pub attention: Vec<Attention>,
 }
@@ -163,6 +166,7 @@ pub enum Attention {
     Refused,
     SetAside,
     DamagedBacklog,
+    BackupFailed,
     MailServer,
     Provider,
     Muted,
@@ -178,6 +182,7 @@ impl Attention {
             Self::Refused => "Data was refused because the server could not take it.",
             Self::SetAside => "Data was set aside.",
             Self::DamagedBacklog => "The Backlog was damaged.",
+            Self::BackupFailed => "The last backup failed.",
             Self::MailServer => "The mail server fails.",
             Self::Provider => "A provider limits this server.",
             Self::Muted => "All Notifications are muted.",
@@ -195,6 +200,7 @@ struct Signs<'a> {
     damaged_backlog: bool,
     notifications: &'a ServerHeldBack,
     muted_since: Option<Timestamp>,
+    backup_failed: bool,
 }
 
 impl Signs<'_> {
@@ -208,6 +214,7 @@ impl Signs<'_> {
             (self.has_refused, Attention::Refused),
             (self.has_set_aside, Attention::SetAside),
             (self.damaged_backlog, Attention::DamagedBacklog),
+            (self.backup_failed, Attention::BackupFailed),
             (notifications.mail_server.is_some(), Attention::MailServer),
             (!notifications.providers.is_empty(), Attention::Provider),
             (self.muted_since.is_some(), Attention::Muted),
@@ -225,6 +232,7 @@ impl Health {
         keeping: Keeping,
         losses: Losses,
         channels: Channels,
+        backups: Backups,
         taken: Taken,
     ) -> Self {
         Self {
@@ -233,6 +241,7 @@ impl Health {
             keeping,
             losses,
             channels,
+            backups,
             taken,
         }
     }
@@ -289,6 +298,7 @@ impl Health {
             set_aside,
             names,
             notifications,
+            backups: self.backups.report(),
             attention: Vec::new(),
         };
         let has_refused =
@@ -302,6 +312,7 @@ impl Health {
             damaged_backlog: report.damaged_backlog,
             notifications: &report.notifications,
             muted_since: report.muted_since,
+            backup_failed: report.backups.status.failed.is_some(),
         };
         report.attention = signs.attention(now);
         Ok(report)
@@ -338,6 +349,7 @@ impl Health {
             damaged_backlog: self.storage.has_damaged_backlog().await?,
             notifications: &notifications,
             muted_since: self.channels.muted_since(),
+            backup_failed: self.backups.report().status.failed.is_some(),
         };
         Ok(signs.attention(self.clock.now()))
     }

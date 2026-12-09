@@ -1,6 +1,7 @@
 //! Warder's core. `warder`, the binary, is a thin shell on this library, and another binary can be
 //! built on it in the same way.
 
+mod backups;
 pub mod cli;
 mod clock;
 mod commands;
@@ -25,6 +26,7 @@ mod server;
 pub mod storage;
 mod tls;
 
+pub use backups::Settings as BackupSettings;
 pub use clock::{Clock, ManualClock};
 pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};

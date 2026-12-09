@@ -172,6 +172,10 @@ _Avoid_: spool, queue, buffer
 What happens to accepted data that Warder repeatedly fails to process: it is kept apart for a few days, so the rest can go on.
 _Avoid_: dead letter, quarantine, dropped
 
+**Backup**:
+A copy of everything Warder keeps, as it was at one moment, which `warder restore` puts back on the same server or another. A standalone server takes one every day.
+_Avoid_: snapshot, dump, export
+
 **Stop list**:
 The categories of data Warder tells SDKs to stop sending, because it does not store them.
 _Avoid_: unsupported list, blocklist, denylist

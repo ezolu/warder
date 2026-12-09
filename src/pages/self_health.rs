@@ -168,6 +168,29 @@ impl SelfHealth<'_> {
         held
     }
 
+    /// How backups are taken and how the last ones went, each in a sentence.
+    fn backups(&self) -> Vec<String> {
+        let backups = &self.report.backups;
+        let directory = backups.directory.display();
+        let mut lines = vec![match backups.daily {
+            true => format!("One is taken every day into {directory}, and kept there for 30 days."),
+            false => format!(
+                "None is taken every day, as something else takes them. warder backup takes one into {directory}."
+            ),
+        }];
+        lines.push(match backups.status.succeeded_at {
+            Some(at) => format!("The last was taken {}.", date(&at)),
+            None => "None was taken on this server yet.".to_owned(),
+        });
+        if let Some((at, failure)) = &backups.status.failed {
+            lines.push(format!(
+                "The last one failed {}, and earlier ones were kept: {failure}.",
+                date(at)
+            ));
+        }
+        lines
+    }
+
     fn attention(&self) -> &[Attention] {
         &self.report.attention
     }
