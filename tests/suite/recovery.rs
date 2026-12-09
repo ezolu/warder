@@ -107,11 +107,13 @@ async fn of_many_who_use_the_link_at_once_one_sets_the_password() {
     for number in 0..4 {
         let mut browser = Browser::new(&server);
         let page = browser.open(address).await;
-        people.push(tokio::spawn(async move {
+        people.push(async move {
             let password = format!("the password of {number}");
             set_password(&mut browser, &page, &password).await.status
-        }));
+        });
     }
+    // Only now, as the first to set it ends the link for whoever has not opened it yet.
+    let people: Vec<_> = people.into_iter().map(tokio::spawn).collect();
     let mut answers = Vec::new();
     for person in people {
         answers.push(person.await.unwrap());
