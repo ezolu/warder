@@ -113,7 +113,6 @@ async fn an_extension_limits_the_invitations_of_a_day_and_an_inviter_over_it_is_
     let (mut amira, _) = set_up(&server).await;
     let first = invite(&mut amira, "vera@example.com", "viewer").await;
     first.shows("Invitation created for vera@example.com.");
-    assert_eq!(extension.limits_asked(), [1]);
     // A new link counts as another.
     let page = amira.open("/members").await;
     let again = amira
@@ -134,7 +133,6 @@ async fn an_extension_limits_the_invitations_of_a_day_and_an_inviter_over_it_is_
     assert_eq!(refused.status, 422);
     let banner = format!("<b>No new link was made.</b> {over}");
     assert!(refused.html.contains(&banner), "{}", refused.html);
-    assert_eq!(extension.limits_asked(), [1; 4]);
 
     // A day after the first two.
     server.clock.advance(Duration::from_secs(23 * 60 * 60));
@@ -155,15 +153,24 @@ async fn an_invitation_is_refused_with_try_again_while_the_limits_cannot_be_read
     assert_eq!(refused.status, 422);
     assert_eq!(problem(&refused).as_deref(), Some(again));
 
-    // An Extension that does not answer is given up on.
+    // An Extension that does not answer is given up on. Expiry may ask too, which is given up on in the same way.
     extension.limit(LimitsRule::Hang);
-    let asked = extension.limits_asked().len();
+    let mut asked = extension.limits_asked().len();
     let mut browser = amira.clone();
-    let inviting =
+    let mut inviting =
         tokio::spawn(async move { invite(&mut browser, "vera@example.com", "viewer").await });
-    soon(extension.until_limits_asked(asked + 1)).await;
-    server.clock.advance(LIMITS_WAIT);
-    let refused = soon(inviting).await.unwrap();
+    let refused = soon(async {
+        loop {
+            tokio::select! {
+                refused = &mut inviting => return refused.unwrap(),
+                () = extension.until_limits_asked(asked + 1) => {
+                    asked += 1;
+                    server.clock.advance(LIMITS_WAIT);
+                }
+            }
+        }
+    })
+    .await;
     assert_eq!(refused.status, 422);
     assert_eq!(problem(&refused).as_deref(), Some(again));
 
