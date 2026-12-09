@@ -3,7 +3,7 @@
 //! - `server`: the whole server over HTTP, started in this process with a clock the test moves.
 //!   Nearly every test goes here.
 //!   `signing_in` holds those about setup, sessions and what every page has in common, `inviting` those about Invitations and the list of Members, `managing` those about changing Roles, removing Members and leaving, `account` those about what a User changes about themselves, `two_factor` those about 2FA, `roles` the one that tries every address with every Role,
-//!   `projects` those about Projects and their DSNs, `archiving` those about Archived Projects, `deleting` those about deleting and restoring a Project, `purging` those about the Purge that follows, `ingest` those about what SDKs may send and are answered,
+//!   `projects` those about Projects and their DSNs, `archiving` those about Archived Projects, `deleting` those about deleting and restoring a Project, `purging` those about the Purge that follows, `expiring` those about data that expires by age and the limits that protect the disk, `ingest` those about what SDKs may send and are answered,
 //!   `refusals` those about Rate limits and what did not arrive, `room` those about how Projects share
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
 //!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `resolving` those about what becomes of an Issue and its history, `muting` those about Mutes and how they end, `selecting` those about acting on many Issues at once, `labelling` those about Labels, `dashboard` those about the Dashboard, `cron_monitors` those about Check-ins and Cron Monitors, `cron_settings` those about what people do with a Cron Monitor on its page, `schedules` those about when the next run is expected, `judging` those about what becomes of each run, `failing` those about the Issues of Cron Monitors, `logs` those about Logs,
@@ -39,6 +39,7 @@ mod dashboard;
 mod deleting;
 mod emails;
 mod events;
+mod expiring;
 mod failing;
 mod finding;
 mod ingest;

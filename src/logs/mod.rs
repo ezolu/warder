@@ -4,7 +4,7 @@
 mod around;
 mod candidates;
 mod dictionary;
-mod hourly;
+pub mod hourly;
 mod live;
 mod patterns;
 mod reading;

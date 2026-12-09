@@ -94,6 +94,11 @@ struct NewLog {
 }
 
 impl NewLogs {
+    /// The earliest day of the Logs, if there are any.
+    pub fn first_day(&self) -> Option<Day> {
+        self.0.keys().map(|file| file.day).min()
+    }
+
     /// Reads and compresses the Logs in `batch`, which the Project sent in `envelope`, the one with the id
     /// `id` in the Backlog. This blocks.
     pub fn add(

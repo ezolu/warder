@@ -394,6 +394,31 @@ impl Storage {
         finished(deleting.await)
     }
 
+    /// Deletes the payloads of `project` that arrived before `day`, a directory of a day at a time. Those of an Event that
+    /// was set aside, and has no row, go with them.
+    pub(crate) async fn expire_payloads(&self, project: i64, day: Day) -> Result<(), Error> {
+        let payloads = self.0.payloads.clone();
+        let deleting = spawn_blocking(move || payloads.delete_days_before(project, day));
+        finished(deleting.await)
+    }
+
+    /// Every file of Logs on disk, with its size in bytes and that of what SQLite keeps beside it.
+    pub(crate) async fn log_files_on_disk(&self) -> Result<Vec<(LogFile, u64)>, Error> {
+        let log_files = self.0.log_files.clone();
+        finished(spawn_blocking(move || log_files.on_disk()).await)
+    }
+
+    /// Deletes `file`, with what SQLite keeps beside it. The writer does it, so that nothing is written to it meanwhile,
+    /// and a batch of Logs for its day that comes later starts a new one.
+    pub(crate) async fn delete_log_file(&self, file: LogFile) -> Result<(), Error> {
+        let log_files = self.0.log_files.clone();
+        let delete = move |writable: &mut Writable| {
+            writable.logs.close_file(file);
+            log_files.delete(file)
+        };
+        self.0.writer.run(delete).await?
+    }
+
     /// Counts a try to process `envelope` that failed at `now`, for `reason`. After the third it is set
     /// aside, and gives back its room. A failure of the disk is no try.
     pub(crate) async fn count_failure(

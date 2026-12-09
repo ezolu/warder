@@ -55,6 +55,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0030_archived_projects",
     "0031_deleted_projects",
     "0032_purged_projects",
+    "0033_keeping_data",
 ];
 
 /// The Backlog's.

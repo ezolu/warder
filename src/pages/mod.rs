@@ -49,6 +49,7 @@ use crate::{
     cron_monitors::CronMonitors,
     events::Issues,
     ingest::{self, Ingest},
+    keeping::Keeping,
     links::{Link, Links},
     logs::Logs,
     losses::Losses,
@@ -71,6 +72,7 @@ pub struct App {
     pub channels: Channels,
     pub losses: Losses,
     pub ingest: Ingest,
+    pub keeping: Keeping,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
     pub mailer: Option<Mailer>,
 }
@@ -100,8 +102,8 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     // deletion (ADR 0013).
     let deletes_projects = Access::Member(Role::Owner);
     let restores_projects = Access::RestoresProject(Role::Owner);
-    // Every Owner is an Operator (ADR 0018).
-    let runs_installation = Access::Member(Role::Owner);
+    // Who is an Operator is asked in one place (ADR 0018).
+    let runs_installation = Access::Operator;
     let before_2fa = Access::BeforeTwoFactor;
     let routes = Routes::new(app)
         .get("/up", Access::Anyone, async || "ok\n")
@@ -354,6 +356,8 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             runs_installation,
             settings::mute_notifications,
         )
+        .post(settings::RETENTION, runs_installation, settings::keep)
+        .post(settings::DISK, runs_installation, settings::protect_disk)
         .get(account::PAGE, reads, account::page)
         .post(account::NAME, reads, account::rename)
         .post(account::PASSWORD, reads, account::change_password)

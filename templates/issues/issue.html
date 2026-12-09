@@ -214,6 +214,8 @@
 {%- endif %}
 </div>
 </div>
+{%- else if about.is_none() %}
+<p class="help">Its Events have expired. What was counted of them stays, and a new one joins this Issue.</p>
 {%- endif %}
 {%- if let Some(breakdown) = breakdown %}
 {{ breakdown }}

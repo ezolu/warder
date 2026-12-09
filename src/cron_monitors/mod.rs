@@ -3,6 +3,7 @@
 
 mod check_in;
 mod crontab;
+pub mod expiry;
 mod in_a_row;
 mod judging;
 mod managing;

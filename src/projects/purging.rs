@@ -417,4 +417,4 @@ pub(crate) fn still_stored(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

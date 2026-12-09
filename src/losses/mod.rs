@@ -21,8 +21,9 @@ use tokio::{
 pub use self::names::{Kind, Reason, SdkReason};
 use crate::{
     Clock,
+    keeping::{Keeping, Stored},
     projects::Project,
-    storage::{self, Storage},
+    storage::{self, Day, Storage},
 };
 
 /// How long what was counted waits to be saved.
@@ -41,6 +42,7 @@ const MOST: i64 = 1 << 50;
 pub struct Losses {
     storage: Storage,
     clock: Clock,
+    keeping: Keeping,
     unsaved: Arc<Unsaved>,
 }
 
@@ -99,10 +101,11 @@ pub struct Loss<R> {
 }
 
 impl Losses {
-    pub fn new(storage: Storage, clock: Clock) -> Self {
+    pub fn new(storage: Storage, clock: Clock, keeping: Keeping) -> Self {
         Self {
             storage,
             clock,
+            keeping,
             unsaved: Arc::default(),
         }
     }
@@ -213,12 +216,41 @@ impl Losses {
             }
             Ok::<_, storage::Error>(())
         };
+        let dropped = counts.keys().filter(|key| key.lost_by == LostBy::Sdk);
+        let first = dropped.map(|key| key.period_at).min();
         let saved = self.storage.write(save).await;
-        if saved.is_err() {
-            self.unsaved.add(counts);
+        match (&saved, first) {
+            (Err(_), _) => self.unsaved.add(counts),
+            (Ok(()), Some(first)) => {
+                // They follow the Events' Retention period.
+                let first = Timestamp::from_millisecond(first).unwrap_or(Timestamp::MIN);
+                self.keeping.stored(Stored::Events, Day::of(first));
+            }
+            (Ok(()), None) => {}
         }
         saved
     }
+}
+
+/// Deletes the counts of `?1` from before `?2`, at most `?3` of them.
+pub(crate) const EXPIRED_DROPPED: &str =
+    "DELETE FROM losses WHERE (project_id, lost_by, period_at, category, reason) IN (
+        SELECT project_id, lost_by, period_at, category, reason FROM losses
+        WHERE lost_by = ?1 AND period_at < ?2 LIMIT ?3)";
+
+/// Deletes up to `most` of the counts of what SDKs dropped from before `before`, in milliseconds since 1970. They follow
+/// the Events' Retention period (ADR 0008). Returns how many it deleted: fewer than `most` once none are left.
+pub fn expire_dropped(main: &Transaction<'_>, before: i64, most: usize) -> rusqlite::Result<usize> {
+    let sdk = LostBy::Sdk.name();
+    main.prepare_cached(EXPIRED_DROPPED)?
+        .execute((sdk, before, most as i64))
+}
+
+/// When the first period began of which the SDKs' drops are counted, in milliseconds since 1970.
+pub fn oldest_dropped(main: &Transaction<'_>) -> rusqlite::Result<Option<i64>> {
+    let sql = "SELECT min(period_at) FROM losses WHERE lost_by = ?1";
+    main.prepare_cached(sql)?
+        .query_row([LostBy::Sdk.name()], |row| row.get(0))
 }
 
 impl Unsaved {

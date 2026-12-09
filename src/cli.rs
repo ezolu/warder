@@ -5,13 +5,14 @@ use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::PathBuf,
     process::ExitCode,
+    sync::Arc,
 };
 
 use clap::{CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::{
-    AcmeDirectory, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp, Tls,
+    AcmeDirectory, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp, SystemDisk, Tls,
     commands::{self, Command},
 };
 
@@ -139,6 +140,7 @@ pub fn run() -> ExitCode {
             only_listed: arguments.only_channel_hosts,
             ..Outbound::default()
         },
+        disk: Arc::new(SystemDisk),
     };
     match arguments.command {
         Some(command) => run_command(command, config),

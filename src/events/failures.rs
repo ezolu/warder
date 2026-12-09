@@ -174,7 +174,7 @@ fn create(
         issue,
     };
     index_job(main, owner, monitor, environment_name)?;
-    add_environment(main, (organisation, project), environment_name)?;
+    add_environment(main, (organisation, project), environment_name, failure.at)?;
     summary::count_new_issue(main, (organisation, project), first)?;
     Ok(lifecycle::start_with_failure(main, issue, failure)?)
 }

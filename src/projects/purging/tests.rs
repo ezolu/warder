@@ -12,7 +12,7 @@ use crate::{
 
 /// The tables of the main database that hold what a Project owns, as the schema says: those with a `project_id`, and
 /// those that refer to one of these, by a reference or by a column named after it, such as `issue_id` or `event`.
-async fn of_a_project() -> BTreeSet<String> {
+pub(crate) async fn of_a_project() -> BTreeSet<String> {
     let data_dir = tempfile::tempdir().unwrap();
     let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap()).clock();
     let storage = Storage::open(data_dir.path(), &clock).unwrap();

@@ -14,6 +14,8 @@ use rusqlite::{OptionalExtension, Transaction};
 use tokio::sync::Notify;
 
 pub(crate) use self::purging::still_stored;
+#[cfg(test)]
+pub(crate) use self::purging::tests::of_a_project;
 use self::{
     active_keys::{ActiveKey, ActiveKeys},
     closed::ClosedIds,

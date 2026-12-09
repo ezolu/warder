@@ -1,6 +1,6 @@
 //! The check of Roles, on routes made for the test: Warder has too few yet to show every Role.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 use axum::http::StatusCode;
 use rusqlite::Transaction;
@@ -12,6 +12,7 @@ use crate::{
     cron_monitors::CronMonitors,
     events::Issues,
     ingest::Ingest,
+    keeping::{Keeping, SystemDisk},
     links::{BaseUrl, Links},
     logs::{Live, Logs},
     losses::Losses,
@@ -122,7 +123,11 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let people = People::new(storage.clone(), clock.clone());
     let projects = Projects::load(storage.clone(), clock.clone());
     let projects = projects.await.unwrap();
-    let losses = Losses::new(storage.clone(), clock.clone());
+    let disk = Arc::new(SystemDisk);
+    let data = data_dir.path().to_owned();
+    let keeping = Keeping::load(storage.clone(), clock.clone(), disk, data);
+    let keeping = keeping.await.unwrap();
+    let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let links = Links::new(base);
     let outbound = Outbound::default();
@@ -135,8 +140,15 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         issues: Issues::new(storage.clone(), clock.clone()),
         logs: Logs::new(storage.clone(), Live::default(), clock.clone()),
         cron_monitors: CronMonitors::new(storage.clone(), clock.clone()),
-        ingest: Ingest::new(projects.clone(), losses.clone(), storage.clone(), clock),
+        ingest: Ingest::new(
+            projects.clone(),
+            losses.clone(),
+            storage.clone(),
+            keeping.clone(),
+            clock,
+        ),
         losses,
+        keeping,
         projects,
     })
     .await;

@@ -55,7 +55,16 @@ impl Clock {
                     tokio::time::sleep(left).await;
                 }
             }
-            Source::Manual(clock) => clock.sleep_until(deadline).await,
+            Source::Manual(clock) => clock.sleep_until(deadline, &clock.0.sleeps).await,
+        }
+    }
+
+    /// The same, for upkeep that is due long after whatever woke it, such as the expiry of data. A test of other work can
+    /// leave it aside: [`ManualClock::deadlines`] does not list it.
+    pub async fn sleep_for_upkeep_until(&self, deadline: Timestamp) {
+        match &self.0 {
+            Source::System => self.sleep_until(deadline).await,
+            Source::Manual(clock) => clock.sleep_until(deadline, &clock.0.upkeep).await,
         }
     }
 }
@@ -69,6 +78,8 @@ struct Manual {
     now: watch::Sender<Timestamp>,
     /// The deadline of every sleep under way, with a number that tells equal ones apart.
     sleeps: watch::Sender<BTreeSet<(Timestamp, u64)>>,
+    /// The same for upkeep.
+    upkeep: watch::Sender<BTreeSet<(Timestamp, u64)>>,
     next_sleep: AtomicU64,
 }
 
@@ -77,6 +88,7 @@ impl ManualClock {
         Self(Arc::new(Manual {
             now: watch::Sender::new(now),
             sleeps: watch::Sender::default(),
+            upkeep: watch::Sender::default(),
             next_sleep: AtomicU64::new(0),
         }))
     }
@@ -97,10 +109,19 @@ impl ManualClock {
         self.0.now.send_modify(|now| *now += by);
     }
 
-    /// The times that something is now waiting for, earliest first. An idle server has none.
+    /// The times that something is now waiting for, earliest first, but for upkeep. An idle server has none.
     pub fn deadlines(&self) -> Vec<Timestamp> {
+        self.waiting(&self.0.sleeps)
+    }
+
+    /// The times that upkeep is now waiting for, such as the expiry of data, earliest first.
+    pub fn upkeep_deadlines(&self) -> Vec<Timestamp> {
+        self.waiting(&self.0.upkeep)
+    }
+
+    fn waiting(&self, sleeps: &watch::Sender<BTreeSet<(Timestamp, u64)>>) -> Vec<Timestamp> {
         let now = self.now();
-        let sleeps = self.0.sleeps.borrow();
+        let sleeps = sleeps.borrow();
         // A sleep that is due stays listed until its task has run.
         let waiting = sleeps.iter().map(|(deadline, _)| *deadline);
         waiting.filter(|deadline| *deadline > now).collect()
@@ -119,20 +140,27 @@ impl ManualClock {
         }
     }
 
-    async fn sleep_until(&self, deadline: Timestamp) {
-        struct Sleep<'a>(&'a Manual, (Timestamp, u64));
+    async fn sleep_until(
+        &self,
+        deadline: Timestamp,
+        listed: &watch::Sender<BTreeSet<(Timestamp, u64)>>,
+    ) {
+        struct Sleep<'a>(
+            &'a watch::Sender<BTreeSet<(Timestamp, u64)>>,
+            (Timestamp, u64),
+        );
         impl Drop for Sleep<'_> {
             fn drop(&mut self) {
-                self.0.sleeps.send_modify(|sleeps| {
+                self.0.send_modify(|sleeps| {
                     sleeps.remove(&self.1);
                 });
             }
         }
 
         let number = self.0.next_sleep.fetch_add(1, Ordering::Relaxed);
-        let sleep = Sleep(&self.0, (deadline, number));
+        let sleep = Sleep(listed, (deadline, number));
         let mut now = self.0.now.subscribe();
-        self.0.sleeps.send_modify(|sleeps| {
+        listed.send_modify(|sleeps| {
             sleeps.insert(sleep.1);
         });
         // Cannot fail: `self` holds the sender.

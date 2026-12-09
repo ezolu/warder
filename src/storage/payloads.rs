@@ -12,7 +12,7 @@ use std::{
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
 use jiff::Timestamp;
 
-use super::{Error, file_error, sync_directory};
+use super::{Day, Error, file_error, sync_directory};
 
 /// Cloning it gives the same one. Everything here blocks.
 #[derive(Clone)]
@@ -91,6 +91,44 @@ impl Payloads {
         // So that it does not come back after a power cut, once nothing in the database leads to it any more.
         sync_directory(&events)?;
         self.0.safe().retain(|safe| !safe.starts_with(&directory));
+        Ok(())
+    }
+}
+
+impl Payloads {
+    /// Deletes the payloads of `project` that arrived before `day`, a directory of a day at a time.
+    pub(super) fn delete_days_before(&self, project: i64, day: Day) -> Result<(), Error> {
+        let directory = self.0.data_dir.join("events").join(format!("p{project}"));
+        let days = match fs::read_dir(&directory) {
+            Ok(days) => days,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(file_error(&directory)(error)),
+        };
+        let mut deleted = Vec::new();
+        for found in days {
+            let found = found.map_err(file_error(&directory))?;
+            let name = found.file_name();
+            let Some(of) = name.to_str().and_then(|name| name.parse::<Day>().ok()) else {
+                continue;
+            };
+            if of >= day {
+                continue;
+            }
+            let path = found.path();
+            match fs::remove_dir_all(&path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(file_error(&path)(error));
+                }
+                _ => deleted.push(path),
+            }
+        }
+        if deleted.is_empty() {
+            return Ok(());
+        }
+        sync_directory(&directory)?;
+        self.0
+            .safe()
+            .retain(|safe| !deleted.iter().any(|it| safe.starts_with(it)));
         Ok(())
     }
 }

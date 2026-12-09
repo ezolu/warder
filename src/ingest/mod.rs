@@ -28,6 +28,7 @@ use crate::{
     Clock,
     cron_monitors::CheckIn,
     events::{hex_id, parse_payload},
+    keeping::Keeping,
     listening::Period,
     logs,
     losses::{Kind, Loss, Losses, Reason},
@@ -61,6 +62,9 @@ const LARGEST_REPORT: usize = 64 * 1024;
 /// The longest header of an envelope or of an item, in bytes.
 const LONGEST_HEADER: usize = 64 * 1024;
 
+/// How long SDKs are told to wait while the disk is nearly full, in seconds. Room comes back only when someone makes it.
+const LOW_DISK_PAUSE: u32 = 60;
+
 const AUTH: HeaderName = HeaderName::from_static("x-sentry-auth");
 
 /// Cloning it is cheap, and gives the same one.
@@ -69,6 +73,7 @@ pub struct Ingest {
     projects: Projects,
     losses: Losses,
     storage: Storage,
+    keeping: Keeping,
     clock: Clock,
     /// The room for what is being received.
     memory: Room,
@@ -190,7 +195,13 @@ impl Kept {
 }
 
 impl Ingest {
-    pub fn new(projects: Projects, losses: Losses, storage: Storage, clock: Clock) -> Self {
+    pub fn new(
+        projects: Projects,
+        losses: Losses,
+        storage: Storage,
+        keeping: Keeping,
+        clock: Clock,
+    ) -> Self {
         Self {
             check_in_memory: Room::new(CHECK_IN_MEMORY, Sharing::Projects),
             check_in_windows: Room::new(CHECK_IN_WINDOWS, Sharing::Projects),
@@ -198,6 +209,7 @@ impl Ingest {
             projects,
             losses,
             storage,
+            keeping,
             clock,
             memory: Room::new(MEMORY, Sharing::Projects),
         }
@@ -388,6 +400,7 @@ impl Ingest {
             Err(over) => Some(self.over_rate_limit(sender, over)),
             // It will be dropped.
             Ok(()) if matches!(end, End::After(length) if length > LARGEST_EVENT) => None,
+            Ok(()) if self.keeping.is_disk_low() => Some(self.on_low_disk(sender, Kind::Events, 1)),
             Ok(()) => {
                 let room = kept.wait_for_room(body.at_most(End::OfBody)).await;
                 room.err()
@@ -438,6 +451,12 @@ impl Ingest {
         let largest = LARGEST_LOGS - kept.bytes;
         // Otherwise it will be dropped.
         let can_fit = !matches!(end, End::After(length) if length > largest);
+        if can_fit && self.keeping.is_disk_low() {
+            body.read(end, 0, &mut payload).await?;
+            return Ok(Err(self
+                .on_low_disk(sender, Kind::Logs, item.logs())
+                .into()));
+        }
         if can_fit && let Err(NoRoom) = kept.wait_for_room(body.at_most(End::OfBody)).await {
             body.read(end, 0, &mut payload).await?;
             let limit = self.without_room(sender, Kind::Logs, item.logs());
@@ -749,6 +768,18 @@ impl Ingest {
                 until: self.clock.now(),
             };
             self.storage.listening().refuse(project, period);
+        }
+    }
+
+    /// Refuses so much of `kind`, as there is less free space on the disk than the floor (ADR 0008). Nothing is
+    /// deleted early to make room: the Operator decides what goes.
+    fn on_low_disk(&self, sender: Sender, kind: Kind, quantity: i64) -> Limit {
+        let reason = Reason::LowDisk;
+        self.count_refused(sender, kind, reason, quantity);
+        Limit {
+            kind,
+            reason,
+            seconds: LOW_DISK_PAUSE,
         }
     }
 

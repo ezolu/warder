@@ -136,6 +136,13 @@ impl NewRows {
     }
 }
 
+/// Removes the row of the Event with the number `number` in `issue`. The title stays.
+pub fn remove_event(main: &Transaction<'_>, issue: i64, number: i64) -> rusqlite::Result<()> {
+    main.prepare_cached("DELETE FROM event_index WHERE rowid = ?1")?
+        .execute([row(issue, number.max(TITLE + 1))])?;
+    Ok(())
+}
+
 /// Removes the title of `issue`, so that it can get another.
 pub fn remove_title(main: &Transaction<'_>, issue: i64) -> rusqlite::Result<()> {
     main.prepare_cached("DELETE FROM event_index WHERE rowid = ?1")?

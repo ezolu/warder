@@ -1,10 +1,18 @@
 //! Runs the whole server in the test's own process.
 
-use std::{fs, net::SocketAddr, path::Path};
+use std::{
+    fs, io,
+    net::SocketAddr,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 
 use tempfile::TempDir;
 use warder::{
-    Config, ManualClock, Outbound, Server, Smtp, Tls,
+    Config, Disk, ManualClock, Outbound, Server, Smtp, Tls,
     storage::{Error, Storage},
 };
 
@@ -14,6 +22,8 @@ use super::{internet::Internet, mail::MailServer, soon};
 pub struct TestServer {
     /// Time stands still until the test moves it. It goes on from there over a restart.
     pub clock: ManualClock,
+    /// Has as much room as the test says, and plenty until then. It stays the same over a restart.
+    pub disk: Arc<TestDisk>,
     data_dir: TempDir,
     server: Server,
     origin: String,
@@ -52,7 +62,16 @@ impl TestServer {
         let now = jiff::SignedDuration::from_secs_f64(now);
         let clock = ManualClock::new(jiff::Timestamp::from_duration(now).unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere()).await
+        Self::start_on(
+            data_dir,
+            clock,
+            None,
+            Vec::new(),
+            None,
+            nowhere(),
+            TestDisk::plenty(),
+        )
+        .await
     }
 
     /// The same, at the time that it really is, and with TLS that the server serves itself.
@@ -60,27 +79,63 @@ impl TestServer {
         let data_dir = tempfile::tempdir().unwrap();
         let clock = ManualClock::new(jiff::Timestamp::now());
         let (base_url, tls) = (Some(base_url), Some(tls));
-        Self::start_on(data_dir, clock, base_url, Vec::new(), tls, nowhere()).await
+        Self::start_on(
+            data_dir,
+            clock,
+            base_url,
+            Vec::new(),
+            tls,
+            nowhere(),
+            TestDisk::plenty(),
+        )
+        .await
     }
 
     /// The same as [`TestServer::start`], with Channels that reach what `outbound` has.
     pub async fn start_with_outbound(outbound: Outbound) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, None, Vec::new(), None, outbound).await
+        Self::start_on(
+            data_dir,
+            clock,
+            None,
+            Vec::new(),
+            None,
+            outbound,
+            TestDisk::plenty(),
+        )
+        .await
     }
 
     /// The same, with `mail` to send email through.
     pub async fn start_with_outbound_and_mail(outbound: Outbound, mail: &MailServer) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, None, mail.settings(), None, outbound).await
+        Self::start_on(
+            data_dir,
+            clock,
+            None,
+            mail.settings(),
+            None,
+            outbound,
+            TestDisk::plenty(),
+        )
+        .await
     }
 
     async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();
-        Self::start_on(data_dir, clock, base_url, smtp, None, nowhere()).await
+        Self::start_on(
+            data_dir,
+            clock,
+            base_url,
+            smtp,
+            None,
+            nowhere(),
+            TestDisk::plenty(),
+        )
+        .await
     }
 
     async fn start_on(
@@ -90,6 +145,7 @@ impl TestServer {
         smtp: Settings,
         tls: Option<Tls>,
         outbound: Outbound,
+        disk: Arc<TestDisk>,
     ) -> Self {
         let setting = |name: &str| {
             let mut settings = smtp.iter();
@@ -102,6 +158,7 @@ impl TestServer {
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
             outbound: outbound.clone(),
+            disk: disk.clone(),
         };
         let server = Server::start(config, clock.clock()).await.unwrap();
         let origin = match base_url {
@@ -110,6 +167,7 @@ impl TestServer {
         };
         Self {
             clock,
+            disk,
             data_dir,
             server,
             origin,
@@ -179,6 +237,7 @@ impl TestServer {
         soon(self.server.stop()).await;
         Stopped {
             clock: self.clock,
+            disk: self.disk,
             data_dir: self.data_dir,
             base_url: self.base_url,
             smtp: self.smtp,
@@ -209,6 +268,7 @@ fn copy_files(from: &Path, to: &Path) {
 /// A stopped server, whose clock can still be moved before it starts again.
 pub struct Stopped {
     pub clock: ManualClock,
+    disk: Arc<TestDisk>,
     data_dir: TempDir,
     base_url: Option<&'static str>,
     smtp: Settings,
@@ -241,9 +301,32 @@ impl Stopped {
     /// Starts a server again on the same data directory and clock.
     pub async fn start(self) -> TestServer {
         let Self {
-            clock, data_dir, ..
+            clock,
+            data_dir,
+            disk,
+            ..
         } = self;
         let (base_url, smtp, tls) = (self.base_url, self.smtp, self.tls);
-        TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound).await
+        TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound, disk).await
+    }
+}
+
+/// A disk with as much room as a test says.
+pub struct TestDisk(AtomicU64);
+
+impl TestDisk {
+    fn plenty() -> Arc<Self> {
+        Arc::new(Self(AtomicU64::new(100 << 30)))
+    }
+
+    /// From now on, it has `bytes` of room. Warder asks once a second of its clock.
+    pub fn set_available(&self, bytes: u64) {
+        self.0.store(bytes, Ordering::Relaxed);
+    }
+}
+
+impl Disk for TestDisk {
+    fn available(&self, _: &Path) -> io::Result<u64> {
+        Ok(self.0.load(Ordering::Relaxed))
     }
 }

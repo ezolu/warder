@@ -17,7 +17,7 @@ use super::{
     slices::{self, Wanted},
     tally::{A_DAY, HOUR, OfName, Reach, Tally, add_name},
 };
-use crate::storage::{Error, LogFile, LogFiles, TimeLimit};
+use crate::storage::{Day, Error, LogFile, LogFiles, TimeLimit, timestamp};
 
 /// How many Log patterns of a Project are kept for each day: the first that came, which are those with the
 /// lowest ids in the day's file. The rest are counted together.
@@ -86,6 +86,63 @@ pub fn counted(main: &Transaction<'_>, files: &[LogFile]) -> Result<Vec<i64>, Er
         Ok(batch.unwrap_or_default())
     });
     counted.collect()
+}
+
+/// Deletes up to `most` of the counts of `file`, whose Logs are gone: those of its hours, then the names that they had,
+/// and then the number of the last batch that was counted, which must be last. Until it is gone, a batch that is sent
+/// again is not counted again. Returns how many rows it deleted: fewer than `most` once none are left.
+pub fn forget(main: &Transaction<'_>, file: LogFile, most: usize) -> Result<usize, Error> {
+    let LogFile { project_id, day } = file;
+    let start = day.start_in_milliseconds();
+    let end = start + A_DAY / 1000;
+    let deleted = main
+        .prepare_cached(
+            "DELETE FROM log_counts WHERE (project_id, hour_at, kind, name, severity) IN (
+                SELECT project_id, hour_at, kind, name, severity FROM log_counts
+                WHERE project_id = ?1 AND hour_at >= ?2 AND hour_at < ?3 LIMIT ?4)",
+        )?
+        .execute((project_id, start, end, most as i64))?;
+    if deleted == most {
+        return Ok(deleted);
+    }
+    let deleted = deleted
+        + main
+            .prepare_cached(
+                "DELETE FROM log_names WHERE id IN (
+                    SELECT id FROM log_names WHERE project_id = ?1 AND day_at = ?2 LIMIT ?3)",
+            )?
+            .execute((project_id, start, (most - deleted) as i64))?;
+    if deleted == most {
+        return Ok(deleted);
+    }
+    let sql = "DELETE FROM counted_logs WHERE project_id = ?1 AND day_at = ?2";
+    Ok(deleted + main.prepare_cached(sql)?.execute((project_id, start))?)
+}
+
+/// The days of Logs before `before` that have counts, by the number of their last batch that was counted.
+pub fn counted_before(main: &Transaction<'_>, before: Day) -> Result<Vec<LogFile>, Error> {
+    let mut query = main.prepare_cached(
+        "SELECT project_id, day_at FROM counted_logs WHERE day_at < ?1 ORDER BY day_at, project_id",
+    )?;
+    let found = query.query_map([before.start_in_milliseconds()], |row| {
+        let day_at = row.get::<_, i64>(1)?;
+        let day = timestamp(1, day_at).map(Day::of)?;
+        Ok(LogFile {
+            project_id: row.get(0)?,
+            day,
+        })
+    })?;
+    Ok(found.collect::<Result<_, _>>()?)
+}
+
+/// The first day of Logs that has counts, if any has.
+pub fn first_counted(main: &Transaction<'_>) -> Result<Option<Day>, Error> {
+    let sql = "SELECT min(day_at) FROM counted_logs";
+    let first: Option<i64> = main.prepare_cached(sql)?.query_row([], |row| row.get(0))?;
+    Ok(first
+        .map(|day_at| timestamp(0, day_at))
+        .transpose()?
+        .map(Day::of))
 }
 
 /// Adds the counts of some files, each with the Organisation that it belongs to.

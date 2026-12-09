@@ -67,6 +67,7 @@ named! {
         TooLarge = "too_large", "too large";
         Malformed = "malformed", "that could not be read";
         NoRoom = "no_room", "that Warder had no room for";
+        LowDisk = "low_disk", "while the disk of the server was nearly full";
         NotSaved = "not_saved", "that could not be saved";
     }
 }

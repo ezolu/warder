@@ -2,7 +2,7 @@
 //! so only a few are open at a time.
 
 use std::{
-    collections::VecDeque,
+    collections::{BTreeMap, VecDeque},
     fmt,
     fs::{self, DirBuilder, File},
     io,
@@ -53,6 +53,16 @@ impl Day {
     /// The day so many days before.
     pub fn before(self, days: i64) -> Self {
         Self(self.0 - days)
+    }
+
+    /// When it starts, in milliseconds since 1970, as the main database has times.
+    pub fn start_in_milliseconds(self) -> i64 {
+        self.0 * SECONDS_A_DAY * 1000
+    }
+
+    /// When it starts.
+    pub fn starts_at(self) -> Timestamp {
+        Timestamp::from_second(self.0 * SECONDS_A_DAY).unwrap_or(Timestamp::MAX)
     }
 }
 
@@ -179,6 +189,52 @@ impl LogFiles {
             .map_err(file_error(&self.0))
     }
 
+    /// Every file of Logs that is on disk, with its size and that of what SQLite keeps beside it, in bytes.
+    pub(super) fn on_disk(&self) -> Result<Vec<(LogFile, u64)>, Error> {
+        let files = match fs::read_dir(&self.0) {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(file_error(&self.0)(error)),
+        };
+        let mut found = BTreeMap::new();
+        for file in files {
+            let file = file.map_err(file_error(&self.0))?;
+            let name = file.file_name();
+            let Some(log_file) = name.to_str().and_then(named) else {
+                continue;
+            };
+            let size = match file.metadata() {
+                Ok(metadata) => metadata.len(),
+                // It was deleted meanwhile.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(file_error(&file.path())(error)),
+            };
+            *found.entry(log_file).or_default() += size;
+        }
+        Ok(found.into_iter().collect())
+    }
+
+    /// Deletes `file`, with what SQLite keeps beside it: the database first, so that what is left is never read as one.
+    /// Nothing may have it open to write.
+    pub(super) fn delete(&self, file: LogFile) -> Result<(), Error> {
+        let path = self.path(file);
+        for suffix in ["", "-wal", "-shm"] {
+            let mut beside = path.clone().into_os_string();
+            beside.push(suffix);
+            let beside = PathBuf::from(beside);
+            match fs::remove_file(&beside) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                    return Err(file_error(&beside)(error));
+                }
+                _ => {}
+            }
+        }
+        // So that it does not come back after a power cut.
+        File::open(&self.0)
+            .and_then(|directory| directory.sync_all())
+            .map_err(file_error(&self.0))
+    }
+
     fn connect(&self, file: LogFile) -> Result<Option<Connection>, Error> {
         let path = self.path(file);
         if !fs::exists(&path).map_err(file_error(&path))? {
@@ -189,6 +245,21 @@ impl LogFiles {
         // Without a version, the writer is just creating it.
         Ok((version(&connection)? > 0).then_some(connection))
     }
+}
+
+/// The file that a name in the directory belongs to: `p1-d2030-01-31.sqlite3`, or what SQLite keeps beside it.
+fn named(name: &str) -> Option<LogFile> {
+    let rest = name.strip_prefix('p')?;
+    let (project, rest) = rest.split_once("-d")?;
+    let (day, suffix) = rest.split_once(".sqlite3")?;
+    if !matches!(suffix, "" | "-wal" | "-shm") || !project.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(LogFile {
+        project_id: project.parse().ok()?,
+        day: day.parse().ok()?,
+    })
 }
 
 /// How long someone may read. Cloning it gives the same one.
@@ -268,6 +339,11 @@ impl OpenLogFiles {
     /// Closes the connections to the files of `project`.
     pub fn close(&mut self, project: i64) {
         self.open.retain(|(file, _)| file.project_id != project);
+    }
+
+    /// Closes the connection to `file`, if there is one.
+    pub fn close_file(&mut self, file: LogFile) {
+        self.open.retain(|(open, _)| *open != file);
     }
 
     /// The connection to `file`. If there is no such file, it is created and keeps `dictionary`.

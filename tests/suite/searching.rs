@@ -838,7 +838,12 @@ async fn any_value_of_an_open_log_can_be_added_to_the_search() {
         }
     }
 
-    // If that search cannot find it any more, the time changes.
+    // If that search cannot find it any more, the time changes. The Log is kept for longer than that.
+    let settings = browser.open("/organisation/settings").await;
+    let kept = [("event_days", "90"), ("log_days", "60")];
+    browser
+        .submit(&settings, "Save Retention periods", &kept)
+        .await;
     let mut open_after = async |days: u64| {
         server.clock.advance(Duration::from_secs(days * 86400));
         let page = browser.open(&list.logs()[2].link).await;

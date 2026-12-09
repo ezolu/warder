@@ -7,6 +7,7 @@ mod commands;
 mod cron_monitors;
 mod events;
 mod ingest;
+mod keeping;
 mod links;
 mod listening;
 mod logs;
@@ -24,6 +25,7 @@ pub mod storage;
 mod tls;
 
 pub use clock::{Clock, ManualClock};
+pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};
 pub use mailer::{InvalidSmtp, Smtp};
 pub use outbound::{ChannelHosts, InvalidChannelHosts, Network, Outbound};

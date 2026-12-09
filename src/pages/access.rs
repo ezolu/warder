@@ -48,6 +48,8 @@ pub enum Access {
     /// that restore it and that delete it permanently now. Every other address with a `{project}` answers with the page
     /// that says it is closed (ADR 0013).
     RestoresProject(Role),
+    /// A Member who is an Operator, for what is the installation's (ADR 0018). [`People::is_operator`] says who is.
+    Operator,
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.
     OutsideCall,
@@ -232,6 +234,13 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         | Access::ChangesProject(needed)
         | Access::RestoresProject(needed) = access
             && member.as_ref().is_none_or(|member| member.role < needed)
+        {
+            return Err(Failure::Forbidden.into_response());
+        }
+        if let Access::Operator = access
+            && !member
+                .as_ref()
+                .is_some_and(|member| app.people.is_operator(member))
         {
             return Err(Failure::Forbidden.into_response());
         }

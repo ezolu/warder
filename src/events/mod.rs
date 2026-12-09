@@ -1,6 +1,7 @@
 //! Events, and the Issues they are grouped into.
 
 mod breakdown;
+pub(crate) mod expiry;
 mod failures;
 mod grouping;
 mod hours;
@@ -25,6 +26,7 @@ use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
+    expiry::{expire, forget_names, oldest},
     failures::{
         Failure, Job, Watched, issue_of, next_place, rename_job, resolve_recovered,
         resolve_unwatched, store_failure,

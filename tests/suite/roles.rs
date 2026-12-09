@@ -181,6 +181,14 @@ const ALERT_RULES: [(&str, &str, Typed); 4] = [
 /// Where the Operator mutes and resumes all Notifications. [`only_an_operator_mutes_all_notifications`] tries it.
 const MUTE_ALL: &str = "POST /organisation/notifications";
 
+/// Where the Operator sets the Retention periods and the limits that protect the disk, each with its button and what is
+/// typed. [`only_an_operator_sets_how_long_data_is_kept_and_the_disk_limits`] tries them.
+#[rustfmt::skip]
+const KEEPING: [(&str, &str, Typed); 2] = [
+    ("POST /organisation/retention", "Save Retention periods", &[("event_days", "60"), ("log_days", "14")]),
+    ("POST /organisation/disk", "Save disk limits", &[("free_space_floor", "2"), ("log_disk_cap", "")]),
+];
+
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
 const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
@@ -325,6 +333,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(CHANNELS.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .chain(ALERT_RULES.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .chain([(MUTE_ALL, RUN_INSTALLATION), (PURGE, CHANGE_ORGANISATION)])
+        .chain(KEEPING.map(|(route, ..)| (route, RUN_INSTALLATION)))
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -749,6 +758,43 @@ async fn only_an_operator_mutes_all_notifications() {
                 "data-variant=\"{}\">{muted}</span>",
                 if muted == "On" { "success" } else { "warning" }
             ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn only_an_operator_sets_how_long_data_is_kept_and_the_disk_limits() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let may = RUN_INSTALLATION.may(role);
+        for (route, button, typed) in KEEPING {
+            let offered = amira.open("/organisation/settings").await;
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let form = || form.clone().into_iter().chain(self::typed(typed));
+            let refused = send(&mut visitor, &sign_in, &action, form()).await;
+            assert_eq!(refused.address, "/sign-in");
+            let own = browser.open("/account").await;
+            let sent = send(&mut browser, &own, &action, form()).await;
+            assert_eq!(sent.status, if may { 200 } else { 403 }, "{role}: {route}");
+            let page = amira.open("/organisation/settings").await;
+            let (_, now) = page.form(button);
+            let (_, before) = offered.form(button);
+            let (name, value) = typed[0];
+            let expected = if may { value } else { &before[name] };
+            assert_eq!(&now[name], expected, "{role}: {route}");
+            // As it was, for the next Role.
+            let before: Vec<_> = before
+                .iter()
+                .map(|(name, value)| (name.as_str(), value.as_str()))
+                .collect();
+            amira.submit(&page, button, &before).await;
         }
     }
 }

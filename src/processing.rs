@@ -19,10 +19,11 @@ use crate::{
     cron_monitors::{CronMonitors, NewCheckIn},
     events::{self, NewEvent, parse_payload},
     ingest::envelope::{self, Items},
+    keeping::{Keeping, Stored},
     logs::{Dictionaries, Live, NewLogs},
     projects,
     room::Sender,
-    storage::{self, Envelope, Failed, Payloads, Queue, Storage, Waiting},
+    storage::{self, Day, Envelope, Failed, Payloads, Queue, Storage, Waiting},
 };
 
 /// How long to wait after a failure of the disk before trying again.
@@ -63,9 +64,15 @@ pub struct Processing {
 
 impl Processing {
     /// Starts with what is in the Backlog already. Those who watch in `live` learn of the Logs.
-    pub fn start(storage: Storage, cron_monitors: CronMonitors, live: Live, clock: Clock) -> Self {
+    pub fn start(
+        storage: Storage,
+        cron_monitors: CronMonitors,
+        live: Live,
+        keeping: Keeping,
+        clock: Clock,
+    ) -> Self {
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(run(storage, cron_monitors, live, clock, stopping));
+        let task = tokio::spawn(run(storage, cron_monitors, live, keeping, clock, stopping));
         Self { stop, task }
     }
 
@@ -80,6 +87,7 @@ async fn run(
     storage: Storage,
     cron_monitors: CronMonitors,
     live: Live,
+    keeping: Keeping,
     clock: Clock,
     mut stopping: oneshot::Receiver<()>,
 ) {
@@ -91,6 +99,7 @@ async fn run(
         storage,
         cron_monitors,
         live,
+        keeping,
         clock,
     };
     loop {
@@ -115,6 +124,7 @@ struct Rounds {
     storage: Storage,
     cron_monitors: CronMonitors,
     live: Live,
+    keeping: Keeping,
     clock: Clock,
     dictionaries: Arc<Mutex<Dictionaries>>,
     /// The Projects whose next envelope in a queue failed, and when it is tried again. The others go on, and so does
@@ -226,15 +236,20 @@ impl Rounds {
         let readable = readable
             .collect::<Result<_, _>>()
             .map_err(Error::Unreadable)?;
+        let now = self.clock.now();
         if queue == Queue::CheckIns {
-            return caught(record(self.cron_monitors.clone(), readable)).await;
+            caught(record(self.cron_monitors.clone(), readable)).await?;
+            // Their runs follow the Events' Retention period.
+            self.keeping.stored(Stored::Events, Day::of(now));
+            return Ok(());
         }
         let processing = process(
             self.storage.clone(),
             self.live.clone(),
+            self.keeping.clone(),
             self.dictionaries.clone(),
             readable,
-            self.clock.now(),
+            now,
         );
         caught(processing).await
     }
@@ -325,6 +340,7 @@ async fn record(
 async fn process(
     storage: Storage,
     live: Live,
+    keeping: Keeping,
     dictionaries: Arc<Mutex<Dictionaries>>,
     waiting: Vec<(i64, Arc<Envelope>)>,
     now: Timestamp,
@@ -347,9 +363,18 @@ async fn process(
         // The runtime is shutting down.
         Err(_) => return Err(storage::Error::Closed.into()),
     };
+    let first_log_day = logs.first_day();
     logs.store(&storage, &live).await?;
+    if let Some(day) = first_log_day {
+        keeping.stored(Stored::Logs, day);
+    }
+    let first_arrival = events.iter().map(NewEvent::received_at).min();
     let store = move |main: &Transaction<'_>| events::store(main, &events, now);
-    Ok(storage.write_processed(ids, store, |_| {}).await?)
+    storage.write_processed(ids, store, |_| {}).await?;
+    if let Some(arrival) = first_arrival {
+        keeping.stored(Stored::Events, Day::of(arrival));
+    }
+    Ok(())
 }
 
 /// Reads what is in the envelopes, and saves the payloads of the Events. Those of the envelopes in `known`

@@ -3,6 +3,7 @@ use std::{
     io::{self, ErrorKind},
     net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     path::PathBuf,
+    sync::Arc,
     time::Duration,
 };
 
@@ -27,6 +28,7 @@ use crate::{
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
     ingest::Ingest,
+    keeping::{Disk, Expiring, Keeping},
     links::Links,
     logs::{Live, Logs},
     losses::{Losses, Saving},
@@ -60,6 +62,8 @@ pub struct Config {
     pub smtp: Option<Smtp>,
     /// Where Channels may lead.
     pub outbound: Outbound,
+    /// What says how much room is left on the disk of the data directory.
+    pub disk: Arc<dyn Disk>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -110,6 +114,7 @@ pub struct Server {
     judging: Judging,
     ending_mutes: EndingMutes,
     purging: Purging,
+    expiring: Expiring,
     saving_losses: Saving,
     sending: Option<Sending>,
     channels: Channels,
@@ -153,11 +158,14 @@ impl Server {
         let links = Links::new(base_url.clone());
         let people = People::new(storage.clone(), clock.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
-        let losses = Losses::new(storage.clone(), clock.clone());
+        let data_dir = config.data_dir.clone();
+        let keeping = Keeping::load(storage.clone(), clock.clone(), config.disk, data_dir).await?;
+        let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone());
         let ingest = Ingest::new(
             projects.clone(),
             losses.clone(),
             storage.clone(),
+            keeping.clone(),
             clock.clone(),
         );
         let context = commands::Context {
@@ -191,6 +199,7 @@ impl Server {
         );
         let notifying = Notifying::start(channels.clone()).await?;
         let purging = Purging::start(projects.clone());
+        let expiring = Expiring::start(keeping.clone());
         let app = App {
             links,
             channels: channels.clone(),
@@ -202,12 +211,14 @@ impl Server {
             ingest,
             losses,
             projects,
+            keeping: keeping.clone(),
             mailer,
         };
         let processing = Processing::start(
             storage.clone(),
             cron_monitors.clone(),
             live.clone(),
+            keeping,
             clock.clone(),
         );
         let judging = Judging::start(cron_monitors);
@@ -244,6 +255,7 @@ impl Server {
             judging,
             ending_mutes,
             purging,
+            expiring,
             saving_losses,
             sending,
             channels,
@@ -310,6 +322,7 @@ impl Server {
         self.notifying.stop().await;
         // Before processing, for which it may wait.
         self.purging.stop().await;
+        self.expiring.stop().await;
         self.processing.stop().await;
         self.ending_mutes.stop().await;
         self.saving_losses.stop().await;

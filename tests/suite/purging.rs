@@ -23,7 +23,7 @@ const PENDING: &str = "/projects?show=pending";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
 /// What `fill` puts into the tables of a Project, and its files.
-const FILLED: [&str; 35] = [
+pub const FILLED: [&str; 35] = [
     "alert_rule_channels",
     "alert_rules",
     "alerted_issues",
@@ -63,7 +63,7 @@ const FILLED: [&str; 35] = [
 
 /// Waits until the Project with the id `project` has something in each of `tables`, as [`left_of`] names them without its
 /// id.
-async fn until_filled(server: &TestServer, project: i64, tables: &[&str]) {
+pub async fn until_filled(server: &TestServer, project: i64, tables: &[&str]) {
     let named = |table: &String| {
         let start = format!("p{project}");
         table
@@ -110,7 +110,7 @@ async fn press(
 }
 
 /// Creates a Project called `name`, with something in each table of [`FILLED`], and returns its SDK and id.
-async fn fill(server: &TestServer, browser: &mut Browser, name: &str) -> (Sdk, i64) {
+pub async fn fill(server: &TestServer, browser: &mut Browser, name: &str) -> (Sdk, i64) {
     let settings = create_project(browser, name).await;
     let (sdk, id) = (Sdk::new(&settings), id_of(&settings));
     let notifications = browser.open(&format!("/projects/{id}/notifications")).await;

@@ -214,6 +214,12 @@ impl People {
         }
     }
 
+    /// Whether `member` is an Operator, who runs the installation (ADR 0018). Everything that is the Operator's asks this,
+    /// and nothing else. In Warder's own binary, every Owner is one.
+    pub fn is_operator(&self, member: &Member) -> bool {
+        member.role == Role::Owner
+    }
+
     /// Runs `work` as [`Storage::write`] does. Everything that could end a session, or change who is a Member
     /// with which Role, or who has to set up 2FA, has to be written with this.
     async fn write<T, E>(

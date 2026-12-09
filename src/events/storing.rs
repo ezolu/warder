@@ -16,7 +16,7 @@ use super::{
 };
 use crate::{
     people::hex,
-    storage::{self, Envelope, Payloads, timestamp},
+    storage::{self, Day, Envelope, Payloads, timestamp},
 };
 
 /// Those of `waiting` whose Event is stored already, or is in an earlier one of them, by their ids. Only
@@ -62,6 +62,10 @@ pub struct NewEvent {
 }
 
 impl NewEvent {
+    pub fn received_at(&self) -> Timestamp {
+        self.received_at
+    }
+
     /// The Event with the id `event_id` in `envelope`, which has the id `waiting` in the Backlog.
     pub fn new(waiting: i64, envelope: &Envelope, event_id: [u8; 16], event: &Value) -> Self {
         let &Envelope {
@@ -174,7 +178,7 @@ fn store_one(
     }
     breakdown::count(main, event, issue.id)?;
     if let Some(environment) = &event.environment {
-        add_environment(main, project, environment)?;
+        add_environment(main, project, environment, event.received_at)?;
     }
     let seen = event.release.as_ref();
     let seen = seen
@@ -196,22 +200,36 @@ fn store_one(
 /// The `kind` of the names of Environments in `event_names`, and the key of the Tag that each Event with one has.
 pub const ENVIRONMENT: &str = "environment";
 
-/// Keeps the name of an Environment for the filters, if the Project did not have it before. Nothing is written for one
-/// that it had.
+/// Keeps the name of an Environment for the filters, if the Project did not have it before, with the day on which an Event
+/// that `arrived_at` brought it. Nothing is written for one that it had, unless that day is a new one.
 pub(super) fn add_environment(
     main: &Transaction<'_>,
     (organisation, project): (i64, i64),
     name: &str,
+    arrived_at: Timestamp,
 ) -> Result<(), storage::Error> {
+    let day = Day::of(arrived_at).start_in_milliseconds();
     let mut find = main.prepare_cached(
-        "SELECT 1 FROM event_names WHERE project_id = ?1 AND kind = ?2 AND name = ?3",
+        "SELECT id, seen_at FROM event_names WHERE project_id = ?1 AND kind = ?2 AND name = ?3",
     )?;
-    if !find.exists((project, ENVIRONMENT, name))? {
-        main.prepare_cached(
-            "INSERT INTO event_names (organisation_id, project_id, kind, name)
-            VALUES (?1, ?2, ?3, ?4)",
-        )?
-        .execute((organisation, project, ENVIRONMENT, name))?;
+    let found = find
+        .query_row((project, ENVIRONMENT, name), |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?))
+        })
+        .optional()?;
+    match found {
+        None => {
+            main.prepare_cached(
+                "INSERT INTO event_names (organisation_id, project_id, kind, name, seen_at)
+                VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?
+            .execute((organisation, project, ENVIRONMENT, name, day))?;
+        }
+        Some((id, seen_at)) if seen_at < day => {
+            let sql = "UPDATE event_names SET seen_at = ?2 WHERE id = ?1";
+            main.prepare_cached(sql)?.execute((id, day))?;
+        }
+        Some(_) => {}
     }
     Ok(())
 }
