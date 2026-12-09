@@ -44,7 +44,8 @@ pub fn docker(arguments: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Builds one of the images of `tests/budget/Dockerfile`, with the Rust version of this repository.
+/// Builds `warder`, from the Dockerfile that builds releases, with the Rust version of this repository, or the
+/// `observer` of `tests/budget/Dockerfile`.
 fn build(target: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let toolchain = include_str!("../../../rust-toolchain.toml");
@@ -59,7 +60,12 @@ fn build(target: &str) -> String {
         "--build-arg",
         &format!("RUST={}", rust.trim_matches('"')),
         "--file",
-        root.join("tests/budget/Dockerfile").to_str().unwrap(),
+        root.join(match target {
+            "warder" => "Dockerfile",
+            _ => "tests/budget/Dockerfile",
+        })
+        .to_str()
+        .unwrap(),
         "--target",
         target,
         "--tag",

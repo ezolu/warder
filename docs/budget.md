@@ -22,7 +22,7 @@ It prints the tables below, and fails if any part of the budget is missed. Let n
 
 ## What runs
 
-- **Warder** is the release build as a static binary with musl and its allocator, built by `tests/budget/Dockerfile`. Its container has one processor (`--cpuset-cpus=0 --cpus=1`), 512 MB and no swap. Its data is on a Docker volume.
+- **Warder** is the release build as a static binary with musl and its allocator, built by the `Dockerfile` at the root of the repository, which builds releases. Its container has one processor (`--cpuset-cpus=0 --cpus=1`), 512 MB and no swap. Its data is on a Docker volume.
 - **The load** comes from the test's process, outside those limits: in every second 10 Events at random moments, and 200 Logs. They come from 40 processes of 8 Projects, the largest with 12 times the processes of the smallest. Nobody waits for an answer before sending the next, and nothing is sent twice.
 - **Events** have 8 to about 300 KB, and 40 KB on average, before the SDK compresses them. Each application has 2,000 errors, of which a few come all the time and most hardly ever. Stack frames, source lines, variables, breadcrumbs and ids vary, and gzip makes the payloads about 3.3 times smaller.
 - **Logs** have about 1.5 KB each, with up to about 25 Attributes. Three of four processes send theirs every 5 seconds, and the fourth sends a few every second. Without `HOURS`, a new UTC day starts halfway through the run, so that every Project gets a new file and a new dictionary at once.
