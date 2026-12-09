@@ -5,6 +5,7 @@ mod check_in;
 mod crontab;
 mod in_a_row;
 mod judging;
+mod managing;
 mod periods;
 mod schedule;
 mod storing;
@@ -16,18 +17,28 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use tokio::sync::watch;
 
 pub use self::{
-    check_in::{CheckIn, ENVIRONMENT, Mistake, Outcome, Settings},
+    check_in::{
+        CheckIn, ENVIRONMENT, MOST_MINUTES, MOST_RUNS, Mistake, Outcome, Settings, time_zone,
+    },
     judging::{Judgement, Judging},
-    schedule::Schedule,
+    managing::Edited,
+    schedule::{Schedule, Unit},
     storing::NewCheckIn,
 };
 use crate::{
     Clock,
-    events::{self, State as IssueState},
+    events::{self, Actor, State as IssueState},
     listening::Period,
     projects::Project,
     storage::{self, Storage, timestamp},
 };
+
+/// What the settings are unless someone or the job says otherwise (ADR 0022). The schedule has no default.
+pub const TIME_ZONE: &str = "UTC";
+pub const MAY_START_LATE: u32 = 1;
+pub const MAY_TAKE: u32 = 30;
+pub const FAILURES_TO_OPEN: u32 = 1;
+pub const SUCCESSES_TO_RESOLVE: u32 = 1;
 
 /// How many Cron Monitors and how many runs a page has.
 const LISTED: usize = 50;
@@ -86,8 +97,9 @@ impl SetByCode {
         Self(self.0 | other.0)
     }
 
-    pub fn has(self, setting: Self) -> bool {
-        self.0 & setting.0 != 0
+    /// Whether any of `settings` is among them.
+    pub fn has(self, settings: Self) -> bool {
+        self.0 & settings.0 != 0
     }
 }
 
@@ -100,6 +112,8 @@ pub struct Environment {
     pub last_run: Option<Run>,
     /// When the next one is expected, if any is. It can be late already, as long as it is not missed.
     pub next_at: Option<Timestamp>,
+    /// When someone stopped expecting runs, and who, until the next Check-in.
+    pub stopped: Option<(Timestamp, Actor)>,
     /// The id of its Issue and what has become of that, if it ever had one.
     pub issue: Option<(i64, IssueState)>,
 }
@@ -214,9 +228,10 @@ impl CronMonitors {
     ) -> Result<(), storage::Error> {
         let this = self.clone();
         let record = move |main: &Transaction<'_>| {
-            this.change(main, |main| {
-                storing::store(main, &check_ins, this.storage.listening())
-            })
+            let store =
+                |main: &Transaction<'_>| storing::store(main, &check_ins, this.storage.listening());
+            let ((), changed) = this.change(main, store)?;
+            Ok(changed)
         };
         let this = self.clone();
         let then = move |changed: &Changed| this.changed(changed);
@@ -230,7 +245,9 @@ impl CronMonitors {
             let (listening, now) = (this.storage.listening(), this.clock.now());
             // Otherwise nothing has to be written.
             if judging::has_due(main, listening, now)? {
-                return this.change(main, |main| judging::judge_due(main, listening, now));
+                let judge = |main: &Transaction<'_>| judging::judge_due(main, listening, now);
+                let ((), changed) = this.change(main, judge)?;
+                return Ok(changed);
             }
             Ok(Changed {
                 stored: Vec::new(),
@@ -243,18 +260,19 @@ impl CronMonitors {
     }
 
     /// Does `work`, after what Warder could not hear is stored, as that decides what can be judged.
-    fn change(
+    fn change<T>(
         &self,
         main: &Transaction<'_>,
-        work: impl FnOnce(&Transaction<'_>) -> Result<(), storage::Error>,
-    ) -> Result<Changed, storage::Error> {
+        work: impl FnOnce(&Transaction<'_>) -> Result<T, storage::Error>,
+    ) -> Result<(T, Changed), storage::Error> {
         let listening = self.storage.listening();
         let stored = periods::store(main, listening)?;
-        work(main)?;
-        Ok(Changed {
+        let done = work(main)?;
+        let changed = Changed {
             stored,
             next_due: judging::next_due(main, listening, self.clock.now())?,
-        })
+        };
+        Ok((done, changed))
     }
 
     /// This runs after the commit.
@@ -298,10 +316,7 @@ impl CronMonitors {
     ) -> Result<Option<(CronMonitor, Vec<Environment>)>, storage::Error> {
         let project = project.id;
         let find = move |main: &Transaction<'_>| {
-            let sql = "SELECT * FROM cron_monitors WHERE id = ?1 AND project_id = ?2";
-            let mut query = main.prepare_cached(sql)?;
-            let found = query.query_row([id, project], read_monitor).optional()?;
-            let Some(monitor) = found else {
+            let Some(monitor) = find(main, project, id)? else {
                 return Ok(None);
             };
             let environments = environments(main, monitor.id, MOST_ENVIRONMENTS)?;
@@ -335,31 +350,53 @@ impl CronMonitors {
     }
 }
 
+/// The one of `project` with the id `id`, if there is one.
+fn find(main: &Transaction<'_>, project: i64, id: i64) -> rusqlite::Result<Option<CronMonitor>> {
+    let sql = "SELECT * FROM cron_monitors WHERE id = ?1 AND project_id = ?2";
+    let mut query = main.prepare_cached(sql)?;
+    query.query_row([id, project], read_monitor).optional()
+}
+
 fn environments(
     main: &Transaction<'_>,
     monitor: i64,
     most: i64,
 ) -> Result<Vec<Environment>, storage::Error> {
     let mut query = main.prepare_cached(
-        "SELECT id, name, next_at FROM cron_environments WHERE cron_monitor_id = ?1
-        ORDER BY name LIMIT ?2",
+        "SELECT cron_environments.id, cron_environments.name, next_at, stopped_at,
+            coalesce(users.name, stopped_by_name), users.id IS NULL
+        FROM cron_environments
+        LEFT JOIN members ON members.id = stopped_by
+        LEFT JOIN users ON users.id = members.user_id
+        WHERE cron_monitor_id = ?1 ORDER BY cron_environments.name LIMIT ?2",
     )?;
     let found = query.query_map([monitor, most], |row| {
         let next_at: Option<i64> = row.get(2)?;
         let next_at = next_at.map(|next| timestamp(2, next)).transpose()?;
-        Ok((row.get(0)?, row.get(1)?, next_at))
+        let stopped = match row.get(3)? {
+            Some(at) => {
+                let actor = Actor {
+                    name: row.get(4)?,
+                    is_former: row.get(5)?,
+                };
+                Some((timestamp(3, at)?, actor))
+            }
+            None => None,
+        };
+        Ok((row.get(0)?, row.get(1)?, next_at, stopped))
     })?;
     let last = Position {
         started_at: i64::MAX,
         id: i64::MAX,
     };
     let environments = found.map(|found| {
-        let (id, name, next_at) = found?;
+        let (id, name, next_at, stopped) = found?;
         Ok(Environment {
             id,
             name,
             last_run: runs_after(main, id, last, 1)?.pop(),
             next_at,
+            stopped,
             issue: events::issue_of(main, id)?,
         })
     });

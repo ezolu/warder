@@ -25,11 +25,14 @@ use tokio::{sync::watch, task::spawn_blocking};
 
 pub use self::{
     breakdown::{Breakdown, MOST_KEYS, TagCounts},
-    failures::{Failure, Job, Watched, issue_of, next_place, resolve_recovered, store_failure},
+    failures::{
+        Failure, Job, Watched, issue_of, next_place, rename_job, resolve_recovered,
+        resolve_unwatched, store_failure,
+    },
     hours::{HOURS, Hours},
     in_trace::InTrace,
     labels::Label,
-    lifecycle::{Action, End, Entry, Happening, History, Outcome, Status},
+    lifecycle::{Action, Actor, End, Entry, Happening, History, Outcome, Status, Unwatched},
     list::{LISTED as MOST_TOGETHER, Listed, Position, State, Wanted},
     mutes::{EndingMutes, MOST_EVENTS as MOST_MUTED_EVENTS, Mute, Volume},
     payload::{name, parse as parse_payload, sent_message, text, time, without_half_characters},

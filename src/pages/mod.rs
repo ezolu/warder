@@ -84,6 +84,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
     let runs_projects = Access::Member(Role::Admin);
+    let manages_cron_monitors = Access::Member(Role::Admin);
     let manages_members = Access::Member(Role::Admin);
     let changes_organisation = Access::Member(Role::Owner);
     let before_2fa = Access::BeforeTwoFactor;
@@ -168,10 +169,35 @@ pub fn router(app: App) -> (Router, Vec<String>) {
             reads,
             cron_monitors::list,
         )
+        .post(
+            "/projects/{project}/cron-monitors",
+            manages_cron_monitors,
+            cron_monitors::managing::create,
+        )
+        .get(
+            "/projects/{project}/cron-monitors/new",
+            manages_cron_monitors,
+            cron_monitors::managing::form,
+        )
         .get(
             "/projects/{project}/cron-monitors/{monitor}",
             reads,
             cron_monitors::monitor,
+        )
+        .post(
+            "/projects/{project}/cron-monitors/{monitor}/settings",
+            manages_cron_monitors,
+            cron_monitors::managing::edit,
+        )
+        .post(
+            "/projects/{project}/cron-monitors/{monitor}/stop",
+            manages_cron_monitors,
+            cron_monitors::managing::stop,
+        )
+        .post(
+            "/projects/{project}/cron-monitors/{monitor}/delete",
+            manages_cron_monitors,
+            cron_monitors::managing::delete,
         )
         .get("/projects/{project}/settings", reads, projects::settings)
         .post(

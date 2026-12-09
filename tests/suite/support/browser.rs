@@ -507,11 +507,20 @@ impl Page {
         assert_eq!(tags[0].attributes["method"], "post");
         let has = |tag: &Tag, name| tag.attributes.contains_key(name);
         let inputs = tags.iter().filter(|tag| {
-            let is_box = tag
+            let is_choice = tag
                 .attributes
                 .get("type")
-                .is_some_and(|it| it == "checkbox");
-            tag.name == "input" && (!is_box || has(tag, "checked"))
+                .is_some_and(|it| it == "checkbox" || it == "radio");
+            tag.name == "input" && (!is_choice || has(tag, "checked"))
+        });
+        let selects = form.split("<select").skip(1).map(|rest| {
+            let select = rest.split("</select>").next().unwrap();
+            let select = self::tags(&format!("<select{select}"));
+            let options = || select.iter().filter(|tag| tag.name == "option");
+            let chosen = options().find(|tag| has(tag, "selected"));
+            let chosen = chosen.or_else(|| options().next()).unwrap();
+            let value = chosen.attributes["value"].clone();
+            (select[0].attributes["name"].clone(), value)
         });
         let mut buttons = form.split("<button").skip(1);
         let pressed = buttons.find(|rest| rest.split("</button>").next().unwrap().contains(button));
@@ -522,7 +531,8 @@ impl Page {
             let value = tag.attributes.get("value").cloned().unwrap_or_default();
             (tag.attributes["name"].clone(), value)
         });
-        (tags[0].attributes["action"].clone(), fields.collect())
+        let fields = fields.chain(selects).collect();
+        (tags[0].attributes["action"].clone(), fields)
     }
 
     /// What is typed into the field called `name`.

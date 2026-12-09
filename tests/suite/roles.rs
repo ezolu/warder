@@ -35,6 +35,7 @@ const READ: Who = Who::Those("Read Issues, Logs, Cron Monitors and the Dashboard
 const SEE_MEMBERS: Who = Who::Those("See the list of Members");
 const WORK: Who = Who::Those("Resolve, Mute and Label Issues; save searches");
 const RUN_PROJECTS: Who = Who::Those("Create Projects, change their settings, rotate and revoke");
+const MANAGE_CRON_MONITORS: Who = Who::Those("Manage Channels, Alert rules and Cron Monitors");
 const MANAGE_MEMBERS: Who = Who::Those("Invite and remove Members below Owner");
 const TURN_OFF_2FA: Who = Who::Those("See open Invitations and which Members use 2FA");
 const CHANGE_ORGANISATION: Who = Who::Those("Delete a Project, make or remove Owners, change");
@@ -135,6 +136,16 @@ const TWO_FACTOR: [(&str, Who); 7] = [
     ("POST /organisation/2fa", CHANGE_ORGANISATION),
 ];
 
+/// What is done with a Cron Monitor, each with its button and what is typed. Each needs one that still expects runs or is
+/// not deleted. [`each_role_manages_cron_monitors_or_only_reads_them`] tries them, in this order.
+#[rustfmt::skip]
+const CRON_MONITORS: [(&str, &str, Typed); 4] = [
+    ("POST /projects/{project}/cron-monitors", "Create Cron Monitor", &[("slug", "report"), ("crontab", "@daily")]),
+    ("POST /projects/{project}/cron-monitors/{monitor}/settings", "Save name", &[("name", "Nightly")]),
+    ("POST /projects/{project}/cron-monitors/{monitor}/stop", "Stop expecting runs", &[]),
+    ("POST /projects/{project}/cron-monitors/{monitor}/delete", "Delete Cron Monitor", &[]),
+];
+
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
 const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
@@ -185,6 +196,7 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /projects/{project}/logs/live", READ, live),
         ("GET /projects/{project}/logs/{day}/{log}", READ, logs.logs()[0].link.clone()),
         ("GET /projects/{project}/cron-monitors", READ, "/projects/1/cron-monitors".to_owned()),
+        ("GET /projects/{project}/cron-monitors/new", MANAGE_CRON_MONITORS, "/projects/1/cron-monitors/new".to_owned()),
         ("GET /projects/{project}/cron-monitors/{monitor}", READ, "/projects/1/cron-monitors/1".to_owned()),
         ("GET /members", SEE_MEMBERS, "/members".to_owned()),
         ("GET /organisation/settings", CHANGE_ORGANISATION, "/organisation/settings".to_owned()),
@@ -264,6 +276,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .chain(TWO_FACTOR)
+        .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -527,5 +540,62 @@ async fn each_role_uses_2fa_and_some_manage_it() {
         let members = amira.open("/members").await;
         let of_aaron = row_of(&members, aaron);
         amira.submit(&of_aaron, "Remove Member", &[]).await;
+    }
+}
+
+#[tokio::test]
+async fn each_role_manages_cron_monitors_or_only_reads_them() {
+    const LIST: &str = "/projects/1/cron-monitors";
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let may = MANAGE_CRON_MONITORS.may(role);
+        let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
+        let check_in =
+            json!({ "monitor_slug": stored, "status": "ok", "monitor_config": schedule });
+        sdk.check_in(&check_in).await;
+        let list = open_until_it_shows(&mut amira, LIST, &format!("<b>{stored}</b>")).await;
+        let address = list.link(&format!("<b>{stored}</b>")).unwrap();
+        let offers_new = browser.open(LIST).await.link_in_rail("New Cron Monitor");
+        assert_eq!(offers_new.is_some(), may, "{role}");
+
+        for (route, button, fields) in CRON_MONITORS {
+            let on = match button {
+                "Create Cron Monitor" => "/projects/1/cron-monitors/new",
+                _ => &address,
+            };
+            let offered = amira.open(on).await;
+            let (action, form) = offered.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let form = || form.clone().into_iter().chain(typed(fields));
+            let refused = send(&mut visitor, &sign_in, &action, form()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+
+            let own = browser.open(on).await;
+            assert_eq!(own.offers(button), may, "{role}: {button}");
+            let own = browser.open("/account").await;
+            let sent = send(&mut browser, &own, &action, form()).await;
+            let expected = if may { 200 } else { 403 };
+            assert_eq!(sent.status, expected, "{role}: {route}: {}", sent.html);
+        }
+        // What was refused has changed nothing.
+        let page = amira.open(&address).await;
+        assert_eq!(page.status, if may { 404 } else { 200 }, "{role}");
+        if !may {
+            page.shows(&format!("<h1>{stored}</h1>"));
+            page.shows("Next run expected");
+        }
+        let list = amira.open(LIST).await;
+        assert_eq!(list.html.contains("<b>report</b>"), may, "{role}");
+        if let Some(created) = list.link("<b>report</b>") {
+            let created = amira.open(&created).await;
+            amira.submit(&created, "Delete Cron Monitor", &[]).await;
+        }
     }
 }

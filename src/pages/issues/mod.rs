@@ -38,7 +38,8 @@ use super::{
 use crate::{
     cron_monitors::Judgement,
     events::{
-        End, Entry, EventId, Happening, History, Issue, Mute, OpenEvent, Status, Steps, Volume,
+        End, Entry, EventId, Happening, History, Issue, Mute, OpenEvent, Status, Steps, Unwatched,
+        Volume,
     },
     links::Link,
     people::{Member, hex},
@@ -179,7 +180,7 @@ impl Entry {
         let what = match self.happening {
             Happening::New => "New Issue",
             Happening::Regression => "Regression",
-            Happening::Resolved => "Resolved",
+            Happening::Resolved | Happening::ResolvedUnwatched(_) => "Resolved",
             Happening::AwaitsRelease => "Set to be resolved in the next Release",
             Happening::Opened => "Opened again",
             Happening::Muted => {
@@ -222,8 +223,25 @@ impl Entry {
     }
 
     /// Whether Warder itself resolved the Issue, because of the job that it is about.
-    fn is_recovery(&self) -> bool {
-        self.happening == Happening::Resolved && self.judgement.is_some()
+    fn is_by_warder(&self) -> bool {
+        match self.happening {
+            Happening::Resolved => self.judgement.is_some(),
+            Happening::ResolvedUnwatched(_) => self.member.is_none(),
+            _ => false,
+        }
+    }
+
+    /// Why nothing is expected of that job, if the Issue was resolved because of that.
+    fn about_job(&self) -> Option<&'static str> {
+        match self.happening {
+            Happening::ResolvedUnwatched(Unwatched::Stopped) => {
+                Some("Its runs are not expected for now")
+            }
+            Happening::ResolvedUnwatched(Unwatched::Deleted) => {
+                Some("Its Cron Monitor was deleted")
+            }
+            _ => None,
+        }
     }
 
     /// What was found out about a run of that job. Why a Mute ended is said already.

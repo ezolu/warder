@@ -37,7 +37,7 @@ pub enum Unit {
 }
 
 impl Unit {
-    const ALL: [Self; 6] = [
+    pub const ALL: [Self; 6] = [
         Self::Minute,
         Self::Hour,
         Self::Day,
@@ -89,8 +89,13 @@ impl Schedule {
 
     /// `None` if it is too short or too long.
     pub fn interval(every: i64, unit: Unit) -> Option<Self> {
-        let is_valid = (1..=LONGEST_INTERVAL / unit.minutes()).contains(&every);
+        let is_valid = (1..=Self::longest_interval(unit)).contains(&every);
         is_valid.then_some(Self::Interval { every, unit })
+    }
+
+    /// The most that an interval can have of `unit`.
+    pub fn longest_interval(unit: Unit) -> i64 {
+        LONGEST_INTERVAL / unit.minutes()
     }
 }
 

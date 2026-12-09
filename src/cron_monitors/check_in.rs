@@ -18,10 +18,10 @@ pub const ENVIRONMENT: &str = "production";
 const LONGEST_RUN: Duration = Duration::from_secs(366 * 24 * 60 * 60);
 
 /// The most minutes that a run may start late or take, which is a year.
-const MOST_MINUTES: u32 = 366 * 24 * 60;
+pub const MOST_MINUTES: u32 = 366 * 24 * 60;
 
 /// The most runs in a row that open or resolve an Issue.
-const MOST_RUNS: u32 = 1000;
+pub const MOST_RUNS: u32 = 1000;
 
 /// It waits in the Backlog in this form, with nothing else of what the SDK sent, so an older one must still be read.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -196,7 +196,7 @@ fn schedule(sent: &Value) -> Option<Schedule> {
 }
 
 /// The name of the time zone as the database writes it, if there is one.
-fn time_zone(name: &str) -> Option<String> {
+pub fn time_zone(name: &str) -> Option<String> {
     let found = TimeZone::get(name).ok()?;
     found.iana_name().map(str::to_owned)
 }

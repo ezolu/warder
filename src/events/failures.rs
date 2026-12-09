@@ -10,13 +10,14 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use super::{
     State,
     hours::{self, Hours},
-    index::{NewRows, Owner},
-    lifecycle,
+    index::{self, NewRows, Owner},
+    lifecycle::{self, Unwatched},
     storing::add_environment,
     summary,
 };
 use crate::{
     cron_monitors::{CronMonitor, Judgement},
+    people::Member,
     storage::{self, timestamp},
 };
 
@@ -38,6 +39,8 @@ pub struct Watched {
     pub failures_to_open: u32,
     pub successes: u32,
     pub successes_to_resolve: u32,
+    /// Whether someone stopped expecting runs there, until the next Check-in.
+    pub is_stopped: bool,
 }
 
 /// A run that failed, was missed or took too long.
@@ -143,7 +146,7 @@ fn create(
         last = last.max(*at);
     }
     hours.move_on(last, failure.at);
-    let title = format!("{} is failing in {environment_name}", monitor.name);
+    let title = title(monitor, environment_name);
     main.prepare_cached(
         "INSERT INTO issues (organisation_id, project_id, title, event_count, hours, first_seen_at,
             last_seen_at, first_event, last_event)
@@ -170,16 +173,52 @@ fn create(
         project,
         issue,
     };
-    let mut rows = NewRows::default();
-    rows.add_job(
-        owner,
-        &format!("{title}\n{}", monitor.slug),
-        environment_name,
-    );
-    rows.store(main)?;
+    index_job(main, owner, monitor, environment_name)?;
     add_environment(main, (organisation, project), environment_name)?;
     summary::count_new_issue(main, (organisation, project), first)?;
     Ok(lifecycle::start_with_failure(main, issue, failure)?)
+}
+
+fn title(monitor: &CronMonitor, environment: &str) -> String {
+    format!("{} is failing in {environment}", monitor.name)
+}
+
+/// Lets the search find the Issue of `monitor` in `environment`.
+fn index_job(
+    main: &Transaction<'_>,
+    owner: Owner,
+    monitor: &CronMonitor,
+    environment: &str,
+) -> Result<(), storage::Error> {
+    let words = format!("{}\n{}", title(monitor, environment), monitor.slug);
+    let mut rows = NewRows::default();
+    rows.add_job(owner, &words, environment);
+    rows.store(main)
+}
+
+/// Gives the Issues of `monitor` the name that it has now.
+pub fn rename_job(main: &Transaction<'_>, monitor: &CronMonitor) -> Result<(), storage::Error> {
+    let mut find = main.prepare_cached(
+        "SELECT issues.organisation_id, project_id, issues.id, cron_environments.name
+        FROM cron_environments JOIN cron_issues ON cron_environment_id = cron_environments.id
+        JOIN issues ON issues.id = issue_id
+        WHERE cron_monitor_id = ?1",
+    )?;
+    let found = find.query_map([monitor.id], |row| {
+        let owner = Owner {
+            organisation: row.get(0)?,
+            project: row.get(1)?,
+            issue: row.get(2)?,
+        };
+        Ok((owner, row.get::<_, String>(3)?))
+    })?;
+    for (owner, environment) in found.collect::<Result<Vec<_>, _>>()? {
+        main.prepare_cached("UPDATE issues SET title = ?2 WHERE id = ?1")?
+            .execute((owner.issue, title(monitor, &environment)))?;
+        index::remove_title(main, owner.issue)?;
+        index_job(main, owner, monitor, &environment)?;
+    }
+    Ok(())
 }
 
 /// The id of the Issue of `environment` and what has become of it, if there is one.
@@ -209,6 +248,19 @@ pub fn resolve_recovered(
     Ok(())
 }
 
+/// Resolves the Issue of `environment`, if it is open, as the Member wants nothing more to be expected there.
+pub fn resolve_unwatched(
+    main: &Transaction<'_>,
+    environment: i64,
+    why: Unwatched,
+    (member, now): (&Member, Timestamp),
+) -> Result<(), storage::Error> {
+    if let Some((issue, State::Open)) = issue_of(main, environment)? {
+        lifecycle::resolve_unwatched(main, issue, why, Some(member), now)?;
+    }
+    Ok(())
+}
+
 /// Whether `issue` is about a job.
 pub(super) fn is_about_job(main: &Transaction<'_>, issue: i64) -> rusqlite::Result<bool> {
     main.prepare_cached("SELECT 1 FROM cron_issues WHERE issue_id = ?1")?
@@ -219,7 +271,8 @@ pub(super) fn is_about_job(main: &Transaction<'_>, issue: i64) -> rusqlite::Resu
 pub(super) fn job(main: &Transaction<'_>, issue: i64) -> rusqlite::Result<Option<Job>> {
     let mut query = main.prepare_cached(
         "SELECT last_failure, cron_monitors.id, coalesce(cron_monitors.name, slug),
-            cron_environments.name, failures, failures_to_open, successes, successes_to_resolve
+            cron_environments.name, failures, failures_to_open, successes, successes_to_resolve,
+            stopped_at IS NOT NULL
         FROM cron_issues
         LEFT JOIN cron_environments ON cron_environments.id = cron_environment_id
         LEFT JOIN cron_monitors ON cron_monitors.id = cron_monitor_id
@@ -234,6 +287,7 @@ pub(super) fn job(main: &Transaction<'_>, issue: i64) -> rusqlite::Result<Option
             failures_to_open: row.get(5)?,
             successes: row.get(6)?,
             successes_to_resolve: row.get(7)?,
+            is_stopped: row.get(8)?,
         })
     };
     let job = query.query_row([issue], |row| {
@@ -251,6 +305,14 @@ impl Job {
     pub fn is_well(&self) -> bool {
         let watched = self.watched.as_ref();
         watched.is_some_and(|it| it.successes >= it.successes_to_resolve)
+    }
+
+    /// Why nothing is expected of the job, if a person wanted that.
+    pub fn unwatched(&self) -> Option<Unwatched> {
+        match &self.watched {
+            None => Some(Unwatched::Deleted),
+            Some(watched) => watched.is_stopped.then_some(Unwatched::Stopped),
+        }
     }
 }
 

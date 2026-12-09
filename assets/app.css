@@ -152,7 +152,7 @@ button, .btn {
 .menu-label { display: grid; padding: .375rem .625rem; color: var(--muted-foreground); font-size: var(--small); }
 
 /* A message above the content. data-variant: info, success, warning or destructive. */
-.banner { padding: .875rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); }
+.banner { padding: .875rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-lg); background: var(--card); overflow-wrap: anywhere; }
 .badge { display: inline-flex; align-items: center; gap: .25rem; height: 1.375rem; padding: 0 .5rem; border-radius: 99px; background: var(--muted); font-size: .75rem; font-weight: 500; white-space: nowrap; }
 :is(.banner, .badge)[data-variant=info] { background: var(--info-soft); color: var(--info-soft-foreground); }
 :is(.banner, .badge)[data-variant=success] { background: var(--success-soft); color: var(--success-soft-foreground); }
@@ -450,13 +450,17 @@ details > .crumbs { margin-top: .5rem; }
 .cron-environments { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; padding: 0; list-style: none; }
 .cron-choices { flex-wrap: wrap; max-width: 100%; }
 .cron-choices > a { overflow-wrap: anywhere; }
-.cron-monitor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
+.cron-monitor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; overflow-wrap: anywhere; }
 .cron-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
 .runs { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .runs :is(th, td) { padding: .625rem .75rem .625rem 0; border-bottom: 1px solid var(--border); text-align: start; }
 .runs th { color: var(--muted-foreground); font-size: var(--small); font-weight: 500; }
 .cron-settings { overflow-wrap: anywhere; }
 .cron-settings > dt { margin-top: .625rem; color: var(--muted-foreground); font-size: var(--small); }
+.cron-settings > dd > .inline { margin-top: .25rem; }
+.cron-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr)); align-items: start; gap: 1rem; }
+.cron-interval { display: grid; grid-template-columns: 6rem minmax(0, 10rem); align-items: start; gap: .75rem; margin-bottom: .375rem; }
+.cron-interval > .field:has(.field-error) { grid-column: 1 / -1; }
 @media (min-width: 1000px) { .cron-monitor { grid-template-columns: minmax(0, 1fr) 19rem; } }
 
 .empty { display: grid; justify-items: center; gap: .5rem; padding: 3rem 1.5rem; border: 1px dashed var(--border); border-radius: var(--radius-xl); text-align: center; }

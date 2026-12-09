@@ -70,6 +70,8 @@ pub struct Expecting {
     pub project_id: i64,
     /// `None` until the next Check-in.
     pub next_at: Option<Timestamp>,
+    /// When someone stopped expecting runs, until the next Check-in.
+    pub stopped_at: Option<Timestamp>,
 }
 
 /// Records that `judgement` became true of `run` at `at`, and does what follows for the Issue of `environment`. Each is
@@ -130,17 +132,19 @@ fn after_minutes(time: Timestamp, minutes: u32) -> Timestamp {
 impl Expecting {
     pub fn read(main: &Transaction<'_>, id: i64) -> Result<Self, storage::Error> {
         let mut find = main.prepare_cached(
-            "SELECT cron_environments.organisation_id, project_id, next_at
+            "SELECT cron_environments.organisation_id, project_id, next_at, stopped_at
             FROM cron_environments JOIN cron_monitors ON cron_monitors.id = cron_monitor_id
             WHERE cron_environments.id = ?1",
         )?;
         Ok(find.query_row([id], |row| {
             let next_at: Option<i64> = row.get(2)?;
+            let stopped_at: Option<i64> = row.get(3)?;
             Ok(Self {
                 id,
                 organisation_id: row.get(0)?,
                 project_id: row.get(1)?,
                 next_at: next_at.map(|next| timestamp(2, next)).transpose()?,
+                stopped_at: stopped_at.map(|at| timestamp(3, at)).transpose()?,
             })
         })?)
     }

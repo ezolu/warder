@@ -3,7 +3,13 @@
 <h1>Cron Monitors</h1>
 <p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
 </div>
+{%- if member.manages_cron_monitors() %}
+<a class="btn" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>
+{%- endif %}
 </header>
+{%- if was_deleted %}
+<p class="banner" data-variant="success" role="status"><b>The Cron Monitor was deleted.</b> Its open Issues were resolved, and are kept.</p>
+{%- endif %}
 {%- if !listed.monitors.is_empty() %}
 <ul class="rows">
 {%- for (monitor, environments) in listed.monitors %}
@@ -11,8 +17,12 @@
 <a href="{{ self.open(monitor) }}"><b>{{ monitor.name }}</b></a>
 <p class="help">{{ monitor.when() }}</p>
 <ul class="cron-environments">
+{%- if environments.is_empty() %}
+<li><span class="badge" data-variant="info">Waiting for the first Check-in</span></li>
+{%- endif %}
 {%- for environment in environments.iter().take(ENVIRONMENTS_LISTED) %}
 <li>{{ environment.name }}
+{%- if environment.next_at.is_none() %} <span class="badge" data-variant="info">Waiting for the next Check-in</span>{% endif %}
 {%- if let Some(run) = environment.last_run %} <span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span> <span class="help">Last run {{ self::date(run.started_at) }}</span>{% endif %}</li>
 {%- endfor %}
 {%- if environments.len() > ENVIRONMENTS_LISTED %}
@@ -29,7 +39,7 @@
 <section class="empty" aria-labelledby="empty">
 {%- if is_first_page %}
 <h2 id="empty">No Cron Monitors yet</h2>
-<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run.</p>
+<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors() %}create one{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
 <a class="btn" data-variant="secondary" href="{{ self.to("settings") }}">Open the DSN</a>
 {%- else %}
 <h2 id="empty">No more Cron Monitors</h2>

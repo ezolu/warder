@@ -272,6 +272,12 @@ impl Actions {
         match &self.status {
             Status::Open => self.job.as_ref()?.resolves(),
             Status::Muted(mute) => Some(match mute {
+                Mute::Forever | Mute::UntilVolume(_)
+                    if self.job.as_ref().is_some_and(|job| job.watched.is_none()) =>
+                {
+                    "Its Cron Monitor was deleted. It stays muted until someone ends that."
+                        .to_owned()
+                }
                 Mute::Forever => "It stays muted until someone ends that.".to_owned(),
                 Mute::Until(time) => format!("It is muted until {}.", date(time)),
                 Mute::UntilVolume(volume) => {

@@ -124,6 +124,8 @@ pub enum Happening {
     New,
     Regression,
     Resolved,
+    /// It was resolved because nothing is expected any more of the job that it is about.
+    ResolvedUnwatched(Unwatched),
     AwaitsRelease,
     Opened,
     Muted,
@@ -136,13 +138,22 @@ pub enum Happening {
     LabelDeleted,
 }
 
+/// Why nothing is expected of a job.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unwatched {
+    /// A Member stopped expecting its runs, until the next Check-in.
+    Stopped,
+    /// Its Cron Monitor was deleted.
+    Deleted,
+}
+
 /// Why a Mute ended.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum End {
     /// A Member wanted it to.
     ByHand,
-    /// The Issue was resolved or set to be resolved, by a Member, or because its job was well when the time of the Mute
-    /// had come. The entry that follows says how.
+    /// The Issue was resolved or set to be resolved, by a Member, or because its job was well or not watched when the time
+    /// of the Mute had come. The entry that follows says how.
     Resolved,
     /// Its time had come.
     Time,
@@ -151,10 +162,12 @@ pub enum End {
 }
 
 impl Happening {
-    const ALL: [Self; 13] = [
+    const ALL: [Self; 15] = [
         Self::New,
         Self::Regression,
         Self::Resolved,
+        Self::ResolvedUnwatched(Unwatched::Stopped),
+        Self::ResolvedUnwatched(Unwatched::Deleted),
         Self::AwaitsRelease,
         Self::Opened,
         Self::Muted,
@@ -173,6 +186,8 @@ impl Happening {
             Self::New => "new",
             Self::Regression => "regression",
             Self::Resolved => "resolved",
+            Self::ResolvedUnwatched(Unwatched::Stopped) => "resolved_by_stopping",
+            Self::ResolvedUnwatched(Unwatched::Deleted) => "resolved_by_deleting",
             Self::AwaitsRelease => "awaits_release",
             Self::Opened => "opened",
             Self::Muted => "muted",
@@ -423,10 +438,35 @@ fn about_run(happening: Happening, judgement: Judgement, at: Timestamp) -> NewEn
     }
 }
 
-/// Opens `issue`, whose Mute was over at `at`. If it is about a job that is well by then, it is resolved instead.
+/// Resolves `issue`, as nothing is expected any more of the job that it is about. If it was `member` who did something to
+/// it, the history names them.
+pub(super) fn resolve_unwatched(
+    main: &Transaction<'_>,
+    issue: i64,
+    why: Unwatched,
+    member: Option<&Member>,
+    now: Timestamp,
+) -> rusqlite::Result<()> {
+    let entry = NewEntry {
+        happening: Happening::ResolvedUnwatched(why),
+        cause: member.map_or(Cause::Time, Cause::Member),
+        release: None,
+        label: None,
+        now,
+    };
+    change(main, issue, &Status::Resolved(None), entry)
+}
+
+/// Opens `issue`, whose Mute was over at `at`. If it is about a job that is well by then, or of which nothing is expected,
+/// it is resolved instead.
 pub(super) fn end_mute(main: &Transaction<'_>, issue: i64, at: Timestamp) -> rusqlite::Result<()> {
-    if failures::job(main, issue)?.is_some_and(|job| job.is_well()) {
-        return recover(main, issue, at);
+    if let Some(job) = failures::job(main, issue)? {
+        if job.is_well() {
+            return recover(main, issue, at);
+        }
+        if let Some(why) = job.unwatched() {
+            return resolve_unwatched(main, issue, why, None, at);
+        }
     }
     let entry = NewEntry {
         happening: Happening::MuteEnded(End::Time),

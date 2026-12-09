@@ -6,11 +6,12 @@ use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
-    CronMonitor, SetByCode,
+    CronMonitor, FAILURES_TO_OPEN, MAY_START_LATE, MAY_TAKE, SUCCESSES_TO_RESOLVE, SetByCode,
+    TIME_ZONE,
     check_in::{CheckIn, Outcome, Settings, Status},
     judging::{Expecting, Judgement, Place, judge},
     read_monitor,
-    schedule::{Schedule, Unit},
+    schedule::{Schedule, Times, Unit},
 };
 use crate::{
     listening::Listening,
@@ -126,9 +127,15 @@ fn record(
             }
         }
     };
-    if environment.next_at.is_none() {
+    if environment.stopped_at.is_some_and(|stopped| now < stopped) {
+        // It is from before that, and only the next one starts it again.
+        environment.expect(main, &monitor, None)?;
+    } else if environment.next_at.is_none() {
         let next = monitor.times().and_then(|times| times.next(now));
         environment.expect(main, &monitor, next)?;
+    }
+    if environment.next_at.is_some() {
+        environment.start_again(main)?;
     }
     match status {
         // If it has ended, the Check-in was sent twice, or the result overtook the start.
@@ -198,7 +205,7 @@ fn end(
 
 /// The settings of a Cron Monitor changed from `before` to `after` at `now`, for all its Environments. Whatever became
 /// due up to `due_until` is judged as it was before.
-fn expect_again(
+pub fn expect_again(
     main: &Transaction<'_>,
     before: &CronMonitor,
     after: &CronMonitor,
@@ -216,11 +223,24 @@ fn expect_again(
         Expecting::read(main, environment)?.catch_up(main, before, due_until)?;
     }
     if has_other_times {
-        let next = after.times().and_then(|times| times.next(now));
-        main.prepare_cached(
-            "UPDATE cron_environments SET next_at = ?2 WHERE cron_monitor_id = ?1 AND next_at IS NOT NULL",
-        )?
-        .execute((before.id, next.map(Timestamp::as_millisecond)))?;
+        let sql =
+            "SELECT id FROM cron_environments WHERE cron_monitor_id = ?1 AND next_at IS NOT NULL";
+        let mut find = main.prepare_cached(sql)?;
+        let expecting = find.query_map([before.id], |row| row.get(0))?;
+        let times = after.times();
+        for environment in expecting.collect::<Result<Vec<_>, _>>()? {
+            let mut environment = Expecting::read(main, environment)?;
+            let next = match &times {
+                // The one that comes next may have started early.
+                Some(times @ Times::Crontab(..)) => {
+                    environment.next_without_run(main, times, now)?
+                }
+                Some(times) => times.next(now),
+                None => None,
+            };
+            environment.expect(main, after, next)?;
+        }
+        return Ok(());
     }
     main.prepare_cached(
         "UPDATE cron_environments SET deadline_at = next_at + ?2 * 60000 WHERE cron_monitor_id = ?1",
@@ -245,33 +265,53 @@ fn monitor_of(
     let slug = &new.check_in.slug;
     let sql = "SELECT * FROM cron_monitors WHERE project_id = ?1 AND slug = ?2";
     let mut find = main.prepare_cached(sql)?;
-    let mut find = || {
-        find.query_row((new.project_id, slug), read_monitor)
-            .optional()
-    };
-    if let Some(known) = find()? {
+    let known = find.query_row((new.project_id, slug), read_monitor);
+    if let Some(known) = known.optional()? {
         return Ok(Some(known));
     }
     let Some(schedule) = &new.check_in.settings.schedule else {
         return Ok(None);
     };
+    let project = (new.organisation_id, new.project_id);
+    Ok(Some(create(
+        main,
+        project,
+        slug,
+        schedule,
+        new.received_at,
+    )?))
+}
+
+/// Creates a Cron Monitor in a Project, which is given with its Organisation. There must be none with that slug. The other
+/// settings have their defaults.
+pub fn create(
+    main: &Transaction<'_>,
+    (organisation, project): (i64, i64),
+    slug: &str,
+    schedule: &Schedule,
+    now: Timestamp,
+) -> Result<CronMonitor, storage::Error> {
     let (crontab, interval, unit) = columns(schedule);
-    // The other settings have their defaults until those that were sent are saved.
-    main.prepare_cached(
+    let mut create = main.prepare_cached(
         "INSERT INTO cron_monitors (organisation_id, project_id, slug, created_at, crontab, interval,
             interval_unit, time_zone, may_start_late, may_take, failures_to_open, successes_to_resolve, set_by_code)
-        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'UTC', 1, 30, 1, 1, 0)",
-    )?
-    .execute((
-        new.organisation_id,
-        new.project_id,
+        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0) RETURNING *",
+    )?;
+    let values = (
+        organisation,
+        project,
         slug,
-        new.received_at.as_millisecond(),
+        now.as_millisecond(),
         crontab,
         interval,
         unit,
-    ))?;
-    Ok(find()?)
+        TIME_ZONE,
+        MAY_START_LATE,
+        MAY_TAKE,
+        FAILURES_TO_OPEN,
+        SUCCESSES_TO_RESOLVE,
+    );
+    Ok(create.query_row(values, read_monitor)?)
 }
 
 fn columns(schedule: &Schedule) -> (Option<&str>, Option<i64>, Option<&'static str>) {
@@ -281,55 +321,67 @@ fn columns(schedule: &Schedule) -> (Option<&str>, Option<i64>, Option<&'static s
     }
 }
 
-/// Saves the settings that were sent, if anything changes, and returns all. Those that were not sent keep their values. If the Check-in
-/// starts a run, they are no longer set by code.
+/// Saves the settings that were sent, if anything changes, and returns all. Those that were not sent keep their values. If
+/// the Check-in starts a run, they are no longer set by code.
 fn update_settings(
     main: &Transaction<'_>,
     monitor: &CronMonitor,
     sent: &Settings,
     starts_run: bool,
 ) -> Result<CronMonitor, storage::Error> {
-    let mut changed = monitor.clone();
-    if let Some(schedule) = &sent.schedule {
-        changed.schedule.clone_from(schedule);
-    }
-    if let Some(time_zone) = &sent.time_zone {
-        changed.time_zone.clone_from(time_zone);
-    }
-    changed.may_start_late = sent.may_start_late.unwrap_or(monitor.may_start_late);
-    changed.may_take = sent.may_take.unwrap_or(monitor.may_take);
-    changed.failures_to_open = sent.failures_to_open.unwrap_or(monitor.failures_to_open);
-    changed.successes_to_resolve = sent
-        .successes_to_resolve
-        .unwrap_or(monitor.successes_to_resolve);
+    let mut changed = monitor.with(sent);
     let before = if starts_run {
         SetByCode::default()
     } else {
         monitor.set_by_code
     };
     changed.set_by_code = before.and(SetByCode::of(sent));
-    if changed == *monitor {
-        return Ok(changed);
+    if changed != *monitor {
+        changed.save(main)?;
     }
-    let (crontab, interval, unit) = columns(&changed.schedule);
-    main.prepare_cached(
-        "UPDATE cron_monitors SET crontab = ?2, interval = ?3, interval_unit = ?4, time_zone = ?5,
-            may_start_late = ?6, may_take = ?7, failures_to_open = ?8, successes_to_resolve = ?9, set_by_code = ?10
-        WHERE id = ?1",
-    )?
-    .execute((
-        monitor.id,
-        crontab,
-        interval,
-        unit,
-        &changed.time_zone,
-        changed.may_start_late,
-        changed.may_take,
-        changed.failures_to_open,
-        changed.successes_to_resolve,
-        changed.set_by_code.0,
-    ))?;
     Ok(changed)
+}
+
+impl CronMonitor {
+    /// The same with those of `settings` that are there.
+    pub fn with(&self, settings: &Settings) -> Self {
+        let schedule = settings.schedule.as_ref();
+        let time_zone = settings.time_zone.as_ref();
+        Self {
+            schedule: schedule.unwrap_or(&self.schedule).clone(),
+            time_zone: time_zone.unwrap_or(&self.time_zone).clone(),
+            may_start_late: settings.may_start_late.unwrap_or(self.may_start_late),
+            may_take: settings.may_take.unwrap_or(self.may_take),
+            failures_to_open: settings.failures_to_open.unwrap_or(self.failures_to_open),
+            successes_to_resolve: settings
+                .successes_to_resolve
+                .unwrap_or(self.successes_to_resolve),
+            ..self.clone()
+        }
+    }
+
+    /// Stores its settings, apart from the name.
+    pub fn save(&self, main: &Transaction<'_>) -> rusqlite::Result<()> {
+        let (crontab, interval, unit) = columns(&self.schedule);
+        main.prepare_cached(
+            "UPDATE cron_monitors SET crontab = ?2, interval = ?3, interval_unit = ?4, time_zone = ?5,
+                may_start_late = ?6, may_take = ?7, failures_to_open = ?8, successes_to_resolve = ?9, set_by_code = ?10
+            WHERE id = ?1",
+        )?
+        .execute((
+            self.id,
+            crontab,
+            interval,
+            unit,
+            &self.time_zone,
+            self.may_start_late,
+            self.may_take,
+            self.failures_to_open,
+            self.successes_to_resolve,
+            self.set_by_code.0,
+        ))?;
+        Ok(())
+    }
 }
 
 /// The id of the Environment in the Check-in, which is added if this is its first.

@@ -1,0 +1,29 @@
+{#- What `fields` has for a schedule. Only the fields of the chosen kind are shown. -#}
+<div class="choices" role="radiogroup" aria-label="Schedule">
+<label><input type="radio" name="schedule" value="{{ CRONTAB }}"{% if !fields.is_interval() %} checked{% endif %}>Crontab</label>
+<div>
+<div class="stack">
+{{ fields.draw(Input::Crontab) }}
+{%- if let Some(zone) = fields.zone_elsewhere() %}
+<p class="help">It goes by the time zone {{ zone }}, which has a form of its own.</p>
+{%- else %}
+{{ fields.draw(Input::TimeZone) }}
+{%- endif %}
+</div>
+</div>
+<label><input type="radio" name="schedule" value="{{ INTERVAL }}"{% if fields.is_interval() %} checked{% endif %}>At an interval</label>
+<div>
+<div class="cron-interval">
+{{ fields.draw(Input::Every) }}
+<div class="field">
+<label for="unit">Unit</label>
+<select id="unit" name="unit">
+{%- for (unit, is_chosen) in fields.units() %}
+<option value="{{ unit }}"{% if is_chosen %} selected{% endif %}>{{ unit }}s</option>
+{%- endfor %}
+</select>
+</div>
+</div>
+<p class="help">Counted from the start of the last run.</p>
+</div>
+</div>

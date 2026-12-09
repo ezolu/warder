@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::support::{
     PATIENCE,
     captures::{Step, apps},
-    jobs::{DAILY, Job, LIST, check_in, crontab, runs},
+    jobs::{DAILY, Job, LIST, check_in, crontab, runs, settings},
     people::set_up,
     sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
     server::TestServer,
@@ -44,8 +44,8 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
                 app.name
             );
             assert_eq!(
-                page.section("Settings").unwrap(),
-                "Slug send-invoices \
+                settings(&page),
+                "Name send-invoices Slug send-invoices \
                 Schedule */5 * * * * Set by your code \
                 Time zone Europe/London Set by your code \
                 May start late by 2 min Set by your code \
@@ -69,16 +69,17 @@ async fn settings_that_were_not_sent_have_their_defaults() {
     job.sdk.check_in(&sent).await;
     let page = job.page().await;
     assert_eq!(
-        page.section("Settings").unwrap(),
-        "Slug backup Schedule Every 15 minutes Set by your code May start late by 1 min \
+        settings(&page),
+        "Name backup Slug backup Schedule Every 15 minutes Set by your code May start late by 1 min \
         May take up to 30 min Opens an Issue after 1 failure Resolves it after 1 success"
     );
     let schedule = json!({ "schedule": { "type": "crontab", "value": "0 2 * * *" } });
     let sent = check_in("ok", &json!({ "monitor_config": schedule }));
     job.sdk.check_in(&sent).await;
-    let settings = job.page().await.section("Settings").unwrap();
-    let expected = "Slug backup Schedule 0 2 * * * Set by your code Time zone UTC May start";
-    assert!(settings.starts_with(expected), "{settings}");
+    let shown = settings(&job.page().await);
+    let expected =
+        "Name backup Slug backup Schedule 0 2 * * * Set by your code Time zone UTC May start";
+    assert!(shown.starts_with(expected), "{shown}");
 }
 
 #[tokio::test]
@@ -98,9 +99,9 @@ async fn later_settings_update_it_and_unlock_once_a_run_starts_without_them() {
     job.sdk.check_in(&check_in("ok", &end)).await;
     let code = "Set by your code";
     assert_eq!(
-        job.page().await.section("Settings").unwrap(),
+        settings(&job.page().await),
         format!(
-            "Slug backup Schedule Every hour {code} May start late by 5 min {code} \
+            "Name backup Slug backup Schedule Every hour {code} May start late by 5 min {code} \
             May take up to 1,500 min {code} Opens an Issue after 3 failures in a row {code} \
             Resolves it after 2 successes in a row {code}"
         )
@@ -110,18 +111,18 @@ async fn later_settings_update_it_and_unlock_once_a_run_starts_without_them() {
     let start = json!({ "check_in_id": event_id(2), "monitor_config": crontab("5 4 * * mon") });
     job.sdk.check_in(&check_in("in_progress", &start)).await;
     let after = format!(
-        "Slug backup Schedule 5 4 * * mon {code} Time zone Asia/Karachi May start late by 5 min \
+        "Name backup Slug backup Schedule 5 4 * * mon {code} Time zone Asia/Karachi May start late by 5 min \
         May take up to 1,500 min Opens an Issue after 3 failures in a row \
         Resolves it after 2 successes in a row"
     );
-    assert_eq!(job.page().await.section("Settings").unwrap(), after);
+    assert_eq!(settings(&job.page().await), after);
     // Its end says nothing about them.
     let end = json!({ "check_in_id": event_id(2) });
     job.sdk.check_in(&check_in("ok", &end)).await;
-    assert_eq!(job.page().await.section("Settings").unwrap(), after);
+    assert_eq!(settings(&job.page().await), after);
     job.sdk.check_in(&check_in("ok", &json!({}))).await;
     let unlocked = after.replace(&format!(" {code}"), "");
-    assert_eq!(job.page().await.section("Settings").unwrap(), unlocked);
+    assert_eq!(settings(&job.page().await), unlocked);
 }
 
 #[tokio::test]
@@ -286,10 +287,10 @@ async fn an_unknown_slug_without_a_schedule_is_accepted_and_ignored() {
     }
     let page = job.page().await;
     assert_eq!(runs(&page, "production").len(), 1 + unusable.len());
-    let settings = page.section("Settings").unwrap();
-    let expected = "Slug backup Schedule 5 4 * * * Time zone UTC May start late by 5 min \
+    let shown = settings(&page);
+    let expected = "Name backup Slug backup Schedule 5 4 * * * Time zone UTC May start late by 5 min \
         May take up to 7 min ";
-    assert!(settings.starts_with(expected), "{settings}");
+    assert!(shown.starts_with(expected), "{shown}");
 }
 
 #[tokio::test]

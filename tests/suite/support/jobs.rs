@@ -113,6 +113,24 @@ impl Job {
     }
 }
 
+/// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
+pub fn settings(page: &Page) -> String {
+    let (_, rows) = page
+        .html
+        .split_once("<dl class=\"cron-settings\">")
+        .unwrap();
+    let rows = rows.split("</dl>").next().unwrap();
+    let mut parts = rows.split("<details");
+    let mut shown = parts.next().unwrap().to_owned();
+    for part in parts {
+        shown += part.split_once("</details>").unwrap().1;
+    }
+    let texts = shown.split('<').skip(1);
+    let texts = texts.map(|it| it.split_once('>').unwrap().1);
+    let text = texts.collect::<Vec<_>>().join(" ");
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// How a server ends.
 #[derive(Clone, Copy)]
 pub enum End {

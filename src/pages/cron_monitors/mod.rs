@@ -1,4 +1,8 @@
-//! The Cron Monitors of a Project, and each with its runs and settings. Every Member can read them.
+//! The Cron Monitors of a Project, and each with its runs and settings. Every Member can read them. `managing.rs` has
+//! what Owners and Admins do with them.
+
+mod fields;
+pub mod managing;
 
 use askama::Template;
 use axum::{
@@ -9,6 +13,7 @@ use jiff::Timestamp;
 use serde::Deserialize;
 use url::form_urlencoded;
 
+use self::fields::{CRONTAB, Fields, INTERVAL, Input, Problem, Typed};
 use super::{
     App, date,
     failure::Failure,
@@ -24,12 +29,15 @@ use crate::{
     },
     events::State as IssueState,
     links::Link,
-    people::Member,
+    people::{Member, Role},
     projects::Project,
 };
 
 /// The page of a Project that has the list.
 const PAGE: &str = "cron-monitors";
+
+/// The one with the form for a new one.
+const NEW: &str = "cron-monitors/new";
 
 /// How many Environments the list shows of each. Its page has them all.
 const ENVIRONMENTS_LISTED: usize = 5;
@@ -40,6 +48,8 @@ const ENVIRONMENTS_LISTED: usize = 5;
 pub struct AskedOfList {
     /// The page has those after this slug.
     after: String,
+    /// The id of one that was just deleted.
+    deleted: String,
 }
 
 /// What the address of one can have. An empty field is the same as none.
@@ -51,6 +61,16 @@ pub struct Asked {
     after: String,
 }
 
+impl Asked {
+    /// The last runs in `environment`.
+    fn about(environment: &str) -> Self {
+        Self {
+            environment: environment.to_owned(),
+            after: String::new(),
+        }
+    }
+}
+
 #[derive(Template)]
 #[template(path = "cron_monitors/list.html")]
 struct List<'a> {
@@ -59,6 +79,7 @@ struct List<'a> {
     project: &'a Project,
     listed: &'a Listed,
     is_first_page: bool,
+    was_deleted: bool,
 }
 
 #[derive(Template)]
@@ -69,12 +90,22 @@ struct Monitor<'a> {
     project: &'a Project,
     monitor: &'a CronMonitor,
     environments: &'a [Environment],
-    /// The one whose runs show.
-    environment: &'a Environment,
-    runs: &'a Runs,
+    /// The one that shows, with its runs. `None` until the first Check-in.
+    open: Option<(&'a Environment, &'a Runs)>,
     /// `None` if the Project has no active key.
     without_sdk: Option<WithoutSdk>,
+    fields: Fields,
+    /// Code sets what someone wanted to change.
+    is_locked: bool,
     now: Timestamp,
+}
+
+/// Why the settings were not changed.
+enum Refused {
+    /// Something is wrong with what was typed.
+    Typed(Box<Typed>, Vec<Problem>),
+    /// Code sets one of them since the person saw the page.
+    SetByCode,
 }
 
 /// How the job can check in without an SDK.
@@ -121,6 +152,12 @@ impl WithoutSdk {
     }
 }
 
+impl Member {
+    fn manages_cron_monitors(&self) -> bool {
+        self.role >= Role::Admin
+    }
+}
+
 /// What templates use.
 impl List<'_> {
     fn to(&self, address: &str) -> Link {
@@ -156,55 +193,124 @@ impl Monitor<'_> {
     }
 
     fn is_open(&self, environment: &Environment) -> bool {
-        environment.name == self.environment.name
+        self.open
+            .is_some_and(|(open, _)| open.name == environment.name)
     }
 
-    /// The name of each setting with its value, and whether the last run sent it.
-    fn settings(&self) -> Vec<(&'static str, String, bool)> {
+    /// Whether the job creates it again if it is deleted.
+    fn is_created_by_code(&self) -> bool {
+        self.monitor.set_by_code.has(SetByCode::SCHEDULE)
+    }
+
+    /// The address for something that is done with this one.
+    fn manage(&self, action: &str) -> Link {
+        self.to(&format!("{PAGE}/{}/{action}", self.monitor.id))
+    }
+
+    fn settings(&self) -> Vec<Setting> {
         let monitor = self.monitor;
         let minutes = |minutes: u32| format!("{} min", number(minutes));
         let runs = |count: u32, one: &str, more: &str| match count {
             1 => format!("1 {one}"),
             count => format!("{} {more} in a row", number(count)),
         };
-        let time_zone = match monitor.schedule {
-            Schedule::Crontab(_) => Some(monitor.time_zone.clone()),
-            Schedule::Interval { .. } => None,
-        };
         let failures = runs(monitor.failures_to_open, "failure", "failures");
         let successes = runs(monitor.successes_to_resolve, "success", "successes");
         let late = minutes(monitor.may_start_late);
-        let settings = [
-            (
-                "Schedule",
-                Some(monitor.schedule.shown()),
-                SetByCode::SCHEDULE,
+        let take = minutes(monitor.may_take);
+        let when = monitor.schedule.shown();
+        let setting = |name, value, code, (called, inputs): (_, &'static [Input])| {
+            let is_set_by_code = monitor.set_by_code.has(code);
+            let is_editable = self.member.manages_cron_monitors() && !is_set_by_code;
+            Setting {
+                name,
+                value,
+                is_set_by_code,
+                form: is_editable.then(|| SettingForm {
+                    called,
+                    inputs,
+                    is_open: self.fields.is_wrong(inputs),
+                }),
+            }
+        };
+        let schedule = ("schedule", &[Input::Crontab, Input::Every][..]);
+        let mut settings = vec![
+            setting(
+                "Name",
+                monitor.name.clone(),
+                SetByCode::default(),
+                ("name", &[Input::Name]),
             ),
-            ("Time zone", time_zone, SetByCode::TIME_ZONE),
-            ("May start late by", Some(late), SetByCode::MAY_START_LATE),
-            (
-                "May take up to",
-                Some(minutes(monitor.may_take)),
-                SetByCode::MAY_TAKE,
-            ),
-            (
-                "Opens an Issue after",
-                Some(failures),
-                SetByCode::FAILURES_TO_OPEN,
-            ),
-            (
-                "Resolves it after",
-                Some(successes),
-                SetByCode::SUCCESSES_TO_RESOLVE,
-            ),
+            Setting {
+                name: "Slug",
+                value: monitor.slug.clone(),
+                is_set_by_code: false,
+                form: None,
+            },
+            setting("Schedule", when, SetByCode::SCHEDULE, schedule),
         ];
-        let settings = settings.into_iter();
+        if let Schedule::Crontab(_) = monitor.schedule {
+            let zone = monitor.time_zone.clone();
+            let form = ("time zone", &[Input::TimeZone][..]);
+            settings.push(setting("Time zone", zone, SetByCode::TIME_ZONE, form));
+        }
+        settings.extend([
+            setting(
+                "May start late by",
+                late,
+                SetByCode::MAY_START_LATE,
+                ("late start", &[Input::MayStartLate]),
+            ),
+            setting(
+                "May take up to",
+                take,
+                SetByCode::MAY_TAKE,
+                ("time limit", &[Input::MayTake]),
+            ),
+            setting(
+                "Opens an Issue after",
+                failures,
+                SetByCode::FAILURES_TO_OPEN,
+                ("failures", &[Input::FailuresToOpen]),
+            ),
+            setting(
+                "Resolves it after",
+                successes,
+                SetByCode::SUCCESSES_TO_RESOLVE,
+                ("successes", &[Input::SuccessesToResolve]),
+            ),
+        ]);
         settings
-            .filter_map(|(name, value, setting)| {
-                Some((name, value?, monitor.set_by_code.has(setting)))
-            })
-            .collect()
     }
+}
+
+/// One line of the settings.
+struct Setting {
+    name: &'static str,
+    value: String,
+    is_set_by_code: bool,
+    /// `None` if the Member cannot change it.
+    form: Option<SettingForm>,
+}
+
+struct SettingForm {
+    /// What its buttons call the setting.
+    called: &'static str,
+    inputs: &'static [Input],
+    /// Whether it is shown before someone asks for it, because of a mistake.
+    is_open: bool,
+}
+
+/// What the template uses.
+impl SettingForm {
+    fn is_schedule(&self) -> bool {
+        self.inputs.contains(&Input::Crontab)
+    }
+}
+
+/// The page of a Project with the list, which says that the one with the id `monitor` was deleted.
+fn just_deleted(monitor: i64) -> String {
+    format!("{PAGE}?deleted={monitor}")
 }
 
 /// The page of a Project with the runs of the Cron Monitor with the id `monitor` in `environment`, from the last or from
@@ -325,12 +431,17 @@ pub async fn list(
 ) -> Result<Response, Failure> {
     let is_first_page = asked.after.is_empty();
     let listed = app.cron_monitors.list(&open.project, asked.after).await?;
+    let was_deleted = match asked.deleted.parse().ok() {
+        Some(id) => app.cron_monitors.open(&open.project, id).await?.is_none(),
+        None => false,
+    };
     let middle = List {
         visit: &visit,
         member: &member,
         project: &open.project,
         listed: &listed,
         is_first_page,
+        was_deleted,
     };
     let section = Some(Section::ProjectCronMonitors(&open));
     frames::signed_in(&visit, &member, section, "Cron Monitors", &middle)
@@ -344,37 +455,60 @@ pub async fn monitor(
     CronMonitorId(id): CronMonitorId,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
+    draw(&app, &visit, &member, &open, id, &asked, None).await
+}
+
+/// The page of the Cron Monitor with the id `id`.
+async fn draw(
+    app: &App,
+    visit: &Visit,
+    member: &Member,
+    open: &OpenProject,
+    id: i64,
+    asked: &Asked,
+    refused: Option<Refused>,
+) -> Result<Response, Failure> {
     let found = app.cron_monitors.open(&open.project, id).await?;
     let (monitor, environments) = found.ok_or(Failure::NotFound)?;
     let named = |name: &str| environments.iter().find(|it| it.name == name);
     let environment = match asked.environment.as_str() {
         // The one of a job that names none shows first.
         "" => named(ENVIRONMENT).or(environments.first()),
-        name => named(name),
+        name => Some(named(name).ok_or(Failure::NotFound)?),
     };
-    let environment = environment.ok_or(Failure::NotFound)?;
     let after = Some(&asked.after).filter(|it| !it.is_empty());
     let after = after.map(|position| position.parse()).transpose();
     let after = after.map_err(|()| Failure::NotFound)?;
-    let runs = app.cron_monitors.runs(environment, after).await?;
+    let runs = match environment {
+        Some(environment) => Some(app.cron_monitors.runs(environment, after).await?),
+        None => None,
+    };
     let keys = app.projects.keys(&open.project).await?;
     let active = keys.iter().find(|key| key.revoked_at.is_none());
     let without_sdk = active.map(|key| {
         let links = &app.links;
         let address = links.check_in(open.project.id, &monitor.slug, &key.public_key);
-        WithoutSdk::new(&address, &monitor, &environment.name)
+        let environment = environment.map_or(ENVIRONMENT, |it| &it.name);
+        WithoutSdk::new(&address, &monitor, environment)
     });
+    let is_locked = matches!(refused, Some(Refused::SetByCode));
+    let now_set = Typed::from(&monitor);
+    let fields = match refused {
+        Some(Refused::Typed(typed, problems)) => Fields::new(typed.or(now_set), problems),
+        _ => Fields::new(now_set, Vec::new()),
+    };
     let middle = Monitor {
-        visit: &visit,
-        member: &member,
+        visit,
+        member,
         project: &open.project,
         monitor: &monitor,
         environments: &environments,
-        environment,
-        runs: &runs,
+        open: environment.zip(runs.as_ref()),
         without_sdk,
+        fields,
+        is_locked,
         now: app.clock.now(),
     };
-    let section = Some(Section::ProjectCronMonitors(&open));
-    frames::signed_in(&visit, &member, section, &monitor.name, &middle)
+    let section = Some(Section::ProjectCronMonitors(open));
+    frames::signed_in(visit, member, section, &monitor.name, &middle)
 }

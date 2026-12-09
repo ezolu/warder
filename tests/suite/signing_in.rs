@@ -587,7 +587,33 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let its_runs = failing_issue.link("Runs in production").unwrap();
     let its_runs = browser.open(&its_runs).await;
     its_runs.shows("The Issue of this job in production is open.");
-    scheduled.extend([failing, failing_issue, its_runs]);
+    let new = browser.open(&format!("{cron_monitors}/new")).await;
+    let button = "Create Cron Monitor";
+    for fields in [
+        &[("schedule", "interval"), ("every", "0")][..],
+        &[("slug", "manual")],
+    ] {
+        let refused = browser.submit(&new, button, fields).await;
+        assert_eq!(refused.status, 422);
+        scheduled.push(refused);
+    }
+    let fields = [("slug", "manual"), ("crontab", "@daily")];
+    let created = browser.submit(&new, button, &fields).await;
+    created.shows("Waiting for the first Check-in");
+    for fields in [("schedule", "interval"), ("crontab", "never")] {
+        let fields = [("every", "0"), fields];
+        let refused = browser.submit(&created, "Save schedule", &fields).await;
+        assert_eq!(refused.status, 422);
+        scheduled.push(refused);
+    }
+    let stopped = browser.submit(&its_runs, "Stop expecting runs", &[]).await;
+    stopped.shows("Not expecting runs since");
+    let deleted = browser.submit(&its_runs, "Delete Cron Monitor", &[]).await;
+    deleted.shows("The Cron Monitor was deleted.");
+    let issue_of_deleted = browser.open(&failing_issue.address).await;
+    issue_of_deleted.shows("Its Cron Monitor was deleted");
+    scheduled.extend([failing, failing_issue, its_runs, new, created]);
+    scheduled.extend([stopped, deleted, issue_of_deleted]);
     let own_code = issue.link("Only own code").unwrap();
     let event = browser
         .open(&issue.link("Link to this Event").unwrap())

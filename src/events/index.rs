@@ -136,6 +136,13 @@ impl NewRows {
     }
 }
 
+/// Removes the title of `issue`, so that it can get another.
+pub fn remove_title(main: &Transaction<'_>, issue: i64) -> rusqlite::Result<()> {
+    main.prepare_cached("DELETE FROM event_index WHERE rowid = ?1")?
+        .execute([row(issue, TITLE)])?;
+    Ok(())
+}
+
 /// Which Events a search looks at.
 #[derive(Clone, Copy)]
 pub enum Within {
