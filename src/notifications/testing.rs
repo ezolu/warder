@@ -159,6 +159,7 @@ impl Channels {
         };
         // It does not wait for the Channel's own pause or its spacing, but for what the receiver asked. It counts for the
         // spacing of what follows.
+        let _waits = self.places.test_waits(channel);
         let place = loop {
             let place = self.places.for_test(sender, channel).await;
             let now = self.clock.now();

@@ -74,6 +74,24 @@ fn is_nothing_left(held: Option<&mut usize>) -> bool {
     })
 }
 
+/// A test that waits for its Channel. Dropping it lets Notifications go there again.
+pub(super) struct TestWaits {
+    places: Places,
+    channel: i64,
+}
+
+impl Drop for TestWaits {
+    fn drop(&mut self) {
+        let mut state = self.places.state();
+        let waiting = state.tests_waiting.get_mut(&self.channel);
+        if is_nothing_left(waiting) {
+            state.tests_waiting.remove(&self.channel);
+        }
+        drop(state);
+        self.places.nudge();
+    }
+}
+
 /// Something that may be sent now to its Channel, if it gets a place.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Ready {
@@ -108,21 +126,18 @@ impl Places {
         !state.busy.contains(&channel) && !state.tests_waiting.contains_key(&channel)
     }
 
-    /// A place for a test of `channel`, once there is one.
-    pub async fn for_test(&self, sender: Sender, channel: i64) -> Place {
-        /// Takes the mark of the waiting test away, however that ends.
-        struct Waits<'a>(&'a Places, i64);
-        impl Drop for Waits<'_> {
-            fn drop(&mut self) {
-                let mut state = self.0.state();
-                let waiting = state.tests_waiting.get_mut(&self.1);
-                if is_nothing_left(waiting) {
-                    state.tests_waiting.remove(&self.1);
-                }
-            }
-        }
+    /// Marks a test of `channel` as waiting, until the mark is dropped. No Notification starts there meanwhile, as the
+    /// test is the next thing sent, also while it waits for what the receiver asked.
+    pub fn test_waits(&self, channel: i64) -> TestWaits {
         *self.state().tests_waiting.entry(channel).or_default() += 1;
-        let _waits = Waits(self, channel);
+        TestWaits {
+            places: self.clone(),
+            channel,
+        }
+    }
+
+    /// A place for a test of `channel`, once there is one. The test has to be marked with [`Places::test_waits`].
+    pub async fn for_test(&self, sender: Sender, channel: i64) -> Place {
         loop {
             let mut freed = self.freed();
             if let Some(place) = self.take(sender, channel, true) {
@@ -335,6 +350,7 @@ mod tests {
             project_id: 1,
         };
         let busy = places.share(&mut turns, vec![ready(1, 1, 5, 0)]);
+        let waits = places.test_waits(5);
         let test = places.for_test(sender, 5);
         tokio::pin!(test);
         assert!(futures_poll(&mut test).is_none());
@@ -345,6 +361,8 @@ mod tests {
         let place = test.await;
         assert!(!places.is_free(5));
         drop(place);
+        assert!(!places.is_free(5));
+        drop(waits);
         assert!(places.is_free(5));
     }
 

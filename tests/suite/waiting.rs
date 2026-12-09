@@ -223,7 +223,8 @@ async fn a_day_without_a_success_stops_a_channel_and_what_waited_a_day_is_droppe
     team.advance_to(at);
     let second = team.receiver.next().await.json();
     assert_eq!(issues(&second)[0].0, "Second");
-    let page = team.browser.open(PAGE).await;
+    let said = "<b>Stopped 2 Jan 2030, 00:01 UTC.</b>";
+    let page = open_until_it_shows(&mut team.browser, PAGE, said).await;
     let stopped = row(&page.html, "On call");
     assert!(stopped.contains("<b>Stopped 2 Jan 2030, 00:01 UTC.</b> Nothing reached the receiver for 24 hours. The last time: The receiver refused it with the status 503."), "{stopped}");
     assert!(
@@ -280,7 +281,11 @@ async fn a_pause_survives_a_restart_and_a_test_goes_ahead_of_it() {
     };
     assert_eq!(team.until_sleeps_for(0.0, 600.0).await, resumes_at);
     let page = team.browser.open(PAGE).await;
-    row(&page.html, "On call").contains("<b>Paused until 1 Jan 2030, 00:11 UTC");
+    let paused = row(&page.html, "On call");
+    assert!(
+        paused.contains("<b>Paused until 1 Jan 2030, 00:11 UTC"),
+        "{paused}"
+    );
 
     // A test waits for what the receiver asked for.
     team.receiver.reply(TAKEN);
