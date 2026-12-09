@@ -145,10 +145,15 @@ async fn an_invitation_works_once() {
     let server = TestServer::start().await;
     let (mut owner, _) = set_up(&server).await;
     let address = shown_link(&server, &invite(&mut owner, HANA, "viewer").await);
-    let mut people = Vec::new();
-    for number in 0..6 {
+    // All of them have the form before the first sends it.
+    let mut opened = Vec::new();
+    for _ in 0..6 {
         let mut browser = Browser::new(&server);
         let invitation = browser.open(&address).await;
+        opened.push((browser, invitation));
+    }
+    let mut people = Vec::new();
+    for (number, (mut browser, invitation)) in opened.into_iter().enumerate() {
         people.push(tokio::spawn(async move {
             let name = format!("Person {number}");
             let fields = [("name", name.as_str()), ("password", PASSWORD)];

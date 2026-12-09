@@ -12,6 +12,7 @@ use crate::support::{
     people::set_up,
     sdk::{
         START, Sdk, create_project, envelope, event_id, log, logs_envelope, open_until_it_shows,
+        until_processed,
     },
     server::TestServer,
     soon,
@@ -247,8 +248,11 @@ async fn what_an_sdk_sends_twice_is_stored_once() {
         "23:59:59.000 First",
     ];
     assert_eq!(logs, expected);
-    let issues = browser.open("/projects/1/issues").await;
-    issues.shows("1 Event<");
+    // Logs are listed a moment before the Events that came with them are stored.
+    until_processed(&mut browser, &sdk, 2).await;
+    let issues = browser.open("/projects/1/issues").await.issues();
+    let broken = issues.iter().find(|issue| issue.title == "It broke");
+    assert_eq!(broken.unwrap().events, "1 Event");
 }
 
 #[tokio::test]
