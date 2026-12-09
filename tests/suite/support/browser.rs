@@ -168,10 +168,15 @@ impl Browser {
 
     /// The same browser after the server was started again, at another port.
     pub fn on(&self, server: &TestServer) -> Self {
+        self.moved_to(server.url(""), server.origin().to_owned())
+    }
+
+    /// The same browser, with its cookies, for the server at the address `server`, as [`Browser::at`].
+    pub fn moved_to(&self, server: String, origin: String) -> Self {
         let cookies = self.cookies.clone();
         Self {
             cookies,
-            ..Self::new(server)
+            ..Self::at(server, origin)
         }
     }
 

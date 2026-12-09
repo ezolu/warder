@@ -125,6 +125,7 @@ pub struct Server {
     notifying: Notifying,
     backups: Backups,
     daily_backups: Option<Daily>,
+    handing_over: watch::Receiver<bool>,
 }
 
 impl Server {
@@ -216,11 +217,13 @@ impl Server {
             backups.clone(),
             taken,
         );
+        let (hand_over, handing_over) = watch::channel(false);
         let context = commands::Context {
             people: people.clone(),
             links: links.clone(),
             backups: backups.clone(),
             health: Some(health.clone()),
+            hand_over: Some(hand_over),
         };
         let commands = Socket::open(&config.data_dir, context, clock.clone());
         let commands = commands.map_err(|source| StartError::Socket {
@@ -291,7 +294,20 @@ impl Server {
             notifying,
             backups,
             daily_backups,
+            handing_over,
         })
+    }
+
+    /// Returns once another server has asked this one to hand the data directory over (see `warder::cli`). It still
+    /// runs then: stop it.
+    pub fn asked_to_hand_over(&self) -> impl Future<Output = ()> + use<> {
+        let mut handing_over = self.handing_over.clone();
+        async move {
+            // The sender is in the socket's task, which ends only once the server stops.
+            if handing_over.wait_for(|asked| *asked).await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
     }
 
     /// The address it takes requests on, with the port it was given.

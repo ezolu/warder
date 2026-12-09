@@ -73,19 +73,7 @@ impl WarderProcess {
     /// The same, with more settings in its environment.
     pub fn start_with(data_dir: &Path, settings: &[(&str, &str)]) -> Self {
         let mut warder = Self::spawn(data_dir, settings);
-        while warder.address.is_empty() {
-            let line = warder
-                .lines
-                .recv_timeout(PATIENCE)
-                .unwrap_or_else(|error| panic!("not listening ({error}): {:#?}", warder.log));
-            warder.record(&line);
-            let last = warder.log.last().unwrap();
-            if last["fields"]["message"] == "listening" {
-                let address = |name: &str| last["fields"][name].as_str().unwrap_or_default();
-                warder.plain_address = address("redirects_from").to_owned();
-                warder.address = address("address").to_owned();
-            }
-        }
+        warder.until_logged("listening");
         warder
     }
 
@@ -130,11 +118,18 @@ impl WarderProcess {
 
     /// Waits until it logs `message`, also if it has logged it already.
     pub fn until_logged(&mut self, message: &str) {
+        self.until_logged_times(message, 1);
+    }
+
+    /// Waits until it has logged `message` `times` times in all.
+    pub fn until_logged_times(&mut self, message: &str, times: usize) {
         let started = Instant::now();
-        while !self
+        while self
             .log
             .iter()
-            .any(|entry| entry["fields"]["message"] == message)
+            .filter(|entry| entry["fields"]["message"] == message)
+            .count()
+            < times
         {
             let left = PATIENCE.saturating_sub(started.elapsed());
             let line = self.lines.recv_timeout(left);
@@ -234,8 +229,14 @@ impl WarderProcess {
     }
 
     fn record(&mut self, line: &str) {
-        let entry = serde_json::from_str(line)
+        let entry: Value = serde_json::from_str(line)
             .unwrap_or_else(|error| panic!("log line is not JSON ({error}): {line}"));
+        // A server that took the data directory back listens again, on another port if it was given any.
+        if entry["fields"]["message"] == "listening" {
+            let address = |name: &str| entry["fields"][name].as_str().unwrap_or_default();
+            self.plain_address = address("redirects_from").to_owned();
+            self.address = address("address").to_owned();
+        }
         self.log.push(entry);
     }
 }

@@ -13,7 +13,7 @@ use std::{
 
 use super::{Error, Lock, file_error, lock, sync_directory};
 
-/// What the data directory holds of Warder's state, which a restore replaces. Backups, the lock and the socket stay.
+/// What the data directory holds of Warder's state, which a restore replaces. Backups, the locks and the socket stay.
 pub(crate) const STATE: [&str; 10] = [
     "warder.sqlite3",
     "warder.sqlite3-wal",
@@ -37,7 +37,7 @@ const READY: &str = "ready";
 const EMPTIED: &str = "emptied";
 
 /// What may be in a data directory that has no main database, and so nothing to lose.
-const IN_AN_EMPTY_ONE: [&str; 4] = ["backups", "lock", "socket", STAGING];
+const IN_AN_EMPTY_ONE: [&str; 5] = ["backups", "lock", "socket", "turn", STAGING];
 
 /// The data directory, taken for a restore.
 pub(crate) struct Restoring {

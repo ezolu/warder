@@ -17,6 +17,8 @@
 //! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, commands and what an idle server does.
+//! - `handing_over`: the same, as a server takes the data directory over from the one that runs on it, as ONCE
+//!   has it do.
 //! - `crashes`: the same, killed at many moments while SDKs send to it.
 //! - `backups`: backups and restoring them, through the built binary, against servers in this process and processes.
 //! - `installing`: the installer of a release, on a clean Linux server with systemd in Docker. Those run only when
@@ -48,6 +50,7 @@ mod events;
 mod expiring;
 mod failing;
 mod finding;
+mod handing_over;
 mod ingest;
 mod installing;
 mod inviting;

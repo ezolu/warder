@@ -10,6 +10,7 @@ use std::{io, path::PathBuf};
 
 use clap::Subcommand;
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 pub use self::socket::Socket;
 use crate::{
@@ -52,6 +53,10 @@ pub enum Command {
         #[arg(long, hide = true)]
         after_update: bool,
     },
+    /// Only for a server that takes the data directory over from the running one, as ONCE has a new version do: stop,
+    /// and take it back if the new one stops first.
+    #[command(hide = true)]
+    HandOver,
 }
 
 /// What commands work with.
@@ -62,6 +67,8 @@ pub struct Context {
     pub backups: Backups,
     /// Whether Warder is well, if this is the running server, and not the command by itself.
     pub health: Option<Health>,
+    /// Asks the running server to hand the data directory over, if this is that server.
+    pub hand_over: Option<watch::Sender<bool>>,
 }
 
 /// Why a command was not done, in words for the person who typed it.
@@ -137,6 +144,13 @@ impl Command {
                 ))
             }
             Self::Restore { .. } => Err(Error::Restore(backups::Error::ServerRuns)),
+            Self::HandOver => match &context.hand_over {
+                Some(hand_over) => {
+                    hand_over.send_replace(true);
+                    Ok("The server stops, and hands the data directory over.".to_owned())
+                }
+                None => Err(Error::NotRunning("the data directory".to_owned())),
+            },
         }
     }
 }
@@ -159,10 +173,18 @@ pub async fn run(command: Command, config: Config) -> Result<String, Error> {
     };
     match socket::ask(&config.data_dir, &command).await? {
         Some(answer) => answer.map_err(Error::Refused),
-        None if matches!(command, Command::Status) => {
+        None if matches!(command, Command::Status | Command::HandOver) => {
             Err(Error::NotRunning(config.data_dir.display().to_string()))
         }
         None => run_here(command, config).await,
+    }
+}
+
+/// Asks the server that runs on `data_dir` to hand it over to this process. Returns whether one was there to ask.
+pub async fn ask_to_hand_over(data_dir: &std::path::Path) -> Result<bool, Error> {
+    match socket::ask(data_dir, &Command::HandOver).await? {
+        Some(answer) => answer.map(|_| true).map_err(Error::Refused),
+        None => Ok(false),
     }
 }
 
@@ -201,6 +223,7 @@ async fn run_here(command: Command, config: Config) -> Result<String, Error> {
         links: Links::new(base_url.unwrap_or_else(|| BaseUrl::of_listener(config.listen))),
         backups,
         health: None,
+        hand_over: None,
     };
     let result = command.run(&context).await;
     storage.close().await;

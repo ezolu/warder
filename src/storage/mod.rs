@@ -766,6 +766,34 @@ fn lock(data_dir: &Path) -> Result<Lock, Error> {
     }
 }
 
+/// Waits until no process has the data directory, and leaves it to be taken. This blocks the thread.
+pub fn wait_until_free(data_dir: &Path) -> Result<(), Error> {
+    let path = data_dir.join("lock");
+    let file = create_private(&path)?;
+    file.lock().map_err(file_error(&path))?;
+    file.unlock().map_err(file_error(&path))
+}
+
+/// The turn to take the data directory next, while one server hands it over to another (see `TURN`). The system lets
+/// go of it when this is dropped or the process ends, however it ends.
+pub struct Turn {
+    _lock: Lock,
+}
+
+/// Who has the turn is the next to take the data directory. Without it, a server that handed the data directory over
+/// could take it back before the server that it was handed to.
+const TURN: &str = "turn";
+
+impl Turn {
+    /// Waits until it is this process's turn, and takes it. This blocks the thread.
+    pub fn take(data_dir: &Path) -> Result<Self, Error> {
+        let path = data_dir.join(TURN);
+        let file = create_private(&path)?;
+        file.lock().map_err(file_error(&path))?;
+        Ok(Self { _lock: Lock(file) })
+    }
+}
+
 /// Opens a file that only the user Warder runs as can read, and creates it if it is missing.
 fn create_private(path: &Path) -> Result<File, Error> {
     OpenOptions::new()

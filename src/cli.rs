@@ -3,18 +3,22 @@
 use std::{
     env, io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::ExitCode,
     sync::Arc,
 };
 
 use clap::{ArgAction, CommandFactory, Parser, builder::BoolishValueParser, error::ErrorKind};
-use tokio::signal::unix::{SignalKind, signal};
+use tokio::{
+    signal::unix::{SignalKind, signal},
+    task::spawn_blocking,
+};
 
 use crate::{
-    AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp,
-    SystemDisk, Tls,
+    AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, InvalidSmtp, Outbound,
+    Server, Smtp, StartError, SystemDisk, Tls,
     commands::{self, Command},
+    storage::{self, Turn},
 };
 
 /// These are never arguments, because others on the server can see those, and one is a password.
@@ -122,51 +126,68 @@ struct Arguments {
     /// or 0.5. 0 is no limit.
     #[arg(long, env = "BACKUP_SPEED", default_value_t = 32.0, global = true)]
     backup_speed: f64,
+
+    /// If another server runs on the data directory, have it hand the data directory over, and go on in its place.
+    /// The image for ONCE sets it, because ONCE starts a new version beside the old one and stops that only once the
+    /// new one answers /up. A server that handed over takes the data directory back if the new one stops first.
+    #[arg(
+        long,
+        env = "TAKE_OVER",
+        hide = true,
+        value_parser = BoolishValueParser::new(),
+        global = true
+    )]
+    take_over: bool,
 }
 
 /// Reads the arguments and the environment, and does the command that they name. If there is none, it
 /// runs the server until it is told to stop.
 pub fn run() -> ExitCode {
-    let arguments = Arguments::parse();
-    let Some(data_dir) = arguments.data_dir else {
+    let mut arguments = Arguments::parse();
+    let Some(data_dir) = arguments.data_dir.clone() else {
         let missing = "set the data directory with --data-dir or DATA_DIR";
         let error = Arguments::command().error(ErrorKind::MissingRequiredArgument, missing);
         error.exit();
     };
+    let command = arguments.command.take();
     let is_https = arguments.base_url.as_ref().is_some_and(BaseUrl::is_https);
-    let (listen, tls) = match arguments.listen {
-        Some(listen) => (listen, None),
-        None if is_https => {
-            let tls = Tls {
-                redirect_from: arguments.redirect_listen,
-                directory: arguments.acme_directory,
-                trusted: None,
-            };
-            (arguments.tls_listen, Some(tls))
+    // A server that hands the data directory over and takes it back starts again, with the same settings.
+    let config = || {
+        let (listen, tls) = match arguments.listen {
+            Some(listen) => (listen, None),
+            None if is_https => {
+                let tls = Tls {
+                    redirect_from: arguments.redirect_listen,
+                    directory: arguments.acme_directory.clone(),
+                    trusted: None,
+                };
+                (arguments.tls_listen, Some(tls))
+            }
+            None => (PLAIN, None),
+        };
+        Config {
+            data_dir: data_dir.clone(),
+            listen,
+            tls,
+            base_url: arguments.base_url.clone(),
+            // Only the server sends email, and reads the settings for it.
+            smtp: None,
+            outbound: Outbound {
+                hosts: arguments.channel_hosts.clone(),
+                only_listed: arguments.only_channel_hosts,
+                ..Outbound::default()
+            },
+            disk: Arc::new(SystemDisk),
+            backups: BackupSettings {
+                daily: arguments.daily_backups,
+                speed: (arguments.backup_speed > 0.0)
+                    .then_some((arguments.backup_speed * 1e6) as u64),
+            },
         }
-        None => (PLAIN, None),
     };
-    let config = Config {
-        data_dir,
-        listen,
-        tls,
-        base_url: arguments.base_url,
-        // Only the server sends email, and reads the settings for it.
-        smtp: None,
-        outbound: Outbound {
-            hosts: arguments.channel_hosts,
-            only_listed: arguments.only_channel_hosts,
-            ..Outbound::default()
-        },
-        disk: Arc::new(SystemDisk),
-        backups: BackupSettings {
-            daily: arguments.daily_backups,
-            speed: (arguments.backup_speed > 0.0).then_some((arguments.backup_speed * 1e6) as u64),
-        },
-    };
-    match arguments.command {
-        Some(command) => run_command(command, config),
-        None => run_server(config),
+    match command {
+        Some(command) => run_command(command, config()),
+        None => run_server(config, arguments.take_over),
     }
 }
 
@@ -187,7 +208,7 @@ fn run_command(command: Command, config: Config) -> ExitCode {
     }
 }
 
-fn run_server(config: Config) -> ExitCode {
+fn run_server(config: impl Fn() -> Config, take_over: bool) -> ExitCode {
     tracing_subscriber::fmt()
         .json()
         .with_writer(io::stdout)
@@ -197,8 +218,9 @@ fn run_server(config: Config) -> ExitCode {
         Ok(runtime) => runtime,
         Err(error) => return failed(&error),
     };
-    let result = runtime.block_on(serve(config));
-    // A request that outlasted the time to stop must not keep the process alive.
+    let result = runtime.block_on(serve(config, take_over));
+    // A request that outlasted the time to stop must not keep the process alive, nor a thread that waits for the
+    // data directory.
     runtime.shutdown_background();
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -206,25 +228,111 @@ fn run_server(config: Config) -> ExitCode {
     }
 }
 
-async fn serve(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
-    let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
-    config.smtp = Smtp::from_settings(setting)?;
+type Failure = Box<dyn std::error::Error>;
+
+async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failure> {
+    let with_smtp = || -> Result<Config, InvalidSmtp> {
+        let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
+        let mut config = config();
+        config.smtp = Smtp::from_settings(setting)?;
+        Ok(config)
+    };
+    with_smtp()?;
+    let data_dir = config().data_dir;
 
     // Listen for signals first, so that one sent during the start still stops it cleanly.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
 
-    let server = Server::start(config, Clock::system()).await?;
-    let redirects_from = server.redirects_from().map(tracing::field::display);
-    tracing::info!(address = %server.address(), redirects_from, "listening");
-    tokio::select! {
-        _ = terminate.recv() => {}
-        _ = interrupt.recv() => {}
+    let mut server = match Server::start(with_smtp()?, Clock::system()).await {
+        Err(StartError::Storage(storage::Error::InUse(_))) if take_over => {
+            tracing::info!("taking the data directory over from the server that runs on it");
+            tokio::select! {
+                taken = take_over_from_another(&data_dir, &with_smtp) => taken?,
+                _ = terminate.recv() => return Ok(()),
+                _ = interrupt.recv() => return Ok(()),
+            }
+        }
+        started => started?,
+    };
+    loop {
+        let redirects_from = server.redirects_from().map(tracing::field::display);
+        tracing::info!(address = %server.address(), redirects_from, "listening");
+        let handing_over = tokio::select! {
+            _ = terminate.recv() => false,
+            _ = interrupt.recv() => false,
+            () = server.asked_to_hand_over() => true,
+        };
+        if !handing_over {
+            tracing::info!("stopping");
+            server.stop().await;
+            tracing::info!("stopped");
+            return Ok(());
+        }
+        tracing::info!("handing over the data directory to another server");
+        server.stop().await;
+        tracing::info!("handed over");
+        server = tokio::select! {
+            taken = take_back(&data_dir, &with_smtp) => taken?,
+            _ = terminate.recv() => return Ok(()),
+            _ = interrupt.recv() => return Ok(()),
+        };
+        tracing::info!("took the data directory back, because the server it was handed to stopped");
     }
-    tracing::info!("stopping");
-    server.stop().await;
-    tracing::info!("stopped");
-    Ok(())
+}
+
+/// Has the server that runs on the data directory hand it over, and starts on it.
+async fn take_over_from_another(
+    data_dir: &Path,
+    config: &impl Fn() -> Result<Config, InvalidSmtp>,
+) -> Result<Server, Failure> {
+    let turn = blocking(data_dir, Turn::take).await?;
+    loop {
+        // Something that is not a running server may have it, such as one that starts or a command: wait for it.
+        commands::ask_to_hand_over(data_dir).await?;
+        blocking(data_dir, storage::wait_until_free).await?;
+        match Server::start(config()?, Clock::system()).await {
+            // Another that was not handed over to was quicker: it is asked now.
+            Err(StartError::Storage(storage::Error::InUse(_))) => {}
+            started => {
+                drop(turn);
+                return Ok(started?);
+            }
+        }
+    }
+}
+
+/// Waits until the server that the data directory was handed to has it, and starts on it again if that one stops.
+async fn take_back(
+    data_dir: &Path,
+    config: &impl Fn() -> Result<Config, InvalidSmtp>,
+) -> Result<Server, Failure> {
+    // The other server has the turn until it has started.
+    let turn = blocking(data_dir, Turn::take).await?;
+    loop {
+        blocking(data_dir, storage::wait_until_free).await?;
+        match Server::start(config()?, Clock::system()).await {
+            // One that was started without being handed the data directory was quicker. That is not asked to hand it
+            // back, or two servers would hand it to each other for ever.
+            Err(StartError::Storage(storage::Error::InUse(_))) => {}
+            started => {
+                drop(turn);
+                return Ok(started?);
+            }
+        }
+    }
+}
+
+/// Runs `wait` on the data directory on a thread of its own, as it blocks.
+async fn blocking<T: Send + 'static>(
+    data_dir: &Path,
+    wait: fn(&Path) -> Result<T, storage::Error>,
+) -> Result<T, storage::Error> {
+    let data_dir = data_dir.to_owned();
+    let waiting = spawn_blocking(move || wait(&data_dir));
+    waiting
+        .await
+        .expect("waiting for the data directory panicked")
 }
 
 fn failed(error: &dyn std::error::Error) -> ExitCode {
