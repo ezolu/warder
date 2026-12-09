@@ -912,8 +912,9 @@ const FILLING: Duration = Duration::from_secs(120);
 enum Kill {
     /// Once something below this path has changed, or the main database has after a restart.
     Changed(&'static str),
-    /// Once no more than so many rows are left, as [`rows_of_events`] counts them.
-    Left(i64),
+    /// Once a quarter of the rows that were left at its start are deleted, as [`rows_of_events`] counts them. So each such
+    /// kill comes after several transactions that deleted rows, and there are always rows left for the next.
+    Quarter,
 }
 
 /// How many rows the Events and Issues have, in the tables that have most of them, the first that the Purge deletes. It
@@ -997,6 +998,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
     let left = left_of(data_dir, 1);
     assert_eq!(left["events"], PURGED_EVENTS as i64, "{left:?}");
     let filled = rows_of_events(&main_connection(data_dir));
+    assert!(filled > 20_000, "{filled}");
 
     let settings = browser.open("/projects/1/settings").await;
     let typed = [("name", "Checkout"), ("password", PASSWORD)];
@@ -1009,17 +1011,17 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         main.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap() > 0
     };
 
-    // Killed while it removes what waits in the Backlog, after its first files are gone, and once the transactions that
-    // delete its rows have left only so many of them: one kill in each sixth.
+    // Killed while it removes what waits in the Backlog, after its first files are gone, and after transactions that
+    // delete its rows. On a busy computer, it may have got further by each kill.
     let watched = [
         Kill::Changed("backlog.sqlite3-wal"),
         Kill::Changed("events"),
         Kill::Changed("logs"),
-        Kill::Left(filled * 5 / 6),
-        Kill::Left(filled * 4 / 6),
-        Kill::Left(filled * 3 / 6),
-        Kill::Left(filled * 2 / 6),
-        Kill::Left(filled / 6),
+        Kill::Quarter,
+        Kill::Quarter,
+        Kill::Quarter,
+        Kill::Quarter,
+        Kill::Quarter,
     ];
     let mut warder = Some(warder);
     let mut interrupted = 0;
@@ -1028,7 +1030,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
     for kill in watched {
         let path = data_dir.join(match kill {
             Kill::Changed(path) => path,
-            Kill::Left(_) => "warder.sqlite3-wal",
+            Kill::Quarter => "warder.sqlite3-wal",
         });
         let rows = data_dir.join("warder.sqlite3-wal");
         // Its files may be gone already, and then the first transaction that deletes rows is the moment.
@@ -1052,6 +1054,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         };
         let is_purged_now = is_purged.clone();
         let main = main_connection(data_dir);
+        let most = rows_of_events(&main) * 3 / 4;
         let watching = spawn_blocking(move || {
             let started = Instant::now();
             // What follows a change comes soon, so it never sleeps.
@@ -1063,7 +1066,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
                                 .as_ref()
                                 .is_some_and(|(before, rows)| state(rows) != *before)
                     }
-                    Kill::Left(most) => rows_of_events(&main) <= most,
+                    Kill::Quarter => rows_of_events(&main) <= most,
                 };
                 if has_come {
                     return;
@@ -1081,10 +1084,10 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         }
         left.push(rows_of_events(&main_connection(data_dir)));
     }
-    // Every kill came in the middle of it, each later one after more transactions that deleted rows.
+    // Every kill came in the middle of it, each of the last five after a quarter of what was left was deleted.
     assert_eq!(interrupted, watched.len(), "{left:?}");
     assert!(
-        left[3..].windows(2).all(|pair| pair[1] < pair[0]),
+        left[2..].windows(2).all(|pair| pair[1] <= pair[0] * 3 / 4),
         "{left:?}"
     );
 
