@@ -337,22 +337,22 @@ fn core(routes: Routes) -> Routes {
         .post(
             "/projects/{project}/alert-rules",
             manages_channels_of_project,
-            channels::add_rule,
+            channels::rules::add,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/settings",
             manages_channels_of_project,
-            channels::change_rule,
+            channels::rules::change,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/state",
             manages_channels_of_project,
-            channels::turn_rule,
+            channels::rules::turn,
         )
         .post(
             "/projects/{project}/alert-rules/{rule}/delete",
             manages_channels_of_project,
-            channels::delete_rule,
+            channels::rules::delete,
         )
         .get(members::PAGE, reads, members::page)
         .post("/members/invitations", manages_members, members::invite)
