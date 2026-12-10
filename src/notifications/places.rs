@@ -176,6 +176,15 @@ impl Places {
         !state.busy.contains(&channel) && !state.tests_waiting.contains_key(&channel)
     }
 
+    /// The Channels that are not free now, as [`Places::is_free`] says. Whoever reads the database to decide what to send
+    /// takes this first: a Channel whose place is given back after that may have stored what came of its send after the read
+    /// began, such as a pause, and has to be planned again with that.
+    pub fn taken(&self) -> HashSet<i64> {
+        let state = self.state();
+        let waited_for = state.tests_waiting.keys().copied();
+        state.busy.iter().copied().chain(waited_for).collect()
+    }
+
     /// Marks a test of `channel` as waiting, until the mark is dropped. No Notification starts there meanwhile, as the
     /// test is the next thing sent, also while it waits for what the receiver asked.
     pub fn test_waits(&self, channel: i64) -> TestWaits {

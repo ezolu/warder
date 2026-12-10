@@ -5,6 +5,8 @@
 //! A Notification is deleted once a receiver took it, so one that was under way when Warder stopped is sent again, with the
 //! same id and body. What fails pauses its whole Channel, as `pausing` says, and the others go on.
 
+use std::collections::HashSet;
+
 use jiff::{SignedDuration, Timestamp};
 use rusqlite::{OptionalExtension, Transaction};
 use serde_json::json;
@@ -16,7 +18,7 @@ use tokio::{
 use super::{
     Channels, Connection, Kind, LIMITED, Notification, Outcome, email, from_json, gathering,
     pausing::{self, Stopped},
-    places::{Places, Ready, Turns},
+    places::{Ready, Turns},
 };
 use crate::{
     events::State,
@@ -140,8 +142,9 @@ impl Channels {
     async fn plan(&self) -> Result<(Vec<Ready>, Option<Timestamp>), storage::Error> {
         loop {
             let now = self.clock.now();
-            let places = self.places.clone();
-            let find = move |transaction: &Transaction<'_>| plan(transaction, &places, now);
+            // Before the read: a place given back during it wakes the task, which plans again.
+            let taken = self.places.taken();
+            let find = move |transaction: &Transaction<'_>| plan(transaction, &taken, now);
             let (ready, next, is_old) = self.storage.read(find).await?;
             if !is_old {
                 return Ok((ready, next));
@@ -203,7 +206,7 @@ impl Channels {
 /// when the next of the others is due, and whether anything waited for a day.
 fn plan(
     main: &Transaction<'_>,
-    places: &Places,
+    taken: &HashSet<i64>,
     now: Timestamp,
 ) -> Result<(Vec<Ready>, Option<Timestamp>, bool), storage::Error> {
     let mut query = main.prepare_cached(&format!(
@@ -247,7 +250,7 @@ fn plan(
             is_old = true;
             continue;
         }
-        let at = match (is_stopped, places.is_free(channel)) {
+        let at = match (is_stopped, !taken.contains(&channel)) {
             (true, _) => dropped_at,
             // Wakes the task when it ends.
             (false, false) => continue,
