@@ -17,7 +17,9 @@ const focusedRow = (page) =>
   page.evaluate(() => document.activeElement.closest(".issues > li")?.querySelector("a[data-preview]").textContent);
 
 for (const [name, type, args] of browsers) {
-  const browser = await type.launch({ args });
+  // Firefox warns of a password field on a page without TLS in a pop-up of its own, which can take a click or a key.
+  const firefoxUserPrefs = { "security.insecure_field_warning.contextual.enabled": false };
+  const browser = await type.launch({ args, firefoxUserPrefs });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const saw = (what) => console.log(`${name}: ${what}`);
   page.on("console", (message) => {

@@ -15,7 +15,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use serde_json::json;
-use tokio::{net::TcpListener, process::Command, task::JoinHandle};
+use tokio::{net::TcpListener, process::Command, sync::Mutex, task::JoinHandle};
 
 use crate::{
     signing_in::{all_pages, all_pages_with},
@@ -104,9 +104,14 @@ where
     }
 }
 
+/// The browsers of one test at a time: each starts several, and a browser that waits for a share of the processor
+/// could miss the time that its test gives it.
+static ONE_AT_A_TIME: Mutex<()> = Mutex::const_new(());
+
 /// Runs `script` of `tests/browsers/` in the image, as Amira, and returns what it printed.
 async fn run_in_browsers(named: &Named, script: &str) -> String {
     let image = build_browsers().await;
+    let _alone = ONE_AT_A_TIME.lock().await;
     // Docker Desktop and the like lead this address to the computer's own. On Linux it would be another, where nothing
     // listens.
     let (network, to) = match cfg!(target_os = "linux") {
@@ -282,11 +287,13 @@ async fn every_page_works_on_a_phone_by_keyboard_light_and_dark_and_without_java
     if let Ok(address) = std::env::var("WARDER_ADDRESS") {
         command.args(["--env", &format!("ADDRESS={address}")]);
     }
+    let alone = ONE_AT_A_TIME.lock().await;
     let ran = command
         .args([image, "node", "pages.mjs"])
         .output()
         .await
         .unwrap();
+    drop(alone);
     let printed = String::from_utf8(ran.stdout).unwrap();
     assert!(
         ran.status.success(),

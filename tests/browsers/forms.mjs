@@ -12,7 +12,9 @@ const browsers = [
 ];
 
 for (const [name, type, args] of browsers) {
-  const browser = await type.launch({ args });
+  // Firefox warns of a password field on a page without TLS in a pop-up of its own, which can take a click or a key.
+  const firefoxUserPrefs = { "security.insecure_field_warning.contextual.enabled": false };
+  const browser = await type.launch({ args, firefoxUserPrefs });
   const page = await browser.newPage();
   page.on("console", (message) => console.log(`${name} console: ${message.text()}`));
   try {
@@ -27,6 +29,8 @@ for (const [name, type, args] of browsers) {
     await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Paid", null, { timeout: 10000 });
   } catch (error) {
     console.log(`${name} failed: ${error.message.split("\n")[0]}`);
+    const shown = await page.locator("main").innerText().catch(() => "");
+    console.log(`${name} shows: ${shown.replace(/\s+/g, " ").slice(0, 300)}`);
   }
   console.log(`${name} ended at ${page.url()}`);
   await browser.close();
