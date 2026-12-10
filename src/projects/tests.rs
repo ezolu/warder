@@ -22,11 +22,15 @@ async fn add_organisation(storage: &Storage) -> Organisation {
     let add = |transaction: &Transaction<'_>| {
         let sql = "INSERT INTO organisations (name, created_at) VALUES ('Acme', 0)";
         transaction.execute(sql, [])?;
-        Ok::<_, storage::Error>(transaction.last_insert_rowid())
+        let sql = "SELECT id, public_id FROM organisations WHERE id = last_insert_rowid()";
+        let added = transaction.query_row(sql, [], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok::<_, storage::Error>(added)
     };
+    let (id, public_id) = storage.write(add).await.unwrap();
     Organisation {
         requires_2fa: false,
-        id: storage.write(add).await.unwrap(),
+        id,
+        public_id,
         name: "Acme".to_owned(),
     }
 }

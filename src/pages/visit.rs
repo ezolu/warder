@@ -19,6 +19,29 @@ use crate::{
 
 const SESSION_COOKIE: &str = "warder_session";
 
+/// Which Organisation this browser opened last, where there are many (ADR 0019). A cookie, so that switching writes
+/// nothing to disk.
+pub const ORGANISATION_COOKIE: &str = "warder_organisation";
+
+/// Where a page is, as the frame draws it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Area {
+    /// In the one Organisation of an installation that holds one: every page, as there is nowhere else.
+    One,
+    /// In the Organisation in the address, where there are many.
+    Organisation,
+    /// Outside any Organisation, where there are many: the User's own pages, those for anyone and the Operator area.
+    Outside,
+}
+
+/// The id of the Organisation that the address of a request starts with, which the step in front of the routes takes
+/// off (ADR 0019), and the address as it was.
+#[derive(Clone, Debug)]
+pub struct InAddress {
+    pub public_id: String,
+    /// The path and query, with `/o/<id>` in front.
+    pub address: String,
+}
 /// One request for a page: what the browser sent along, and who is signed in. A handler that asks
 /// for it on a page for anyone looks up the session; on other pages the check already did.
 #[derive(Clone)]
@@ -31,6 +54,10 @@ pub struct Visit {
     pub token: Token,
     has_token: bool,
     pub session: Option<Session>,
+    pub area: Area,
+    /// Whether the User is an Operator, as any of their Members, where there are many Organisations. It is only known
+    /// there.
+    pub is_operator: bool,
     /// What the Extension puts into the places of the page, once it was asked.
     places: Option<Arc<Filled>>,
 }
@@ -39,9 +66,15 @@ impl Visit {
     /// What can be told without looking up the session.
     pub fn signed_out(app: &App, parts: &Parts) -> Self {
         let token = cookie(&parts.headers, SESSION_COOKIE).and_then(Token::parse);
-        let here = match (&parts.method, parts.uri.path_and_query()) {
-            (&Method::GET | &Method::HEAD, Some(address)) => address.as_str(),
+        let in_address = parts.extensions.get::<InAddress>();
+        let here = match (&parts.method, parts.uri.path_and_query(), in_address) {
+            (&Method::GET | &Method::HEAD, _, Some(in_address)) => in_address.address.as_str(),
+            (&Method::GET | &Method::HEAD, Some(address), None) => address.as_str(),
             _ => "/",
+        };
+        let area = match app.links.holds_many() {
+            true => Area::Outside,
+            false => Area::One,
         };
         Self {
             links: app.links.clone(),
@@ -50,6 +83,8 @@ impl Visit {
             has_token: token.is_some(),
             token: token.unwrap_or_else(Token::random),
             session: None,
+            area,
+            is_operator: false,
             places: None,
         }
     }
@@ -71,11 +106,33 @@ impl Visit {
         Ok(visit)
     }
 
+    /// Who is signed in. Where there are many Organisations, the page is outside any until [`Visit::enter`].
     pub async fn look_up_session(&mut self, app: &App) -> Result<(), Failure> {
         if self.has_token {
             self.session = app.people.session(&self.token).await?;
         }
+        if let (Area::Outside, Some(session)) = (self.area, &mut self.session) {
+            session.member = None;
+            let is_operator = |member: &Member| app.people.is_operator(member);
+            self.is_operator = session.memberships.iter().any(is_operator);
+        }
         Ok(())
+    }
+
+    /// Makes the page one of the Organisation in the address, where there are many, if the User is one of its Members.
+    /// Returns whether they are.
+    pub fn enter(&mut self, in_address: &InAddress) -> bool {
+        let Some(session) = &mut self.session else {
+            return false;
+        };
+        let mut memberships = session.memberships.iter();
+        let found = memberships.find(|it| it.organisation.public_id == in_address.public_id);
+        let Some(member) = found.cloned() else {
+            return false;
+        };
+        session.member = Some(member);
+        self.area = Area::Organisation;
+        true
     }
 
     pub fn member(&self) -> Option<&Member> {

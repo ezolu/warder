@@ -18,7 +18,7 @@ use super::{
     members::PAGE as MEMBERS,
     redirect, sign_in,
     two_factor::{self, PAGE as SET_UP_2FA},
-    visit::{Visit, end_session, start_session},
+    visit::{Area, Visit, end_session, start_session},
 };
 use crate::{
     links::{Link, Links},
@@ -144,6 +144,12 @@ struct Account<'a> {
 
 /// What the template uses.
 impl Account<'_> {
+    /// Whether the page shows the Member's place in their Organisation. Where there are many, the Account is outside
+    /// any of them.
+    fn in_organisation(&self) -> bool {
+        self.visit.area != Area::Outside
+    }
+
     /// The Channels that email them, as in "On call (Shop), Nightly (Jobs)".
     fn emailing_them(&self) -> String {
         let all = self.emailing.iter();

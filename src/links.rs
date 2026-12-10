@@ -84,27 +84,45 @@ impl BaseUrl {
 /// Builds every link and redirect. Cloning it is cheap.
 ///
 /// An address is written without the base URL's path, as the routes are: `/projects/3?page=2`.
-/// Which of the two functions to use depends on whose address it is, and it matters even though
-/// both now give the same: an Organisation's addresses get a prefix where there are many (ADR 0019).
+/// Which of the two functions to use depends on whose address it is: where the installation holds many Organisations,
+/// an Organisation's addresses start with `/o/<id>` (ADR 0019). With one, both give the same.
 #[derive(Clone, Debug)]
-pub(crate) struct Links(Arc<BaseUrl>);
+pub(crate) struct Links(Arc<Inner>);
+
+#[derive(Debug)]
+struct Inner {
+    base: BaseUrl,
+    holds_many: bool,
+}
+
+/// What the addresses of an Organisation's pages start with, before its id, where there are many.
+pub(crate) const PREFIX: &str = "/o/";
 
 /// An address to put in a page or a redirect. Only the two functions of [`Links`] make one.
 #[derive(Clone, Debug)]
 pub(crate) struct Link(String);
 
 impl Links {
-    pub fn new(base: BaseUrl) -> Self {
-        Self(Arc::new(base))
+    /// For an installation that holds many Organisations if `holds_many`, and one if not.
+    pub fn new(base: BaseUrl, holds_many: bool) -> Self {
+        Self(Arc::new(Inner { base, holds_many }))
     }
 
     pub fn base(&self) -> &BaseUrl {
-        &self.0
+        &self.0.base
+    }
+
+    /// Whether the installation holds many Organisations, each in the address.
+    pub fn holds_many(&self) -> bool {
+        self.0.holds_many
     }
 
     /// An address that shows or changes the data of `organisation`.
-    pub fn in_organisation(&self, _organisation: &Organisation, address: &str) -> Link {
-        self.link(address)
+    pub fn in_organisation(&self, organisation: &Organisation, address: &str) -> Link {
+        match self.0.holds_many {
+            true => self.link(&format!("{PREFIX}{}{address}", organisation.public_id)),
+            false => self.link(address),
+        }
     }
 
     /// An address outside any Organisation, such as the page to sign in, or one that a browser
@@ -115,7 +133,7 @@ impl Links {
 
     fn link(&self, address: &str) -> Link {
         debug_assert!(address.starts_with('/'), "{address}");
-        Link(format!("{}{address}", self.0.path))
+        Link(format!("{}{address}", self.0.base.path))
     }
 
     /// The page where a User sets a new password with the token of a link that was made for them.
@@ -140,20 +158,20 @@ impl Links {
 
     /// `link` with the scheme and host in front, for where no browser adds them.
     pub fn with_origin(&self, link: &Link) -> String {
-        format!("{}{link}", self.0.origin)
+        format!("{}{link}", self.0.base.origin)
     }
 
     /// The DSN that sends to the Project with the id `project`. An SDK puts `/api/` in front of the
     /// id to find where to send, and keeps the path before it.
     pub fn dsn(&self, project: i64, public_key: &str) -> String {
-        let BaseUrl { origin, path } = &*self.0;
+        let BaseUrl { origin, path } = &self.0.base;
         let (scheme, host) = origin.split_once("://").expect("an origin has a scheme");
         format!("{scheme}://{public_key}@{host}{path}/{project}")
     }
 
     /// Where a job without an SDK checks in, with the status in a query that has to follow.
     pub fn check_in(&self, project: i64, slug: &str, public_key: &str) -> String {
-        let BaseUrl { origin, path } = &*self.0;
+        let BaseUrl { origin, path } = &self.0.base;
         let slug = utf8_percent_encode(slug, ENCODED);
         format!("{origin}{path}/api/{project}/cron/{slug}/{public_key}/")
     }
@@ -165,9 +183,9 @@ impl Links {
             && !address.contains('\\')
             && address.bytes().all(|byte| byte.is_ascii_graphic());
         // Resolves `..`, which could lead out of the base URL's path.
-        let resolved = Url::parse(&format!("{}{}{address}", self.0.origin, self.0.path));
-        written_plainly
-            && resolved.is_ok_and(|url| url.path().starts_with(&format!("{}/", self.0.path)))
+        let BaseUrl { origin, path } = &self.0.base;
+        let resolved = Url::parse(&format!("{origin}{path}{address}"));
+        written_plainly && resolved.is_ok_and(|url| url.path().starts_with(&format!("{path}/")))
     }
 }
 

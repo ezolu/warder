@@ -22,13 +22,22 @@ pub use self::{
     },
     tables::{Migration, Tables, TablesError},
 };
+pub use crate::people::{CreateError, Created, Owner};
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
-/// further methods that add nothing by default, as are its pages and what it puts into the core's pages, and what later
-/// becomes of it too, such as the switch for many Organisations and closing an Organisation.
+/// further methods that add nothing by default, as are its pages, what it puts into the core's pages and the switch for
+/// many Organisations, and what later becomes of it too, such as closing an Organisation.
 pub trait Extension: Send + Sync + 'static {
+    /// Whether the installation holds one Organisation or many (ADR 0017). It is code, not a setting: it is asked once, as
+    /// the server starts. With many, each address of an Organisation's pages starts with `/o/<id>` (ADR 0019), first-run
+    /// setup is off, Organisations are created with [`Core::create_organisation`], and ingest and Notifications share
+    /// their room among Organisations first. By default there is one.
+    fn organisations(&self) -> Organisations {
+        Organisations::One
+    }
+
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
     fn ready(&self) -> Ready {
@@ -135,6 +144,31 @@ pub trait Extension: Send + Sync + 'static {
     ) -> Result<(), crate::storage::Error> {
         let _ = (change, project);
         Ok(())
+    }
+}
+
+/// How many Organisations an installation holds, as [`Extension::organisations`] says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Organisations {
+    /// One, which first-run setup makes. Warder's own.
+    One,
+    /// Many, which the Extension creates. `/` sends a User who belongs to none of them to `without_any`, an address
+    /// within Warder written as the core's are, such as one of the Extension's own pages; one that leads anywhere else
+    /// stops the server from starting.
+    Many { without_any: &'static str },
+}
+
+impl Organisations {
+    pub(crate) fn are_many(self) -> bool {
+        matches!(self, Self::Many { .. })
+    }
+
+    /// How room and places are shared (ADR 0014): among Organisations first where there are many.
+    pub(crate) fn sharing(self) -> crate::room::Sharing {
+        match self {
+            Self::One => crate::room::Sharing::Projects,
+            Self::Many { .. } => crate::room::Sharing::Organisations,
+        }
     }
 }
 

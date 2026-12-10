@@ -393,7 +393,7 @@ fn compose(
 ) -> Result<Option<Notification>, storage::Error> {
     let (is_digest, project, project_name, organisation, extensions) = main.query_row(
         "SELECT is_digest, projects.id, projects.name, organisations.id, organisations.name,
-            organisations.requires_2fa, message
+            organisations.requires_2fa, message, organisations.public_id
         FROM notifications
         JOIN projects ON projects.id = notifications.project_id
         JOIN organisations ON organisations.id = notifications.organisation_id
@@ -402,6 +402,7 @@ fn compose(
         |row| {
             let organisation = Organisation {
                 id: row.get(3)?,
+                public_id: row.get(7)?,
                 name: row.get(4)?,
                 requires_2fa: row.get(5)?,
             };

@@ -34,8 +34,8 @@
 <p>Nothing was refused.</p>
 {%- else %}
 <ul class="rows">
-{%- for (_, name, loss) in report.refused %}
-<li><p><b>{{ name }}</b>: {{ loss.amount() }} {{ loss.reason.words() }}</p></li>
+{%- for (project, name, loss) in report.refused %}
+<li><p><b>{{ self.named(project, name) }}</b>: {{ loss.amount() }} {{ loss.reason.words() }}</p></li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -68,7 +68,7 @@
 <section class="section-row" aria-labelledby="disk">
 <div>
 <h2 id="disk">Disk</h2>
-<p class="help">Nothing is deleted early to make room. <a href="{{ self.to(SETTINGS) }}">The limits are in Settings.</a></p>
+<p class="help">Nothing is deleted early to make room. <a href="{{ visit.links.of_installation(SETTINGS) }}">The limits are in Settings.</a></p>
 </div>
 <dl class="facts">
 <dt>Free space</dt>

@@ -129,6 +129,8 @@ fn core(routes: Routes) -> Routes {
     // Who is an Operator is asked in one place (ADR 0018).
     let runs_installation = Access::Operator;
     let before_2fa = Access::BeforeTwoFactor;
+    // What a User changes about themselves, which is outside any Organisation where there are many (ADR 0019).
+    let own = Access::SignedIn;
     routes
         .get("/up", Access::Anyone, up)
         .get("/assets/{name}", Access::Anyone, assets::serve)
@@ -383,18 +385,18 @@ fn core(routes: Routes) -> Routes {
         .post(settings::RETENTION, runs_installation, settings::keep)
         .post(settings::DISK, runs_installation, settings::protect_disk)
         .get(self_health::PAGE, runs_installation, self_health::page)
-        .get(account::PAGE, reads, account::page)
-        .post(account::NAME, reads, account::rename)
-        .post(account::PASSWORD, reads, account::change_password)
+        .get(account::PAGE, own, account::page)
+        .post(account::NAME, own, account::rename)
+        .post(account::PASSWORD, own, account::change_password)
         .post(account::NOTIFICATIONS, reads, account::choose_emails)
-        .post(account::EMAIL, reads, address::ask)
-        .get("/account/email/{link}", reads, address::page)
-        .post("/account/email/{link}", reads, address::submit)
+        .post(account::EMAIL, own, address::ask)
+        .get("/account/email/{link}", own, address::page)
+        .post("/account/email/{link}", own, address::submit)
         .post(account::LEAVE, reads, account::leave)
         .get(two_factor::PAGE, before_2fa, two_factor::page)
         .post(two_factor::PAGE, before_2fa, two_factor::turn_on)
-        .post(account::NEW_CODES, reads, account::renew_codes)
-        .post(account::TURN_OFF_2FA, reads, account::turn_off_2fa)
+        .post(account::NEW_CODES, own, account::renew_codes)
+        .post(account::TURN_OFF_2FA, own, account::turn_off_2fa)
         .any("/api/{*address}", Access::OutsideCall, ingest::take)
         .get("/setup", Access::Anyone, setup::page)
         .post("/setup", Access::Anyone, setup::submit)

@@ -1,12 +1,13 @@
-{#- Link only to pages that exist and that the Member's Role may open. -#}
-<nav class="tabs" aria-label="Organisation">
+{#- Link only to pages that exist and that the Member's Role may open. Where there are many Organisations, those of an
+    Organisation and those of the Operator area are apart. -#}
+<nav class="tabs" aria-label="{% if visit.area == Area::Outside %}Operator area{% else %}Organisation{% endif %}">
 {%- for (name, link, is_this) in self.links() %}
 <a href="{{ link }}"{% if is_this %} aria-current="page"{% endif %}>{{ name }}</a>
 {%- endfor %}
-{%- for tab in visit.places().organisation_tabs %}
+{%- if self.has_organisation_tabs() %}{% for tab in visit.places().organisation_tabs %}
 <a href="{{ tab.href }}"{% if tab.is_here %} aria-current="page"{% endif %}>{{ tab.label }}</a>
-{%- endfor %}
-{%- if is_operator %}{% for tab in visit.places().operator_tabs %}
+{%- endfor %}{% endif %}
+{%- if self.has_operator_tabs() %}{% for tab in visit.places().operator_tabs %}
 <a href="{{ tab.href }}"{% if tab.is_here %} aria-current="page"{% endif %}>{{ tab.label }}</a>
 {%- endfor %}{% endif %}
 </nav>

@@ -12,12 +12,19 @@ use axum::{
 use futures_util::{StreamExt, stream};
 
 use super::{
-    access::FORM_TOKEN, account::PAGE as ACCOUNT, assets, date, failure::Failure,
-    members::PAGE as MEMBERS, projects::OpenProject, theme::Theme, visit::Visit,
+    access::FORM_TOKEN,
+    account::PAGE as ACCOUNT,
+    assets, date,
+    failure::Failure,
+    members::PAGE as MEMBERS,
+    projects::OpenProject,
+    self_health::PAGE as SELF_HEALTH,
+    theme::Theme,
+    visit::{Area, Visit},
 };
 use crate::{
     links::Link,
-    people::{Member, Role},
+    people::{Member, Role, User},
 };
 
 /// The link in the side rail that the page belongs to.
@@ -66,7 +73,9 @@ impl<'a> Section<'a> {
 #[template(path = "frames/signed_in.html")]
 struct SignedIn<'a> {
     visit: &'a Visit,
-    member: &'a Member,
+    user: &'a User,
+    /// `None` outside any Organisation, where there are many.
+    member: Option<&'a Member>,
     section: Option<Section<'a>>,
     title: &'a str,
     middle: &'a str,
@@ -81,6 +90,10 @@ impl<'a> SignedIn<'a> {
 
     fn same_page(&self) -> &'static str {
         self.section.map_or("issues", Section::same_page)
+    }
+
+    fn role(&self) -> Option<Role> {
+        self.member.map(|member| member.role)
     }
 }
 
@@ -125,13 +138,40 @@ pub fn signed_in_around(
 ) -> Result<Response, Failure> {
     let page = SignedIn {
         visit,
-        member,
+        user: &member.user,
+        member: shown(visit, member),
         section,
         title,
         middle,
         stylesheet,
     };
     finish(visit, &page)
+}
+
+/// The same for a User outside any Organisation, where there are many: the side rail has only its top and the account
+/// menu.
+pub fn outside_around(
+    visit: &Visit,
+    user: &User,
+    title: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
+    let page = SignedIn {
+        visit,
+        user,
+        member: None,
+        section: None,
+        title,
+        middle,
+        stylesheet,
+    };
+    finish(visit, &page)
+}
+
+/// The Member whose Organisation the frame shows: none outside any Organisation, where there are many.
+fn shown<'a>(visit: &Visit, member: &'a Member) -> Option<&'a Member> {
+    (visit.area != Area::Outside).then_some(member)
 }
 
 /// Tells nginx, and proxies that follow it, to pass on each part of an answer at once.
@@ -155,7 +195,8 @@ pub fn signed_in_with_last(
     let middle = &middle.render()?;
     let page = SignedIn {
         visit,
-        member,
+        user: &member.user,
+        member: shown(visit, member),
         section,
         title,
         middle,

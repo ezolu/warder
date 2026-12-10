@@ -23,7 +23,7 @@
 {% include "partials/banner.html" %}
 {%- endif %}
 {%- if let Some(open) = self.open() %}{% if let Some(archived) = open.project.archived %}
-<p class="banner" data-variant="warning"><b>Archived on {{ self::date(archived.at) }} by {{ archived.by }}{% if archived.by_former %} (former Member){% endif %}.</b> It takes no new data, and nobody can change it. Its data still expires.{% if member.role < Role::Admin %} An Owner or Admin can unarchive it.{% endif %}</p>
+<p class="banner" data-variant="warning"><b>Archived on {{ self::date(archived.at) }} by {{ archived.by }}{% if archived.by_former %} (former Member){% endif %}.</b> It takes no new data, and nobody can change it. Its data still expires.{% if self.role() < Some(Role::Admin) %} An Owner or Admin can unarchive it.{% endif %}</p>
 {%- endif %}{% endif %}
 {%- if let Some(open) = self.open() %}{% if !open.refused.is_empty() %}
 <p class="banner" data-variant="warning"><b>Refused in the last 24 hours:</b>

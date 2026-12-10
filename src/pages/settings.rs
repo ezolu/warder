@@ -18,7 +18,7 @@ use super::{
     members::PAGE as MEMBERS,
     organisation::{Tab, Tabs},
     redirect,
-    visit::Visit,
+    visit::{Area, Visit},
 };
 use crate::{
     keeping::Settings as KeepingSettings,
@@ -154,7 +154,9 @@ async fn draw(
         ),
         _ => ([&shown[2][..], &shown[3][..]], [None; 2]),
     };
-    let is_operator = app.people.is_operator(member);
+    // Where there are many Organisations, the Owners' part is in each, and the Operator's in the Operator area.
+    let is_operator = visit.area != Area::Organisation && app.people.is_operator(member);
+    let is_owner = visit.area != Area::Outside && member.role == Role::Owner;
     let keeping = is_operator.then(|| {
         let retention = focus_on_problem([
             Field::new("Events, in days", "event_days", "text", "off")
@@ -190,9 +192,12 @@ async fn draw(
             is_operator,
             open: Some(Tab::Settings),
         },
-        is_owner: member.role == Role::Owner,
+        is_owner,
         is_operator,
-        members: app.people.members(&member.organisation).await?,
+        members: match is_owner {
+            true => app.people.members(&member.organisation).await?,
+            false => Vec::new(),
+        },
         muted_since: app.channels.muted_since(),
         keeping,
     };
@@ -249,8 +254,7 @@ pub async fn keep(
         ..app.keeping.settings()
     };
     app.keeping.change(settings).await?;
-    let page = app.links.in_organisation(&member.organisation, PAGE);
-    Ok(redirect(&page))
+    Ok(redirect(&app.links.of_installation(PAGE)))
 }
 
 /// Only for an Operator, who runs the installation (ADR 0018). They may turn the Log disk cap off.
@@ -283,8 +287,7 @@ pub async fn protect_disk(
         ..app.keeping.settings()
     };
     app.keeping.change(settings).await?;
-    let page = app.links.in_organisation(&member.organisation, PAGE);
-    Ok(redirect(&page))
+    Ok(redirect(&app.links.of_installation(PAGE)))
 }
 
 /// The lowest free-space floor, and the lowest Log disk cap, in GiB.
@@ -308,6 +311,5 @@ pub async fn mute_notifications(
     Form(Muting { muted }): Form<Muting>,
 ) -> Result<Response, Failure> {
     app.channels.mute(&member, muted).await?;
-    let page = app.links.in_organisation(&member.organisation, PAGE);
-    Ok(redirect(&page))
+    Ok(redirect(&app.links.of_installation(PAGE)))
 }

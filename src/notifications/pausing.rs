@@ -335,7 +335,7 @@ fn stop(
     }
     let (organisation, project, project_name, channel_name) = main.query_row(
         "SELECT organisations.id, organisations.name, organisations.requires_2fa, projects.id, projects.name,
-            channels.name
+            channels.name, organisations.public_id
         FROM channels
         JOIN projects ON projects.id = channels.project_id
         JOIN organisations ON organisations.id = channels.organisation_id
@@ -344,6 +344,7 @@ fn stop(
         |row| {
             let organisation = Organisation {
                 id: row.get(0)?,
+                public_id: row.get(6)?,
                 name: row.get(1)?,
                 requires_2fa: row.get(2)?,
             };

@@ -1,8 +1,12 @@
-//! The area of the Organisation: one link in the side rail, and a tab for each of its pages.
+//! The area of the Organisation: one link in the side rail, and a tab for each of its pages. Where there are many
+//! Organisations, the Operator's pages are in an area of their own, with tabs of their own (ADR 0019).
 
 use askama::{Template, filters::HtmlSafe};
 
-use super::{members, self_health, settings, visit::Visit};
+use super::{
+    members, self_health, settings,
+    visit::{Area, Visit},
+};
 use crate::{
     links::Link,
     people::{Member, Role},
@@ -17,6 +21,7 @@ pub enum Tab {
 }
 
 /// Who may open a tab.
+#[derive(Clone, Copy)]
 enum Needed {
     Role(Role),
     /// One of the Operator area (ADR 0018).
@@ -55,16 +60,37 @@ impl HtmlSafe for Tabs<'_> {}
 impl Tabs<'_> {
     /// Each with its name, and whether it is this page.
     fn links(&self) -> impl Iterator<Item = (&'static str, Link, bool)> {
-        Tab::ALL.into_iter().filter_map(|tab| {
+        let area = self.visit.area;
+        Tab::ALL.into_iter().filter_map(move |tab| {
             let (name, address, needed) = tab.details();
+            let is_owner = self.member.role == Role::Owner;
+            let may = match (needed, area) {
+                (Needed::Role(_), Area::Outside) | (Needed::Operator, Area::Organisation) => false,
+                (Needed::Role(role), _) => self.member.role >= role,
+                (Needed::Operator, _) | (Needed::OwnerOrOperator, Area::Outside) => {
+                    self.is_operator
+                }
+                (Needed::OwnerOrOperator, Area::Organisation) => is_owner,
+                (Needed::OwnerOrOperator, Area::One) => is_owner || self.is_operator,
+            };
             let links = &self.visit.links;
-            let link = links.in_organisation(&self.member.organisation, address);
-            let may = match needed {
-                Needed::Role(role) => self.member.role >= role,
-                Needed::Operator => self.is_operator,
-                Needed::OwnerOrOperator => self.member.role == Role::Owner || self.is_operator,
+            let link = match (needed, area) {
+                (Needed::Role(_) | Needed::OwnerOrOperator, Area::One | Area::Organisation) => {
+                    links.in_organisation(&self.member.organisation, address)
+                }
+                _ => links.of_installation(address),
             };
             may.then_some((name, link, Some(tab) == self.open))
         })
+    }
+
+    /// Whether the Extension's tabs of the Organisation's area go here.
+    fn has_organisation_tabs(&self) -> bool {
+        self.visit.area != Area::Outside
+    }
+
+    /// Whether the Extension's tabs of the Operator area go here.
+    fn has_operator_tabs(&self) -> bool {
+        self.is_operator && self.visit.area != Area::Organisation
     }
 }

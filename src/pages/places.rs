@@ -14,7 +14,7 @@ use crate::{
         places::Answering,
     },
     links::{Link, Links},
-    people::Member,
+    people::{Member, Session},
 };
 
 /// What goes into the places of one page, checked and ready to draw. Its text is escaped as it is drawn.
@@ -98,7 +98,7 @@ impl Filling {
     /// Whatever goes wrong, the page has nothing there, and that is logged.
     pub async fn ask(&self, app: &App, visit: &Visit, address: &str) -> Option<Arc<Filled>> {
         let member = visit.member();
-        let viewing = viewing(address, member);
+        let viewing = viewing(address, visit.session.as_ref(), member);
         let answer = catch_unwind(AssertUnwindSafe(|| self.extension.places(&viewing)));
         let Ok(answer) = answer else {
             tracing::error!("the Extension panicked as it was asked what to put into a page");
@@ -145,20 +145,23 @@ impl Filling {
     }
 }
 
-fn viewing(address: &str, member: Option<&Member>) -> Viewing {
-    let organisation = member.map(|member| Organisation {
+/// What the Extension is told about the page at `address`, which `member` opens, if anyone, as one of the User of
+/// `session`.
+fn viewing(address: &str, session: Option<&Session>, member: Option<&Member>) -> Viewing {
+    let organisation = |member: &Member| Organisation {
         id: member.organisation.id,
         name: member.organisation.name.clone(),
-    });
+    };
+    let memberships = session.map_or(&[][..], |session| &session.memberships[..]);
     Viewing {
         address: address.to_owned(),
-        user: member.map(|member| User {
-            id: member.user.id,
-            name: member.user.name.clone(),
-            email: member.user.email.clone(),
+        user: session.map(|session| User {
+            id: session.user.id,
+            name: session.user.name.clone(),
+            email: session.user.email.clone(),
         }),
-        organisations: organisation.iter().cloned().collect(),
-        organisation,
+        organisations: memberships.iter().map(organisation).collect(),
+        organisation: member.map(organisation),
         role: member.map(|member| member.role),
     }
 }
@@ -228,6 +231,8 @@ impl Checking<'_> {
             To::InOrganisation(address) => {
                 let link = match self.member {
                     Some(member) => self.links.in_organisation(&member.organisation, &address),
+                    // Outside any Organisation, where there are many, it would lead nowhere.
+                    None if self.links.holds_many() => return None,
                     None => self.links.of_installation(&address),
                 };
                 (link.to_string(), path_of(&address) == self.here)

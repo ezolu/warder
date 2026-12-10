@@ -18,9 +18,14 @@ use axum::{
 use jiff::Timestamp;
 use url::form_urlencoded;
 
-use super::{App, failure::Failure, frames, projects, redirect, sign_in, two_factor, visit::Visit};
+use super::{
+    App,
+    failure::Failure,
+    frames, projects, redirect, sign_in, two_factor,
+    visit::{self, Area, InAddress, Visit},
+};
 use crate::{
-    Clock,
+    Clock, links,
     people::{Member, People, Role, Token},
     projects::Closed,
 };
@@ -57,6 +62,33 @@ pub enum Access {
     /// A program that is not a browser with a page of Warder, such as an SDK. It has no session and
     /// no form token, and nothing is checked, so the handler must make sure itself who it is.
     OutsideCall,
+}
+
+/// Where the page at an address is, where the installation holds many Organisations (ADR 0019).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    /// It shows or changes the data of one Organisation, so its address starts with `/o/<id>`.
+    Organisation,
+    /// It is outside any Organisation, and its address does not.
+    Installation,
+    /// It is both: the Organisation's part with the prefix, and the Operator's without.
+    Either,
+}
+
+impl Access {
+    fn whose(self) -> Whose {
+        match self {
+            Self::Member(_) | Self::ChangesProject(_) | Self::RestoresProject(_) => {
+                Whose::Organisation
+            }
+            Self::Anyone
+            | Self::BeforeTwoFactor
+            | Self::SignedIn
+            | Self::Operator
+            | Self::OutsideCall => Whose::Installation,
+            Self::OwnerOrOperator => Whose::Either,
+        }
+    }
 }
 
 /// The addresses Warder answers, each with who may open it.
@@ -172,11 +204,64 @@ impl Routes {
     }
 }
 
+/// Takes the base URL's path off the address, and where there are many Organisations, `/o/<id>` too (ADR 0019): the
+/// check in front of each route then knows the Organisation, and every page has one route. `/` without it opens an
+/// Organisation of the User's.
 async fn cut_base_path(State(app): State<App>, mut request: Request, next: Next) -> Response {
     if let Some(uri) = below(app.links.base().path(), request.uri()) {
         *request.uri_mut() = uri;
     }
+    if app.links.holds_many() {
+        if let Some((in_address, uri)) = in_organisation(request.uri()) {
+            *request.uri_mut() = uri;
+            request.extensions_mut().insert(in_address);
+        } else if request.uri().path() == "/" && request.method() == Method::GET {
+            return open_an_organisation(&app, request).await;
+        }
+    }
     next.run(request).await
+}
+
+/// The Organisation that `uri` starts with, and the address without it.
+fn in_organisation(uri: &Uri) -> Option<(InAddress, Uri)> {
+    let address = uri.path_and_query()?.as_str();
+    let rest = address.strip_prefix(links::PREFIX)?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (public_id, _) = rest.split_at(end);
+    if public_id.is_empty() {
+        return None;
+    }
+    let in_address = InAddress {
+        public_id: public_id.to_owned(),
+        address: address.to_owned(),
+    };
+    let uri = below(&format!("{}{public_id}", links::PREFIX), uri)?;
+    Some((in_address, uri))
+}
+
+/// Sends whoever opens `/` to the Organisation that this browser opened last, or else to the one that they joined first,
+/// where there are many. Someone signed out signs in first, and a User in none goes where the Extension says.
+async fn open_an_organisation(app: &App, request: Request) -> Response {
+    let (parts, _) = request.into_parts();
+    let visit = match Visit::load(app, &parts).await {
+        Ok(visit) => visit,
+        Err(failure) => return failure.into_response(),
+    };
+    let Some(session) = &visit.session else {
+        return redirect(&sign_in::then(&app.links, &visit.here));
+    };
+    let last = visit::cookie(&parts.headers, visit::ORGANISATION_COOKIE);
+    let mut memberships = session.memberships.iter();
+    let last = memberships.find(|it| Some(&*it.organisation.public_id) == last);
+    let Some(member) = last.or(session.memberships.first()) else {
+        let without_any = app.added.without_any.unwrap_or("/");
+        return redirect(&app.links.of_installation(without_any));
+    };
+    let address = match parts.uri.query() {
+        Some(query) => format!("/?{query}"),
+        None => "/".to_owned(),
+    };
+    redirect(&app.links.in_organisation(&member.organisation, &address))
 }
 
 /// `uri` without `base` at the start of its path, or `None` if it is not there.
@@ -194,6 +279,7 @@ fn below(base: &str, uri: &Uri) -> Option<Uri> {
 async fn draw_failure(State(app): State<App>, request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
     let mut visit = Visit::signed_out(&app, &parts);
+    let in_address = parts.extensions.get::<InAddress>().cloned();
     let uri = parts.uri.clone();
     let mut response = next.run(Request::from_parts(parts, body)).await;
     let Some(failure) = response.extensions_mut().remove::<Failure>() else {
@@ -202,6 +288,9 @@ async fn draw_failure(State(app): State<App>, request: Request, next: Next) -> R
     if !matches!(failure, Failure::Internal) {
         // Only for the frame. If it fails, the page is drawn as for someone signed out.
         let _ = visit.look_up_session(&app).await;
+        if let Some(in_address) = &in_address {
+            visit.enter(in_address);
+        }
         visit.fill_places(&app, &uri).await;
     }
     frames::failure(&visit, failure)
@@ -213,7 +302,28 @@ async fn guard(
     next: Next,
 ) -> Response {
     match check(&app, access, request).await {
-        Ok(request) => next.run(request).await,
+        Ok(request) => {
+            let entered = request.extensions().get::<Visit>();
+            let entered = entered.filter(|visit| visit.area == visit::Area::Organisation);
+            let remember = entered.and_then(|visit| {
+                let member = visit.member()?;
+                let id = &member.organisation.public_id;
+                let last = visit::cookie(request.headers(), visit::ORGANISATION_COOKIE);
+                (last != Some(id)).then(|| id.clone())
+            });
+            let mut response = next.run(request).await;
+            if let Some(id) = remember {
+                let year = Some(365 * 24 * 60 * 60);
+                visit::set_cookie(
+                    &app.links,
+                    &mut response,
+                    visit::ORGANISATION_COOKIE,
+                    &id,
+                    year,
+                );
+            }
+            response
+        }
         Err(refused) => refused,
     }
 }
@@ -221,6 +331,19 @@ async fn guard(
 /// Lets the request through, with what was found out about it, or says what to answer instead.
 async fn check(app: &App, access: Access, request: Request) -> Result<Request, Response> {
     let (mut parts, mut body) = request.into_parts();
+    let in_address = parts.extensions.get::<InAddress>().cloned();
+    if app.links.holds_many() {
+        // Not even whether the Organisation exists is told (ADR 0019).
+        let is_in_place = match (access.whose(), &in_address) {
+            (Whose::Organisation, Some(_)) | (Whose::Installation, None) | (Whose::Either, _) => {
+                true
+            }
+            (Whose::Organisation, None) | (Whose::Installation, Some(_)) => false,
+        };
+        if !is_in_place {
+            return Err(Failure::NotFound.into_response());
+        }
+    }
     if let Access::OutsideCall = access {
         // Any site can make a browser send one. The session in it must never count for anything.
         parts.headers.remove(header::COOKIE);
@@ -239,11 +362,30 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         let mut visit = Visit::load(app, &parts)
             .await
             .map_err(IntoResponse::into_response)?;
-        let Some(session) = &visit.session else {
+        if visit.session.is_none() {
             return Err(redirect(&sign_in::then(&app.links, &visit.here)));
+        }
+        if let Some(in_address) = &in_address
+            && !visit.enter(in_address)
+        {
+            return Err(Failure::NotFound.into_response());
+        }
+        let session = visit.session.as_ref().expect("looked at above");
+        // Outside any Organisation, where there are many, the handler still gets one of the User's Members: an Operator
+        // the one who is one, and anyone else the one they joined first.
+        let member = match visit.area {
+            Area::One | Area::Organisation => session.member.clone(),
+            Area::Outside => {
+                let is_operator = |it: &&Member| app.people.is_operator(it);
+                let operator = session.memberships.iter().find(is_operator);
+                let any = session.memberships.first();
+                match access {
+                    Access::Operator | Access::OwnerOrOperator => operator.cloned(),
+                    _ => any.cloned(),
+                }
+            }
         };
-        let member = session.member.clone();
-        let is_exempt = matches!(access, Access::BeforeTwoFactor);
+        let is_exempt = matches!(access, Access::BeforeTwoFactor) || visit.area == Area::Outside;
         if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
             return Err(redirect(&two_factor::then(&app.links, &visit.here)));
         }
@@ -267,9 +409,11 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         }
         let is_operator = |member: &Member| app.people.is_operator(member);
         let is_owner = |member: &Member| member.role == Role::Owner;
-        let may = match access {
-            Access::Operator => member.as_ref().is_some_and(is_operator),
-            Access::OwnerOrOperator => member
+        let may = match (access, visit.area) {
+            (Access::Operator | Access::OwnerOrOperator, Area::Outside) => visit.is_operator,
+            (Access::OwnerOrOperator, Area::Organisation) => member.as_ref().is_some_and(is_owner),
+            (Access::Operator, _) => member.as_ref().is_some_and(is_operator),
+            (Access::OwnerOrOperator, _) => member
                 .as_ref()
                 .is_some_and(|it| is_owner(it) || is_operator(it)),
             _ => true,
@@ -362,12 +506,11 @@ impl Staying {
                 return false;
             }
         };
-        let member = session.and_then(|session| session.member);
-        let is_same = member.is_some_and(|member| {
-            member.organisation.id == self.member.organisation.id
-                && member.role == self.member.role
-                && !member.must_set_up_2fa()
-        });
+        let memberships = session.map(|session| session.memberships);
+        let mut memberships = memberships.into_iter().flatten();
+        let member = memberships.find(|it| it.organisation.id == self.member.organisation.id);
+        let is_same = member
+            .is_some_and(|member| member.role == self.member.role && !member.must_set_up_2fa());
         if is_same {
             self.allowed_at = Some(count);
         }

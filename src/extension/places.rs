@@ -14,13 +14,14 @@ pub const PLACES_WAIT: Duration = Duration::from_millis(500);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Viewing {
     /// Its address, without the path of the installation's base URL, with the query: `/projects/3/issues?state=all`.
-    /// For a form that was sent, it is where the form was sent to.
+    /// Where there are many Organisations, it is also without the `/o/<id>` of the Organisation in front, which
+    /// `organisation` names. For a form that was sent, it is where the form was sent to.
     pub address: String,
-    /// The User who is signed in, if they are a Member.
+    /// The User who is signed in.
     pub user: Option<User>,
     /// Every Organisation of which the User is a Member.
     pub organisations: Vec<Organisation>,
-    /// The Organisation whose page it is.
+    /// The Organisation whose page it is: none outside any Organisation, where there are many.
     pub organisation: Option<Organisation>,
     /// The User's Role there.
     pub role: Option<Role>,
@@ -114,7 +115,8 @@ impl Item {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum To {
     /// An address within Warder that shows or changes the data of the current Organisation, such as `/billing`.
-    /// Without one it is an address of the installation.
+    /// Without one it is an address of the installation, where there is one Organisation; where there are many, the
+    /// link is left out.
     InOrganisation(String),
     /// An address within Warder outside any Organisation, such as `/plans`.
     OfInstallation(String),

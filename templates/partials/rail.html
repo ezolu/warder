@@ -1,7 +1,9 @@
 {#- The frame shows this twice, at the side and in the drawer, so nothing here may have an id. Link
-    only to pages that exist and that the Member's Role may open. -#}
+    only to pages that exist and that the Member's Role may open. Outside any Organisation, where there are many, it has
+    only the top and the account menu. -#}
 <div class="rail">
 {% if let Some(menu) = visit.places().menu.as_ref() %}{% include "partials/rail_menu.html" %}{% else %}{% include "partials/brand.html" %}{% endif %}
+{%- if let Some(member) = member %}
 {%- if let Some(open) = self.open() %}
 <details class="menu switcher">
 <summary aria-label="Project: {{ open.project.name }}. Switch Project"><span class="truncate">{{ open.project.name }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
@@ -28,13 +30,17 @@
 <p class="group-label truncate">{{ member.organisation.name }}</p>
 <a href="{{ visit.links.in_organisation(member.organisation, MEMBERS) }}"{% if let Some(Section::Organisation) = section %} aria-current="page"{% endif %}>{{ visit.icon("users") }}Organisation</a>
 </nav>
+{%- endif %}
 <div class="rail-bottom">
 {% include "partials/theme.html" %}
 <details class="menu up">
-<summary>{{ visit.icon("user") }}<span class="truncate">{{ member.user.name }}</span></summary>
+<summary>{{ visit.icon("user") }}<span class="truncate">{{ user.name }}</span></summary>
 <div class="menu-panel">
-<p class="menu-label"><span class="truncate">{{ member.user.email }}</span><span>{{ member.role.name() }}</span></p>
+<p class="menu-label"><span class="truncate">{{ user.email }}</span>{% if let Some(member) = member %}<span>{{ member.role.name() }}</span>{% endif %}</p>
 <a href="{{ visit.links.of_installation(ACCOUNT) }}">{{ visit.icon("user") }}Account</a>
+{%- if visit.area != Area::One && visit.is_operator %}
+<a href="{{ visit.links.of_installation(SELF_HEALTH) }}">{{ visit.icon("settings") }}Operator area</a>
+{%- endif %}
 {%- for link in visit.places().account_links %}
 <a href="{{ link.href }}"{% if link.is_here %} aria-current="page"{% endif %}>{{ link.icon }}{{ link.label }}</a>
 {%- endfor %}

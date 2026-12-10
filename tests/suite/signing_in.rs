@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::support::{
     authenticator::{Authenticator, recovery_codes, set_up_2fa},
     browser::{Browser, Page},
-    extension::{PAY_SITE, PlacesRule, TestExtension, every_place},
+    extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
     get,
     mail::MailServer,
     people::{AMIRA, PASSWORD, invite, set_up, shown_link},
@@ -16,6 +16,7 @@ use crate::support::{
     server::TestServer,
     soon,
 };
+use warder::extension::Owner;
 
 const SIGN_IN: [(&str, &str); 2] = [("email", "amira@example.com"), ("password", PASSWORD)];
 
@@ -425,7 +426,9 @@ async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
         pages.push(refused);
     }
     pages.push(browser.submit(&ruled, "Turn off the Alert rule", &[]).await);
+    // The Operator's, which is outside any Organisation where there are many.
     let path = settings.address.split("/projects/").next().unwrap();
+    let path = path.split("/o/").next().unwrap();
     let organisation = browser.open(&format!("{path}/organisation/settings")).await;
     let muted = browser
         .submit(&organisation, "Mute all Notifications", &[])
@@ -445,21 +448,54 @@ async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
 /// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
 /// has a mail server.
 async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
+    all_pages_with(server, mail, None).await
+}
+
+/// The same, on a server that holds many Organisations if `many` is its Extension, which then creates Amira's.
+async fn all_pages_with(
+    server: &TestServer,
+    mail: Option<&mut MailServer>,
+    many: Option<&TestExtension>,
+) -> Vec<Page> {
     let path = server.base_path();
     let mut visitor = Browser::new(server);
     let setup = visitor.open(&format!("{path}/setup")).await;
-    let wrong = visitor.submit(&setup, "Create Organisation", &[]).await;
-    let (mut browser, dashboard) = set_up(server).await;
-    let no_projects = browser.open(&format!("{path}/projects")).await;
+    let (wrong, (mut browser, dashboard)) = match many {
+        None => {
+            let wrong = visitor.submit(&setup, "Create Organisation", &[]).await;
+            (wrong, set_up(server).await)
+        }
+        Some(extension) => {
+            let owner = Owner::New {
+                name: "Amira Khan".to_owned(),
+                email: "amira@example.com".to_owned(),
+                password: PASSWORD.to_owned(),
+            };
+            let core = extension.core();
+            core.create_organisation("Acme & Sons", owner)
+                .await
+                .unwrap();
+            let mut browser = Browser::new(server);
+            let sign_in = browser.open(&format!("{path}/sign-in")).await;
+            let wrong = browser.submit(&sign_in, "Sign in", &[]).await;
+            let dashboard = browser.submit(&sign_in, "Sign in", &SIGN_IN).await;
+            dashboard.shows("<h1>Dashboard</h1>");
+            (wrong, (browser, dashboard))
+        }
+    };
+    // The start of the addresses of the Organisation's pages.
+    let org = dashboard.address.trim_end_matches('/').to_owned();
+    let is_many = many.is_some();
+    let no_projects = browser.open(&format!("{org}/projects")).await;
     let fields = [("name", "Checkout")];
     let project = browser.submit(&dashboard, "Create Project", &fields).await;
     let unnamed = browser.submit(&project, "Save name", &[("name", "")]).await;
     let fields = [("rate_limit", "none")];
     let wrong_limit = browser.submit(&project, "Save limit", &fields).await;
     let channels = channel_pages(&mut browser, &project).await;
-    let projects = browser.open(&format!("{path}/projects")).await;
+    let projects = browser.open(&format!("{org}/projects")).await;
     let unnamed_too = browser.submit(&projects, "Create Project", &[]).await;
-    let no_issues = browser.open(&format!("{path}/projects/1/issues")).await;
+    let no_issues = browser.open(&format!("{org}/projects/1/issues")).await;
     let frames =
         json!([{ "function": "serve" }, { "function": "pay", "in_app": true, "vars": { "a": 1 } }]);
     let event = json!({
@@ -475,14 +511,14 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let key = Sdk::new(&project).dsn.username().to_owned();
     let dsn = format!("http://{key}@{}{path}/1", server.address());
     Sdk::with_dsn(&dsn).capture(&event_id(1), &event).await;
-    let no_logs = browser.open(&format!("{path}/projects/1/logs")).await;
+    let no_logs = browser.open(&format!("{org}/projects/1/logs")).await;
     let mut more = log(0.0, "Paid");
     more["trace_id"] = event_id(1).into();
     // More than one page.
     Sdk::with_dsn(&dsn).log(&vec![more; 101]).await;
-    let logs = format!("{path}/projects/1/logs");
+    let logs = format!("{org}/projects/1/logs");
     let logs = open_until_it_shows(&mut browser, &logs, "Paid").await;
-    let all_logs = browser.open(&format!("{path}/logs")).await;
+    let all_logs = browser.open(&format!("{org}/logs")).await;
     let older_logs = browser.open(&all_logs.link("Older Logs").unwrap()).await;
     let one_log = browser.open(&logs.logs()[0].link).await;
     let found_logs = browser.submit(&logs, "Search", &[("q", "paid")]).await;
@@ -494,7 +530,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let no_patterns = browser.open(&logs.link("Patterns").unwrap()).await;
     let template = made_from(0.0, "Paid {order}");
     Sdk::with_dsn(&dsn).log(&[template]).await;
-    let patterns = format!("{path}/logs?view=patterns&order=newest");
+    let patterns = format!("{org}/logs?view=patterns&order=newest");
     let patterns = open_until_it_shows(&mut browser, &patterns, "Paid {order}").await;
     let no_stream = browser.open(&no_patterns.link("Stream").unwrap()).await;
     let stream = browser.open(&all_logs.link("Stream").unwrap()).await;
@@ -503,7 +539,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let wrong_search = browser.submit(&logs, "Search", &[("q", "(")]).await;
     let fields = [("from", "2029-12-31T00:00"), ("until", "never")];
     let wrong_dates = browser.submit(&logs, "Use these dates", &fields).await;
-    let cron_monitors = format!("{path}/projects/1/cron-monitors");
+    let cron_monitors = format!("{org}/projects/1/cron-monitors");
     let mut scheduled = vec![browser.open(&cron_monitors).await];
     scheduled[0].shows("No Cron Monitors yet");
     // More than one page of them, and of the runs of the last.
@@ -533,7 +569,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     no_failures.shows("No failures in the last 24 hours");
     scheduled.push(no_failures);
     scheduled.extend([last, runs, staging, first, none]);
-    let address = format!("{path}/projects/1/issues");
+    let address = format!("{org}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let issue = browser.open(&format!("{address}/1")).await;
     issue.shows("This Event</li>");
@@ -548,7 +584,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         let id = event_id(1000 + number);
         Sdk::with_dsn(&dsn).capture(&id, &event).await;
     }
-    let all_issues = format!("{path}/issues");
+    let all_issues = format!("{org}/issues");
     let all_issues = open_until_it_shows(&mut browser, &all_issues, "More 49<").await;
     let preview = browser.open(&all_issues.issues()[0].link).await;
     let preview_of_stack = browser.open(&format!("{address}?preview=1")).await;
@@ -624,11 +660,11 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     labelled.push(browser.submit(&labels, "Save name", &[("name", "")]).await);
     labelled.push(labels);
     for label in [1, 99] {
-        let filtered = format!("{path}/issues?state=all&label={label}");
+        let filtered = format!("{org}/issues?state=all&label={label}");
         labelled.push(browser.open(&filtered).await);
     }
     for had in ["new", "regression", "events"] {
-        let counted = format!("{path}/issues?had={had}&start=2029-12-31&end=2030-01-02");
+        let counted = format!("{org}/issues?had={had}&start=2029-12-31&end=2030-01-02");
         let counted = browser.open(&counted).await;
         counted.shows("Show any time");
         labelled.push(counted);
@@ -691,11 +727,11 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     soon(server.clock.next_deadline()).await;
     server.clock.advance(Duration::from_secs(10));
     let refused = open_until_it_shows(&mut browser, &address, "1 Event too large").await;
-    let settings = format!("{path}/projects/1/settings");
+    let settings = format!("{org}/projects/1/settings");
     let dropped = open_until_it_shows(&mut browser, &settings, "2 Events").await;
     let self_health = format!("{path}/organisation/self-health");
     let self_health = open_until_it_shows(&mut browser, &self_health, "1 Event too large").await;
-    let projects = browser.open(&format!("{path}/projects")).await;
+    let projects = browser.open(&format!("{org}/projects")).await;
     let old = browser
         .submit(&projects, "Create Project", &[("name", "Old")])
         .await;
@@ -703,10 +739,8 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     archived.shows("Archived on");
     let not_renamed = browser.submit(&old, "Save name", &[("name", "New")]).await;
     assert_eq!(not_renamed.status, 409);
-    let all_archived = browser
-        .open(&format!("{path}/projects?show=archived"))
-        .await;
-    let archived_issues = browser.open(&format!("{path}/projects/2/issues")).await;
+    let all_archived = browser.open(&format!("{org}/projects?show=archived")).await;
+    let archived_issues = browser.open(&format!("{org}/projects/2/issues")).await;
     let typed = [("name", "Wrong"), ("password", PASSWORD)];
     let not_deleted = browser.submit(&archived, "Delete Project", &typed).await;
     assert_eq!(not_deleted.status, 422);
@@ -716,7 +750,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     let typed = [("name", "Wrong"), ("password", PASSWORD)];
     let not_purged = browser.submit(&pending, "Delete permanently", &typed).await;
     assert_eq!(not_purged.status, 422);
-    let closed = browser.open(&format!("{path}/projects/2/issues")).await;
+    let closed = browser.open(&format!("{org}/projects/2/issues")).await;
     assert_eq!(closed.status, 404);
     scheduled.extend([
         self_health,
@@ -743,7 +777,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
             pages.push(visitor.submit(&forgot, "Email me a link", fields).await);
         }
     }
-    let members = browser.open(&format!("{path}/members")).await;
+    let members = browser.open(&format!("{org}/members")).await;
     let can_email = members.offers("Send Invitation");
     let button = if can_email { "Send" } else { "Create" };
     for (email, status) in [("", 422), ("hana@example.com", 200)] {
@@ -761,20 +795,32 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         let mut hana = visitor.clone();
         hana.submit(&invitation, "Join", &fields).await;
         pages.push(invitation);
-        pages.extend(pages_about_2fa(server, &mut browser, Some(hana)).await);
-        let only_owner = browser.open(&format!("{path}/account")).await;
-        only_owner.shows("You are the only Owner");
-        let two_members = browser.open(&format!("{path}/members")).await;
+        pages.extend(pages_about_2fa(server, &org, &mut browser, Some(hana)).await);
+        // Where there are many Organisations, the Account is outside them, and has nothing about leaving.
+        let only_owner = match is_many {
+            false => Some(browser.open(&format!("{path}/account")).await),
+            true => None,
+        };
+        if let Some(only_owner) = &only_owner {
+            only_owner.shows("You are the only Owner");
+        }
+        let two_members = browser.open(&format!("{org}/members")).await;
         let two_owners = browser.submit(&two_members, "Make Owner", &[]).await;
         two_owners.shows("Hana is now an Owner.");
-        let account = browser.open(&format!("{path}/account")).await;
-        let not_left = browser.submit(&account, "Leave Organisation", &[]).await;
-        assert_eq!(not_left.status, 422);
+        let mut leaving = Vec::new();
+        if !is_many {
+            let account = browser.open(&format!("{path}/account")).await;
+            let not_left = browser.submit(&account, "Leave Organisation", &[]).await;
+            assert_eq!(not_left.status, 422);
+            leaving.extend([account, not_left]);
+        }
         let removed = browser.submit(&two_owners, "Remove Member", &[]).await;
         removed.shows("The Member was removed.");
         let no_owner = browser.submit(&two_owners, "Step down to Admin", &[]).await;
         assert_eq!(no_owner.status, 409);
-        pages.extend([only_owner, two_members, two_owners, account, not_left]);
+        pages.extend(only_owner);
+        pages.extend([two_members, two_owners]);
+        pages.extend(leaving);
         pages.extend([removed, no_owner]);
         let left = format!("{path}/sign-in?after=left");
         pages.push(visitor.open(&left).await);
@@ -793,7 +839,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         pages.push(changed);
     }
     if let Some(mail) = mail {
-        pages.extend(pages_about_2fa(server, &mut browser, None).await);
+        pages.extend(pages_about_2fa(server, &org, &mut browser, None).await);
         for (email, status) in [("", 422), ("amira@example.org", 200)] {
             let fields = [("email", email), ("password", PASSWORD)];
             let account = browser.open(&format!("{path}/account")).await;
@@ -818,7 +864,7 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     pages.push(account);
     pages.push(visitor.open(&format!("{path}/invitations/ended")).await);
     if server.routes().iter().any(|route| route == "GET /billing") {
-        pages.extend(pages_of_the_extension(&mut browser, &mut visitor, path).await);
+        pages.extend(pages_of_the_extension(&mut browser, &mut visitor, path, &org).await);
     }
     pages.push(members);
     pages.extend(wrong_mute);
@@ -894,12 +940,18 @@ async fn pages_of_the_extension(
     browser: &mut Browser,
     visitor: &mut Browser,
     path: &str,
+    org: &str,
 ) -> Vec<Page> {
     let mut pages = vec![visitor.open(&format!("{path}/plans")).await];
     for address in OF_THE_EXTENSION.iter().chain(&["/billing/1", "/billing/2"]) {
-        pages.push(browser.open(&format!("{path}{address}")).await);
+        let start = if address.starts_with("/billing") {
+            org
+        } else {
+            path
+        };
+        pages.push(browser.open(&format!("{start}{address}")).await);
     }
-    let billing = browser.open(&format!("{path}/billing")).await;
+    let billing = browser.open(&format!("{org}/billing")).await;
     for plan in ["large", "huge"] {
         pages.push(
             browser
@@ -914,15 +966,16 @@ async fn pages_of_the_extension(
 /// the end.
 async fn pages_about_2fa(
     server: &TestServer,
+    org: &str,
     amira: &mut Browser,
     other: Option<Browser>,
 ) -> Vec<Page> {
     let path = server.base_path();
-    let settings = format!("{path}/organisation/settings");
+    let settings = format!("{org}/organisation/settings");
     let optional = amira.open(&settings).await;
     let by_choice = amira.open(&format!("{path}/account/2fa")).await;
     amira.submit(&optional, "Require 2FA", &[]).await;
-    let must = amira.open(&format!("{path}/projects")).await;
+    let must = amira.open(&format!("{org}/projects")).await;
     must.shows("requires 2FA");
     let nowhere = amira.open(&format!("{path}/nothing")).await;
     let wrong = amira.submit(&must, "Turn on 2FA", &[]).await;
@@ -945,7 +998,7 @@ async fn pages_about_2fa(
     }
     if let Some(mut other) = other {
         set_up_2fa(&mut other, server).await;
-        let members = amira.open(&format!("{path}/members")).await;
+        let members = amira.open(&format!("{org}/members")).await;
         let turned_off = amira.submit(&members, "Turn off 2FA", &[]).await;
         turned_off.shows("They have to set up 2FA again");
         pages.extend([members, turned_off]);
@@ -1012,6 +1065,71 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
     );
     assert_eq!(get(server.url("/tools/warder")).await.status(), 303);
     assert_eq!(get(server.url("/tools/warders/up")).await.status(), 404);
+}
+
+#[tokio::test]
+async fn with_many_organisations_every_link_to_a_page_of_one_has_it_in_front() {
+    const BASE_URL: &str = "https://example.com/tools/warder";
+    let mut mail = MailServer::start();
+    for with_mail in [true, false] {
+        // With something in every place of the core's pages too.
+        let extension = TestExtension::of_many();
+        extension.fill(PlacesRule::AreNow(every_place()));
+        let server = match with_mail {
+            true => {
+                let extension = extension.clone();
+                TestServer::start_with_mail_and_extension_at(&mail, BASE_URL, extension).await
+            }
+            false => TestServer::start_at_with_extension(BASE_URL, extension.clone()).await,
+        };
+        let mail = with_mail.then_some(&mut mail);
+        let pages = all_pages_with(&server, mail, Some(&extension)).await;
+        let start = pages.last().unwrap().address.clone();
+        let organisation = start.strip_suffix('/').unwrap();
+        assert!(
+            organisation.starts_with("/tools/warder/o/"),
+            "{organisation}"
+        );
+        let mut linked = std::collections::BTreeSet::new();
+        for page in &pages {
+            for tag in page.tags() {
+                for name in ["href", "src", "action", "data-live"] {
+                    let Some(link) = tag.attributes.get(name) else {
+                        continue;
+                    };
+                    if link.starts_with('#')
+                        || [PAY_SITE, DOCS_SITE].iter().any(|it| link.starts_with(it))
+                    {
+                        continue;
+                    }
+                    assert!(
+                        link.starts_with("/tools/warder/"),
+                        "{link} on {}",
+                        page.address
+                    );
+                    if link.starts_with("/tools/warder/o/") {
+                        let of_amiras = link.starts_with(&format!("{organisation}/"));
+                        assert!(of_amiras, "{link} on {}", page.address);
+                    } else {
+                        linked.insert((tag.name.clone(), link.clone(), page.address.clone()));
+                    }
+                }
+            }
+        }
+        // An Organisation's page without it in front is not found, before anything else is looked at.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        for (tag, link, page) in linked {
+            let request = match tag.as_str() {
+                "form" => client.post(server.url(&link)),
+                _ => client.get(server.url(&link)),
+            };
+            let status = request.send().await.unwrap().status();
+            assert_ne!(status, 404, "{link} on {page}");
+        }
+    }
 }
 
 #[tokio::test]

@@ -35,6 +35,10 @@ struct SetupForm<'a> {
 }
 
 pub async fn page(State(app): State<App>, visit: Visit) -> Result<Response, Failure> {
+    // An Extension creates the Organisations where there are many (ADR 0019).
+    if app.links.holds_many() {
+        return Err(Failure::NotFound);
+    }
     if app.people.organisation().await?.is_some() {
         return Ok(redirect(&app.links.of_installation("/")));
     }
@@ -46,6 +50,9 @@ pub async fn submit(
     visit: Visit,
     Form(fields): Form<Fields>,
 ) -> Result<Response, Failure> {
+    if app.links.holds_many() {
+        return Err(Failure::NotFound);
+    }
     let setup = Setup {
         organisation: fields.organisation.clone(),
         name: fields.name.clone(),

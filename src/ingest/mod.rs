@@ -47,7 +47,7 @@ use crate::{
     logs,
     losses::{Kind, Loss, Losses, Reason},
     projects::{Closed, OverLimit, Projects},
-    room::{Held, NoRoom, Patience, Room, Sender, Sharing},
+    room::{Held, NoRoom, Patience, Room, Sender},
     storage::{Envelope, EnvelopeRoom, Queue, Storage},
 };
 
@@ -243,19 +243,21 @@ impl Ingest {
         taken: Taken,
         extended: Extended,
     ) -> Self {
+        // One Organisation cannot crowd out the others where there are many (ADR 0017).
+        let sharing = extended.extension.organisations().sharing();
         Self {
             taken,
             extension: extended.extension,
             open: extended.open,
-            check_in_memory: Room::new(CHECK_IN_MEMORY, Sharing::Projects),
-            check_in_windows: Room::new(CHECK_IN_WINDOWS, Sharing::Projects),
+            check_in_memory: Room::new(CHECK_IN_MEMORY, sharing),
+            check_in_windows: Room::new(CHECK_IN_WINDOWS, sharing),
             check_in_limit: CheckInLimit::new(clock.clone()),
             projects,
             losses,
             storage,
             keeping,
             clock,
-            memory: Room::new(MEMORY, Sharing::Projects),
+            memory: Room::new(MEMORY, sharing),
         }
     }
 

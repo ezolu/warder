@@ -199,6 +199,15 @@ impl Storage {
     /// Opens the data directory, creates what is missing in it and runs the migrations that are
     /// due. One process at a time can have it open. This blocks.
     pub fn open(data_dir: &Path, clock: &Clock) -> Result<Self, Error> {
+        Self::open_shared(data_dir, clock, Sharing::Projects)
+    }
+
+    /// The same, with the room of the Backlog shared by `sharing` (ADR 0014).
+    pub(crate) fn open_shared(
+        data_dir: &Path,
+        clock: &Clock,
+        sharing: Sharing,
+    ) -> Result<Self, Error> {
         DirBuilder::new()
             .recursive(true)
             .mode(0o700)
@@ -223,7 +232,7 @@ impl Storage {
         let backlog = repair::open(&path, clock)?;
         // Processing reads it one batch at a time, and the Operator's page reads what was set aside.
         let backlog_readers = Readers::open(2, || open_read_only(&path))?;
-        let backlog_rooms = Rooms::new(Sharing::Projects);
+        let backlog_rooms = Rooms::new(sharing);
         let listening = Listening::new(clock.clone());
         backlog::count(&backlog, &backlog_rooms, &listening)?;
         let progress = Progress::new(&backlog, clock)?;

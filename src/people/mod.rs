@@ -21,6 +21,7 @@ mod account;
 mod address_changes;
 mod invitations;
 mod members;
+mod organisations;
 mod password;
 mod password_links;
 mod sending;
@@ -38,6 +39,7 @@ pub use self::{
     address_changes::{AddressChange, AwaitedChange, MoveError},
     invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},
+    organisations::{CreateError, Created, Owner},
     password_links::{Purpose, SetPasswordError},
     sending::Delivery,
     token::{Token, hex},
@@ -108,6 +110,8 @@ impl Role {
 #[derive(Clone, Debug)]
 pub struct Organisation {
     pub id: i64,
+    /// Its id in the addresses of its pages, where there are many Organisations (ADR 0019). It never changes.
+    pub public_id: String,
     pub name: String,
     /// Whether every Member needs 2FA.
     pub requires_2fa: bool,
@@ -142,8 +146,13 @@ impl Member {
 /// A User who is signed in, as they are at this request.
 #[derive(Clone, Debug)]
 pub struct Session {
-    /// `None` for a User who belongs to no Organisation.
+    pub user: User,
+    /// The Member that the request acts as: in an installation with one Organisation, the one they joined first, and
+    /// otherwise the one of the Organisation in the address. `None` for a User who belongs to no Organisation, and
+    /// outside any Organisation.
     pub member: Option<Member>,
+    /// Each of the User's places, in the order in which they joined.
+    pub memberships: Vec<Member>,
     pub expires_at: Timestamp,
 }
 
@@ -367,42 +376,53 @@ impl People {
         let token = token.stored();
         let now = self.clock.now().as_millisecond();
         let find = move |transaction: &Transaction<'_>| {
-            // With several Organisations, this would be the one they joined first.
             let mut query = transaction.prepare_cached(
-                "SELECT users.name, users.email, members.role,
-                    organisations.id, organisations.name, sessions.expires_at, members.id,
-                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id),
-                    organisations.requires_2fa, users.id
+                "SELECT users.id, users.name, users.email, sessions.expires_at,
+                    EXISTS (SELECT 1 FROM two_factor WHERE user_id = users.id)
                 FROM sessions
                 JOIN users ON users.id = sessions.user_id
-                LEFT JOIN members ON members.user_id = users.id
-                LEFT JOIN organisations ON organisations.id = members.organisation_id
-                WHERE sessions.token_hash = ?1 AND sessions.expires_at > ?2
-                ORDER BY members.id LIMIT 1",
+                WHERE sessions.token_hash = ?1 AND sessions.expires_at > ?2",
             )?;
-            let session = query.query_row((token, now), |row| {
-                let member = match row.get(6)? {
-                    None => None,
-                    Some(id) => Some(Member {
-                        id,
-                        user: User {
-                            id: row.get(9)?,
-                            name: row.get(0)?,
-                            email: row.get(1)?,
-                            uses_2fa: row.get(7)?,
-                        },
-                        organisation: Organisation {
-                            id: row.get(3)?,
-                            name: row.get(4)?,
-                            requires_2fa: row.get(8)?,
-                        },
-                        role: role(row, 2)?,
-                    }),
+            let found = query.query_row((token, now), |row| {
+                let user = User {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    email: row.get(2)?,
+                    uses_2fa: row.get(4)?,
                 };
-                let expires_at = timestamp(5, row.get(5)?)?;
-                Ok(Session { member, expires_at })
+                Ok((user, timestamp(3, row.get(3)?)?))
             });
-            Ok(session.optional()?)
+            let Some((user, expires_at)) = found.optional()? else {
+                return Ok(None);
+            };
+            let mut query = transaction.prepare_cached(
+                "SELECT members.id, members.role, organisations.id, organisations.public_id, organisations.name,
+                    organisations.requires_2fa
+                FROM members
+                JOIN organisations ON organisations.id = members.organisation_id
+                WHERE members.user_id = ?1
+                ORDER BY members.id",
+            )?;
+            let memberships = query.query_map([user.id], |row| {
+                Ok(Member {
+                    id: row.get(0)?,
+                    user: user.clone(),
+                    organisation: Organisation {
+                        id: row.get(2)?,
+                        public_id: row.get(3)?,
+                        name: row.get(4)?,
+                        requires_2fa: row.get(5)?,
+                    },
+                    role: role(row, 1)?,
+                })
+            })?;
+            let memberships: Vec<Member> = memberships.collect::<Result<_, _>>()?;
+            Ok(Some(Session {
+                member: memberships.first().cloned(),
+                user,
+                memberships,
+                expires_at,
+            }))
         };
         self.storage.read(find).await
     }
@@ -441,10 +461,11 @@ impl Setup {
 }
 
 fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, storage::Error> {
-    let sql = "SELECT id, name, requires_2fa FROM organisations ORDER BY id LIMIT 1";
+    let sql = "SELECT id, name, requires_2fa, public_id FROM organisations ORDER BY id LIMIT 1";
     let found = transaction.query_row(sql, [], |row| {
         Ok(Organisation {
             id: row.get(0)?,
+            public_id: row.get(3)?,
             name: row.get(1)?,
             requires_2fa: row.get(2)?,
         })

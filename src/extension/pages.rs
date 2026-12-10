@@ -315,6 +315,7 @@ pub struct Request {
     pub(crate) body: Vec<u8>,
     pub(crate) headers: HeaderMap,
     pub(crate) signed_in: bool,
+    pub(crate) user: Option<people::User>,
     pub(crate) member: Option<people::Member>,
     pub(crate) is_operator: bool,
     pub(crate) links: links::Links,
@@ -376,6 +377,8 @@ impl Request {
     }
 
     /// The Member who asked, if they are one. On a page for [`Access::Member`] or [`Access::Operator`] there always is.
+    /// Where there are many Organisations, it is the Member of the Organisation in the address, and outside any, the one
+    /// that makes an Operator one, on a page for [`Access::Operator`], and nobody on any other.
     pub fn member(&self) -> Option<Member> {
         self.member.as_ref().map(|member| Member {
             user_id: member.user.id,
@@ -384,12 +387,12 @@ impl Request {
         })
     }
 
-    /// The User who asked, if they are a Member.
+    /// The User who asked, if one is signed in.
     pub fn user(&self) -> Option<User> {
-        self.member.as_ref().map(|member| User {
-            id: member.user.id,
-            name: member.user.name.clone(),
-            email: member.user.email.clone(),
+        self.user.as_ref().map(|user| User {
+            id: user.id,
+            name: user.name.clone(),
+            email: user.email.clone(),
         })
     }
 
@@ -400,6 +403,7 @@ impl Request {
 
     /// A link to `address`, which shows or changes the data of the Member's Organisation, such as `/billing?page=2`.
     /// Without a Member it is an address of the installation, as there is no Organisation to show.
+    /// Where there are many Organisations, the address starts with that of the Organisation (ADR 0019).
     pub fn in_organisation(&self, address: &str) -> Link {
         Link(match &self.member {
             Some(member) => self.links.in_organisation(&member.organisation, address),

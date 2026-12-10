@@ -1,7 +1,7 @@
 <header class="page-header">
 <div>
 <h1>Settings</h1>
-<p class="muted">For all of {{ member.organisation.name }}.{% if is_owner %} Only Owners can change those of the Organisation.{% endif %}</p>
+<p class="muted">{% if visit.area == Area::Outside %}For this server, and every Organisation on it.{% else %}For all of {{ member.organisation.name }}.{% if is_owner %} Only Owners can change those of the Organisation.{% endif %}{% endif %}</p>
 </div>
 </header>
 {{ tabs }}
@@ -58,7 +58,7 @@
 <div class="stack">
 {%- if let Some(since) = muted_since %}
 <p><span class="badge" data-variant="warning">Muted</span> since {{ self::date(since) }}. Nothing leaves this server. What happens meanwhile is not sent later, and what waited goes out once they are resumed.</p>
-<form method="post" action="{{ self.to(NOTIFICATIONS) }}">
+<form method="post" action="{{ visit.links.of_installation(NOTIFICATIONS) }}">
 {{ visit.form_token() }}
 <input type="hidden" name="muted" value="false">
 <button data-variant="secondary">Resume Notifications</button>
@@ -67,7 +67,7 @@
 <p><span class="badge" data-variant="success">On</span> Alert rules send what they are set to.</p>
 <details class="inline">
 <summary class="btn" data-variant="secondary">Mute all</summary>
-<form method="post" action="{{ self.to(NOTIFICATIONS) }}">
+<form method="post" action="{{ visit.links.of_installation(NOTIFICATIONS) }}">
 {{ visit.form_token() }}
 <input type="hidden" name="muted" value="true">
 <p><b>Nothing leaves this server until you resume them</b>, also after a restart. What happens meanwhile is not sent later.</p>
@@ -84,7 +84,7 @@
 <h2 id="retention">Retention periods</h2>
 <p class="help">How long this server keeps data before it expires. An Issue keeps its title, counts and status after its Events expire. Only the Operator, who runs the server, can change them.</p>
 </div>
-<form class="stack" method="post" action="{{ self.to(RETENTION) }}">
+<form class="stack" method="post" action="{{ visit.links.of_installation(RETENTION) }}">
 {{ visit.form_token() }}
 {%- for field in retention %}
 {{ field }}
@@ -97,7 +97,7 @@
 <h2 id="disk">Disk</h2>
 <p class="help">The limits that keep the server running when its disk fills up. Nothing is deleted early to make room. Only the Operator can change them.</p>
 </div>
-<form class="stack" method="post" action="{{ self.to(DISK) }}">
+<form class="stack" method="post" action="{{ visit.links.of_installation(DISK) }}">
 {{ visit.form_token() }}
 {%- for field in disk %}
 {{ field }}

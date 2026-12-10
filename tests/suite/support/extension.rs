@@ -13,8 +13,8 @@ use warder::{
     extension::{
         Access, Answer, Argument, Asked, Banner, Category, Change, CommandAnswer, CommandInfo,
         Core, Extension, Icon, Item, Job, Limits, LimitsAnswer, Member, Menu, Message, Migration,
-        Next, Pages, Places, PlacesAnswer, Ready, Reason, Refusal, Reply, Request, Role, Scope,
-        Tables, To, Tone, Unreadable, Viewing,
+        Next, Organisations, Pages, Places, PlacesAnswer, Ready, Reason, Refusal, Reply, Request,
+        Role, Scope, Tables, To, Tone, Unreadable, Viewing,
     },
     storage::Error,
 };
@@ -88,6 +88,7 @@ pub struct TestExtension {
     places: Mutex<PlacesRule>,
     /// What it was asked to fill the places for, in order.
     viewed: Arc<watch::Sender<Vec<Viewing>>>,
+    organisations: Organisations,
 }
 
 impl TestExtension {
@@ -107,7 +108,20 @@ impl TestExtension {
             calls: Arc::default(),
             places: Mutex::new(PlacesRule::AreNow(Places::default())),
             viewed: Arc::default(),
+            organisations: Organisations::One,
         })
+    }
+
+    /// One that holds many Organisations, and sends a User who belongs to none to its page `/welcome`.
+    pub fn of_many() -> Arc<Self> {
+        Self::of_many_sending_to("/welcome")
+    }
+
+    /// The same, sending a User who belongs to none to `without_any`.
+    pub fn of_many_sending_to(without_any: &'static str) -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.organisations = Organisations::Many { without_any };
+        Arc::new(extension)
     }
 
     /// One whose form for paying leads to `site`.
@@ -200,6 +214,10 @@ impl TestExtension {
 }
 
 impl Extension for TestExtension {
+    fn organisations(&self) -> Organisations {
+        self.organisations
+    }
+
     fn ready(&self) -> Ready {
         match lock(&self.ready).take() {
             Some(is_ready) => Ready::when(async {

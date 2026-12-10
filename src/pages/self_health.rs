@@ -1,5 +1,5 @@
-//! Self-health: whether Warder itself is well. It is the Operator's (ADR 0018), and one of the Organisation's tabs in
-//! Warder's own binary.
+//! Self-health: whether Warder itself is well. It is the Operator's (ADR 0018): one of the Organisation's tabs in
+//! Warder's own binary, and in the Operator area where there are many Organisations, which shows Projects by their ids.
 
 use askama::Template;
 use axum::{extract::State, response::Response};
@@ -12,7 +12,7 @@ use super::{
     number,
     organisation::{Tab, Tabs},
     settings::PAGE as SETTINGS,
-    visit::Visit,
+    visit::{Area, Visit},
 };
 use crate::{
     health::{Attention, Report, State as Processing},
@@ -27,17 +27,22 @@ pub const PAGE: &str = "/organisation/self-health";
 #[template(path = "organisation/self_health.html")]
 struct SelfHealth<'a> {
     visit: &'a Visit,
-    member: &'a Member,
     tabs: Tabs<'a>,
     report: Report,
     now: Timestamp,
+    /// Whether Projects show by their ids, where there are many Organisations, and the Operator is not to see what
+    /// each calls its own (ADR 0018).
+    by_id: bool,
 }
 
 /// What the template uses.
 impl SelfHealth<'_> {
-    fn to(&self, address: &str) -> Link {
-        let links = &self.visit.links;
-        links.in_organisation(&self.member.organisation, address)
+    /// A Project that has the id `project` and is called `name`.
+    fn named(&self, project: &i64, name: &str) -> String {
+        match self.by_id {
+            true => format!("Project {project}"),
+            false => name.to_owned(),
+        }
     }
 
     /// How processing gets on, in words.
@@ -89,6 +94,9 @@ impl SelfHealth<'_> {
 
     /// The name of a Project, or its id once it is purged.
     fn project_name(&self, project: &i64) -> String {
+        if self.by_id {
+            return format!("Project {project}");
+        }
         let name = self.report.names.get(project).cloned();
         name.unwrap_or_else(|| format!("Project {project}, which is gone"))
     }
@@ -203,7 +211,6 @@ pub async fn page(
 ) -> Result<Response, Failure> {
     let middle = SelfHealth {
         visit: &visit,
-        member: &member,
         tabs: Tabs {
             visit: &visit,
             member: &member,
@@ -212,6 +219,7 @@ pub async fn page(
         },
         report: app.health.report().await?,
         now: app.clock.now(),
+        by_id: visit.area != Area::One,
     };
     let section = Some(Section::Organisation);
     frames::signed_in(&visit, &member, section, "Self-health", &middle)
@@ -233,7 +241,7 @@ pub async fn warning(app: &App, member: &Member) -> Result<Option<Warning>, Fail
         return Ok(None);
     }
     let attention = app.health.attention().await?;
-    let link = app.links.in_organisation(&member.organisation, PAGE);
+    let link = app.links.of_installation(PAGE);
     Ok((!attention.is_empty()).then_some(Warning { attention, link }))
 }
 

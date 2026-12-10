@@ -150,7 +150,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let backups = backups.await.unwrap();
     let losses = Losses::new(storage.clone(), clock.clone(), keeping.clone(), &[]);
     let base: BaseUrl = "http://example.com".parse().unwrap();
-    let links = Links::new(base);
+    let links = Links::new(base, false);
     let outbound = Outbound::default();
     let channels = Channels::new(
         storage.clone(),
@@ -158,6 +158,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         links.clone(),
         outbound,
         None,
+        crate::room::Sharing::Projects,
     );
     let taken = Taken::default();
     let health = Health::new(

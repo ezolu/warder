@@ -32,7 +32,6 @@ pub enum Sharing {
     Projects,
     /// Organisations, and then the Projects of each share what is free to it. This is for a binary
     /// that holds many, and Warder's own does not.
-    #[cfg_attr(not(test), expect(dead_code, reason = "no binary can ask for it yet"))]
     Organisations,
 }
 

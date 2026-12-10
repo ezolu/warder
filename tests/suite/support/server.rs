@@ -101,6 +101,22 @@ impl TestServer {
         Self::start_on(data_dir, clock, Some(base_url), smtp, None, nowhere(), host).await
     }
 
+    /// The same, with `mail` to send email through.
+    pub async fn start_with_mail_and_extension_at(
+        mail: &MailServer,
+        base_url: &'static str,
+        extension: Arc<dyn Extension>,
+    ) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            extension,
+            ..Host::plain()
+        };
+        let (base_url, smtp) = (Some(base_url), mail.settings());
+        Self::start_on(data_dir, clock, base_url, smtp, None, nowhere(), host).await
+    }
+
     /// The same, on `data_dir`, which may hold what another left, with a clock that starts at the time that it really is.
     pub async fn start_in_with_extension(data_dir: TempDir, extension: Arc<dyn Extension>) -> Self {
         let clock = ManualClock::new(jiff::Timestamp::now());

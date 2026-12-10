@@ -14,6 +14,7 @@ use super::{
 use crate::{
     Clock, Usage,
     notifications::Channels,
+    people::{CreateError, Created, Owner, People},
     storage::{Error, Storage},
 };
 
@@ -27,6 +28,7 @@ struct Inner {
     storage: Storage,
     clock: Clock,
     channels: Channels,
+    people: People,
     rules: Rules,
     extension: Arc<dyn Extension>,
     /// Each job's, by its name.
@@ -38,6 +40,7 @@ impl Core {
         storage: Storage,
         clock: Clock,
         channels: Channels,
+        people: People,
         extension: Arc<dyn Extension>,
         jobs: &[Arc<dyn super::Job>],
     ) -> Self {
@@ -56,10 +59,26 @@ impl Core {
             storage,
             clock,
             channels,
+            people,
             rules,
             extension,
             jobs,
         }))
+    }
+
+    /// Creates an Organisation called `name`, with `owner` as its first Owner, in a transaction of its own (ADR 0017).
+    /// Where the installation holds one Organisation, as [`Extension::organisations`] says, it is refused once there is
+    /// one.
+    pub async fn create_organisation(
+        &self,
+        name: &str,
+        owner: Owner,
+    ) -> Result<Created, CreateError> {
+        let holds_many = self.0.extension.organisations().are_many();
+        self.0
+            .people
+            .create_organisation(name, owner, holds_many)
+            .await
     }
 
     /// The server's clock. Wait with it, never with another, so that tests can move it.

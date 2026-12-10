@@ -28,7 +28,7 @@ use crate::{
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
-    extension::{self, Core, Extension, Jobs, PagesError, TablesError},
+    extension::{self, Core, Extension, Jobs, Organisations, PagesError, TablesError},
     health::{Health, Taken},
     ingest::{Extended, Ingest},
     keeping::{Disk, Expiring, Keeping},
@@ -107,6 +107,10 @@ pub enum StartError {
     Tables(#[from] TablesError),
     #[error(transparent)]
     Pages(#[from] PagesError),
+    #[error(
+        "the Extension sends a User without an Organisation to {0}, which is no address within Warder"
+    )]
+    WithoutAny(&'static str),
 }
 
 /// A running Warder: the same one in the binary and in a test.
@@ -168,9 +172,11 @@ impl Server {
             None => None,
         };
 
+        let organisations = config.extension.organisations();
         let opening = {
             let (data_dir, clock) = (config.data_dir.clone(), clock.clone());
-            spawn_blocking(move || Storage::open(&data_dir, &clock))
+            let sharing = organisations.sharing();
+            spawn_blocking(move || Storage::open_shared(&data_dir, &clock, sharing))
         };
         let storage = opening.await.expect("opening storage panicked")?;
         if let Some(tables) = config.extension.tables() {
@@ -179,7 +185,12 @@ impl Server {
 
         let base_url = config.base_url;
         let base_url = base_url.unwrap_or_else(|| BaseUrl::of_listener(address));
-        let links = Links::new(base_url.clone());
+        let links = Links::new(base_url.clone(), organisations.are_many());
+        if let Organisations::Many { without_any } = organisations
+            && !links.stays_here(without_any)
+        {
+            return Err(StartError::WithoutAny(without_any));
+        }
         let people = People::new(storage.clone(), clock.clone(), config.extension.clone());
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let data_dir = config.data_dir.clone();
@@ -250,6 +261,7 @@ impl Server {
             links.clone(),
             config.outbound,
             mailer.clone(),
+            organisations.sharing(),
         );
         let notifying = Notifying::start(channels.clone()).await?;
         let jobs = config.extension.jobs();
@@ -257,6 +269,7 @@ impl Server {
             storage.clone(),
             clock.clone(),
             channels.clone(),
+            people.clone(),
             config.extension.clone(),
             &jobs,
         );

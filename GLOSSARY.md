@@ -187,7 +187,7 @@ _Avoid_: unsupported list, blocklist, denylist
 ## People
 
 **Organisation**:
-The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup.
+The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup, unless a binary built on the core holds many; then each is in the address of its pages.
 _Avoid_: account, tenant, workspace, team
 
 **Closed Organisation**:

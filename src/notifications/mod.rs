@@ -501,12 +501,13 @@ impl Channels {
         links: Links,
         outbound: Outbound,
         mailer: Option<Mailer>,
+        sharing: Sharing,
     ) -> Self {
         Self {
             connector: Connector::new(outbound, clock.clone()),
             tests: Tests::default(),
             // As ingest shares its room.
-            places: Places::new(Sharing::Projects),
+            places: Places::new(sharing),
             mailer,
             muted: Arc::default(),
             storage,

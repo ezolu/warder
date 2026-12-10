@@ -21,15 +21,15 @@ use super::{
     organisation::Tabs,
     places::Filling,
     redirect,
-    visit::Visit,
+    visit::{Area, Visit},
 };
 use crate::{
     extension::{
-        Core, Extension,
+        Core, Extension, Organisations,
         pages::{self, Frame, Page, Pages, Replying, Sites},
     },
     links::{Link, Links},
-    people::hex,
+    people::{Member, hex},
 };
 
 /// The most that another server may send to one of the Extension's addresses, in bytes.
@@ -48,6 +48,8 @@ pub struct Added {
     core: Option<Core>,
     /// What it puts into the places of the core's pages.
     pub places: Filling,
+    /// Where `/` sends a User who belongs to no Organisation, where there are many.
+    pub without_any: Option<&'static str>,
 }
 
 /// A file that the Extension passed, which is served as the core's are.
@@ -81,6 +83,7 @@ impl Added {
             policy: HeaderValue::from_static(CONTENT_SECURITY_POLICY),
             core: None,
             places: Filling::new(Arc::new(crate::extension::NoExtension), Vec::new(), None),
+            without_any: None,
         }
     }
 
@@ -101,6 +104,10 @@ impl Added {
             .as_ref()
             .map(|icons| links.of_installation(&format!("/assets/{}", icons.name)));
         let policy = CONTENT_SECURITY_POLICY.replace("form-action 'self'", &form_action.join(" "));
+        let without_any = match extension.organisations() {
+            Organisations::One => None,
+            Organisations::Many { without_any } => Some(without_any),
+        };
         Self {
             pages: pages.pages,
             stylesheet: pages
@@ -111,6 +118,7 @@ impl Added {
             policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
             core: Some(core),
             places: Filling::new(extension, sites.links, own_icons),
+            without_any,
         }
     }
 
@@ -192,9 +200,21 @@ impl Added {
         };
         // Whoever still has to set up 2FA may open nothing else, so to a page for anyone they are signed out.
         let must_set_up_2fa = visit.member().is_some_and(|it| it.must_set_up_2fa());
-        let member = visit.member().filter(|_| !must_set_up_2fa).cloned();
+        // Outside any Organisation, where there are many, only an Operator's page has a Member: the one that makes them
+        // an Operator, which the check found.
+        let member = match (visit.area, page.access) {
+            (Area::Outside, pages::Access::Operator) => parts.extensions.get::<Member>().cloned(),
+            _ => visit.member().filter(|_| !must_set_up_2fa).cloned(),
+        };
+        let user = visit.session.as_ref().filter(|_| !must_set_up_2fa);
+        let user = user.map(|session| session.user.clone());
         let core = self.core.clone().expect("a server with pages has the core");
-        let is_operator = member.as_ref().is_some_and(|it| app.people.is_operator(it));
+        let is_operator = match visit.area {
+            Area::Outside => visit.is_operator,
+            Area::One | Area::Organisation => {
+                member.as_ref().is_some_and(|it| app.people.is_operator(it))
+            }
+        };
         let tabs = match &member {
             Some(member) => {
                 let tabs = Tabs {
@@ -219,6 +239,7 @@ impl Added {
             headers: parts.headers.clone(),
             signed_in: visit.session.is_some() && !must_set_up_2fa,
             is_operator,
+            user: user.clone(),
             member: member.clone(),
             links: app.links.clone(),
             form_token: visit.token.for_forms(),
@@ -248,9 +269,13 @@ impl Added {
                             &visit, member, section, &title, &middle, stylesheet,
                         )
                     }
-                    (Frame::SignedIn, None) => {
-                        frames::split_around(&visit, &title, "", &middle, stylesheet)
-                    }
+                    (Frame::SignedIn, None) => match &user {
+                        // Outside any Organisation, where there are many.
+                        Some(user) if visit.area == Area::Outside => {
+                            frames::outside_around(&visit, user, &title, &middle, stylesheet)
+                        }
+                        _ => frames::split_around(&visit, &title, "", &middle, stylesheet),
+                    },
                     (Frame::Split { intro }, _) => {
                         frames::split_around(&visit, &title, &intro, &middle, stylesheet)
                     }

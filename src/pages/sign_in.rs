@@ -143,8 +143,13 @@ pub async fn submit(
 }
 
 async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Response, Failure> {
-    let Some(organisation) = app.people.organisation().await? else {
-        return Ok(redirect(&app.links.of_installation("/setup")));
+    // Where there are many Organisations, nobody signs in to one of them in particular.
+    let intro = match app.links.holds_many() {
+        true => "Warder".to_owned(),
+        false => match app.people.organisation().await? {
+            Some(organisation) => organisation.name,
+            None => return Ok(redirect(&app.links.of_installation("/setup"))),
+        },
     };
     let was_wrong = why == Why::WrongPassword;
     let problem = was_wrong.then_some("Email or password is wrong.");
@@ -160,7 +165,7 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
             Field::new("Password", "password", "password", "current-password").problem(problem),
         ]),
     };
-    let page = frames::split(visit, "Sign in", &organisation.name, &form)?;
+    let page = frames::split(visit, "Sign in", &intro, &form)?;
     let status = if was_wrong {
         StatusCode::UNPROCESSABLE_ENTITY
     } else {
