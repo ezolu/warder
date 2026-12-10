@@ -547,6 +547,12 @@ details > .crumbs { margin-top: .5rem; }
 .rail-nav a { display: flex; align-items: center; gap: .625rem; min-height: var(--target); padding: 0 .625rem; border-radius: var(--radius-md); color: var(--foreground); font-weight: 500; text-decoration: none; }
 .rail-nav a:hover { background: var(--muted); }
 .rail-nav a[aria-current=page] { background: var(--muted); box-shadow: inset 3px 0 0 var(--ring); font-weight: 600; }
+.rail-top { display: flex; align-items: center; min-width: 0; }
+.rail-top > .brand { flex: none; padding-right: .25rem; }
+.rail-menu { flex: 1; min-width: 0; }
+.rail-menu > summary { font-weight: 600; }
+.rail-menu > summary > .icon { flex: none; margin-left: auto; }
+.rail-menu > .menu-panel { right: 0; left: 0; max-height: 60vh; overflow-y: auto; }
 .switcher > summary { border: 1px solid var(--input); background: var(--background); }
 .switcher > summary > .icon { margin-left: auto; }
 .switcher > .menu-panel { right: 0; left: 0; max-height: 60vh; overflow-y: auto; }

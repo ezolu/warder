@@ -140,6 +140,15 @@ impl ManualClock {
         }
     }
 
+    /// Waits until something sleeps until `deadline` on this clock, but for upkeep.
+    pub async fn until_sleeping_until(&self, deadline: Timestamp) {
+        let mut sleeps = self.0.sleeps.subscribe();
+        // Cannot fail: `self` holds the sender.
+        let _ = sleeps
+            .wait_for(|sleeps| sleeps.iter().any(|(at, _)| *at == deadline))
+            .await;
+    }
+
     async fn sleep_until(
         &self,
         deadline: Timestamp,

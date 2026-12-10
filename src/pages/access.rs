@@ -194,6 +194,7 @@ fn below(base: &str, uri: &Uri) -> Option<Uri> {
 async fn draw_failure(State(app): State<App>, request: Request, next: Next) -> Response {
     let (parts, body) = request.into_parts();
     let mut visit = Visit::signed_out(&app, &parts);
+    let uri = parts.uri.clone();
     let mut response = next.run(Request::from_parts(parts, body)).await;
     let Some(failure) = response.extensions_mut().remove::<Failure>() else {
         return response;
@@ -201,6 +202,7 @@ async fn draw_failure(State(app): State<App>, request: Request, next: Next) -> R
     if !matches!(failure, Failure::Internal) {
         // Only for the frame. If it fails, the page is drawn as for someone signed out.
         let _ = visit.look_up_session(&app).await;
+        visit.fill_places(&app, &uri).await;
     }
     frames::failure(&visit, failure)
 }
@@ -234,7 +236,7 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         None
     };
     if !matches!(access, Access::Anyone) {
-        let visit = Visit::load(app, &parts)
+        let mut visit = Visit::load(app, &parts)
             .await
             .map_err(IntoResponse::into_response)?;
         let Some(session) = &visit.session else {
@@ -245,6 +247,7 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
         if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
             return Err(redirect(&two_factor::then(&app.links, &visit.here)));
         }
+        visit.fill_places(app, &parts.uri).await;
         let closed = match &member {
             Some(member) => closed_project(app, &mut parts, member).await,
             None => None,

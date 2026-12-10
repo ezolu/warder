@@ -1,0 +1,3 @@
+{#- The Extension's banner, above the content (ADR 0019). -#}
+<p class="banner" data-variant="{{ banner.tone }}">{{ banner.text }}
+{%- if let Some(link) = banner.link %} <a href="{{ link.href }}">{{ link.label }}</a>{% endif %}</p>

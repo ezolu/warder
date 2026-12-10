@@ -582,7 +582,7 @@ fn listed(rows: &str) -> Vec<ListedLog> {
 }
 
 /// Every start tag in `html`, which must have its attributes in double quotes.
-fn tags(html: &str) -> Vec<Tag> {
+pub fn tags(html: &str) -> Vec<Tag> {
     let mut tags = Vec::new();
     for rest in html.split('<').skip(1) {
         if !rest.starts_with(|first: char| first.is_ascii_alphabetic()) {

@@ -188,7 +188,7 @@ async fn draw(
             visit,
             member,
             is_operator,
-            open: Tab::Settings,
+            open: Some(Tab::Settings),
         },
         is_owner: member.role == Role::Owner,
         is_operator,

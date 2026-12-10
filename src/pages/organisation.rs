@@ -46,7 +46,8 @@ pub struct Tabs<'a> {
     pub member: &'a Member,
     /// Whether the Member is an Operator, as `People::is_operator` says.
     pub is_operator: bool,
-    pub open: Tab,
+    /// The core's tab of this page. An Extension's tab knows by itself whether it leads here.
+    pub open: Option<Tab>,
 }
 
 impl HtmlSafe for Tabs<'_> {}
@@ -63,7 +64,7 @@ impl Tabs<'_> {
                 Needed::Operator => self.is_operator,
                 Needed::OwnerOrOperator => self.member.role == Role::Owner || self.is_operator,
             };
-            may.then_some((name, link, tab == self.open))
+            may.then_some((name, link, Some(tab) == self.open))
         })
     }
 }

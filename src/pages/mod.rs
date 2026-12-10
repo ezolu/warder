@@ -23,6 +23,7 @@ mod logs;
 mod members;
 mod organisation;
 mod password;
+mod places;
 mod projects;
 mod self_health;
 mod settings;

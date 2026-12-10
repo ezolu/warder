@@ -22,6 +22,9 @@
 </header>
 <div class="split-main">
 <main id="main" tabindex="-1">
+{%- if let Some(banner) = visit.places().banner.as_ref() %}
+{% include "partials/banner.html" %}
+{%- endif %}
 <div>
 <h1>{{ title }}</h1>
 <p class="muted">{{ intro }}</p>

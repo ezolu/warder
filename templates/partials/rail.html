@@ -1,7 +1,7 @@
 {#- The frame shows this twice, at the side and in the drawer, so nothing here may have an id. Link
     only to pages that exist and that the Member's Role may open. -#}
 <div class="rail">
-{% include "partials/brand.html" %}
+{% if let Some(menu) = visit.places().menu.as_ref() %}{% include "partials/rail_menu.html" %}{% else %}{% include "partials/brand.html" %}{% endif %}
 {%- if let Some(open) = self.open() %}
 <details class="menu switcher">
 <summary aria-label="Project: {{ open.project.name }}. Switch Project"><span class="truncate">{{ open.project.name }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
@@ -35,6 +35,9 @@
 <div class="menu-panel">
 <p class="menu-label"><span class="truncate">{{ member.user.email }}</span><span>{{ member.role.name() }}</span></p>
 <a href="{{ visit.links.of_installation(ACCOUNT) }}">{{ visit.icon("user") }}Account</a>
+{%- for link in visit.places().account_links %}
+<a href="{{ link.href }}"{% if link.is_here %} aria-current="page"{% endif %}>{{ link.icon }}{{ link.label }}</a>
+{%- endfor %}
 <form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}
 <button>{{ visit.icon("log-out") }}Sign out</button>

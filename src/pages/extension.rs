@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use askama::Template;
 use axum::{
     body::to_bytes,
     extract::{FromRequestParts, RawPathParams, Request, State},
@@ -16,15 +17,18 @@ use super::{
     App, CONTENT_SECURITY_POLICY, FORM_TOKEN,
     access::{self, Routes},
     failure::Failure,
-    frames, redirect,
+    frames::{self, Section},
+    organisation::Tabs,
+    places::Filling,
+    redirect,
     visit::Visit,
 };
 use crate::{
     extension::{
-        Core,
-        pages::{self, Frame, Page, Pages, Replying},
+        Core, Extension,
+        pages::{self, Frame, Page, Pages, Replying, Sites},
     },
-    links::Link,
+    links::{Link, Links},
     people::hex,
 };
 
@@ -42,6 +46,8 @@ pub struct Added {
     policy: HeaderValue,
     /// `None` only where there are no pages.
     core: Option<Core>,
+    /// What it puts into the places of the core's pages.
+    pub places: Filling,
 }
 
 /// A file that the Extension passed, which is served as the core's are.
@@ -74,25 +80,37 @@ impl Added {
             sites: Vec::new(),
             policy: HeaderValue::from_static(CONTENT_SECURITY_POLICY),
             core: None,
+            places: Filling::new(Arc::new(crate::extension::NoExtension), Vec::new(), None),
         }
     }
 
-    /// `pages`, whose forms lead to `sites`, as [`pages::check`] gave them.
-    pub(crate) fn new(pages: Pages, sites: Vec<String>, core: Core) -> Self {
+    /// `pages` of `extension`, which lists `sites`, as [`pages::check`] gave them.
+    pub(crate) fn new(
+        pages: Pages,
+        sites: Sites,
+        core: Core,
+        extension: Arc<dyn Extension>,
+        links: &Links,
+    ) -> Self {
         let form_action = ["form-action 'self'".to_owned()].into_iter();
-        let form_action: Vec<_> = form_action.chain(sites.iter().cloned()).collect();
+        let form_action: Vec<_> = form_action.chain(sites.forms.iter().cloned()).collect();
+        let icons = pages
+            .icons
+            .map(|svg| Asset::new("extension-icons", "svg", "image/svg+xml", svg));
+        let own_icons = icons
+            .as_ref()
+            .map(|icons| links.of_installation(&format!("/assets/{}", icons.name)));
         let policy = CONTENT_SECURITY_POLICY.replace("form-action 'self'", &form_action.join(" "));
         Self {
             pages: pages.pages,
             stylesheet: pages
                 .stylesheet
                 .map(|css| Asset::new("extension", "css", "text/css; charset=utf-8", css)),
-            icons: pages
-                .icons
-                .map(|svg| Asset::new("extension-icons", "svg", "image/svg+xml", svg)),
-            sites,
+            icons,
+            sites: sites.forms,
             policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
             core: Some(core),
+            places: Filling::new(extension, sites.links, own_icons),
         }
     }
 
@@ -165,7 +183,10 @@ impl Added {
             (true, _) => Visit::signed_out(app, &parts),
             (false, Some(visit)) => visit.clone(),
             (false, None) => match Visit::load(app, &parts).await {
-                Ok(visit) => visit,
+                Ok(mut visit) => {
+                    visit.fill_places(app, &parts.uri).await;
+                    visit
+                }
                 Err(failure) => return failure.into_response(),
             },
         };
@@ -173,6 +194,22 @@ impl Added {
         let must_set_up_2fa = visit.member().is_some_and(|it| it.must_set_up_2fa());
         let member = visit.member().filter(|_| !must_set_up_2fa).cloned();
         let core = self.core.clone().expect("a server with pages has the core");
+        let is_operator = member.as_ref().is_some_and(|it| app.people.is_operator(it));
+        let tabs = match &member {
+            Some(member) => {
+                let tabs = Tabs {
+                    visit: &visit,
+                    member,
+                    is_operator,
+                    open: None,
+                };
+                match tabs.render() {
+                    Ok(tabs) => Some(tabs),
+                    Err(error) => return Failure::from(error).into_response(),
+                }
+            }
+            None => None,
+        };
         let asked = pages::Request {
             method: page.method,
             parameters: parameters.unwrap_or_default(),
@@ -181,12 +218,13 @@ impl Added {
             body: body.to_vec(),
             headers: parts.headers.clone(),
             signed_in: visit.session.is_some() && !must_set_up_2fa,
-            is_operator: member.as_ref().is_some_and(|it| app.people.is_operator(it)),
+            is_operator,
             member: member.clone(),
             links: app.links.clone(),
             form_token: visit.token.for_forms(),
             icons: visit.asset("icons.svg"),
             own_icons: Self::link(app, self.icons.as_ref()),
+            tabs,
             core,
         };
         let reply = (page.handler)(asked).await;
@@ -201,7 +239,14 @@ impl Added {
                 let stylesheet = stylesheet.as_ref();
                 let drawn = match (frame, &member) {
                     (Frame::SignedIn, Some(member)) => {
-                        frames::signed_in_around(&visit, member, None, &title, &middle, stylesheet)
+                        // A page that one of the Extension's tabs leads to is in the Organisation's area.
+                        let section = visit
+                            .places()
+                            .has_tab_here(is_operator)
+                            .then_some(Section::Organisation);
+                        frames::signed_in_around(
+                            &visit, member, section, &title, &middle, stylesheet,
+                        )
                     }
                     (Frame::SignedIn, None) => {
                         frames::split_around(&visit, &title, "", &middle, stylesheet)

@@ -11,6 +11,7 @@ pub mod leftovers;
 pub mod linux;
 pub mod live;
 pub mod log_files;
+pub mod logged;
 pub mod mail;
 pub mod once;
 pub mod people;

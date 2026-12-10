@@ -11,9 +11,10 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::sync::{oneshot, watch};
 use warder::{
     extension::{
-        Access, Answer, Argument, Asked, Category, Change, CommandAnswer, CommandInfo, Core,
-        Extension, Job, Limits, LimitsAnswer, Member, Message, Migration, Next, Pages, Ready,
-        Reason, Refusal, Reply, Request, Role, Scope, Tables, Unreadable,
+        Access, Answer, Argument, Asked, Banner, Category, Change, CommandAnswer, CommandInfo,
+        Core, Extension, Icon, Item, Job, Limits, LimitsAnswer, Member, Menu, Message, Migration,
+        Next, Pages, Places, PlacesAnswer, Ready, Reason, Refusal, Reply, Request, Role, Scope,
+        Tables, To, Tone, Unreadable, Viewing,
     },
     storage::Error,
 };
@@ -48,6 +49,23 @@ pub enum LimitsRule {
     Hang,
 }
 
+/// What it answers when it is asked what to put into the places of a page.
+#[derive(Clone)]
+pub enum PlacesRule {
+    /// These, after a moment.
+    Are(Places),
+    /// These, at once.
+    AreNow(Places),
+    /// That they cannot be read.
+    Unreadable,
+    /// It panics as it is asked.
+    Panics,
+    /// It panics as it works on the answer.
+    PanicsLater,
+    /// Nothing, ever.
+    Hang,
+}
+
 /// Takes everything, names every Owner an Operator and gives the installation's limits until it is told otherwise, and
 /// keeps what it was asked.
 pub struct TestExtension {
@@ -67,6 +85,9 @@ pub struct TestExtension {
     pay_site: String,
     /// What other servers called it with: who was signed in, and what was sent.
     calls: Arc<Mutex<Vec<(bool, String)>>>,
+    places: Mutex<PlacesRule>,
+    /// What it was asked to fill the places for, in order.
+    viewed: Arc<watch::Sender<Vec<Viewing>>>,
 }
 
 impl TestExtension {
@@ -84,6 +105,8 @@ impl TestExtension {
             reminders: Arc::default(),
             pay_site: PAY_SITE.to_owned(),
             calls: Arc::default(),
+            places: Mutex::new(PlacesRule::AreNow(Places::default())),
+            viewed: Arc::default(),
         })
     }
 
@@ -160,6 +183,16 @@ impl TestExtension {
         *lock(&self.rule) = Box::new(rule);
     }
 
+    /// From now on, it answers as `rule` says when it is asked what to put into the places of a page.
+    pub fn fill(&self, rule: PlacesRule) {
+        *lock(&self.places) = rule;
+    }
+
+    /// The pages that it was asked to fill the places of so far, and forgets them.
+    pub fn viewed(&self) -> Vec<Viewing> {
+        self.viewed.send_replace(Vec::new())
+    }
+
     /// What it was asked so far, and forgets it.
     pub fn asked(&self) -> Vec<Asked> {
         std::mem::take(&mut lock(&self.asked))
@@ -206,6 +239,25 @@ impl Extension for TestExtension {
         })
     }
 
+    fn places(&self, viewing: &Viewing) -> PlacesAnswer {
+        self.viewed
+            .send_modify(|viewed| viewed.push(viewing.clone()));
+        match lock(&self.places).clone() {
+            PlacesRule::AreNow(places) => PlacesAnswer::now(Ok(places)),
+            PlacesRule::Are(places) => PlacesAnswer::when(async move {
+                tokio::task::yield_now().await;
+                Ok(places)
+            }),
+            PlacesRule::Unreadable => PlacesAnswer::when(async { Err(Unreadable) }),
+            PlacesRule::Panics => panic!("the test Extension panics as it is asked"),
+            PlacesRule::PanicsLater => PlacesAnswer::when(async {
+                tokio::task::yield_now().await;
+                panic!("the test Extension panics as it answers")
+            }),
+            PlacesRule::Hang => PlacesAnswer::when(std::future::pending()),
+        }
+    }
+
     fn tables(&self) -> Option<Tables> {
         Some(Tables {
             prefix: self.prefix,
@@ -247,6 +299,46 @@ impl Extension for TestExtension {
 /// Where it sends those who pay, unless it is told otherwise.
 pub const PAY_SITE: &str = "https://pay.example.com";
 
+/// Where links in the places may lead, besides [`PAY_SITE`].
+pub const DOCS_SITE: &str = "https://docs.example.com";
+
+/// Something in every place, with words that a page must escape, an icon of the core's and one of its own, and links
+/// within Warder and to the sites that it lists.
+pub fn every_place() -> Places {
+    let to_billing = || To::InOrganisation("/billing".to_owned());
+    Places {
+        menu: Some(Menu {
+            label: "Acme <b>Cloud</b>".to_owned(),
+            items: vec![
+                Item::new("Plans", To::OfInstallation("/plans".to_owned()))
+                    .with_icon(Icon::Core("folder".to_owned())),
+                Item::new("Billing", to_billing()).with_icon(Icon::Own("receipt".to_owned())),
+            ],
+        }),
+        banner: Some(Banner {
+            tone: Tone::Warning,
+            text: "The trial ends <i>soon</i>.".to_owned(),
+            link: Some(Item::new(
+                "Choose a plan",
+                To::Site(format!("{PAY_SITE}/plans")),
+            )),
+        }),
+        organisation_tabs: vec![Item::new("Billing", to_billing())],
+        operator_tabs: vec![Item::new(
+            "Installation plans",
+            To::OfInstallation("/installation/plans".to_owned()),
+        )],
+        account_links: vec![
+            Item::new("Help", To::Site(format!("{DOCS_SITE}/help")))
+                .with_icon(Icon::Core("scroll-text".to_owned())),
+        ],
+        sign_in_links: vec![Item::new(
+            "Create an account",
+            To::OfInstallation("/plans".to_owned()),
+        )],
+    }
+}
+
 /// What another server has to send along to call it.
 pub const SIGNATURE: &str = "signed-by-the-provider";
 
@@ -267,6 +359,7 @@ fn pages(pay_site: &str, calls: Arc<Mutex<Vec<(bool, String)>>>) -> Pages {
         .stylesheet(STYLESHEET)
         .icons(ICONS)
         .forms_lead_to(pay_site)
+        .links_lead_to(DOCS_SITE)
         .get("/plans", Access::Anyone, async |request: Request| {
             let may_bill = request.member().is_some_and(|it| it.role >= Role::Admin);
             let middle = Plans {
@@ -390,6 +483,7 @@ struct Heading<'a> {
 #[template(
     ext = "html",
     source = r#"<h1>{{ request.own_icon("receipt") }}Billing</h1>
+{{ request.tabs() }}
 {%- if let Some(chosen) = chosen %}
 <p class="banner" data-variant="success">You chose the {{ chosen }} plan.</p>
 {%- endif %}

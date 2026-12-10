@@ -17,6 +17,7 @@ pub struct Pages {
     pub(crate) stylesheet: Option<&'static str>,
     pub(crate) icons: Option<&'static str>,
     pub(crate) sites: Vec<String>,
+    pub(crate) link_sites: Vec<String>,
     pub(crate) pages: Vec<Page>,
 }
 
@@ -135,6 +136,24 @@ impl Pages {
     }
 }
 
+impl Pages {
+    /// Lets a link in the places of the core's pages lead to `site`, written as for [`Pages::forms_lead_to`] (ADR 0019).
+    /// It changes nothing else.
+    pub fn links_lead_to(mut self, site: &str) -> Self {
+        self.link_sites.push(site.to_owned());
+        self
+    }
+}
+
+/// The origins of the sites that an Extension lists, as a browser writes them.
+#[derive(Debug, Default)]
+pub(crate) struct Sites {
+    /// Those that its forms may lead to.
+    pub forms: Vec<String>,
+    /// Those that links in the places may lead to: these, and those of the forms.
+    pub links: Vec<String>,
+}
+
 /// Why the server does not start with an Extension's pages.
 #[derive(Debug, thiserror::Error)]
 pub enum PagesError {
@@ -148,14 +167,14 @@ pub enum PagesError {
     #[error("the Extension adds {0} and {1}, which are the same address")]
     Twice(String, String),
     #[error(
-        "the Extension's forms cannot lead to {0:?}: write a site as https://example.com, with no path, and perhaps a port"
+        "the Extension's forms and links cannot lead to {0:?}: write a site as https://example.com, with no path, and perhaps a port"
     )]
     Site(String),
 }
 
 /// Checks `pages` against the core's addresses, which are written as `GET /projects/{project}`, and returns the sites
-/// that their forms lead to, each as a browser writes its origin.
-pub(crate) fn check(pages: &Pages, core: &[String]) -> Result<Vec<String>, PagesError> {
+/// that it lists.
+pub(crate) fn check(pages: &Pages, core: &[String]) -> Result<Sites, PagesError> {
     let mut checked: Vec<(&Page, Vec<Part>)> = Vec::new();
     for page in &pages.pages {
         let ours = parts(page.address).ok_or(PagesError::Address(page.address))?;
@@ -180,7 +199,19 @@ pub(crate) fn check(pages: &Pages, core: &[String]) -> Result<Vec<String>, Pages
         }
         checked.push((page, ours));
     }
-    pages.sites.iter().map(|site| origin(site)).collect()
+    let forms: Vec<String> = pages
+        .sites
+        .iter()
+        .map(|site| origin(site))
+        .collect::<Result<_, _>>()?;
+    let links = pages.link_sites.iter().map(|site| origin(site));
+    let links = forms
+        .iter()
+        .cloned()
+        .map(Ok)
+        .chain(links)
+        .collect::<Result<_, _>>()?;
+    Ok(Sites { forms, links })
 }
 
 /// One part of an address, between two slashes.
@@ -290,6 +321,8 @@ pub struct Request {
     pub(crate) form_token: String,
     pub(crate) icons: links::Link,
     pub(crate) own_icons: Option<links::Link>,
+    /// The tabs of the Organisation's area, drawn for the Member.
+    pub(crate) tabs: Option<String>,
     pub(crate) core: Core,
 }
 
@@ -399,6 +432,13 @@ impl Request {
             Some(icons) => icon(icons, name),
             None => Markup(String::new()),
         }
+    }
+
+    /// The tabs of the Organisation's area, with those that the Extension adds (ADR 0019), as the core's pages put them
+    /// below their heading. One that leads to this page is marked, and so is the link to the area in the side rail.
+    /// Nothing without a Member.
+    pub fn tabs(&self) -> Markup {
+        Markup(self.tabs.clone().unwrap_or_default())
     }
 
     pub fn core(&self) -> &Core {
@@ -552,7 +592,7 @@ mod tests {
         .to_vec()
     }
 
-    fn checked(pages: Pages) -> Result<Vec<String>, PagesError> {
+    fn checked(pages: Pages) -> Result<super::Sites, PagesError> {
         check(&pages, &core())
     }
 

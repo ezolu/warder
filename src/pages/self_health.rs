@@ -208,7 +208,7 @@ pub async fn page(
             visit: &visit,
             member: &member,
             is_operator: app.people.is_operator(&member),
-            open: Tab::SelfHealth,
+            open: Some(Tab::SelfHealth),
         },
         report: app.health.report().await?,
         now: app.clock.now(),

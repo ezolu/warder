@@ -243,7 +243,7 @@ _Avoid_: invite link (the link is how an Invitation is delivered)
 ## Building on Warder
 
 **Extension**:
-What another binary built on Warder's core passes to it, to answer the core's questions and add its own tables, pages, commands and jobs.
+What another binary built on Warder's core passes to it, to answer the core's questions, add its own tables, pages, commands and jobs, and fill places in the core's pages: a menu at the top of the side rail, a banner, tabs and links.
 _Avoid_: plugin, module, hook
 
 **Outside call**:

@@ -6,6 +6,7 @@
 mod handle;
 mod jobs;
 pub(crate) mod pages;
+pub(crate) mod places;
 pub(crate) mod tables;
 
 use std::{fmt, future::Future, pin::Pin, sync::Arc};
@@ -15,14 +16,18 @@ pub use self::{
     handle::{Change, Core, Message, Reading},
     jobs::{Job, Next},
     pages::{Access, Link, Markup, Method, Pages, PagesError, Reply, Request, User},
+    places::{
+        Banner, Icon, Item, Menu, Organisation, PLACES_WAIT, Places, PlacesAnswer, To, Tone,
+        Viewing,
+    },
     tables::{Migration, Tables, TablesError},
 };
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
-/// further methods that add nothing by default, as are its pages, and what later becomes of it too, such as what it puts
-/// into the core's pages, the switch for many Organisations and closing an Organisation.
+/// further methods that add nothing by default, as are its pages and what it puts into the core's pages, and what later
+/// becomes of it too, such as the switch for many Organisations and closing an Organisation.
 pub trait Extension: Send + Sync + 'static {
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
@@ -108,6 +113,18 @@ pub trait Extension: Send + Sync + 'static {
         Pages::new()
     }
 
+    /// What it puts into the places of the core's page that `viewing` describes (ADR 0019). The core asks once for each
+    /// request for a page, before the page is drawn, so also for a form that then only sends the browser on. It may not
+    /// use the network to answer.
+    ///
+    /// This call itself returns at once; any work goes into the future of [`PlacesAnswer::when`]. If the answer is
+    /// [`Unreadable`], has not come within [`PLACES_WAIT`], or the Extension panics, the page is drawn without any of it,
+    /// and that is logged. By default it puts nothing anywhere.
+    fn places(&self, viewing: &Viewing) -> PlacesAnswer {
+        let _ = viewing;
+        PlacesAnswer::now(Ok(Places::default()))
+    }
+
     /// Deletes what it keeps about the Project with the id `project`, which is being purged (ADR 0013), in the
     /// transaction that deletes the Project's own row: it is gone from then on, and its id is never used again. What it
     /// keeps after that is its own choice, such as what was counted for a bill. By default it deletes nothing.
@@ -167,7 +184,8 @@ pub struct Limits {
     pub email_recipients: Option<u32>,
 }
 
-/// The limits cannot be read now. Say why in the Extension's own log; the core logs only that it happened.
+/// The limits, or what goes into the places of a page, cannot be read now. Say why in the Extension's own log; the core
+/// logs only that it happened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unreadable;
 

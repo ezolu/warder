@@ -287,7 +287,7 @@ impl Server {
             source,
         })?;
         let app = App {
-            links,
+            links: links.clone(),
             channels: channels.clone(),
             clock: clock.clone(),
             people,
@@ -300,7 +300,13 @@ impl Server {
             keeping: keeping.clone(),
             health,
             mailer,
-            added: Arc::new(pages::Added::new(added, sites, core.clone())),
+            added: Arc::new(pages::Added::new(
+                added,
+                sites,
+                core.clone(),
+                config.extension.clone(),
+                &links,
+            )),
         };
         let processing = Processing::start(
             storage.clone(),

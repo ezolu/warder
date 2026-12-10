@@ -1,10 +1,17 @@
 use axum::{
     extract::FromRequestParts,
-    http::{HeaderMap, HeaderValue, Method, header, request::Parts},
+    http::{HeaderMap, HeaderValue, Method, Uri, header, request::Parts},
     response::Response,
 };
 
-use super::{App, failure::Failure, theme::Theme};
+use std::sync::Arc;
+
+use super::{
+    App,
+    failure::Failure,
+    places::{Filled, NOTHING},
+    theme::Theme,
+};
 use crate::{
     links::{Link, Links},
     people::{Member, SESSION, Session, Token},
@@ -24,6 +31,8 @@ pub struct Visit {
     pub token: Token,
     has_token: bool,
     pub session: Option<Session>,
+    /// What the Extension puts into the places of the page, once it was asked.
+    places: Option<Arc<Filled>>,
 }
 
 impl Visit {
@@ -41,7 +50,19 @@ impl Visit {
             has_token: token.is_some(),
             token: token.unwrap_or_else(Token::random),
             session: None,
+            places: None,
         }
+    }
+
+    /// Asks the Extension what it puts into the places of the page at `uri`, for whoever is signed in.
+    pub async fn fill_places(&mut self, app: &App, uri: &Uri) {
+        let address = uri.path_and_query().map_or("/", |it| it.as_str());
+        self.places = app.added.places.ask(app, self, address).await;
+    }
+
+    /// What the Extension puts into the places of the page.
+    pub fn places(&self) -> &Filled {
+        self.places.as_deref().unwrap_or(&NOTHING)
     }
 
     pub async fn load(app: &App, parts: &Parts) -> Result<Self, Failure> {
@@ -82,7 +103,11 @@ impl FromRequestParts<App> for Visit {
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Failure> {
         match parts.extensions.get::<Self>() {
             Some(visit) => Ok(visit.clone()),
-            None => Self::load(app, parts).await,
+            None => {
+                let mut visit = Self::load(app, parts).await?;
+                visit.fill_places(app, &parts.uri).await;
+                Ok(visit)
+            }
         }
     }
 }

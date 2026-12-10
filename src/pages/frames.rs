@@ -234,7 +234,21 @@ fn finish(visit: &Visit, page: &impl Template) -> Result<Response, Failure> {
 }
 
 /// HTML that templates put in as it is.
+#[derive(Debug)]
 pub struct Markup(String);
+
+impl Markup {
+    pub fn empty() -> Self {
+        Self(String::new())
+    }
+
+    /// The icon `name` of the file of symbols at `file`. It says nothing to a screen reader, so words go beside it.
+    pub fn icon(file: &crate::links::Link, name: &str) -> Self {
+        Self(format!(
+            r##"<svg class="icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
+        ))
+    }
+}
 
 impl HtmlSafe for Markup {}
 
@@ -249,10 +263,7 @@ impl Visit {
     /// One of the icons in `assets/icons.svg`. It says nothing to a screen reader, so words go
     /// beside it.
     pub fn icon(&self, name: &str) -> Markup {
-        let icons = self.asset("icons.svg");
-        Markup(format!(
-            r##"<svg class="icon" aria-hidden="true"><use href="{icons}#{name}"/></svg>"##
-        ))
+        Markup::icon(&self.asset("icons.svg"), name)
     }
 
     /// The hidden field that every form needs. Without it, the form is refused.

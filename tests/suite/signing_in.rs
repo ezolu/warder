@@ -7,7 +7,7 @@ use serde_json::json;
 use crate::support::{
     authenticator::{Authenticator, recovery_codes, set_up_2fa},
     browser::{Browser, Page},
-    extension::{PAY_SITE, TestExtension},
+    extension::{PAY_SITE, PlacesRule, TestExtension, every_place},
     get,
     mail::MailServer,
     people::{AMIRA, PASSWORD, invite, set_up, shown_link},
@@ -1016,7 +1016,10 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 
 #[tokio::test]
 async fn pages_only_use_files_of_their_own_and_a_script_only_where_it_is_needed() {
-    let server = TestServer::start_with_extension(TestExtension::new()).await;
+    // With something in every place of the core's pages too.
+    let extension = TestExtension::new();
+    extension.fill(PlacesRule::AreNow(every_place()));
+    let server = TestServer::start_with_extension(extension).await;
     has_what_every_page_needs(&server, None).await;
     let mut mail = MailServer::start();
     let server = TestServer::start_with_mail(&mail).await;

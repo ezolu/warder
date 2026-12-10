@@ -3,4 +3,10 @@
 {%- for (name, link, is_this) in self.links() %}
 <a href="{{ link }}"{% if is_this %} aria-current="page"{% endif %}>{{ name }}</a>
 {%- endfor %}
+{%- for tab in visit.places().organisation_tabs %}
+<a href="{{ tab.href }}"{% if tab.is_here %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+{%- endfor %}
+{%- if is_operator %}{% for tab in visit.places().operator_tabs %}
+<a href="{{ tab.href }}"{% if tab.is_here %} aria-current="page"{% endif %}>{{ tab.label }}</a>
+{%- endfor %}{% endif %}
 </nav>
