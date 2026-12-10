@@ -464,12 +464,7 @@ async fn ask_for_a_new_password(server: &TestServer, email: &str) {
 /// Returns once something waits until `seconds` from now.
 async fn until_waiting_for(server: &TestServer, seconds: u64) {
     let until = server.clock.now() + Duration::from_secs(seconds);
-    soon(async {
-        while !server.clock.deadlines().contains(&until) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
+    server.until_waiting_for(until).await;
 }
 
 #[tokio::test]

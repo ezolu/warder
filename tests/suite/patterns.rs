@@ -225,14 +225,12 @@ fn start_opening(browser: &Browser, address: &str) -> JoinHandle<Page> {
 /// Waits until the server waits for exactly these times. A count that runs ends a second after it started, and
 /// one that waits gives up after ten.
 async fn until_due(server: &TestServer, expected: &[Timestamp]) {
-    let wait = async {
+    soon(async {
         while server.clock.deadlines() != expected {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
-    };
-    let waited = tokio::time::timeout(Duration::from_secs(20), wait).await;
-    let due = server.clock.deadlines();
-    assert!(waited.is_ok(), "{due:?} and not {expected:?}");
+    })
+    .await;
 }
 
 async fn leave(opening: JoinHandle<Page>) {

@@ -10,6 +10,7 @@ use tokio::io::AsyncWriteExt;
 use crate::support::{
     jobs::{End, Job, badge, check_in, crontab},
     sdk::{Sdk, check_in_envelope, create_project, event_id, open_until_it_shows},
+    soon,
 };
 
 const MINUTE: u64 = 60;
@@ -365,13 +366,12 @@ async fn one_timer_holds_the_next_deadline_of_all() {
     let start = job.server.clock.now();
     let at = |minutes: u64| start + Duration::from_secs(minutes * MINUTE);
     let timer = async |job: &Job, minutes| {
-        let is_set = async {
+        soon(async {
             while job.server.clock.deadlines() != [at(minutes)] {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        };
-        let is_set = tokio::time::timeout(Duration::from_secs(20), is_set).await;
-        assert!(is_set.is_ok(), "{:?}", job.server.clock.deadlines());
+        })
+        .await;
     };
     timer(&job, 65).await;
     for number in 0..20 {

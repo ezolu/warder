@@ -120,13 +120,8 @@ impl Team {
 
     /// Waits until the server sleeps until that time of 1 January 2030, in UTC.
     pub async fn until_due(&self, time: &str) {
-        let due: jiff::Timestamp = format!("2030-01-01T{time}Z").parse().unwrap();
-        let is_due = async {
-            while !self.server.clock.deadlines().contains(&due) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        soon(is_due).await;
+        let due = format!("2030-01-01T{time}Z").parse().unwrap();
+        self.server.until_waiting_for(due).await;
     }
 
     /// Presses `button` on the page of the Issue with the id `issue`, with `fields`.

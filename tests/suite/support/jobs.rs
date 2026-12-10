@@ -16,7 +16,6 @@ use super::{
     people::set_up,
     sdk::{Sdk, create_project, open_until_it_shows},
     server::TestServer,
-    soon,
 };
 
 pub const LIST: &str = "/projects/1/cron-monitors";
@@ -91,12 +90,7 @@ impl Job {
 
     /// Returns once something in the server waits for `time`.
     pub async fn until_waiting_for(&self, time: Timestamp) {
-        let wait = async {
-            while !self.server.clock.deadlines().contains(&time) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        };
-        soon(wait).await;
+        self.server.until_waiting_for(time).await;
     }
 
     /// Returns once processing has failed and waits for a second.

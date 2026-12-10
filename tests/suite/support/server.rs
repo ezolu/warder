@@ -359,6 +359,16 @@ impl TestServer {
             .unwrap_or_default()
     }
 
+    /// Returns once something in the server waits for `time`.
+    pub async fn until_waiting_for(&self, time: jiff::Timestamp) {
+        let waits = async {
+            while !self.clock.deadlines().contains(&time) {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            }
+        };
+        soon(waits).await;
+    }
+
     pub fn data_dir(&self) -> &Path {
         self.data_dir.path()
     }
