@@ -271,7 +271,7 @@ async fn open_an_organisation(app: &App, request: Request) -> Response {
         Some(query) => format!("/?{query}"),
         None => "/".to_owned(),
     };
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 /// `uri` without `base` at the start of its path, or `None` if it is not there.

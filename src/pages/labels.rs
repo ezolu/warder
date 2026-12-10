@@ -18,7 +18,6 @@ use super::{
     issues::list,
     number,
     projects::LabelId,
-    redirect,
     visit::Visit,
 };
 use crate::{
@@ -112,7 +111,7 @@ pub async fn rename(
     let renaming = app.issues.rename_label(&member.organisation, label, &name);
     match renaming.await {
         Ok(Outcome::Gone) => Err(Failure::NotFound),
-        Ok(_) => Ok(back(&app, &member)),
+        Ok(_) => Ok(app.redirect_in(&member.organisation, PAGE)),
         Err(NameError::Problem(problem)) => {
             let refused = Refused {
                 label,
@@ -132,11 +131,7 @@ pub async fn delete(
     LabelId(label): LabelId,
 ) -> Result<Response, Failure> {
     app.issues.delete_label(label, &member).await?;
-    Ok(back(&app, &member))
-}
-
-fn back(app: &App, member: &Member) -> Response {
-    redirect(&app.links.in_organisation(&member.organisation, PAGE))
+    Ok(app.redirect_in(&member.organisation, PAGE))
 }
 
 async fn draw(

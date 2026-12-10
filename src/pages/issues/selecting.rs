@@ -30,7 +30,6 @@ use crate::{
         failure::Failure,
         field::{Field, focus_on_problem},
         projects::OpenProject,
-        redirect,
         visit::{Visit, cookie, set_cookie},
     },
     people::Member,
@@ -409,7 +408,7 @@ async fn act(
         action: fields.action,
         outcomes,
     };
-    let mut response = redirect(&app.links.in_organisation(&member.organisation, &address));
+    let mut response = app.redirect_in(&member.organisation, &address);
     done.keep(visit, &mut response);
     Ok(response)
 }

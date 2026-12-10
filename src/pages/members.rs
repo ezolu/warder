@@ -362,9 +362,7 @@ pub async fn revoke(
         Ok(()) | Err(InviteError::Gone) => {}
         Err(error) => return Err(error.into()),
     }
-    Ok(redirect(
-        &app.links.in_organisation(&member.organisation, PAGE),
-    ))
+    Ok(app.redirect_in(&member.organisation, PAGE))
 }
 
 pub async fn change_role(
@@ -434,8 +432,7 @@ async fn managed(
     match result {
         Ok(()) => {
             let list = format!("{PAGE}?{news}");
-            let list = app.links.in_organisation(&member.organisation, &list);
-            Ok(redirect(&list))
+            Ok(app.redirect_in(&member.organisation, &list))
         }
         Err(ManageError::LastOwner) => {
             let page = draw(app, visit, member, News::NeedsOwner).await?;
@@ -493,9 +490,7 @@ async fn deliver(
     // After that, the list says it.
     let of = Of::Organisation(member.organisation.id);
     wait_to_see(app, send(app, mailer, of, invited, link)).await;
-    Ok(redirect(
-        &app.links.in_organisation(&member.organisation, &address),
-    ))
+    Ok(app.redirect_in(&member.organisation, &address))
 }
 
 /// Has the Invitation emailed. What it returns waits until that has worked or failed.

@@ -29,7 +29,6 @@ use crate::{
         field::Field,
         number,
         projects::{IssueId, OpenProject},
-        redirect,
         visit::Visit,
     },
     people::{Member, Role, hex},
@@ -455,7 +454,7 @@ impl<'a> Back<'a> {
                 self.open.project.address(&page)
             }
         };
-        redirect(&app.links.in_organisation(&member.organisation, &address))
+        app.redirect_in(&member.organisation, &address)
     }
 
     /// Shows the Issue there as it is now, and why nothing was done.

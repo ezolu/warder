@@ -23,7 +23,7 @@ use super::{
     failure::Failure,
     field::{Field, focus_on_problem},
     frames::{self, Section},
-    number, redirect,
+    number,
     visit::Visit,
 };
 use crate::{
@@ -499,8 +499,7 @@ pub async fn create(
     match app.projects.create(&member.organisation, &name).await {
         Ok(project) => {
             let address = format!("/projects/{project}/settings");
-            let settings = app.links.in_organisation(&member.organisation, &address);
-            Ok(redirect(&settings))
+            Ok(app.redirect_in(&member.organisation, &address))
         }
         Err(NameError::Problem(problem)) => {
             let shown = Shown::Active;
@@ -725,9 +724,7 @@ pub async fn delete(
         .projects
         .delete(&open.project, &name, proof, services, tell);
     match deleting.await {
-        Ok(_) => Ok(redirect(
-            &app.links.in_organisation(&member.organisation, PENDING),
-        )),
+        Ok(_) => Ok(app.redirect_in(&member.organisation, PENDING)),
         Err(DeleteError::WrongName) => refuse(Some(WRONG_NAME), None).await,
         Err(DeleteError::Unproved(why)) => refuse(None, Some(why)).await,
         Err(DeleteError::Forbidden | DeleteError::Gone) => Err(Failure::Forbidden),
@@ -772,19 +769,16 @@ pub async fn restore(
     ProjectId(id): ProjectId,
 ) -> Result<Response, Failure> {
     let project = app.projects.find(&member.organisation, id).await?;
-    let pending = app.links.in_organisation(&member.organisation, PENDING);
     // If it was restored meanwhile, or is being purged or purged, the list shows it.
     let Some(project) = project else {
-        return Ok(redirect(&pending));
+        return Ok(app.redirect_in(&member.organisation, PENDING));
     };
     let shown = match app.projects.restore(&project, &member).await? {
         true if project.archived.is_some() => "/projects?show=archived",
         true => "/projects",
         false => PENDING,
     };
-    Ok(redirect(
-        &app.links.in_organisation(&member.organisation, shown),
-    ))
+    Ok(app.redirect_in(&member.organisation, shown))
 }
 
 /// Ends the days in which the Project in the address, which must be pending deletion, can be restored: it is purged now.
@@ -801,10 +795,9 @@ pub async fn purge(
     }): Form<DeleteFields>,
 ) -> Result<Response, Failure> {
     let project = app.projects.find(&member.organisation, id).await?;
-    let pending = app.links.in_organisation(&member.organisation, PENDING);
     // If it was restored meanwhile, or is being purged already, the list shows it.
     let Some(project) = project.filter(|it| it.is_restorable(app.clock.now())) else {
-        return Ok(redirect(&pending));
+        return Ok(app.redirect_in(&member.organisation, PENDING));
     };
     let refuse = async |wrong_name, unproved| {
         let refused = PurgeRefused {
@@ -833,7 +826,7 @@ pub async fn purge(
         Err(ProofError::Storage(error)) => return Err(error.into()),
     };
     match app.projects.purge_now(&project, &name, proof).await {
-        Ok(_) => Ok(redirect(&pending)),
+        Ok(_) => Ok(app.redirect_in(&member.organisation, PENDING)),
         Err(DeleteError::WrongName) => refuse(Some(WRONG_NAME), None).await,
         Err(DeleteError::Unproved(why)) => refuse(None, Some(why)).await,
         Err(DeleteError::Forbidden | DeleteError::Gone) => Err(Failure::Forbidden),
@@ -885,7 +878,7 @@ pub async fn closed(app: &App, visit: &Visit, member: &Member, id: i64) -> Respo
 
 fn back_to_settings(app: &App, member: &Member, open: &OpenProject) -> Response {
     let address = open.project.address("settings");
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 async fn draw_settings(

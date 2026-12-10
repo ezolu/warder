@@ -21,7 +21,6 @@ use super::{
     field::{Field, focus_on_problem},
     frames::{self, Section},
     projects::{ChannelId, OpenProject, Tab, Tabs},
-    redirect,
     visit::Visit,
     wait_to_see,
 };
@@ -916,5 +915,5 @@ fn found(found: bool) -> Result<(), Failure> {
 
 fn back(app: &App, member: &Member, open: &OpenProject, query: &str) -> Response {
     let address = open.project.address(&format!("{PAGE}{query}"));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }

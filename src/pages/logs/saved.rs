@@ -14,7 +14,6 @@ use crate::{
         App,
         failure::Failure,
         projects::{OpenProject, SavedId},
-        redirect,
         visit::Visit,
     },
     people::{Member, Role},
@@ -118,5 +117,5 @@ pub async fn delete_all(
 /// To the Logs that `asked` finds.
 fn back(app: &App, member: &Member, open: Option<&OpenProject>, asked: &Asked) -> Response {
     let address = asked.first().address(&page_of(open));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }

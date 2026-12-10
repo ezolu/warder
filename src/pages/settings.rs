@@ -300,8 +300,7 @@ pub async fn require_2fa(
     Form(Fields { required }): Form<Fields>,
 ) -> Result<Response, Failure> {
     app.people.require_2fa(&member, required).await?;
-    let page = app.links.in_organisation(&member.organisation, PAGE);
-    Ok(redirect(&page))
+    Ok(app.redirect_in(&member.organisation, PAGE))
 }
 
 /// Only for an Operator, who runs the installation (ADR 0018). In Warder's own binary, each Owner is one.

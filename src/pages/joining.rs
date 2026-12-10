@@ -78,7 +78,7 @@ pub async fn submit(
             return Ok(redirect(&sign_in::then(&app.links, &here(&link))));
         };
         return match app.people.join_as(&link, user).await {
-            Ok(organisation) => Ok(redirect(&app.links.in_organisation(&organisation, "/"))),
+            Ok(organisation) => Ok(app.redirect_in(&organisation, "/")),
             Err(JoinError::Ended) => Err(Failure::InvitationEnded),
             Err(JoinError::Storage(error)) => Err(error.into()),
             // It was another User's meanwhile; the page says what to do.

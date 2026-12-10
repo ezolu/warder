@@ -33,7 +33,6 @@ use crate::{
         labels::PAGE,
         number,
         projects::OpenProject,
-        redirect,
         visit::Visit,
     },
     people::Member,
@@ -415,7 +414,7 @@ pub async fn search(
     Form(asked): Form<Asked>,
 ) -> Response {
     let address = asked.address(&page_of(Some(&open)));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 pub async fn search_all(
@@ -424,7 +423,7 @@ pub async fn search_all(
     Form(asked): Form<Asked>,
 ) -> Response {
     let address = asked.address(&page_of(None));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 /// The address of the Issues of one Project or of all, without what is asked.

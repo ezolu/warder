@@ -22,7 +22,6 @@ use crate::{
         failure::Failure,
         frames::{self, Section},
         projects::{CronMonitorId, OpenProject},
-        redirect,
         visit::Visit,
     },
     people::Member,
@@ -97,8 +96,7 @@ pub async fn create(
     match created {
         Some(id) => {
             let address = open.project.address(&format!("{PAGE}/{id}"));
-            let page = app.links.in_organisation(&member.organisation, &address);
-            Ok(redirect(&page))
+            Ok(app.redirect_in(&member.organisation, &address))
         }
         None => {
             let problem = "This Project already has a Cron Monitor with this slug.";
@@ -177,13 +175,11 @@ pub async fn delete(
         return Err(Failure::NotFound);
     }
     let list = open.project.address(&just_deleted(id));
-    Ok(redirect(
-        &app.links.in_organisation(&member.organisation, &list),
-    ))
+    Ok(app.redirect_in(&member.organisation, &list))
 }
 
 /// Leads to the page of the Cron Monitor with the id `id`, with the same Environment.
 fn back(app: &App, member: &Member, open: &OpenProject, id: i64, shown: &Shown) -> Response {
     let address = open.project.address(&runs_in(id, &shown.environment, ""));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }

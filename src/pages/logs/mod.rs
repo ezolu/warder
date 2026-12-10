@@ -36,7 +36,6 @@ use super::{
     field::{Field, focus_on_problem},
     frames::{self, Section},
     projects::{LogId, OpenProject},
-    redirect,
     visit::Visit,
 };
 use crate::{
@@ -274,7 +273,7 @@ pub async fn search(
     Form(asked): Form<Asked>,
 ) -> Response {
     let address = asked.address(&open.project.address("logs"));
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 pub async fn search_all(
@@ -283,7 +282,7 @@ pub async fn search_all(
     Form(asked): Form<Asked>,
 ) -> Response {
     let address = asked.address("/logs");
-    redirect(&app.links.in_organisation(&member.organisation, &address))
+    app.redirect_in(&member.organisation, &address)
 }
 
 /// The address of the Logs of one Project or of all, without what is asked.

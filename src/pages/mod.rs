@@ -61,7 +61,7 @@ use crate::{
     losses::Losses,
     mailer::Mailer,
     notifications::Channels,
-    people::{People, Role},
+    people::{Organisation, People, Role},
     projects::Projects,
 };
 
@@ -84,6 +84,13 @@ pub struct App {
     pub mailer: Option<Mailer>,
     /// What the Extension adds of pages, and its files.
     pub added: std::sync::Arc<Added>,
+}
+
+impl App {
+    /// Sends the browser on to `address` in `organisation`.
+    fn redirect_in(&self, organisation: &Organisation, address: &str) -> Response {
+        redirect(&self.links.in_organisation(organisation, address))
+    }
 }
 
 impl FromRef<App> for Ingest {
