@@ -12,7 +12,8 @@ mod bars;
 mod channels;
 mod cron_monitors;
 mod dashboard;
-mod failure;
+mod extension;
+pub(crate) mod failure;
 mod field;
 mod frames;
 mod issues;
@@ -45,6 +46,7 @@ use axum::{
 use jiff::Timestamp;
 
 use self::access::{Access, Routes};
+pub(crate) use self::{access::FORM_TOKEN, extension::Added};
 use crate::{
     Clock,
     cron_monitors::CronMonitors,
@@ -78,6 +80,8 @@ pub struct App {
     pub health: Health,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
     pub mailer: Option<Mailer>,
+    /// What the Extension adds of pages, and its files.
+    pub added: std::sync::Arc<Added>,
 }
 
 impl FromRef<App> for Ingest {
@@ -88,6 +92,22 @@ impl FromRef<App> for Ingest {
 
 /// What answers every request, and the addresses it has, as [`Routes::added`] gives them.
 pub fn router(app: App) -> (Router, Vec<String>) {
+    let added = app.added.clone();
+    let routes = added.route(core(Routes::new(app)));
+    let added = routes.added().to_vec();
+    let router = routes
+        .into_router()
+        .layer(middleware::map_response(protect));
+    (router, added)
+}
+
+/// The core's own addresses, as [`Routes::added`] gives them.
+pub fn addresses_of_the_core() -> Vec<String> {
+    core(Routes::listing()).added().to_vec()
+}
+
+/// Adds the core's own pages.
+fn core(routes: Routes) -> Routes {
     let reads = Access::Member(Role::Viewer);
     let saves_searches = Access::Member(Role::Contributor);
     let works_issues = Access::Member(Role::Contributor);
@@ -108,7 +128,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
     // Who is an Operator is asked in one place (ADR 0018).
     let runs_installation = Access::Operator;
     let before_2fa = Access::BeforeTwoFactor;
-    let routes = Routes::new(app)
+    routes
         .get("/up", Access::Anyone, up)
         .get("/assets/{name}", Access::Anyone, assets::serve)
         .get("/", reads, dashboard::page)
@@ -388,12 +408,7 @@ pub fn router(app: App) -> (Router, Vec<String>) {
         .get("/invitations/{link}", Access::Anyone, joining::page)
         .post("/invitations/{link}", Access::Anyone, joining::submit)
         .post("/sign-out", before_2fa, sign_in::sign_out)
-        .post("/theme", Access::Anyone, theme::choose);
-    let added = routes.added().to_vec();
-    let router = routes
-        .into_router()
-        .layer(middleware::map_response(protect));
-    (router, added)
+        .post("/theme", Access::Anyone, theme::choose)
 }
 
 /// Answers an outside check: `200` while the server runs and processing gets on, and `503` once it is stuck. It says

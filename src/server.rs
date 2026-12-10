@@ -28,7 +28,7 @@ use crate::{
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
-    extension::{self, Core, Extension, Jobs, TablesError},
+    extension::{self, Core, Extension, Jobs, PagesError, TablesError},
     health::{Health, Taken},
     ingest::{Extended, Ingest},
     keeping::{Disk, Expiring, Keeping},
@@ -105,6 +105,8 @@ pub enum StartError {
     Storage(#[from] storage::Error),
     #[error(transparent)]
     Tables(#[from] TablesError),
+    #[error(transparent)]
+    Pages(#[from] PagesError),
 }
 
 /// A running Warder: the same one in the binary and in a test.
@@ -141,6 +143,8 @@ pub struct Server {
 impl Server {
     /// Starts the server. Once this returns, it takes requests.
     pub async fn start(config: Config, clock: Clock) -> Result<Self, StartError> {
+        let added = config.extension.pages();
+        let sites = extension::pages::check(&added, &pages::addresses_of_the_core())?;
         let with_tls = config.tls.is_some();
         let listen_error = |address, source| {
             if with_tls {
@@ -296,6 +300,7 @@ impl Server {
             keeping: keeping.clone(),
             health,
             mailer,
+            added: Arc::new(pages::Added::new(added, sites, core.clone())),
         };
         let processing = Processing::start(
             storage.clone(),

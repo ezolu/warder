@@ -11,6 +11,7 @@ use serde_json::json;
 use crate::support::{
     authenticator::{Authenticator, set_up_2fa},
     browser::{Browser, Page},
+    extension::TestExtension,
     mail::MailServer,
     people::{PASSWORD, accept, invite, join, row_of, set_up, shown_link, sign_in},
     process::recovery_link,
@@ -27,6 +28,8 @@ enum Who {
     /// Also someone who is not signed in.
     Anyone,
     EveryMember,
+    /// A Role and those above it, for an Extension's page, which the ADR does not list.
+    AtLeast(&'static str),
     /// Those with a tick in the line of the ADR's table that starts with this.
     Those(&'static str),
 }
@@ -45,8 +48,12 @@ const OWN_NOTIFICATIONS: Who = Who::Those("Set their own notification preference
 
 impl Who {
     fn may(self, role: &str) -> bool {
-        let Self::Those(right) = self else {
-            return true;
+        const ROLES: [&str; 4] = ["Viewer", "Contributor", "Admin", "Owner"];
+        let rank = |role| ROLES.iter().position(|it| *it == role).unwrap();
+        let right = match self {
+            Self::Those(right) => right,
+            Self::AtLeast(least) => return rank(role) >= rank(least),
+            Self::Anyone | Self::EveryMember => return true,
         };
         let cells = |line: &'static str| line.split('|').map(str::trim).collect::<Vec<_>>();
         let mut table = ADR.lines().filter(|line| line.starts_with('|')).map(cells);
@@ -203,6 +210,17 @@ const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
 /// For programs, which have no Role.
 const OUTSIDE_CALL: &str = "ANY /api/{*address}";
 
+/// What the Extension of these tests adds, beside what [`pages`] has of it, which
+/// [`each_role_sends_the_forms_of_an_extension_or_is_refused`] tries, each with its button. Another server calls the
+/// last.
+const BILLING: Who = Who::AtLeast("Admin");
+#[rustfmt::skip]
+const EXTENSION_FORMS: [(&str, Who, &str); 2] = [
+    ("POST /billing", BILLING, "Choose plan"),
+    ("POST /billing/pay", BILLING, "Pay"),
+];
+const EXTENSION_CALL: &str = "POST /hooks/paid";
+
 /// Every page, at an address where it has something to show.
 #[rustfmt::skip]
 async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, Who, String)> {
@@ -248,6 +266,11 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /organisation/self-health", RUN_INSTALLATION, "/organisation/self-health".to_owned()),
         ("GET /account", Who::EveryMember, "/account".to_owned()),
         ("GET /account/2fa", Who::EveryMember, "/account/2fa".to_owned()),
+        ("GET /plans", Who::Anyone, "/plans".to_owned()),
+        ("GET /welcome", Who::EveryMember, "/welcome".to_owned()),
+        ("GET /billing", BILLING, "/billing".to_owned()),
+        ("GET /billing/{invoice}", BILLING, "/billing/1".to_owned()),
+        ("GET /installation/plans", RUN_INSTALLATION, "/installation/plans".to_owned()),
     ]
 }
 
@@ -309,7 +332,7 @@ fn typed(fields: Typed) -> impl Iterator<Item = (String, String)> {
 
 #[tokio::test]
 async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing_else() {
-    let server = TestServer::start().await;
+    let server = TestServer::start_with_extension(TestExtension::new()).await;
     let (mut amira, _) = set_up(&server).await;
     let sdk = Sdk::new(&create_project(&mut amira, "Shop").await);
     let event = json!({ "message": "It broke", "release": "1.0.0" });
@@ -328,6 +351,8 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(STEPS.iter().map(|step| (step.0, step.1)))
         .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
         .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
+        .chain(EXTENSION_FORMS.map(|(route, who, _)| (route, who)))
+        .chain([(EXTENSION_CALL, Who::Anyone)])
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
@@ -479,6 +504,49 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
             .submit(&account, "Leave Organisation", &fields)
             .await;
         left.shows("You have left.");
+    }
+}
+
+#[tokio::test]
+async fn each_role_sends_the_forms_of_an_extension_or_is_refused() {
+    let server = TestServer::start_with_extension(TestExtension::new()).await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    let billing = amira.open("/billing").await;
+    let client = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap();
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let mut browser = join(&server, &mut amira, (role, &email), &stored).await;
+        let own = browser.open("/welcome").await;
+        for (route, who, button) in EXTENSION_FORMS {
+            let (action, form) = billing.form(button);
+            assert_eq!(route_of(server.routes(), "POST", &action), route);
+            let refused = send(&mut visitor, &sign_in, &action, form.clone()).await;
+            assert_eq!(refused.address, "/sign-in", "{route}");
+            let token = own.field("form_token").attributes["value"].clone();
+            let mut form = form;
+            form.insert("form_token".to_owned(), token);
+            form.insert("plan".to_owned(), "large".to_owned());
+            let body = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(&form)
+                .finish();
+            let sent = client
+                .post(server.url(&action))
+                .header("cookie", browser.cookie_header())
+                .header("origin", server.origin())
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(body)
+                .send()
+                .await
+                .unwrap();
+            let expected = if who.may(role) { 303 } else { 403 };
+            assert_eq!(sent.status(), expected, "{role}: {route}");
+        }
     }
 }
 

@@ -43,6 +43,19 @@ jobs:
       - name: Live SDKs
         run: cargo test --locked live::check -- --ignored
 
+  # A form on an Extension's page that leads to another site, in Chromium, Firefox and WebKit in Docker.
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Browsers
+        run: "cargo test --locked browsers:: -- --ignored"
+
   # Warder's own TLS, with a certificate authority for tests in Docker.
   certificates:
     runs-on: ubuntu-24.04

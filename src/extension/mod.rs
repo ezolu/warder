@@ -5,6 +5,7 @@
 
 mod handle;
 mod jobs;
+pub(crate) mod pages;
 pub(crate) mod tables;
 
 use std::{fmt, future::Future, pin::Pin, sync::Arc};
@@ -13,14 +14,15 @@ pub(crate) use self::jobs::Jobs;
 pub use self::{
     handle::{Change, Core, Message, Reading},
     jobs::{Job, Next},
+    pages::{Access, Link, Markup, Method, Pages, PagesError, Reply, Request, User},
     tables::{Migration, Tables, TablesError},
 };
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
-/// further methods that add nothing by default, and what later becomes of it too, such as the pages that it adds and what
-/// it puts into the core's, the switch for many Organisations and closing an Organisation.
+/// further methods that add nothing by default, as are its pages, and what later becomes of it too, such as what it puts
+/// into the core's pages, the switch for many Organisations and closing an Organisation.
 pub trait Extension: Send + Sync + 'static {
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
@@ -97,6 +99,13 @@ pub trait Extension: Send + Sync + 'static {
         let _ = (core, arguments);
         let name = name.to_owned();
         Box::pin(async move { Err(format!("there is no command {name}")) })
+    }
+
+    /// The pages that it adds (ADR 0019), which look and behave like the core's: it renders the middle of each, and the
+    /// core checks who may open it, puts the frame around it and builds its links. It is asked once, as the server starts,
+    /// before anything else; the server does not start if an address is one of the core's. By default there are none.
+    fn pages(&self) -> Pages {
+        Pages::new()
     }
 
     /// Deletes what it keeps about the Project with the id `project`, which is being purged (ADR 0013), in the

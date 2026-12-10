@@ -8,12 +8,14 @@
 //!   the room for it, `setting_aside` those about envelopes and disks that fail, `self_health` those about whether Warder itself is well, `issues` those about Events and what becomes of them, `events` those about the page of one Event,
 //!   `finding` those about the lists of Issues and the search in them, `triaging` those about the preview and the breakdown of Tags, `resolving` those about what becomes of an Issue and its history, `muting` those about Mutes and how they end, `selecting` those about acting on many Issues at once, `labelling` those about Labels, `dashboard` those about the Dashboard, `cron_monitors` those about Check-ins and Cron Monitors, `cron_settings` those about what people do with a Cron Monitor on its page, `schedules` those about when the next run is expected, `judging` those about what becomes of each run, `failing` those about the Issues of Cron Monitors, `logs` those about Logs,
 //!   `searching` those about the search for them, `counting` those about the counts beside them,
-//!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent, `extending` those about an Extension that a binary built on the core passes, and `adding` those about the tables, commands and jobs that it adds. `channels` holds those about Channels and where they may lead, with a network of their own, `alerting` those about Alert rules and the Notifications that they send, `chat` those about Slack, Mattermost, Discord, Telegram and Teams, `emails` those about email Channels, and `waiting` those about Channels that fail and wait alone. `recovery` holds those about `warder recover`,
+//!   `traces` those about Events and Logs of the same trace, `patterns` those about the Patterns view, `streaming` those about the Stream view, `saving` those about saved searches, and `captures` those that send again what real SDKs sent, `extending` those about an Extension that a binary built on the core passes, `adding` those about the tables, commands and jobs that it adds, and `adding_pages` those about the pages that it adds. `channels` holds those about Channels and where they may lead, with a network of their own, `alerting` those about Alert rules and the Notifications that they send, `chat` those about Slack, Mattermost, Discord, Telegram and Teams, `emails` those about email Channels, and `waiting` those about Channels that fail and wait alone. `recovery` holds those about `warder recover`,
 //!   which run the built binary against such a server. `resetting` holds those about email and the link to
 //!   set a new password that Warder sends by it, with a mail server of their own.
 //! - `certificates`: TLS that Warder serves itself. Most need a certificate authority in Docker, and run only
 //!   when asked.
 //! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
+//! - `browsers`: real browsers in Docker, which send a form on an Extension's page that leads to another site. They run
+//!   only when asked.
 //! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, commands and what an idle server does.
@@ -32,9 +34,11 @@
 
 mod account;
 mod adding;
+mod adding_pages;
 mod alerting;
 mod archiving;
 mod backups;
+mod browsers;
 mod budget;
 mod captures;
 mod certificates;

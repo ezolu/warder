@@ -86,6 +86,21 @@ impl TestServer {
         Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
     }
 
+    /// The same, for people who open it at `base_url`, through a proxy that the test stands for.
+    pub async fn start_at_with_extension(
+        base_url: &'static str,
+        extension: Arc<dyn Extension>,
+    ) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            extension,
+            ..Host::plain()
+        };
+        let smtp = Vec::new();
+        Self::start_on(data_dir, clock, Some(base_url), smtp, None, nowhere(), host).await
+    }
+
     /// The same, on `data_dir`, which may hold what another left, with a clock that starts at the time that it really is.
     pub async fn start_in_with_extension(data_dir: TempDir, extension: Arc<dyn Extension>) -> Self {
         let clock = ManualClock::new(jiff::Timestamp::now());

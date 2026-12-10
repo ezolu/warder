@@ -245,3 +245,7 @@ _Avoid_: invite link (the link is how an Invitation is delivered)
 **Extension**:
 What another binary built on Warder's core passes to it, to answer the core's questions and add its own tables, pages, commands and jobs.
 _Avoid_: plugin, module, hook
+
+**Outside call**:
+A request from another server, such as an SDK or a payment provider, to an address that is registered as one. It has no session and needs no form token, and only its handler checks who sent it.
+_Avoid_: webhook (that is what a Channel sends)

@@ -3,3 +3,6 @@
 <title>{{ title }} · Warder</title>
 <link rel="icon" href="{{ visit.asset("logo.svg") }}" type="image/svg+xml">
 <link rel="stylesheet" href="{{ visit.asset("app.css") }}">
+{%- if let Some(stylesheet) = stylesheet %}
+<link rel="stylesheet" href="{{ stylesheet }}">
+{%- endif %}

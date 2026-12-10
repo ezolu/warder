@@ -171,6 +171,7 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     );
     let server = serve(App {
         mailer: None,
+        added: Arc::new(crate::pages::Added::none()),
         clock: clock.clone(),
         links,
         channels,

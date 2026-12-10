@@ -15,7 +15,10 @@ use super::{
     access::FORM_TOKEN, account::PAGE as ACCOUNT, assets, date, failure::Failure,
     members::PAGE as MEMBERS, projects::OpenProject, theme::Theme, visit::Visit,
 };
-use crate::people::{Member, Role};
+use crate::{
+    links::Link,
+    people::{Member, Role},
+};
 
 /// The link in the side rail that the page belongs to.
 #[derive(Clone, Copy)]
@@ -67,6 +70,8 @@ struct SignedIn<'a> {
     section: Option<Section<'a>>,
     title: &'a str,
     middle: &'a str,
+    /// The Extension's, on its own pages.
+    stylesheet: Option<&'a Link>,
 }
 
 impl<'a> SignedIn<'a> {
@@ -86,6 +91,8 @@ struct Split<'a> {
     title: &'a str,
     intro: &'a str,
     middle: &'a str,
+    /// The Extension's, on its own pages.
+    stylesheet: Option<&'a Link>,
 }
 
 #[derive(Template)]
@@ -104,13 +111,25 @@ pub fn signed_in(
     title: &str,
     middle: &impl Template,
 ) -> Result<Response, Failure> {
-    let middle = &middle.render()?;
+    signed_in_around(visit, member, section, title, &middle.render()?, None)
+}
+
+/// The same around a middle that is drawn already, with `stylesheet` after the core's.
+pub fn signed_in_around(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section<'_>>,
+    title: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
     let page = SignedIn {
         visit,
         member,
         section,
         title,
         middle,
+        stylesheet,
     };
     finish(visit, &page)
 }
@@ -140,6 +159,7 @@ pub fn signed_in_with_last(
         section,
         title,
         middle,
+        stylesheet: None,
     };
     let mut start = page.render()?;
     // Nothing after it comes from a person or an SDK, and it is escaped in what does.
@@ -162,12 +182,23 @@ pub fn split(
     intro: &str,
     middle: &impl Template,
 ) -> Result<Response, Failure> {
-    let middle = &middle.render()?;
+    split_around(visit, title, intro, &middle.render()?, None)
+}
+
+/// The same around a middle that is drawn already, with `stylesheet` after the core's.
+pub fn split_around(
+    visit: &Visit,
+    title: &str,
+    intro: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
     let page = Split {
         visit,
         title,
         intro,
         middle,
+        stylesheet,
     };
     finish(visit, &page)
 }

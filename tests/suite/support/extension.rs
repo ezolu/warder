@@ -6,13 +6,14 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
+use askama::Template;
 use jiff::{SignedDuration, Timestamp};
 use tokio::sync::{oneshot, watch};
 use warder::{
     extension::{
-        Answer, Argument, Asked, Category, Change, CommandAnswer, CommandInfo, Core, Extension,
-        Job, Limits, LimitsAnswer, Member, Message, Migration, Next, Ready, Reason, Refusal, Role,
-        Scope, Tables, Unreadable,
+        Access, Answer, Argument, Asked, Category, Change, CommandAnswer, CommandInfo, Core,
+        Extension, Job, Limits, LimitsAnswer, Member, Message, Migration, Next, Pages, Ready,
+        Reason, Refusal, Reply, Request, Role, Scope, Tables, Unreadable,
     },
     storage::Error,
 };
@@ -62,6 +63,10 @@ pub struct TestExtension {
     /// What the server that runs with it handed over.
     core: Mutex<Option<Core>>,
     reminders: Arc<Reminders>,
+    /// Where its form for paying leads.
+    pay_site: String,
+    /// What other servers called it with: who was signed in, and what was sent.
+    calls: Arc<Mutex<Vec<(bool, String)>>>,
 }
 
 impl TestExtension {
@@ -77,7 +82,21 @@ impl TestExtension {
             migrations: &MIGRATIONS,
             core: Mutex::default(),
             reminders: Arc::default(),
+            pay_site: PAY_SITE.to_owned(),
+            calls: Arc::default(),
         })
+    }
+
+    /// One whose form for paying leads to `site`.
+    pub fn paying_at(site: &str) -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.pay_site = site.to_owned();
+        Arc::new(extension)
+    }
+
+    /// What other servers called it with, each as whether someone was signed in and what was sent, and forgets it.
+    pub fn calls(&self) -> Vec<(bool, String)> {
+        std::mem::take(&mut lock(&self.calls))
     }
 
     /// One whose tables have `prefix` and `migrations`.
@@ -211,6 +230,10 @@ impl Extension for TestExtension {
         Box::pin(remind(core, arguments))
     }
 
+    fn pages(&self) -> Pages {
+        pages(&self.pay_site, self.calls.clone())
+    }
+
     fn purge_project(&self, change: &Change<'_>, project: i64) -> Result<(), Error> {
         change.execute(
             "DELETE FROM test_reminders WHERE project_id = ?1",
@@ -219,6 +242,172 @@ impl Extension for TestExtension {
         change.execute("DELETE FROM test_notes WHERE project_id = ?1", [project])?;
         Ok(())
     }
+}
+
+/// Where it sends those who pay, unless it is told otherwise.
+pub const PAY_SITE: &str = "https://pay.example.com";
+
+/// What another server has to send along to call it.
+pub const SIGNATURE: &str = "signed-by-the-provider";
+
+/// Its stylesheet, which only its own pages load.
+pub const STYLESHEET: &str = ".plan { font-weight: 600; }\n";
+
+/// Its icons.
+pub const ICONS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg">
+<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l4-2 4 2 4-2 4 2V2"/></symbol>
+</svg>
+"#;
+
+/// A page of each kind: one for anyone, for any User who is signed in, for an Admin and above, for an Operator, and one
+/// that another server calls. The page of billing has a form that leads back to it, and one that leads to `pay_site`.
+fn pages(pay_site: &str, calls: Arc<Mutex<Vec<(bool, String)>>>) -> Pages {
+    let to_pay = format!("{pay_site}/checkout");
+    Pages::new()
+        .stylesheet(STYLESHEET)
+        .icons(ICONS)
+        .forms_lead_to(pay_site)
+        .get("/plans", Access::Anyone, async |request: Request| {
+            let may_bill = request.member().is_some_and(|it| it.role >= Role::Admin);
+            let middle = Plans {
+                request: &request,
+                may_bill,
+            };
+            let middle = middle.render().unwrap();
+            Reply::split(
+                "Plans",
+                "Choose how long Warder keeps what it is sent.",
+                middle,
+            )
+        })
+        .get("/welcome", Access::SignedIn, async |request: Request| {
+            let user = request.user().unwrap();
+            let middle = Heading {
+                title: "Welcome",
+                text: &format!("Hello, {}.", user.name),
+            };
+            Reply::signed_in("Welcome", middle.render().unwrap())
+        })
+        .get(
+            "/billing",
+            Access::Member(Role::Admin),
+            async |request: Request| billing(&request, request.query("chosen"), 200),
+        )
+        .post(
+            "/billing",
+            Access::Member(Role::Admin),
+            async |request: Request| match request.field("plan") {
+                Some(plan @ ("small" | "large")) => {
+                    let address = format!("/billing?chosen={plan}");
+                    Reply::redirect(request.in_organisation(&address))
+                }
+                _ => billing(&request, None, 422),
+            },
+        )
+        .post(
+            "/billing/pay",
+            Access::Member(Role::Admin),
+            move |request: Request| {
+                // A site that it did not list, if it is asked for.
+                let to_pay = match request.field("to") {
+                    Some("elsewhere") => "https://elsewhere.example.com/checkout".to_owned(),
+                    _ => to_pay.clone(),
+                };
+                async move { Reply::to_site(&to_pay) }
+            },
+        )
+        .get(
+            "/billing/{invoice}",
+            Access::Member(Role::Admin),
+            async |request: Request| {
+                if request.parameter("invoice") != Some("1") {
+                    return Reply::not_found();
+                }
+                let middle = Heading {
+                    title: "Invoice 1",
+                    text: "Nothing to pay.",
+                };
+                Reply::signed_in("Invoice 1", middle.render().unwrap())
+            },
+        )
+        .get(
+            "/installation/plans",
+            Access::Operator,
+            async |request: Request| {
+                assert!(request.is_operator());
+                let middle = Heading {
+                    title: "Plans of the installation",
+                    text: "Two plans.",
+                };
+                Reply::signed_in("Plans of the installation", middle.render().unwrap())
+            },
+        )
+        .post(
+            "/hooks/paid",
+            Access::OutsideCall,
+            move |request: Request| {
+                let calls = calls.clone();
+                async move {
+                    if request.header("x-signature") != Some(SIGNATURE) {
+                        return Reply::plain(401, "text/plain", "not signed\n");
+                    }
+                    let sent = String::from_utf8(request.body().to_vec()).unwrap();
+                    lock(&calls).push((request.is_signed_in() || request.member().is_some(), sent));
+                    Reply::plain(200, "text/plain", "ok\n")
+                }
+            },
+        )
+}
+
+fn billing(request: &Request, chosen: Option<&str>, status: u16) -> Reply {
+    let middle = Billing { request, chosen }.render().unwrap();
+    Reply::signed_in("Billing", middle).with_status(status)
+}
+
+#[derive(Template)]
+#[template(
+    ext = "html",
+    source = r#"<p>{% if let Some(user) = request.user() %}Signed in as {{ user.name }}.{% else %}Not signed in.{% endif %}</p>
+<ul><li class="plan">Small</li><li class="plan">Large</li></ul>
+{%- if may_bill %}
+<a href="{{ request.in_organisation("/billing") }}">Billing</a>
+{%- endif %}"#
+)]
+struct Plans<'a> {
+    request: &'a Request,
+    /// Only those who may open the billing see the link to it.
+    may_bill: bool,
+}
+
+#[derive(Template)]
+#[template(ext = "html", source = "<h1>{{ title }}</h1>\n<p>{{ text }}</p>")]
+struct Heading<'a> {
+    title: &'a str,
+    text: &'a str,
+}
+
+#[derive(Template)]
+#[template(
+    ext = "html",
+    source = r#"<h1>{{ request.own_icon("receipt") }}Billing</h1>
+{%- if let Some(chosen) = chosen %}
+<p class="banner" data-variant="success">You chose the {{ chosen }} plan.</p>
+{%- endif %}
+<form method="post" action="{{ request.in_organisation("/billing") }}">
+{{ request.form_token() }}
+<label for="plan">Plan</label>
+<input id="plan" name="plan" value="">
+<button type="submit">Choose plan</button>
+</form>
+<form method="post" action="{{ request.in_organisation("/billing/pay") }}">
+{{ request.form_token() }}
+<button type="submit">{{ request.icon("chevron-right") }}Pay</button>
+</form>
+<a href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a>"#
+)]
+struct Billing<'a> {
+    request: &'a Request,
+    chosen: Option<&'a str>,
 }
 
 /// Its tables, in which it keeps reminders and notes about Projects.

@@ -4,13 +4,13 @@
 use std::sync::LazyLock;
 
 use axum::{
-    extract::Path,
+    extract::{Path, State},
     http::header,
     response::{IntoResponse, Response},
 };
 use sha2::{Digest, Sha256};
 
-use super::failure::Failure;
+use super::{App, failure::Failure};
 use crate::people::hex;
 
 struct Asset {
@@ -72,12 +72,16 @@ pub fn address(file: &str) -> String {
     format!("/assets/{}", asset.expect("a file in the list above").name)
 }
 
-pub async fn serve(Path(name): Path<String>) -> Result<Response, Failure> {
+/// One of the core's files, or of the Extension's.
+pub async fn serve(State(app): State<App>, Path(name): Path<String>) -> Result<Response, Failure> {
     let asset = ASSETS.iter().find(|asset| asset.name == name);
-    let asset = asset.ok_or(Failure::NotFound)?;
+    let asset = asset.map(|asset| (asset.media_type, asset.content));
+    let (media_type, content) = asset
+        .or_else(|| app.added.asset(&name))
+        .ok_or(Failure::NotFound)?;
     let headers = [
-        (header::CONTENT_TYPE, asset.media_type),
+        (header::CONTENT_TYPE, media_type),
         (header::CACHE_CONTROL, "public, max-age=31536000, immutable"),
     ];
-    Ok((headers, asset.content).into_response())
+    Ok((headers, content).into_response())
 }

@@ -7,6 +7,7 @@ use serde_json::json;
 use crate::support::{
     authenticator::{Authenticator, recovery_codes, set_up_2fa},
     browser::{Browser, Page},
+    extension::{PAY_SITE, TestExtension},
     get,
     mail::MailServer,
     people::{AMIRA, PASSWORD, invite, set_up, shown_link},
@@ -816,6 +817,9 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
     }
     pages.push(account);
     pages.push(visitor.open(&format!("{path}/invitations/ended")).await);
+    if server.routes().iter().any(|route| route == "GET /billing") {
+        pages.extend(pages_of_the_extension(&mut browser, &mut visitor, path).await);
+    }
     pages.push(members);
     pages.extend(wrong_mute);
     pages.extend(many);
@@ -879,6 +883,30 @@ async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Pa
         wrong,
         dashboard,
     ]);
+    pages
+}
+
+/// The addresses of the pages that [`TestExtension`] adds.
+const OF_THE_EXTENSION: [&str; 4] = ["/plans", "/welcome", "/billing", "/installation/plans"];
+
+/// Those that [`TestExtension`] adds, for someone signed out and for Amira in `browser`.
+async fn pages_of_the_extension(
+    browser: &mut Browser,
+    visitor: &mut Browser,
+    path: &str,
+) -> Vec<Page> {
+    let mut pages = vec![visitor.open(&format!("{path}/plans")).await];
+    for address in OF_THE_EXTENSION.iter().chain(&["/billing/1", "/billing/2"]) {
+        pages.push(browser.open(&format!("{path}{address}")).await);
+    }
+    let billing = browser.open(&format!("{path}/billing")).await;
+    for plan in ["large", "huge"] {
+        pages.push(
+            browser
+                .submit(&billing, "Choose plan", &[("plan", plan)])
+                .await,
+        );
+    }
     pages
 }
 
@@ -988,7 +1016,8 @@ async fn behind_a_proxy_every_link_and_form_keeps_the_path_of_the_base_url() {
 
 #[tokio::test]
 async fn pages_only_use_files_of_their_own_and_a_script_only_where_it_is_needed() {
-    has_what_every_page_needs(&TestServer::start().await, None).await;
+    let server = TestServer::start_with_extension(TestExtension::new()).await;
+    has_what_every_page_needs(&server, None).await;
     let mut mail = MailServer::start();
     let server = TestServer::start_with_mail(&mail).await;
     has_what_every_page_needs(&server, Some(&mut mail)).await;
@@ -1009,6 +1038,19 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
         let policy = match script.is_some() {
             true => format!("{policy}; script-src 'self'; connect-src 'self'"),
             false => policy.to_owned(),
+        };
+        // Forms on the Extension's own pages may lead to the site that it lists, and nowhere else.
+        let path = page.address.split('?').next().unwrap();
+        let is_extensions = page.status != 404
+            && OF_THE_EXTENSION
+                .iter()
+                .any(|it| path == *it || path.starts_with(&format!("{it}/")));
+        let policy = match is_extensions {
+            true => policy.replace(
+                "form-action 'self'",
+                &format!("form-action 'self' {PAY_SITE}"),
+            ),
+            false => policy,
         };
         assert_eq!(page.headers["content-security-policy"], policy);
         assert_eq!(page.headers["x-content-type-options"], "nosniff");

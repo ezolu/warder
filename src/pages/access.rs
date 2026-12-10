@@ -39,6 +39,8 @@ pub enum Access {
     /// Any User who is signed in, also one whose Organisation requires 2FA and who still has to set it up. Only for
     /// doing that and for signing out: every other rule sends them to set it up first.
     BeforeTwoFactor,
+    /// Any User who is signed in. Whoever has to set up 2FA is sent to do that first.
+    SignedIn,
     /// A Member with this Role or one above it. The handler can ask for the `Member`.
     Member(Role),
     /// The same, for what changes the Project named `{project}` in the address, or what it holds. It is refused while the
@@ -59,7 +61,8 @@ pub enum Access {
 
 /// The addresses Warder answers, each with who may open it.
 pub struct Routes {
-    app: App,
+    /// `None` while the addresses are only listed.
+    app: Option<App>,
     router: Router<App>,
     /// Each as `GET /projects/{project}/settings`.
     added: Vec<String>,
@@ -68,7 +71,16 @@ pub struct Routes {
 impl Routes {
     pub fn new(app: App) -> Self {
         Self {
-            app,
+            app: Some(app),
+            router: Router::new(),
+            added: Vec::new(),
+        }
+    }
+
+    /// Lists what is added and answers nothing, to find out which addresses there are before a server starts.
+    pub fn listing() -> Self {
+        Self {
+            app: None,
             router: Router::new(),
             added: Vec::new(),
         }
@@ -81,8 +93,10 @@ impl Routes {
         access: Access,
         handler: impl Handler<T, App>,
     ) -> Self {
-        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        self.add("GET", address, routing::get(handler).route_layer(guard))
+        self.add("GET", address, |app| {
+            let guard = middleware::from_fn_with_state((app, access), guard);
+            routing::get(handler).route_layer(guard)
+        })
     }
 
     /// Adds what a form is sent to. The form must carry this browser's token and come from Warder,
@@ -93,8 +107,10 @@ impl Routes {
         access: Access,
         handler: impl Handler<T, App>,
     ) -> Self {
-        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        self.add("POST", address, routing::post(handler).route_layer(guard))
+        self.add("POST", address, |app| {
+            let guard = middleware::from_fn_with_state((app, access), guard);
+            routing::post(handler).route_layer(guard)
+        })
     }
 
     /// Adds an address whose handler answers every method itself, for programs that could not read
@@ -105,18 +121,27 @@ impl Routes {
         access: Access,
         handler: impl Handler<T, App>,
     ) -> Self {
-        let guard = middleware::from_fn_with_state((self.app.clone(), access), guard);
-        // A handler for any method is the fallback, which `route_layer` leaves out.
-        self.add("ANY", address, routing::any(handler).layer(guard))
+        self.add("ANY", address, |app| {
+            let guard = middleware::from_fn_with_state((app, access), guard);
+            // A handler for any method is the fallback, which `route_layer` leaves out.
+            routing::any(handler).layer(guard)
+        })
     }
 
     #[expect(
         clippy::disallowed_methods,
         reason = "this is the one place, and each caller puts a guard in front"
     )]
-    fn add(mut self, method: &str, address: &str, guarded: MethodRouter<App>) -> Self {
+    fn add(
+        mut self,
+        method: &str,
+        address: &str,
+        guarded: impl FnOnce(App) -> MethodRouter<App>,
+    ) -> Self {
         self.added.push(format!("{method} {address}"));
-        self.router = self.router.route(address, guarded);
+        if let Some(app) = &self.app {
+            self.router = self.router.route(address, guarded(app.clone()));
+        }
         self
     }
 
@@ -132,20 +157,18 @@ impl Routes {
         reason = "these add no address of their own"
     )]
     pub fn into_router(self) -> Router {
+        let app = self.app.expect("routes that answer");
         let routes = self
             .router
             .fallback(async || Failure::NotFound)
             .method_not_allowed_fallback(async || Failure::NotFound)
             // Around everything, so that it also draws the page for an unknown address.
-            .layer(middleware::from_fn_with_state(
-                self.app.clone(),
-                draw_failure,
-            ))
-            .with_state(self.app.clone());
+            .layer(middleware::from_fn_with_state(app.clone(), draw_failure))
+            .with_state(app.clone());
         // A layer runs after its own router has chosen a route, so the path is cut in an outer one.
         Router::new()
             .fallback_service(routes)
-            .layer(middleware::from_fn_with_state(self.app, cut_base_path))
+            .layer(middleware::from_fn_with_state(app, cut_base_path))
     }
 }
 
