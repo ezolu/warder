@@ -218,6 +218,30 @@ impl TestServer {
         .await
     }
 
+    /// The same, built on the core with `extension`.
+    pub async fn start_with_outbound_mail_and_extension(
+        outbound: Outbound,
+        mail: &MailServer,
+        extension: Arc<dyn Extension>,
+    ) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            extension,
+            ..Host::plain()
+        };
+        let smtp = mail.settings();
+        Self::start_on(data_dir, clock, None, smtp, None, outbound, host).await
+    }
+
+    /// The same, in an empty network.
+    pub async fn start_with_mail_and_extension(
+        mail: &MailServer,
+        extension: Arc<dyn Extension>,
+    ) -> Self {
+        Self::start_with_outbound_mail_and_extension(nowhere(), mail, extension).await
+    }
+
     async fn start_new(base_url: Option<&'static str>, smtp: Settings) -> Self {
         let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
         let data_dir = tempfile::tempdir().unwrap();

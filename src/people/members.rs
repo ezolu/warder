@@ -165,7 +165,7 @@ impl People {
             if found.is_last_owner(transaction, &asker.organisation)? {
                 return Err(ManageError::LastOwner);
             }
-            found.delete(transaction, keeps_users)?;
+            found.delete(transaction, asker.organisation.id, keeps_users)?;
             Ok(found)
         };
         let found = self.write(remove).await?;
@@ -243,7 +243,7 @@ impl People {
             if found.is_last_owner(transaction, &organisation)? {
                 return Err(LeaveError::LastOwner);
             }
-            found.delete(transaction, keeps_users)?;
+            found.delete(transaction, organisation.id, keeps_users)?;
             Ok::<_, LeaveError>(found)
         };
         let found = self.write(leave).await?;
@@ -312,15 +312,25 @@ impl Found {
 
     /// Deletes the Member. What they did keeps their id and the name that they had, so it needs no change. The Channels
     /// that email them send nothing from now on, what waits for them neither, and they say that they need a new recipient
-    /// (ADR 0023).
+    /// (ADR 0023). So does the confirmation of their address, if it was confirmed as another address of the Organisation.
     ///
     /// Unless `keeps_user`, their User goes too, and with that their sessions and their links to set a password. Where
     /// there are many Organisations it stays, even if it was their last one (ADR 0017): it is the sign-in for the others,
     /// and none may delete it.
-    fn delete(&self, transaction: &Transaction<'_>, keeps_user: bool) -> rusqlite::Result<()> {
+    fn delete(
+        &self,
+        transaction: &Transaction<'_>,
+        organisation: i64,
+        keeps_user: bool,
+    ) -> rusqlite::Result<()> {
         transaction.execute(
             "DELETE FROM notifications WHERE channel_id IN (SELECT id FROM channels WHERE recipient_member = ?1)",
             [self.member],
+        )?;
+        crate::notifications::recipients::end_with_membership(
+            transaction,
+            organisation,
+            &self.email,
         )?;
         transaction.execute("DELETE FROM members WHERE id = ?1", [self.member])?;
         if !keeps_user {

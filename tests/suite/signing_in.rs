@@ -445,6 +445,71 @@ async fn channel_pages(browser: &mut Browser, settings: &Page) -> Vec<Page> {
     pages
 }
 
+/// The pages about an address that confirms where there are many Organisations, and those that its reader opens.
+async fn pages_of_addresses(
+    server: &TestServer,
+    org: &str,
+    browser: &mut Browser,
+    mail: &mut MailServer,
+) -> Vec<Page> {
+    let channels = browser
+        .open(&format!("{org}/projects/1/notifications"))
+        .await;
+    let fields = [
+        ("name", "Agency"),
+        ("to", "address"),
+        ("email", "alerts@example.net"),
+    ];
+    let asked = browser
+        .submit(&channels, "Add email Channel", &fields)
+        .await;
+    asked.shows("The address was asked to confirm.");
+    let request = loop {
+        let email = mail.next().await;
+        if email.recipient == "alerts@example.net" {
+            break email;
+        }
+    };
+    let mut lines = request.text.lines().filter(|line| line.starts_with("http"));
+    let mut next = || {
+        let link = lines.next().unwrap();
+        link.strip_prefix(server.origin()).unwrap().to_owned()
+    };
+    let (confirm, stop) = (next(), next());
+    let mut reader = Browser::new(server);
+    let asking = reader.open(&confirm).await;
+    let confirmed = reader.submit(&asking, "Yes, send them", &[]).await;
+    confirmed.shows("You’re confirmed");
+    let ended = reader.open(&confirm).await;
+    assert_eq!(ended.status, 410);
+    let stop_asking = reader.open(&stop).await;
+    let stopped = reader.submit(&stop_asking, "Stop emails", &[]).await;
+    stopped.shows("Emails stopped");
+    let stopped_before = reader.open(&stop).await;
+    let stopped_channel = browser.open(&channels.address).await;
+    stopped_channel.shows("Stopped by its recipient.");
+    let refused = browser
+        .submit(&channels, "Add email Channel", &fields)
+        .await;
+    assert_eq!(refused.status, 422);
+    let allowed = reader
+        .submit(&stopped_before, "Allow them again", &[])
+        .await;
+    allowed.shows("Emails allowed again");
+    vec![
+        asked,
+        asking,
+        confirmed,
+        ended,
+        stop_asking,
+        stopped,
+        stopped_before,
+        stopped_channel,
+        refused,
+        allowed,
+    ]
+}
+
 /// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
 /// has a mail server.
 async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
@@ -860,6 +925,9 @@ async fn all_pages_with(
         let ended = browser.open(link).await;
         assert_eq!(ended.status, 410);
         pages.extend([confirm, moved, ended]);
+        if is_many {
+            pages.extend(pages_of_addresses(server, &org, &mut browser, mail).await);
+        }
     }
     pages.push(account);
     pages.push(visitor.open(&format!("{path}/invitations/ended")).await);

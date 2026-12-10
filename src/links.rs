@@ -156,6 +156,23 @@ impl Links {
         self.of_installation(&format!("/account/email/{}", token.secret()))
     }
 
+    /// The page where the reader of an email address confirms that it may get an Organisation's Notifications. It needs
+    /// no sign-in.
+    pub fn confirm_emails(&self, token: &Token) -> Link {
+        self.of_installation(&format!("/emails/confirm/{}", token.secret()))
+    }
+
+    /// The page where the reader of an email address stops an Organisation's emails to it, with the token of its link,
+    /// and allows them again. It needs no sign-in.
+    pub fn stop_emails(&self, token: &str) -> Link {
+        self.of_installation(&format!("/emails/stop/{token}"))
+    }
+
+    /// Where the button to allow them again sends its form.
+    pub fn allow_emails(&self, token: &str) -> Link {
+        self.of_installation(&format!("/emails/allow/{token}"))
+    }
+
     /// `link` with the scheme and host in front, for where no browser adds them.
     pub fn with_origin(&self, link: &Link) -> String {
         format!("{}{link}", self.0.base.origin)

@@ -109,6 +109,15 @@ struct Split<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "frames/card.html")]
+struct Card<'a> {
+    visit: &'a Visit,
+    title: &'a str,
+    middle: &'a str,
+    stylesheet: Option<&'a Link>,
+}
+
+#[derive(Template)]
 #[template(path = "failure.html")]
 struct FailureText<'a> {
     visit: &'a Visit,
@@ -260,6 +269,19 @@ pub fn split_around(
         intro,
         middle,
         stylesheet,
+    };
+    finish(visit, &page)
+}
+
+/// A page for whoever follows a link in an email and may not use Warder, as the one that stops the emails to an address:
+/// a plain card, with `title` as its heading, and `middle` below it.
+pub fn card(visit: &Visit, title: &str, middle: &impl Template) -> Result<Response, Failure> {
+    let middle = middle.render()?;
+    let page = Card {
+        visit,
+        title,
+        middle: &middle,
+        stylesheet: None,
     };
     finish(visit, &page)
 }

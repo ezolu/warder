@@ -50,7 +50,7 @@ fn option(page: &Page, name: &str, text: &str) -> String {
 }
 
 /// A row on the page of Channels.
-fn row(page: &str, name: &str) -> String {
+pub fn row(page: &str, name: &str) -> String {
     let rows = page.split("<li>").skip(1);
     let mut rows = rows.filter(|row| row.contains(&format!("<b>{name}</b>")));
     rows.next()
@@ -331,7 +331,7 @@ async fn a_member_turns_off_the_organisations_notification_emails_but_not_those_
 }
 
 /// A mail server of a Channel's own, with TLS from the start, at `smtp.example.com` in `internet`.
-fn own_mail_server(internet: &Internet) -> MailServer {
+pub fn own_mail_server(internet: &Internet) -> MailServer {
     let tls = internet.certificate("smtp.example.com");
     let mail = MailServer::start_encrypted_by(Encryption::Tls, tls, String::new());
     internet.name("smtp.example.com", &[&["93.184.215.25"]]);
@@ -340,7 +340,7 @@ fn own_mail_server(internet: &Internet) -> MailServer {
 }
 
 /// The SMTP server of a Channel, with the user name and the password that [`own_mail_server`] wants.
-const OWN_SMTP: &str =
+pub const OWN_SMTP: &str =
     "smtps://warder:open%20sesame%2042@smtp.example.com/?from=alerts@example.com";
 
 #[tokio::test]

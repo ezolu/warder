@@ -34,6 +34,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
+pub(crate) use self::invitations::note_made;
 pub use self::{
     account::{AccountError, MemberProof, ProofError, Typed, Unproved},
     address_changes::{AddressChange, AwaitedChange, MoveError},

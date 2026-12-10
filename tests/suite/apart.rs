@@ -20,6 +20,7 @@ use crate::{
         browser::{Browser, Page, tags},
         extension::TestExtension,
         internet::{Internet, Receiver},
+        mail::MailServer,
         people::{PASSWORD, accept, row_of, shown_link, sign_in},
         sdk::{Answer, Sdk, envelope, event_id, log, open_until_it_shows},
         server::TestServer,
@@ -29,8 +30,16 @@ use crate::{
 
 /// A server that holds many Organisations: Acme, whose Owner is Amira, and Globex, whose Owner is Bo.
 async fn acme_and_globex() -> (TestServer, Created, Created) {
+    acme_and_globex_with(None).await
+}
+
+/// The same, with `mail` to send email through, if there is one.
+async fn acme_and_globex_with(mail: Option<&MailServer>) -> (TestServer, Created, Created) {
     let extension = TestExtension::of_many();
-    let server = TestServer::start_with_extension(extension.clone()).await;
+    let server = match mail {
+        Some(mail) => TestServer::start_with_mail_and_extension(mail, extension.clone()).await,
+        None => TestServer::start_with_extension(extension.clone()).await,
+    };
     let core = extension.core();
     let owner = new_owner("Amira Khan", "amira@example.com");
     let acme = core.create_organisation("Acme", owner).await.unwrap();
@@ -720,7 +729,8 @@ async fn crawl(
 
 #[tokio::test]
 async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
-    let (server, acme, globex) = acme_and_globex().await;
+    let mut mail = MailServer::start();
+    let (server, acme, globex) = acme_and_globex_with(Some(&mail)).await;
     let (mut amira, _) = sign_in(&server, "amira@example.com").await;
     let shop = sdk_in(&mut amira, &acme, "Storefront").await;
     let event = json!({ "message": "It broke at Acme", "release": "1.0.0" });
@@ -760,11 +770,27 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
         ("name", "Acme on call"),
         ("address", "https://example.com/"),
     ];
-    amira.submit(&page, "Add webhook Channel", &fields).await;
+    let added = amira.submit(&page, "Add webhook Channel", &fields).await;
+    // An address that waits until it confirms, which can be asked again.
+    let fields = [
+        ("name", "Acme agency"),
+        ("to", "address"),
+        ("email", "alerts@example.net"),
+    ];
+    let asked = amira.submit(&added, "Add email Channel", &fields).await;
+    asked.shows("The address was asked to confirm.");
+    mail.next().await;
     add_rule(&mut amira, &acme, 1).await;
-    invite(&server, &mut amira, &acme, "hana@example.com", "viewer").await;
-    let link = invite(&server, &mut amira, &acme, "cai@example.com", "viewer").await;
-    let (mut cai, _) = accept(&server, &link, "Cai Wu").await;
+    let mut links = Vec::new();
+    for email in ["hana@example.com", "cai@example.com"] {
+        let members = amira.open(&of(&acme, "/members")).await;
+        let fields = [("email", email), ("role", "viewer")];
+        let invited = amira.submit(&members, "Send Invitation", &fields).await;
+        invited.shows("Invitation emailed to");
+        let link = mail.next().await.link();
+        links.push(link.strip_prefix(server.origin()).unwrap().to_owned());
+    }
+    let (mut cai, _) = accept(&server, &links[1], "Cai Wu").await;
     set_up_2fa(&mut cai, &server).await;
     let project_logs = amira.open(&of(&acme, "/projects/1/logs?q=card")).await;
     amira
@@ -875,7 +901,7 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
 
 /// The routes outside any Organisation, which have no `/o/<id>` in front: the User's own, those for anyone, the Operator
 /// area, and outside calls.
-const OUTSIDE: [&str; 35] = [
+const OUTSIDE: [&str; 40] = [
     "GET /up",
     "GET /assets/{name}",
     "POST /organisation/notifications",
@@ -905,6 +931,11 @@ const OUTSIDE: [&str; 35] = [
     "POST /password/{link}",
     "GET /invitations/{link}",
     "POST /invitations/{link}",
+    "GET /emails/confirm/{link}",
+    "POST /emails/confirm/{link}",
+    "GET /emails/stop/{link}",
+    "POST /emails/stop/{link}",
+    "POST /emails/allow/{link}",
     "POST /sign-out",
     "POST /theme",
     "GET /plans",

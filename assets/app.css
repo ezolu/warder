@@ -320,7 +320,7 @@ button, .btn {
 .event-header, .stack-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 .app-main > main > .event-header { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border); }
 .steps { display: flex; flex-wrap: wrap; gap: .5rem; }
-.btn[aria-disabled=true] { border-color: var(--border) !important; background: transparent !important; color: var(--muted-foreground) !important; cursor: default; }
+.btn[aria-disabled=true], button:disabled { border-color: var(--border) !important; background: transparent !important; color: var(--muted-foreground) !important; cursor: default; }
 .event { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
 .event-main, .event-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
 .event .stack { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
@@ -562,6 +562,11 @@ details > .crumbs { margin-top: .5rem; }
 .rail-bottom { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; margin-top: auto; }
 .page-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
 .site-footer { padding-block: 1rem 1.5rem; }
+
+/* ---------- The card frame, for readers of an email who may not use Warder ---------- */
+
+.card-frame { display: grid; align-content: center; justify-items: center; gap: 1.5rem; min-height: 100vh; padding: 1.5rem 1rem 3rem; }
+.card-page { display: grid; gap: 1.25rem; width: 100%; max-width: 30rem; padding: 1.5rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--card); overflow-wrap: anywhere; }
 
 /* ---------- The split frame ---------- */
 

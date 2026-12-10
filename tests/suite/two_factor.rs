@@ -647,6 +647,9 @@ async fn until_they_have_set_it_up_they_can_do_nothing_else() {
         "/password",
         "/password/{link}",
         "/invitations/{link}",
+        "/emails/confirm/{link}",
+        "/emails/stop/{link}",
+        "/emails/allow/{link}",
         "/theme",
     ];
     let server = TestServer::start().await;

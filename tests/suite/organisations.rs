@@ -255,19 +255,28 @@ async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
         .unwrap();
     emails.push(check_links(&server, &mut amira, (PATH, &globex), mail.next().await).await);
 
-    // An Issue, to her and to an address that the mail server refuses, which stops its Channel.
-    let fields = [
-        ("name", "Gone"),
-        ("to", "address"),
-        ("email", "gone@example.com"),
-    ];
-    let added = amira.submit(&added, "Add email Channel", &fields).await;
-    added.shows("The Channel was added.");
+    // Other addresses, which are asked to confirm, and do through the link: one that the mail server refuses, which
+    // stops its Channel, and one that stops the emails later.
+    let mut added = added;
+    for (name, address) in [("Gone", "gone@example.com"), ("Desk", "desk@example.com")] {
+        let fields = [("name", name), ("to", "address"), ("email", address)];
+        added = amira.submit(&added, "Add email Channel", &fields).await;
+        added.shows("The address was asked to confirm.");
+        let request = mail.next().await;
+        let request = check_links(&server, &mut amira, (PATH, &globex), request).await;
+        let confirm = request.link();
+        let confirm = confirm.strip_prefix(server.origin()).unwrap();
+        let page = amira.open(confirm).await;
+        let confirmed = amira.submit(&page, "Yes, send them", &[]).await;
+        confirmed.shows("You’re confirmed");
+        emails.push(request);
+    }
     mail.reply_to("gone@example.com", Some("550 5.1.1 No such user"));
     let fields = [
         ("name", "Everything"),
         ("channel-1", "on"),
         ("channel-2", "on"),
+        ("channel-3", "on"),
     ];
     let ruled = amira.submit(&added, "Save new Alert rule", &fields).await;
     ruled.shows("The Alert rule was saved.");
@@ -279,10 +288,27 @@ async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
     let notifications = format!("{globex}/projects/1/notifications");
     open_until_it_shows(&mut amira, &notifications, waits).await;
     server.clock.advance(Duration::from_secs(60));
-    for _ in 0..2 {
+    let mut stop = None;
+    for _ in 0..3 {
         let email = mail.next().await;
+        if email.recipient == "desk@example.com" {
+            let mut lines = email.text.lines();
+            stop = lines
+                .find(|line| line.contains("/emails/stop/"))
+                .map(str::to_owned);
+        }
         emails.push(check_links(&server, &mut amira, (PATH, &globex), email).await);
     }
+    // The Owners are told when an address that had confirmed stops the emails.
+    let stop = stop.expect("a link to stop");
+    let stop = stop.strip_prefix(server.origin()).unwrap();
+    let mut reader = Browser::new(&server);
+    let page = reader.open(stop).await;
+    reader
+        .submit(&page, "Stop emails", &[])
+        .await
+        .shows("Emails stopped");
+    emails.push(check_links(&server, &mut amira, (PATH, &globex), mail.next().await).await);
 
     // An Invitation, and the deleted Project, of which Owners are told.
     let members = amira.open(&format!("{globex}/members")).await;
@@ -313,13 +339,15 @@ async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
         "The Channel Gone of Shop was stopped",
         "Join Globex on Warder",
         "deleted the Project Shop",
+        "Confirm Notifications from Warder",
+        "desk@example.com stopped the Notifications of Globex",
     ] {
         assert!(
             subjects.iter().any(|it| it.contains(kind)),
             "{kind} in {subjects:?}"
         );
     }
-    assert_eq!(emails.len(), 8);
+    assert_eq!(emails.len(), 12);
 }
 
 /// Checks that every link in `email` leads within Warder at `path`: into the Organisation at `organisation`, where it

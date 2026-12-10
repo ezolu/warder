@@ -23,11 +23,15 @@ use super::{
     wait_to_see,
 };
 use crate::{
+    extension::Limits,
     links::Link,
     notifications::{
         AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Recipient,
         Reconnect, Saved, Settings, TestState, To,
-        email::{LONGEST_SMTP, OwnSmtp},
+        email::{EmailSettings, LONGEST_SMTP},
+        recipients::{
+            Choosing, MOST_REQUESTS, NextRequest, Refused as NotAdmitted, Request, Unconfirmed,
+        },
         webhook::{Address, LONGEST_ADDRESS, Secret},
     },
     people::{LONGEST_NAME, Member, email_problem, name_problem, normal_email},
@@ -40,6 +44,8 @@ pub const PAGE: &str = "notifications";
 /// What was just done.
 enum Done {
     Added,
+    /// An address was asked to confirm.
+    Asked,
     Saved,
     Deleted,
     RuleSaved,
@@ -84,13 +90,6 @@ struct Problems {
     smtp: Option<&'static str>,
 }
 
-/// What was read from a form for an email Channel.
-struct ReadEmail {
-    name: String,
-    to: To,
-    smtp: Option<OwnSmtp>,
-}
-
 const MEMBER_GONE: &str = "This Member is no longer one. Choose another.";
 
 /// The fields of an email Channel.
@@ -104,9 +103,9 @@ struct EmailFields<'a> {
     is_address: bool,
     chosen: Option<i64>,
     members: &'a [Member],
-    member_problem: Option<&'static str>,
+    member_problem: Option<&'a str>,
     email: &'a str,
-    email_problem: Option<&'static str>,
+    email_problem: Option<&'a str>,
     smtp_problem: Option<&'static str>,
     /// Whether the installation can send email.
     can_email: bool,
@@ -191,6 +190,8 @@ struct Refused {
     kind: Kind,
     typed: Typed,
     problems: Problems,
+    /// About the recipient of an email Channel, beside the Member or the address that was chosen.
+    recipient_problem: Option<String>,
 }
 
 /// What was chosen for an Alert rule.
@@ -474,9 +475,12 @@ impl Notifications<'_> {
                 (None, Some(Recipient::Member { id, .. })) => (false, Some(*id), ""),
                 (None, _) => (false, None, ""),
             };
+        let recipient = refused.and_then(|it| it.recipient_problem.as_deref());
+        let member_problem = problem(|it| it.member).or(recipient.filter(|_| !is_address));
+        let email_problem = problem(|it| it.email).or(recipient.filter(|_| is_address));
         let all = [
             problem(|it| it.name),
-            problem(|it| it.email).filter(|_| is_address),
+            email_problem.filter(|_| is_address),
             problem(|it| it.smtp),
         ];
         EmailFields {
@@ -487,9 +491,9 @@ impl Notifications<'_> {
             is_address,
             chosen,
             members: &self.members,
-            member_problem: problem(|it| it.member),
+            member_problem,
             email,
-            email_problem: problem(|it| it.email),
+            email_problem,
             smtp_problem: problem(|it| it.smtp),
             can_email: self.can_email,
             has_own_smtp: channel.is_some_and(|it| it.has_own_smtp),
@@ -501,8 +505,54 @@ impl Notifications<'_> {
     fn lacks_recipient(&self, channel: &Channel) -> bool {
         matches!(
             channel.held_back,
-            Some(HeldBack::NeedsRecipient | HeldBack::TurnedOff)
+            Some(
+                HeldBack::NeedsRecipient
+                    | HeldBack::TurnedOff
+                    | HeldBack::Unconfirmed(_)
+                    | HeldBack::StoppedByRecipient { .. }
+            )
         )
+    }
+
+    /// What a Channel that waits for its address to confirm says about it.
+    fn waiting_for(&self, channel: &Channel, waiting: &Unconfirmed) -> String {
+        let address = self.recipient_of(channel);
+        let mut text = format!("Nothing is sent to {address} until its reader confirms.");
+        if let Some((by, at)) = &waiting.asked {
+            text.push_str(&format!(" {by} asked {}", date(at)));
+            match waiting.link_until {
+                Some(until) => {
+                    text.push_str(&format!(", and the link works until {}.", date(&until)))
+                }
+                None => text.push_str(", and the link no longer works."),
+            }
+        }
+        text
+    }
+
+    /// When the address of a Channel that waits can be asked again, if not now.
+    fn next_request(waiting: &Unconfirmed) -> Option<String> {
+        let most = MOST_REQUESTS;
+        match waiting.next {
+            NextRequest::Now => None,
+            NextRequest::At(at) => Some(format!(
+                "It can be asked again {}, up to {most} times in all until it confirms.",
+                date(&at)
+            )),
+            NextRequest::Never => Some(format!(
+                "It was asked {most} times, as often as it may be until it confirms. Its reader can still confirm from \
+                a link that works."
+            )),
+        }
+    }
+
+    fn may_ask(waiting: &Unconfirmed) -> bool {
+        matches!(waiting.next, NextRequest::Now)
+    }
+
+    /// Whether it was asked as often as it may be. Until then, the button to ask again is there, and it works once a day.
+    fn asked_enough(waiting: &Unconfirmed) -> bool {
+        matches!(waiting.next, NextRequest::Never)
     }
 
     fn needs_recipient(&self, channel: &Channel) -> bool {
@@ -653,7 +703,7 @@ impl Typed {
     }
 
     /// The name, recipient and SMTP server of an email Channel. The server may only be left out if it `may_lack_smtp`.
-    fn read_email(&self, may_lack_smtp: bool) -> Result<ReadEmail, Problems> {
+    fn read_email(&self, may_lack_smtp: bool) -> Result<EmailSettings, Problems> {
         let name = self.name.trim();
         let mut problems = Problems {
             name: name_problem(name),
@@ -683,7 +733,7 @@ impl Typed {
         let smtp = smtp.map_err(|problem| problems.smtp = Some(problem)).ok();
         match (to, smtp) {
             (Some(to), Some(smtp)) if problems.name.is_none() && problems.email.is_none() => {
-                Ok(ReadEmail {
+                Ok(EmailSettings {
                     name: name.to_owned(),
                     to,
                     smtp,
@@ -703,6 +753,7 @@ pub async fn page(
 ) -> Result<Response, Failure> {
     let news = match asked.done.as_str() {
         "added" => News::Done(Done::Added),
+        "asked" => News::Done(Done::Asked),
         "saved" => News::Done(Done::Saved),
         "deleted" => News::Done(Done::Deleted),
         "rule-saved" => News::Done(Done::RuleSaved),
@@ -773,28 +824,26 @@ pub async fn add(
     let kind = typed.kind().ok_or(Failure::NotFound)?;
     let (channels, project) = (&app.channels, &open.project);
     if kind == Kind::Email {
-        let mut problems = match typed.read_email(app.mailer.is_some()) {
+        let (problems, recipient_problem) = match typed.read_email(app.mailer.is_some()) {
             Ok(read) => {
-                let adding = channels.add_email(&member, project, read.name, read.to, read.smtp);
-                if adding.await? {
-                    return Ok(back(&app, &member, &open, "?done=added"));
+                let choosing = choosing(&app, &member, read.smtp.is_none()).await;
+                let adding = channels.add_email(&member, project, read, choosing);
+                match adding.await {
+                    Ok(asked) => return Ok(saved(&app, &member, &open, asked, "?done=added")),
+                    Err(refused) => (
+                        Problems::default(),
+                        Some(refused_problem(refused, &member)?),
+                    ),
                 }
-                Problems::default()
             }
-            Err(problems) => problems,
+            Err(problems) => (problems, None),
         };
-        if problems.member.is_none()
-            && problems.email.is_none()
-            && problems.name.is_none()
-            && problems.smtp.is_none()
-        {
-            problems.member = Some(MEMBER_GONE);
-        }
         let refused = Refused {
             channel: None,
             kind,
             typed,
             problems,
+            recipient_problem,
         };
         let news = News::Refused(Box::new(refused));
         return draw(&app, &visit, &member, &open, news).await;
@@ -822,6 +871,7 @@ pub async fn add(
             kind,
             typed,
             problems,
+            recipient_problem: None,
         })),
     };
     draw(&app, &visit, &member, &open, news).await
@@ -837,32 +887,31 @@ pub async fn change(
 ) -> Result<Response, Failure> {
     let kind = typed.kind().ok_or(Failure::NotFound)?;
     if kind == Kind::Email {
-        let problems = match typed.read_email(true) {
+        let (problems, recipient_problem) = match typed.read_email(true) {
             Ok(read) => {
-                let changing = app.channels.change_email(
-                    &member,
-                    &open.project,
-                    channel,
-                    read.name,
-                    read.to,
-                    read.smtp,
-                );
-                match changing.await? {
-                    None => return Err(Failure::NotFound),
-                    Some(true) => return Ok(back(&app, &member, &open, "?done=saved")),
-                    Some(false) => Problems {
-                        member: Some(MEMBER_GONE),
-                        ..Problems::default()
-                    },
+                let choosing = choosing(&app, &member, read.smtp.is_none()).await;
+                let changing =
+                    app.channels
+                        .change_email(&member, &open.project, channel, read, choosing);
+                match changing.await {
+                    Ok(None) => return Err(Failure::NotFound),
+                    Ok(Some(asked)) => {
+                        return Ok(saved(&app, &member, &open, asked, "?done=saved"));
+                    }
+                    Err(refused) => (
+                        Problems::default(),
+                        Some(refused_problem(refused, &member)?),
+                    ),
                 }
             }
-            Err(problems) => problems,
+            Err(problems) => (problems, None),
         };
         let refused = Refused {
             channel: Some(channel),
             kind,
             typed,
             problems,
+            recipient_problem,
         };
         let news = News::Refused(Box::new(refused));
         return draw(&app, &visit, &member, &open, news).await;
@@ -887,6 +936,7 @@ pub async fn change(
                 kind,
                 typed,
                 problems,
+                recipient_problem: None,
             };
             let news = News::Refused(Box::new(refused));
             draw(&app, &visit, &member, &open, news).await
@@ -1027,6 +1077,98 @@ pub async fn delete(
     let deleting = app.channels.delete(&member, &open.project, channel);
     found(deleting.await?)?;
     Ok(back(&app, &member, &open, "?done=deleted"))
+}
+
+/// Asks the address of an email Channel to confirm again, if its Organisation may ask now. The page offers it only then.
+pub async fn ask_again(
+    State(app): State<App>,
+    member: Member,
+    open: OpenProject,
+    ChannelId(channel): ChannelId,
+) -> Result<Response, Failure> {
+    let choosing = choosing(&app, &member, true).await;
+    let asking = app
+        .channels
+        .ask_again(&member, &open.project, channel, choosing);
+    match asking.await {
+        Ok(request) => Ok(saved(&app, &member, &open, Some(request), "?done=asked")),
+        Err(NotAdmitted::Storage(error)) => Err(error.into()),
+        // The page says why, whatever changed meanwhile.
+        Err(_) => Ok(back(&app, &member, &open, "")),
+    }
+}
+
+/// What is known when `member` chooses a recipient for an email Channel. The Organisation's limits are only asked of the
+/// Extension where they can matter: where there are many Organisations, for a Channel through the installation's mail
+/// server, which it is if it is `through_installation` (ADR 0023).
+async fn choosing(app: &App, member: &Member, through_installation: bool) -> Choosing {
+    let limits = match app.links.holds_many() && through_installation {
+        true => app.people.limits(&member.organisation).await,
+        false => Ok(Limits::default()),
+    };
+    Choosing {
+        by: member.user.email.clone(),
+        limits,
+        can_email: app.mailer.is_some(),
+    }
+}
+
+/// Leads back to the page after an email Channel was saved, and sends the email of `asked` if an address was asked to
+/// confirm.
+fn saved(
+    app: &App,
+    member: &Member,
+    open: &OpenProject,
+    asked: Option<Request>,
+    query: &str,
+) -> Response {
+    let Some(request) = asked else {
+        return back(app, member, open, query);
+    };
+    if let Some(mailer) = &app.mailer {
+        let email = request.email(&app.links);
+        mailer.send(async { Some(email) });
+    }
+    back(app, member, open, "?done=asked")
+}
+
+/// What to say beside the fields about a recipient that was `refused`.
+fn refused_problem(refused: NotAdmitted, member: &Member) -> Result<String, Failure> {
+    let problem: String = match refused {
+        NotAdmitted::Storage(error) => return Err(error.into()),
+        NotAdmitted::MemberGone => MEMBER_GONE.to_owned(),
+        NotAdmitted::TooManyRecipients(most) => format!(
+            "{} may email {}, and its Channels do. Choose one of those, or let a Channel send to someone else first.",
+            member.organisation.name,
+            match most {
+                1 => "1 recipient".to_owned(),
+                most => format!("{most} recipients"),
+            }
+        ),
+        NotAdmitted::TryAgain => {
+            "The limits of this Organisation could not be read. Try again in a minute.".to_owned()
+        }
+        NotAdmitted::Stopped => {
+            "This address stopped every email of this Organisation. Only its reader can allow them again, from the \
+            link in any earlier email."
+                .to_owned()
+        }
+        NotAdmitted::OverInvitations(most) => format!(
+            "This Organisation may make {} in 24 hours, and asking an address to confirm counts as one. It has made \
+            them. Try again later.",
+            match most {
+                1 => "1 Invitation".to_owned(),
+                most => format!("{most} Invitations"),
+            }
+        ),
+        NotAdmitted::NoMailServer => {
+            "This server cannot send email, so the address cannot be asked to confirm. Choose a Member, or send \
+            through another SMTP server."
+                .to_owned()
+        }
+        NotAdmitted::NotNow => "This address cannot be asked again now.".to_owned(),
+    };
+    Ok(problem)
 }
 
 fn found(found: bool) -> Result<(), Failure> {

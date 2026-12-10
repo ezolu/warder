@@ -44,7 +44,7 @@ impl Token {
     }
 
     /// What the server keeps of the token in a link. One is never the other.
-    pub(super) fn stored_for_link(&self) -> [u8; 32] {
+    pub(crate) fn stored_for_link(&self) -> [u8; 32] {
         self.hash("link")
     }
 

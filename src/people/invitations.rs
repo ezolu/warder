@@ -14,7 +14,7 @@ use super::{
     sending::{BeingSent, Delivery},
 };
 use crate::{
-    extension::Limits,
+    extension::{Limits, Unreadable},
     storage::{self, timestamp},
 };
 
@@ -387,10 +387,16 @@ impl People {
     /// The limits of the Organisation of `member`, as an Extension says. Asked before the writer is, as answering may
     /// take a while, or read the Extension's own tables.
     async fn limits_of(&self, member: &Member) -> Result<Limits, InviteError> {
-        let organisation = member.organisation.id;
-        let answer = self.extension.limits(organisation);
-        let limits = answer.within(&self.clock, organisation).await;
+        let limits = self.limits(&member.organisation).await;
         limits.map_err(|_| InviteError::TryAgain)
+    }
+
+    /// The limits of `organisation`, as an Extension says them within [`crate::extension::LIMITS_WAIT`]. Ask before the
+    /// writer is, as answering may take a while, or read the Extension's own tables.
+    pub async fn limits(&self, organisation: &Organisation) -> Result<Limits, Unreadable> {
+        let organisation = organisation.id;
+        let answer = self.extension.limits(organisation);
+        answer.within(&self.clock, organisation).await
     }
 
     fn new_link(&self, way: Way) -> NewLink {
@@ -469,23 +475,39 @@ fn made(
     now: Timestamp,
     limits: Limits,
 ) -> Result<(), InviteError> {
+    let most = limits.invitations_a_day;
+    match note_made(transaction, organisation, now, most)? {
+        true => Ok(()),
+        false => Err(InviteError::OverLimit(most.unwrap_or_default())),
+    }
+}
+
+/// Notes, as part of a write, that `organisation` makes something that counts as an Invitation at `now`: an Invitation, a
+/// new link for one, or a request to confirm an email address (ADR 0023). Returns `false`, and notes nothing, if it has
+/// made `most` in the 24 hours before.
+pub(crate) fn note_made(
+    transaction: &Transaction<'_>,
+    organisation: i64,
+    now: Timestamp,
+    most: Option<u32>,
+) -> rusqlite::Result<bool> {
     let since = (now - LIMITED_PER).as_millisecond();
     transaction.execute(
         "DELETE FROM invitations_made WHERE organisation_id = ?1 AND made_at <= ?2",
         (organisation, since),
     )?;
-    if let Some(most) = limits.invitations_a_day {
+    if let Some(most) = most {
         let sql = "SELECT count(*) FROM invitations_made WHERE organisation_id = ?1";
         let made: i64 = transaction.query_row(sql, [organisation], |row| row.get(0))?;
         if made >= i64::from(most) {
-            return Err(InviteError::OverLimit(most));
+            return Ok(false);
         }
     }
     transaction.execute(
         "INSERT INTO invitations_made (organisation_id, made_at) VALUES (?1, ?2)",
         (organisation, now.as_millisecond()),
     )?;
-    Ok(())
+    Ok(true)
 }
 
 /// A link before it is stored.

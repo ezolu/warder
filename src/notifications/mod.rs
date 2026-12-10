@@ -8,6 +8,7 @@ pub mod email;
 mod gathering;
 mod pausing;
 mod places;
+pub mod recipients;
 mod rules;
 mod sending;
 mod testing;
@@ -99,10 +100,15 @@ pub struct EmailsMember {
     pub project_name: String,
 }
 
-/// In SQL, whether the Channel `channels` may send now as far as its recipient goes: it has one, and if it is a Member,
-/// they want the emails. A Channel that may not gathers nothing.
+/// In SQL, whether the Channel `channels` may send now as far as its recipient goes: it has one, if it is a Member, they
+/// want the emails, and if it is another address that has to confirm (ADR 0023), it did and has not stopped them. A
+/// Channel that may not gathers nothing.
 const HAS_RECIPIENT: &str = "(channels.recipient_member IS NULL OR EXISTS (SELECT 1 FROM members
-    WHERE members.id = channels.recipient_member AND members.notification_emails))";
+    WHERE members.id = channels.recipient_member AND members.notification_emails))
+    AND (NOT channels.shared_sender OR channels.recipient_address IS NULL OR EXISTS (SELECT 1 FROM email_recipients
+        WHERE email_recipients.organisation_id = channels.organisation_id
+            AND email_recipients.address = channels.recipient_address
+            AND email_recipients.confirmed_at IS NOT NULL AND email_recipients.stopped_at IS NULL))";
 
 /// Why a Channel that is on does not send.
 pub enum HeldBack {
@@ -136,6 +142,12 @@ pub enum HeldBack {
     NeedsRecipient,
     /// Its recipient, a Member, turned off this Organisation's Notification emails.
     TurnedOff,
+    /// Its recipient, another address, has not confirmed yet.
+    Unconfirmed(recipients::Unconfirmed),
+    /// Its recipient, another address, stopped the Organisation's emails.
+    StoppedByRecipient {
+        at: Timestamp,
+    },
 }
 
 pub struct Waiting {
@@ -538,11 +550,13 @@ impl Channels {
                         CASE WHEN members.notification_emails THEN json('true') ELSE json('false') END) FROM members
                         JOIN users ON users.id = members.user_id WHERE members.id = recipient_member),
                     json_extract(connection, '$.email.smtp') IS NOT NULL,
-                    (SELECT failed_with FROM destinations WHERE key = {LIMITED})
-                FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id"
+                    (SELECT failed_with FROM destinations WHERE key = {LIMITED}),
+                    shared_sender AND recipient_address IS NOT NULL, {}
+                FROM channels WHERE project_id = ?1 ORDER BY name COLLATE NOCASE, id",
+                recipients::STATE
             );
             let mut query = transaction.prepare_cached(&sql)?;
-            let channels = query.query_map([project], |row| {
+            let channels = query.query_map((project, now.as_millisecond()), |row| {
                 let outcome = from_json(row, 4)?;
                 let test = row.get::<_, Option<i64>>(3)?.map(|at| {
                     Ok::<_, rusqlite::Error>(Test {
@@ -581,6 +595,13 @@ impl Channels {
                         ..
                     }) if is_on => held_back = Some(HeldBack::TurnedOff),
                     _ => {}
+                }
+                let confirms: bool = row.get(23)?;
+                if confirms && is_on {
+                    let state = recipients::state_of(row, 24)?;
+                    if let Some(unsent) = recipients::held_back(state, now)? {
+                        held_back = Some(unsent);
+                    }
                 }
                 let kind: String = row.get(16)?;
                 let kind = Kind::from_key(&kind).ok_or_else(|| {

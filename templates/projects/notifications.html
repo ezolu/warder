@@ -10,6 +10,8 @@
 </div>
 {%- when News::Done with (Done::Added) %}
 <p class="banner" data-variant="success" role="status"><b>The Channel was added.</b> Send a test to see that it works.</p>
+{%- when News::Done with (Done::Asked) %}
+<p class="banner" data-variant="info" role="status"><b>The address was asked to confirm.</b> The Channel starts by itself once its reader does. The link works for 7 days.</p>
 {%- when News::Done with (Done::Saved) %}
 <p class="banner" data-variant="success" role="status"><b>The Channel was saved.</b></p>
 {%- when News::Done with (Done::Deleted) %}
@@ -36,7 +38,7 @@
 <ul class="rows">
 {%- for channel in channels %}
 <li>
-<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) | Some(HeldBack::MailServer { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when Some(HeldBack::NeedsRecipient) %}<span class="badge" data-variant="destructive">Not sending</span>{% when Some(HeldBack::TurnedOff) %}<span class="badge" data-variant="info">Not sending</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) | Some(HeldBack::MailServer { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when Some(HeldBack::NeedsRecipient) %}<span class="badge" data-variant="destructive">Not sending</span>{% when Some(HeldBack::TurnedOff) | Some(HeldBack::Unconfirmed(_)) %}<span class="badge" data-variant="info">Not sending</span>{% when Some(HeldBack::StoppedByRecipient { .. }) %}<span class="badge" data-variant="destructive">Not sending</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
 {%- if channel.recipient.is_some() %}
 <p class="help">To {{ self.recipient_of(channel) }}{% if channel.has_own_smtp %}, through its own SMTP server{% endif %}</p>
 {%- endif %}
@@ -55,6 +57,15 @@
 <p class="banner" data-variant="destructive"><b>Needs a new recipient.</b> {{ Self::member_of(channel) }} is no longer a Member of {{ member.organisation.name }}, so this Channel sends nothing. Choose who gets its emails instead.</p>
 {%- when Some(HeldBack::TurnedOff) %}
 <p class="banner" data-variant="info"><b>Turned off by the Member.</b> {{ Self::member_of(channel) }} turned off this Organisation’s Notification emails on their Account page, so this Channel sends nothing. Only they can turn them on.</p>
+{%- when Some(HeldBack::Unconfirmed(waiting)) %}
+<div class="banner stack" data-variant="info">
+<p><b>Waiting for confirmation.</b> {{ self.waiting_for(channel, waiting) }}</p>
+{%- if let Some(next) = Self::next_request(waiting) %}
+<p>{{ next }}</p>
+{%- endif %}
+</div>
+{%- when Some(HeldBack::StoppedByRecipient { at }) %}
+<p class="banner" data-variant="destructive"><b>Stopped by its recipient.</b> {{ self.recipient_of(channel) }} stopped every email of {{ member.organisation.name }} {{ self::date(at) }}, so this Channel sends nothing. Only its reader can allow them again, from the link in any earlier email.</p>
 {%- when Some(HeldBack::Spaced { until }) %}
 <p class="help">It sent 5 Notifications in a short time, so the next waits until {{ self::date(until) }}. After 5, a Channel gets one every 10 seconds.</p>
 {%- when None %}
@@ -88,6 +99,14 @@
 {{ visit.form_token() }}
 <button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
 </form>
+{%- endif %}
+{%- if let Some(HeldBack::Unconfirmed(waiting)) = channel.held_back %}
+{%- if !Self::asked_enough(waiting) %}
+<form method="post" action="{{ self.manage(channel, "ask") }}">
+{{ visit.form_token() }}
+<button aria-label="Ask {{ self.recipient_of(channel) }} again to confirm {{ channel.name }}"{% if !Self::may_ask(waiting) %} disabled{% endif %}>Ask again</button>
+</form>
+{%- endif %}
 {%- endif %}
 {%- if let Some(HeldBack::Stopped { .. }) = channel.held_back %}
 <form method="post" action="{{ self.manage(channel, "state") }}">

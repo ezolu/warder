@@ -27,7 +27,9 @@ use rusqlite::{OptionalExtension, Transaction};
 use super::{
     Attempt, Channels, Connection, EmailsMember, Kind, Notification, Outcome, To,
     chat::{LONGEST_TEXT, happening, issues, one_line, one_line_of, read},
-    destination_key, from_json, to_json,
+    destination_key, from_json,
+    recipients::{self, Choosing, Refused, Request, StopToken},
+    to_json,
 };
 use crate::{
     mailer::{self, Email, Failure, Step},
@@ -51,6 +53,9 @@ pub struct Mail {
     /// The address that the next email goes to, which is looked up before each.
     #[serde(skip)]
     pub to: Option<String>,
+    /// The token of the link to stop the emails, for an address that had to confirm (ADR 0023).
+    #[serde(skip)]
+    stop: Option<StopToken>,
 }
 
 /// An SMTP server of a Channel's own, as `smtps://USER:PASSWORD@HOST:465/?from=SENDER`. A password is only sent over TLS,
@@ -172,7 +177,10 @@ impl Mail {
                 code: None,
             });
         };
-        let email = write(notification, to);
+        let links = &channels.links;
+        let stop = self.stop.as_ref();
+        let stop = stop.map(|it| links.with_origin(&links.stop_emails(it.secret())));
+        let email = write(notification, to, stop.as_deref());
         let clock = &channels.clock;
         let sending = async {
             match &self.smtp {
@@ -257,8 +265,18 @@ fn failed(failure: Failure) -> Outcome {
     }
 }
 
-/// The email of `notification`, to `to`.
-pub(super) fn write(notification: &Notification, to: String) -> Email {
+/// The email of `notification`, to `to`, with the link to stop the emails at its end if there is one.
+pub(super) fn write(notification: &Notification, to: String, stop: Option<&str>) -> Email {
+    let mut email = compose(notification, to);
+    if let Some(stop) = stop {
+        email.text.push_str(&format!(
+            "\nTo stop every email from this Organisation to this address, open:\n{stop}\n"
+        ));
+    }
+    email
+}
+
+fn compose(notification: &Notification, to: String) -> Email {
     let message = read(notification);
     let project = one_line(&message.project.name);
     let to_issues = format!("Open the Issues of {project}:\n{}\n", message.project.url);
@@ -304,6 +322,14 @@ pub(super) fn write(notification: &Notification, to: String) -> Email {
     }
     text.push_str(&format!("\n{to_issues}"));
     Email { to, subject, text }
+}
+
+/// What is chosen for an email Channel.
+pub struct EmailSettings {
+    pub name: String,
+    pub to: To,
+    /// `None` to send through the installation's mail server, or to keep the Channel's own if it is changed.
+    pub smtp: Option<OwnSmtp>,
 }
 
 /// A recipient as it is stored: the id and the name of a Member, or another address.
@@ -353,26 +379,38 @@ fn stored(
 }
 
 impl Channels {
-    /// Adds an email Channel that sends to `to`, through `smtp` or the installation's mail server. Returns `false` if `to`
-    /// is a Member who is gone.
+    /// Adds an email Channel as `settings` say: to its recipient, through its own SMTP server or the installation's mail server. Where there are many
+    /// Organisations, the recipient of one through the installation's is admitted as `choosing` allows, and another
+    /// address may be asked to confirm, by the email of the [`Request`] that this returns.
     pub async fn add_email(
         &self,
         by: &Member,
         project: &Project,
-        name: String,
-        to: To,
-        smtp: Option<OwnSmtp>,
-    ) -> Result<bool, storage::Error> {
+        settings: EmailSettings,
+        choosing: Choosing,
+    ) -> Result<Option<Request>, Refused> {
+        let EmailSettings { name, to, smtp } = settings;
         let (organisation, project) = (project.organisation_id, project.id);
-        let connection = Connection::Email(Mail { smtp, to: None });
+        let shared = self.links.holds_many() && smtp.is_none();
+        let connection = Connection::Email(Mail {
+            smtp,
+            to: None,
+            stop: None,
+        });
+        let now = self.clock.now();
         let add = move |transaction: &Transaction<'_>| {
-            let Some(to) = stored(transaction, organisation, &to)? else {
-                return Ok(None);
+            let to = stored(transaction, organisation, &to)?.ok_or(Refused::MemberGone)?;
+            let request = match shared {
+                true => {
+                    let recipient = (to.member, to.address.as_deref());
+                    recipients::admit(transaction, organisation, recipient, &choosing, now)?
+                }
+                false => None,
             };
             transaction.execute(
                 "INSERT INTO channels (organisation_id, project_id, name, connection, destination, recipient_member,
-                    recipient_name, recipient_address)
-                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                    recipient_name, recipient_address, shared_sender)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
                 (
                     organisation,
                     project,
@@ -382,47 +420,53 @@ impl Channels {
                     to.member,
                     to.name,
                     to.address,
+                    shared,
                 ),
             )?;
-            Ok::<_, storage::Error>(Some(transaction.last_insert_rowid()))
+            Ok::<_, Refused>((transaction.last_insert_rowid(), request))
         };
-        let Some(channel) = self.storage.write(add).await? else {
-            return Ok(false);
-        };
+        let (channel, request) = self.storage.write(add).await?;
         let by = &by.user.email;
         tracing::info!(project, channel, by, "added an email Channel");
-        Ok(true)
+        Ok(request)
     }
 
-    /// Changes the name of an email Channel, who it sends to, and its own SMTP server if `smtp` is one. Returns `None` if
-    /// there is no such Channel, and `Some(false)` if `to` is a Member who is gone.
+    /// Changes the name of an email Channel, who it sends to, and its own SMTP server if `settings` have one, as
+    /// [`Channels::add_email`] does. Returns `None` if there is no such Channel.
     pub async fn change_email(
         &self,
         by: &Member,
         project: &Project,
         channel: i64,
-        name: String,
-        to: To,
-        smtp: Option<OwnSmtp>,
-    ) -> Result<Option<bool>, storage::Error> {
+        settings: EmailSettings,
+        choosing: Choosing,
+    ) -> Result<Option<Option<Request>>, Refused> {
+        let EmailSettings { name, to, smtp } = settings;
         let (organisation, project) = (project.organisation_id, project.id);
+        let (holds_many, now) = (self.links.holds_many(), self.clock.now());
         let change = move |transaction: &Transaction<'_>| {
             let sql = "SELECT connection FROM channels WHERE id = ?1 AND project_id = ?2";
             let found = transaction.query_row(sql, (channel, project), |row| from_json(row, 0));
             let Some(Some(Connection::Email(mut mail))) = found.optional()? else {
                 return Ok(None);
             };
-            let Some(to) = stored(transaction, organisation, &to)? else {
-                return Ok(Some(false));
-            };
+            let to = stored(transaction, organisation, &to)?.ok_or(Refused::MemberGone)?;
             let reconnects = smtp.is_some();
             if let Some(smtp) = smtp {
                 mail.smtp = Some(smtp);
             }
+            let shared = holds_many && mail.smtp.is_none();
+            let request = match shared {
+                true => {
+                    let recipient = (to.member, to.address.as_deref());
+                    recipients::admit(transaction, organisation, recipient, &choosing, now)?
+                }
+                false => None,
+            };
             let connection = Connection::Email(mail);
             transaction.execute(
                 "UPDATE channels SET name = ?2, connection = ?3, destination = ?4, recipient_member = ?5,
-                    recipient_name = ?6, recipient_address = ?7
+                    recipient_name = ?6, recipient_address = ?7, shared_sender = ?8
                 WHERE id = ?1",
                 (
                     channel,
@@ -432,16 +476,17 @@ impl Channels {
                     to.member,
                     to.name,
                     to.address,
+                    shared,
                 ),
             )?;
             if reconnects {
                 let sql = "UPDATE channels SET test_id = NULL, tested_at = NULL, test_outcome = NULL WHERE id = ?1";
                 transaction.execute(sql, [channel])?;
             }
-            Ok::<_, storage::Error>(Some(true))
+            Ok::<_, Refused>(Some(request))
         };
         let changed = self.storage.write(change).await?;
-        if changed == Some(true) {
+        if changed.is_some() {
             self.tests.interrupt(channel);
             self.places.nudge();
             let by = &by.user.email;
@@ -489,15 +534,29 @@ pub(super) fn address(
     let Connection::Email(mail) = connection else {
         return Ok(true);
     };
-    let found: Option<String> = main.query_row(
+    let (mut found, confirming): (Option<String>, Option<(i64, bool)>) = main.query_row(
         "SELECT CASE WHEN recipient_member IS NULL THEN recipient_address ELSE (
             SELECT users.email FROM members JOIN users ON users.id = members.user_id
             WHERE members.id = recipient_member AND members.notification_emails
-        ) END
+        ) END,
+        shared_sender AND recipient_address IS NOT NULL,
+        (SELECT id FROM email_recipients WHERE organisation_id = channels.organisation_id
+            AND address = channels.recipient_address AND confirmed_at IS NOT NULL AND stopped_at IS NULL)
         FROM channels WHERE id = ?1",
         [channel],
-        |row| row.get(0),
+        |row| {
+            let confirms: bool = row.get(1)?;
+            let confirmed: Option<i64> = row.get(2)?;
+            Ok((row.get(0)?, confirms.then_some((confirmed.unwrap_or(0), confirmed.is_some()))))
+        },
     )?;
+    mail.stop = None;
+    match confirming {
+        // An address that has to confirm gets nothing until it did, and nothing once it stopped the emails.
+        Some((_, false)) => found = None,
+        Some((recipient, true)) => mail.stop = Some(recipients::stop_token(main, recipient)?),
+        None => {}
+    }
     if found.is_none() {
         let sql = "DELETE FROM notifications WHERE channel_id = ?1";
         main.prepare_cached(sql)?.execute([channel])?;

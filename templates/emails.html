@@ -1,0 +1,54 @@
+{#- Behind the links in emails to an address that is no Member's. Its reader may not use Warder. -#}
+{%- if let Some(reader) = reader %}
+{%- match view %}
+{%- when View::Asking %}
+<p>{% if let Some(asked_by) = reader.asked_by %}<b>{{ asked_by }}</b> wants{% else %}Someone wants{% endif %} to send the Warder Notifications of {{ reader.organisation }} to <b>{{ reader.address }}</b>. They tell of errors and failed jobs in its applications.</p>
+<dl class="facts">
+<dt>From</dt><dd>{{ reader.organisation }}, every Project</dd>
+{%- if let Some(asked_by) = reader.asked_by %}
+<dt>Asked by</dt><dd>{{ asked_by }}</dd>
+{%- endif %}
+<dt>To</dt><dd>{{ reader.address }}</dd>
+<dt>How many</dt><dd>At most a few an hour, then one summary</dd>
+</dl>
+{%- if let Some(confirm) = confirm %}
+<form method="post" action="{{ confirm }}">
+{{ visit.form_token() }}
+<div><button>Yes, send them</button></div>
+</form>
+{%- endif %}
+{%- if let Some(stop) = self.stop() %}
+<p class="help">Not expecting this? <a href="{{ stop }}">Stop all emails from {{ reader.organisation }}</a></p>
+{%- endif %}
+{%- when View::Confirmed %}
+<p>The Notifications of {{ reader.organisation }} now go to <b>{{ reader.address }}</b>.</p>
+<p class="help">Every email has a link to stop them.</p>
+{%- when View::StoppedBefore | View::Stopped %}
+<p>{{ reader.organisation }} can no longer email <b>{{ reader.address }}</b>, or ask to.</p>
+{%- if let Some(allow) = self.allow() %}
+<form method="post" action="{{ allow }}">
+{{ visit.form_token() }}
+<div><button data-variant="secondary">Allow them again</button></div>
+</form>
+{%- endif %}
+<p class="help">Keep the email to change your mind later.</p>
+{%- when View::StopAsking %}
+<p>No more Notifications go to <b>{{ reader.address }}</b>, from any Project of {{ reader.organisation }}, and it cannot ask again. If others read this mailbox, they stop for them too.</p>
+<dl class="facts">
+<dt>From</dt><dd>{{ reader.organisation }}, every Project</dd>
+<dt>To</dt><dd>{{ reader.address }}</dd>
+</dl>
+{%- if let Some(stop) = self.stop() %}
+<form method="post" action="{{ stop }}">
+{{ visit.form_token() }}
+<div><button data-variant="destructive">Stop emails</button></div>
+</form>
+{%- endif %}
+{%- when View::Allowed %}
+<p>The Notifications of {{ reader.organisation }} go to <b>{{ reader.address }}</b> again.</p>
+<p class="help">Every email has a link to stop them.</p>
+{%- when View::Ended %}
+{%- endmatch %}
+{%- else %}
+<p>A link to confirm works for 7 days, and once. If you still want the Notifications, ask whoever set them up to send a new one.</p>
+{%- endif %}

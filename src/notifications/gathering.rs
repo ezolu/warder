@@ -172,7 +172,7 @@ fn alert(
 }
 
 /// Puts the Issue of `entry` into the Notification that gathers for `channel`. If there is none, one is started that is
-/// due in a minute or, after three in this hour, one that is due at its end.
+/// due in a minute or, after three in this hour for the Channel or its recipient, one that is due at its end.
 fn add(
     main: &Transaction<'_>,
     channel: i64,
@@ -191,18 +191,48 @@ fn add(
         Some(notification) => notification,
         None => {
             let hour = now.div_euclid(HOUR) * HOUR;
-            let sql =
-                "SELECT CASE WHEN hour_at = ?2 THEN in_hour ELSE 0 END FROM channels WHERE id = ?1";
-            let mut counted = main.prepare_cached(sql)?;
-            let counted: i64 = counted.query_row((channel, hour), |row| row.get(0))?;
+            // Through a mail server that many Organisations share, the Notifications of an hour are counted for the
+            // recipient across the Organisation's Projects (ADR 0023), and otherwise for the Channel.
+            let sql = "SELECT CASE WHEN shared_sender
+                THEN coalesce('member:' || recipient_member, 'address:' || recipient_address) END
+                FROM channels WHERE id = ?1";
+            let mut recipient = main.prepare_cached(sql)?;
+            let recipient: Option<String> = recipient.query_row([channel], |row| row.get(0))?;
+            let counted: i64 = match &recipient {
+                Some(recipient) => main
+                    .prepare_cached(
+                        "SELECT CASE WHEN hour_at = ?3 THEN in_hour ELSE 0 END FROM recipient_hours
+                        WHERE organisation_id = ?1 AND recipient = ?2",
+                    )?
+                    .query_row((entry.organisation, recipient, hour), |row| row.get(0))
+                    .optional()?
+                    .unwrap_or(0),
+                None => main
+                    .prepare_cached(
+                        "SELECT CASE WHEN hour_at = ?2 THEN in_hour ELSE 0 END FROM channels WHERE id = ?1",
+                    )?
+                    .query_row((channel, hour), |row| row.get(0))?,
+            };
             let (is_digest, due) = match counted < IN_AN_HOUR {
                 true => (false, now + GROUPED_FOR.as_millis() as i64),
                 false => (true, hour + HOUR),
             };
             if !is_digest {
-                let sql = "UPDATE channels SET hour_at = ?2, in_hour = ?3 WHERE id = ?1";
-                main.prepare_cached(sql)?
-                    .execute((channel, hour, counted + 1))?;
+                match &recipient {
+                    Some(recipient) => {
+                        main.prepare_cached(
+                            "INSERT INTO recipient_hours (organisation_id, recipient, hour_at, in_hour)
+                            VALUES (?1, ?2, ?3, ?4)
+                            ON CONFLICT DO UPDATE SET hour_at = excluded.hour_at, in_hour = excluded.in_hour",
+                        )?
+                        .execute((entry.organisation, recipient, hour, counted + 1))?;
+                    }
+                    None => {
+                        let sql = "UPDATE channels SET hour_at = ?2, in_hour = ?3 WHERE id = ?1";
+                        main.prepare_cached(sql)?
+                            .execute((channel, hour, counted + 1))?;
+                    }
+                }
             }
             main.prepare_cached(
                 "INSERT INTO notifications (organisation_id, project_id, channel_id, is_digest, due_at)

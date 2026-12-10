@@ -12,6 +12,7 @@ mod bars;
 mod channels;
 mod cron_monitors;
 mod dashboard;
+mod emails;
 mod extension;
 pub(crate) mod failure;
 mod field;
@@ -319,6 +320,11 @@ fn core(routes: Routes) -> Routes {
             channels::test,
         )
         .post(
+            "/projects/{project}/channels/{channel}/ask",
+            manages_channels_of_project,
+            channels::ask_again,
+        )
+        .post(
             "/projects/{project}/channels/{channel}/state",
             manages_channels_of_project,
             channels::turn,
@@ -408,6 +414,15 @@ fn core(routes: Routes) -> Routes {
         .post("/password", Access::Anyone, password::send_link)
         .get("/password/{link}", Access::Anyone, password::page)
         .post("/password/{link}", Access::Anyone, password::submit)
+        .get(
+            "/emails/confirm/{link}",
+            Access::Anyone,
+            emails::confirmation,
+        )
+        .post("/emails/confirm/{link}", Access::Anyone, emails::confirm)
+        .get("/emails/stop/{link}", Access::Anyone, emails::stopping)
+        .post("/emails/stop/{link}", Access::Anyone, emails::stop)
+        .post("/emails/allow/{link}", Access::Anyone, emails::allow)
         .get("/invitations/{link}", Access::Anyone, joining::page)
         .post("/invitations/{link}", Access::Anyone, joining::submit)
         .post("/sign-out", before_2fa, sign_in::sign_out)

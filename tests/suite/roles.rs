@@ -176,6 +176,10 @@ const CHANNELS: [(&str, &str, Typed); 6] = [
     ("POST /projects/{project}/channels/{channel}/delete", "Delete Channel", &[]),
 ];
 
+/// Where a Channel's address is asked again to confirm. Only an email Channel that waits for its address offers it, where
+/// there are many Organisations, so it is sent without being offered.
+const ASK_AGAIN: &str = "POST /projects/{project}/channels/{channel}/ask";
+
 /// What is done with an Alert rule, in the same way, on the same page.
 #[rustfmt::skip]
 const ALERT_RULES: [(&str, &str, Typed); 4] = [
@@ -204,7 +208,17 @@ const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
     ("POST /password", "/password", &[], 200),
     ("POST /password/{link}", "/password/none", &[], 410),
     ("POST /invitations/{link}", "/invitations/none", &[], 410),
+    ("POST /emails/confirm/{link}", "/emails/confirm/none", &[], 410),
+    ("POST /emails/stop/{link}", "/emails/stop/none", &[], 410),
+    ("POST /emails/allow/{link}", "/emails/allow/none", &[], 410),
     ("POST /theme", "/theme", &[("theme", "dark"), ("back", "/up")], 200),
+];
+
+/// The pages behind the links in emails to an address that is no Member's, which anyone opens. With one Organisation there
+/// are no such links, so each says for everyone that it does not work.
+const ENDED_LINKS: [(&str, &str); 2] = [
+    ("GET /emails/confirm/{link}", "/emails/confirm/none"),
+    ("GET /emails/stop/{link}", "/emails/stop/none"),
 ];
 
 /// For programs, which have no Role.
@@ -357,6 +371,8 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))
         .chain(CHANNELS.map(|(route, ..)| (route, MANAGE_CHANNELS)))
+        .chain([(ASK_AGAIN, MANAGE_CHANNELS)])
+        .chain(ENDED_LINKS.map(|(route, _)| (route, Who::Anyone)))
         .chain(ALERT_RULES.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .chain([(MUTE_ALL, RUN_INSTALLATION), (PURGE, CHANGE_ORGANISATION)])
         .chain(KEEPING.map(|(route, ..)| (route, RUN_INSTALLATION)))
@@ -441,6 +457,14 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
                 (answer.status, answer.address.as_str()),
                 (*status, leads_to)
             );
+        }
+    }
+
+    for (route, address) in ENDED_LINKS {
+        assert_eq!(route_of(routes, "GET", address), route);
+        let everyone = people.iter_mut().map(|(_, browser)| browser);
+        for browser in everyone.chain([&mut visitor]) {
+            assert_eq!(browser.open(address).await.status, 410, "{route}");
         }
     }
 
@@ -755,6 +779,19 @@ async fn each_role_manages_channels_or_does_not_see_them() {
             let expected = if may { 200 } else { 403 };
             assert_eq!(sent.status, expected, "{role}: {route}: {}", sent.html);
         }
+        // Asking a webhook's address again does nothing, but only those who manage Channels may.
+        let (action, form) = offered.form("Send test");
+        let action = action.replace("/test", "/ask");
+        assert_eq!(route_of(server.routes(), "POST", &action), ASK_AGAIN);
+        let refused = send(&mut visitor, &sign_in, &action, form.clone()).await;
+        assert_eq!(refused.address, "/sign-in");
+        let own = browser.open("/account").await;
+        let sent = send(&mut browser, &own, &action, form).await;
+        assert_eq!(
+            sent.status,
+            if may { 200 } else { 403 },
+            "{role}: {ASK_AGAIN}"
+        );
         // What was refused has changed nothing.
         let page = amira.open(NOTIFICATIONS).await;
         assert_eq!(page.html.contains("<b>On call</b>"), !may, "{role}");
@@ -941,6 +978,9 @@ async fn forms_of_project(
             form.into_iter().chain(typed(fields)).collect(),
         ));
     }
+    let (action, _) = amira.open(NOTIFICATIONS).await.form("Send test");
+    let action = action.replace("/test", "/ask");
+    forms.push((ASK_AGAIN, action, Fields::new()));
     let found: BTreeSet<&str> = forms.iter().map(|form| form.0).collect();
     let answered = routes.iter().map(String::as_str);
     let unsaid: Vec<_> = answered
