@@ -83,8 +83,13 @@ h3, h4, h5 { margin: 0; font-size: .875rem; line-height: 1.25rem; font-weight: 6
 a { color: var(--link); text-decoration: underline 1px; text-underline-offset: 3px; }
 a:hover { text-decoration-thickness: 2px; }
 :focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; border-radius: var(--radius-sm); }
+/* Some room around what gets the focus, so that it comes into sight whole, with its outline. */
+:is(a, button, input, select, textarea, summary, [tabindex]) { scroll-margin-block: 1rem; }
+/* WebKit never counts the parts of a date as focus-visible. */
+input:is([type=date], [type=datetime-local], [type=time]):focus-within { outline: 3px solid var(--ring); outline-offset: 2px; }
 main:focus { outline: none; }
 code, pre { font-family: var(--mono); font-size: var(--small); }
+kbd { padding: 0 .375rem; border: 1px solid var(--input); border-radius: var(--radius-sm); background: var(--muted); font-family: var(--mono); font-size: var(--small); }
 label { font-weight: 500; }
 input:not([type=hidden], [type=checkbox], [type=radio]), select, textarea {
   width: 100%; min-height: var(--target); padding: 0 .625rem; border: 1px solid var(--input); border-radius: var(--radius-md);
@@ -114,6 +119,8 @@ button, .btn {
 .icon { flex: none; width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .muted { color: var(--muted-foreground); }
 .help { color: var(--muted-foreground); font-size: var(--small); }
+/* Read by screen readers, and not shown. */
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A form with its fields below each other. */
@@ -135,6 +142,7 @@ button, .btn {
 .checks { display: flex; flex-wrap: wrap; gap: 0 1rem; min-width: 0; margin: 0; padding: 0; border: 0; }
 .checks > legend { margin-bottom: .125rem; padding: 0; font-weight: 500; }
 .checks > label { display: inline-flex; align-items: center; gap: .375rem; min-height: var(--target); font-weight: 400; }
+.checks input { flex: none; width: 1.125rem; height: 1.125rem; margin: 0; accent-color: var(--primary); }
 .checks > .field-error { flex-basis: 100%; }
 
 /* One choice of a few: buttons with aria-pressed, or links with aria-current. */
@@ -182,13 +190,16 @@ button, .btn {
 /* Beside them, a preview of the one that was chosen. On a small screen, it is there instead of the list. */
 .issue-results { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem; align-items: start; }
 .issue-list > * + * { margin-top: 1rem; }
-.issues a { scroll-margin-top: 5rem; }
+.issues a { display: inline-block; padding-block: .125rem; }
 .issues > li:has([aria-current]) { box-shadow: -.75rem 0 0 var(--muted), .75rem 0 0 var(--muted); background: var(--muted); }
 .preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; min-width: 0; }
 .preview .stack { grid-template-columns: minmax(0, 1fr); gap: .5rem; }
 .preview .value { max-height: 8rem; }
 @media (max-width: 1151.98px) {
-  main:has(> .issue-results > .preview) > :not(.issue-results, .banner), .issue-results:has(> .preview) > .issue-list { display: none; }
+  main:has(> .issue-results > .preview) > :not(.issue-results, .banner, .page-header), .issue-results:has(> .preview) > .issue-list { display: none; }
+  /* Still the heading of the page for screen readers. */
+  main:has(> .issue-results > .preview) > .page-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  main:has(> .issue-results > .preview) > .page-header > a { display: none; }
 }
 @media (min-width: 1152px) {
   .issue-results:has(> .preview) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 2rem; }
@@ -211,7 +222,9 @@ button, .btn {
 .selecting { display: grid; grid-template-columns: minmax(0, 1fr); gap: .5rem; padding: .75rem; border: 1px solid var(--border); border-radius: var(--radius-xl); background: var(--popover); }
 .selecting > .key-actions { margin-top: 0; }
 .selecting > .key-actions::before { flex-basis: 100%; content: counter(selected) " selected"; font-weight: 500; }
-.issue-list:has(input:checked) .selecting, .selecting:has(> .banner) { position: sticky; z-index: 20; bottom: .5rem; max-height: 60vh; overflow-y: auto; box-shadow: 0 10px 30px -10px var(--shadow); }
+.issue-list:has(input:checked) .selecting, .selecting:has(> .banner) { position: sticky; z-index: 20; bottom: .5rem; max-height: 45vh; overflow-y: auto; box-shadow: 0 10px 30px -10px var(--shadow); }
+/* So that what has the focus is not below it. */
+html:has(.issue-list input:checked, .selecting > .banner) { scroll-padding-bottom: calc(45vh + 1rem); }
 .results { padding-block: .375rem; }
 .results ul { margin-bottom: .5rem; padding-left: 2.5rem; overflow-wrap: anywhere; }
 @media (min-width: 768px) { .issues > li:has(> .select) { grid-template-columns: auto minmax(0, 1fr) 10rem; } }
@@ -325,13 +338,14 @@ button, .btn {
 .event-main, .event-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
 .event .stack { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 .event-header > div { min-width: 0; }
-/* A link to one stops below the bar at the top of a small screen. */
-.event h3 { scroll-margin-top: 4.5rem; font-size: 1rem; line-height: 1.5rem; }
+.event h3 { font-size: 1rem; line-height: 1.5rem; }
 
-/* The Logs of its trace stand below that too, but come last in the page, as they are read last.
+/* The Logs of its trace stand below that too, but come last in the page, as they are read last. They follow the Event,
+   before the Tags of all Events and the history, also on a small screen.
    The last row of the two columns takes what is left of the height. */
 .event-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; }
-#trace-logs { grid-template-columns: minmax(0, 1fr); gap: .75rem; scroll-margin-top: 4.5rem; }
+.event-page > :is(#breakdown, #history) { order: 1; }
+#trace-logs { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
 #trace-logs > h2 { font-size: 1rem; line-height: 1.5rem; }
 /* Nobody sees it once something follows. */
 .reading:has(+ *) { display: none; }
@@ -414,7 +428,7 @@ details > .crumbs { margin-top: .5rem; }
 }
 
 /* The Tags of an Issue, in the same way, each value with its share of the Events as a line below it. */
-:is(#breakdown, #history) { padding-top: 1rem; border-top: 1px solid var(--border); scroll-margin-top: 4.5rem; }
+:is(#breakdown, #history) { padding-top: 1rem; border-top: 1px solid var(--border); }
 .app-main > main > :is(#breakdown, #history) { margin-top: 2rem; }
 .breakdown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: 1.5rem 2.5rem; margin-top: 1rem; }
 .breakdown > div { min-width: 0; }
@@ -473,7 +487,7 @@ details > .crumbs { margin-top: .5rem; }
 .timeline-axis { position: sticky; z-index: 10; top: 0; padding-block: .25rem; border-bottom: 1px solid var(--border); background: var(--page); color: var(--muted-foreground); font-size: var(--small); }
 .timeline-axis > svg { width: 100%; height: 1.5rem; fill: currentColor; }
 /* So that what has the focus is not below them. */
-.timelines a { display: inline-block; padding-block: .25rem; scroll-margin-top: 8.5rem; }
+.timelines a { display: inline-block; padding-block: .25rem; scroll-margin-top: 2.5rem; }
 @media (max-width: 1023.98px) { .timeline-axis { top: 3.5rem; } }
 @media (min-width: 768px) { .cron-environments > li:has(> div), .timeline-axis { grid-template-columns: 17rem minmax(0, 1fr); } }
 /* The shapes. A pointer can rest anywhere on one. */
@@ -500,7 +514,8 @@ details > .crumbs { margin-top: .5rem; }
 .cron-choices > a { gap: .375rem; overflow-wrap: anywhere; }
 .cron-monitor { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; align-items: start; overflow-wrap: anywhere; }
 .cron-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2rem; }
-.runs { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+/* Its words stay whole: they are short, and fit on a phone. */
+.runs { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; overflow-wrap: normal; }
 .runs :is(th, td) { padding: .625rem .75rem .625rem 0; border-bottom: 1px solid var(--border); text-align: start; }
 .runs th { color: var(--muted-foreground); font-size: var(--small); font-weight: 500; }
 .cron-settings { overflow-wrap: anywhere; }
@@ -530,6 +545,8 @@ details > .crumbs { margin-top: .5rem; }
 .app-main > main { flex: 1; padding-block: 1.5rem 2rem; }
 .app-main > main > * + * { margin-top: 1rem; }
 .app-rail { display: none; }
+/* What has the focus, or a link leads to, stops below it. */
+@media (max-width: 1023.98px) { html { scroll-padding-top: 4rem; } }
 .app-bar { position: sticky; z-index: 30; top: 0; display: flex; align-items: center; gap: .25rem; min-height: 3.5rem; padding-inline: .5rem; border-bottom: 1px solid var(--border); background: var(--background); }
 .drawer { inset: 0 auto 0 0; width: min(20rem, 88vw); height: 100dvh; max-height: none; margin: 0; padding: 0; border: 0; border-right: 1px solid var(--border); background: var(--page); color: inherit; }
 .drawer:popover-open { display: flex; flex-direction: column; }

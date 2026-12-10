@@ -522,7 +522,7 @@ struct Heading<'a> {
 {{ request.form_token() }}
 <button type="submit">{{ request.icon("chevron-right") }}Pay</button>
 </form>
-<a href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a>"#
+<p><a href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a></p>"#
 )]
 struct Billing<'a> {
     request: &'a Request,

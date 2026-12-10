@@ -1,7 +1,9 @@
-<form class="segmented" method="post" action="{{ visit.links.of_installation("/theme") }}" role="group" aria-label="Theme">
+<form method="post" action="{{ visit.links.of_installation("/theme") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="back" value="{{ visit.here }}">
+<div class="segmented" role="group" aria-label="Theme">
 {%- for (theme, icon, label) in visit.themes() %}
 <button name="theme" value="{{ theme.name() }}" aria-label="{{ label }}" title="{{ label }}" aria-pressed="{{ theme == visit.theme }}">{{ visit.icon(icon) }}</button>
 {%- endfor %}
+</div>
 </form>

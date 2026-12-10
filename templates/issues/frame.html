@@ -5,7 +5,7 @@
 {%- endmacro %}
 
 {%- macro source(frame) %}
-<pre class="source"><code>
+<pre class="source" tabindex="0"><code>
 {%- for line in frame.lines -%}
 {%- if line.is_current %}<mark>{% else %}<span>{% endif -%}
 <i>{% if let Some(number) = line.number %}{{ number }}{% endif %}</i>{{ line.text }}

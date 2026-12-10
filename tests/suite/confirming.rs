@@ -427,7 +427,7 @@ async fn requests_count_as_invitations_and_an_address_is_asked_once_a_day_and_th
         let page = acme.amira.open(&acme.channels(1)).await;
         let again = acme
             .amira
-            .submit(&page, "Ask alerts@example.net again", &[])
+            .submit(&page, "Ask again for alerts@example.net", &[])
             .await;
         again.shows("The address was asked to confirm.");
         let request = acme.mail.next().await;

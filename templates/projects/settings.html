@@ -27,7 +27,7 @@
 </div>
 {%- if let Some(dsn) = dsn %}
 <div class="stack">
-<pre class="snippet"><code>{{ dsn }}</code></pre>
+<pre class="snippet" tabindex="0"><code>{{ dsn }}</code></pre>
 <p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.{% if project.archived.is_some() %} It is kept while the Project is archived, and whatever is sent to it is refused.{% endif %}</p>
 </div>
 {%- else %}
@@ -43,7 +43,7 @@
 <div class="choices" role="group" aria-label="Language">
 {%- for snippet in snippets %}
 <label><input type="radio" name="language"{% if loop.first %} checked{% endif %}>{{ snippet.language }}</label>
-<pre class="snippet"><code>{{ snippet.code }}</code></pre>
+<pre class="snippet" tabindex="0"><code>{{ snippet.code }}</code></pre>
 {%- endfor %}
 </div>
 </section>

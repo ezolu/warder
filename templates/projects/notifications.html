@@ -104,7 +104,7 @@
 {%- if !Self::asked_enough(waiting) %}
 <form method="post" action="{{ self.manage(channel, "ask") }}">
 {{ visit.form_token() }}
-<button aria-label="Ask {{ self.recipient_of(channel) }} again to confirm {{ channel.name }}"{% if !Self::may_ask(waiting) %} disabled{% endif %}>Ask again</button>
+<button aria-label="Ask again for {{ self.recipient_of(channel) }} to confirm {{ channel.name }}"{% if !Self::may_ask(waiting) %} disabled{% endif %}>Ask again</button>
 </form>
 {%- endif %}
 {%- endif %}
@@ -121,7 +121,7 @@
 <button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}"{% if channel.is_on %} title="The Notifications that wait for it are deleted."{% endif %}>{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
 </form>
 <details class="inline"{% if self.is_changing(channel) %} open{% endif %}>
-<summary class="btn" data-variant="{% if self.needs_recipient(channel) %}primary{% else %}secondary{% endif %}" aria-label="Change {{ channel.name }}">{% if self.needs_recipient(channel) %}Choose a recipient{% else %}Change{% endif %}</summary>
+<summary class="btn" data-variant="{% if self.needs_recipient(channel) %}primary{% else %}secondary{% endif %}" aria-label="{% if self.needs_recipient(channel) %}Choose a recipient for{% else %}Change{% endif %} {{ channel.name }}">{% if self.needs_recipient(channel) %}Choose a recipient{% else %}Change{% endif %}</summary>
 <form method="post" action="{{ self.manage(channel, "settings") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="kind" value="{{ channel.kind.key() }}">

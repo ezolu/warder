@@ -14,7 +14,7 @@ use crate::support::{
 
 /// The rail at the side, which the drawer repeats.
 fn rail(page: &Page) -> &str {
-    let (_, rail) = page.html.split_once("<div class=\"app-rail\">").unwrap();
+    let (_, rail) = page.html.split_once("<header class=\"app-rail\">").unwrap();
     rail.split_once("<div class=\"app-main\">").unwrap().0
 }
 
