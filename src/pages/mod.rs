@@ -489,10 +489,11 @@ fn date(time: &Timestamp) -> String {
     time.strftime("%-d %b %Y, %H:%M UTC").to_string()
 }
 
-/// A number, as pages show it: `1,234,567`.
+/// A number, as pages show it: `1,234,567`, or `-1,234`.
 fn number(number: impl Into<i64>) -> String {
-    let digits = number.into().to_string();
-    let mut shown = String::new();
+    let number: i64 = number.into();
+    let digits = number.unsigned_abs().to_string();
+    let mut shown = String::from(if number < 0 { "-" } else { "" });
     for (position, digit) in digits.chars().enumerate() {
         if position > 0 && (digits.len() - position).is_multiple_of(3) {
             shown.push(',');
@@ -510,4 +511,28 @@ fn redirect(to: &Link) -> Response {
     )]
     let redirect = axum::response::Redirect::to(to.as_str());
     redirect.into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn numbers_have_a_comma_after_every_three_digits_from_the_end() {
+        let shown = [
+            0, 7, 123, 1234, 123_456, 1_234_567, -7, -123, -1234, -123_456,
+        ];
+        let expected = [
+            "0",
+            "7",
+            "123",
+            "1,234",
+            "123,456",
+            "1,234,567",
+            "-7",
+            "-123",
+            "-1,234",
+            "-123,456",
+        ];
+        assert_eq!(shown.map(super::number), expected);
+        assert_eq!(super::number(i64::MIN), "-9,223,372,036,854,775,808");
+    }
 }

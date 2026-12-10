@@ -3,7 +3,7 @@
 use askama::{Template, filters::HtmlSafe};
 use serde_json::Value;
 
-use super::to_the_second;
+use super::{super::number, to_the_second};
 use crate::{
     links::Link,
     logs::{
@@ -56,7 +56,7 @@ impl Beside {
         }
         let counted = |value: String, logs: i64, term| Counted {
             value,
-            logs: grouped(logs),
+            logs: number(logs),
             add: add(term),
         };
         let named = |title: &str, names: &Most<String>, term: fn(&str) -> Option<String>| Group {
@@ -147,17 +147,4 @@ fn shown(value: &Value) -> String {
         }
         other => other.to_string(),
     }
-}
-
-/// With a comma after every three digits from the end.
-fn grouped(number: i64) -> String {
-    let digits = number.to_string();
-    let mut grouped = String::new();
-    for (position, digit) in digits.char_indices() {
-        if position > 0 && (digits.len() - position).is_multiple_of(3) {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    grouped
 }
