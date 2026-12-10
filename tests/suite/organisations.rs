@@ -18,7 +18,7 @@ use crate::support::{
 };
 
 /// A new User as the first Owner of an Organisation.
-fn new_owner(name: &str, email: &str) -> Owner {
+pub fn new_owner(name: &str, email: &str) -> Owner {
     Owner::New {
         name: name.to_owned(),
         email: email.to_owned(),

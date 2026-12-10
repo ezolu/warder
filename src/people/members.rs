@@ -3,6 +3,8 @@
 //! Whoever changes something here is looked up again in the same transaction. The Organisation always keeps an Owner, and
 //! two Owners who act at the same moment must not both go by what was true before.
 
+use std::collections::HashSet;
+
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
@@ -24,6 +26,8 @@ pub enum ManageError {
     /// Nobody removes themselves or turns off their own 2FA like this. They do it on their Account, which asks for their
     /// password.
     Oneself,
+    /// The User belongs to another Organisation too, which this one may not weaken their sign-in for (ADR 0017).
+    ElsewhereToo,
     Storage(storage::Error),
 }
 
@@ -93,6 +97,27 @@ impl People {
         self.storage.read(list).await
     }
 
+    /// Those Members of `organisation`, by their ids, whose Users belong to another Organisation too, so that nobody there
+    /// may turn off their 2FA.
+    pub async fn elsewhere_too(
+        &self,
+        organisation: &Organisation,
+    ) -> Result<HashSet<i64>, storage::Error> {
+        let organisation = organisation.id;
+        let list = move |transaction: &Transaction<'_>| {
+            let mut query = transaction.prepare_cached(
+                "SELECT members.id FROM members
+                WHERE members.organisation_id = ?1 AND EXISTS (
+                    SELECT 1 FROM members AS others
+                    WHERE others.user_id = members.user_id AND others.organisation_id <> ?1
+                )",
+            )?;
+            let ids = query.query_map([organisation], |row| row.get(0))?;
+            Ok(ids.collect::<Result<_, _>>()?)
+        };
+        self.storage.read(list).await
+    }
+
     /// Gives the Member with the id `member` another Role, also if it is `by`, who asked for it.
     pub async fn change_role(
         &self,
@@ -127,6 +152,7 @@ impl People {
         if member == by.id {
             return Err(ManageError::Oneself);
         }
+        let keeps_users = self.holds_many();
         let asker = by.clone();
         let remove = move |transaction: &Transaction<'_>| {
             let own = find(transaction, &asker.organisation, asker.id)?;
@@ -139,7 +165,7 @@ impl People {
             if found.is_last_owner(transaction, &asker.organisation)? {
                 return Err(ManageError::LastOwner);
             }
-            found.delete(transaction)?;
+            found.delete(transaction, keeps_users)?;
             Ok(found)
         };
         let found = self.write(remove).await?;
@@ -148,7 +174,9 @@ impl People {
         Ok(())
     }
 
-    /// Turns off the 2FA of the Member with the id `member`, who may have lost their device, as `by` asked for.
+    /// Turns off the 2FA of the Member with the id `member`, who may have lost their device, as `by` asked for. Where there
+    /// are many Organisations, only if their User belongs to no other (ADR 0017): one Organisation must not weaken the
+    /// sign-in that others rely on.
     pub async fn turn_off_2fa_of(&self, by: &Member, member: i64) -> Result<(), ManageError> {
         if member == by.id {
             return Err(ManageError::Oneself);
@@ -161,6 +189,9 @@ impl People {
             let found = found.ok_or(ManageError::Gone)?;
             if !own.may_manage(found.role) {
                 return Err(ManageError::Forbidden);
+            }
+            if found.is_elsewhere_too(transaction)? {
+                return Err(ManageError::ElsewhereToo);
             }
             Ok(turn_off(transaction, found.user)?.then_some(found.email))
         };
@@ -204,14 +235,15 @@ impl People {
 
     /// Lets `member` leave, if what they `typed` is right.
     pub async fn leave(&self, member: &Member, typed: Typed) -> Result<(), LeaveError> {
-        let proof = self.prove(member, typed).await?;
+        let proof = self.prove_member(member, typed).await?;
         let organisation = member.organisation.clone();
+        let keeps_users = self.holds_many();
         let leave = move |transaction: &Transaction<'_>| {
             let found = proof.holder(transaction)?;
             if found.is_last_owner(transaction, &organisation)? {
                 return Err(LeaveError::LastOwner);
             }
-            found.delete(transaction)?;
+            found.delete(transaction, keeps_users)?;
             Ok::<_, LeaveError>(found)
         };
         let found = self.write(leave).await?;
@@ -226,7 +258,6 @@ pub struct Found {
     member: i64,
     pub(super) user: i64,
     pub(super) email: String,
-    pub(super) password_hash: String,
     role: Role,
 }
 
@@ -236,7 +267,7 @@ pub(super) fn find(
     member: i64,
 ) -> rusqlite::Result<Option<Found>> {
     let found = transaction.query_row(
-        "SELECT members.id, users.id, users.email, users.password_hash, members.role
+        "SELECT members.id, users.id, users.email, members.role
         FROM members JOIN users ON users.id = members.user_id
         WHERE members.id = ?1 AND members.organisation_id = ?2",
         (member, organisation.id),
@@ -245,8 +276,7 @@ pub(super) fn find(
                 member: row.get(0)?,
                 user: row.get(1)?,
                 email: row.get(2)?,
-                password_hash: row.get(3)?,
-                role: role(row, 4)?,
+                role: role(row, 3)?,
             })
         },
     );
@@ -274,16 +304,28 @@ impl Found {
         Ok(owners == 1)
     }
 
-    /// Deletes the Member and their User, and with that their sessions and their links to set a password. What they did
-    /// keeps their id and the name that they had, so it needs no change. The Channels that email them send nothing from
-    /// now on, what waits for them neither, and they say that they need a new recipient (ADR 0023).
-    fn delete(&self, transaction: &Transaction<'_>) -> rusqlite::Result<()> {
+    /// Whether their User is a Member of another Organisation too.
+    fn is_elsewhere_too(&self, transaction: &Transaction<'_>) -> rusqlite::Result<bool> {
+        let sql = "SELECT EXISTS (SELECT 1 FROM members WHERE user_id = ?1 AND id <> ?2)";
+        transaction.query_row(sql, (self.user, self.member), |row| row.get(0))
+    }
+
+    /// Deletes the Member. What they did keeps their id and the name that they had, so it needs no change. The Channels
+    /// that email them send nothing from now on, what waits for them neither, and they say that they need a new recipient
+    /// (ADR 0023).
+    ///
+    /// Unless `keeps_user`, their User goes too, and with that their sessions and their links to set a password. Where
+    /// there are many Organisations it stays, even if it was their last one (ADR 0017): it is the sign-in for the others,
+    /// and none may delete it.
+    fn delete(&self, transaction: &Transaction<'_>, keeps_user: bool) -> rusqlite::Result<()> {
         transaction.execute(
             "DELETE FROM notifications WHERE channel_id IN (SELECT id FROM channels WHERE recipient_member = ?1)",
             [self.member],
         )?;
         transaction.execute("DELETE FROM members WHERE id = ?1", [self.member])?;
-        transaction.execute("DELETE FROM users WHERE id = ?1", [self.user])?;
+        if !keeps_user {
+            transaction.execute("DELETE FROM users WHERE id = ?1", [self.user])?;
+        }
         Ok(())
     }
 }

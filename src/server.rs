@@ -251,7 +251,7 @@ impl Server {
             None => (None, None),
         };
         let saving_losses = Saving::start(losses.clone());
-        let live = Live::default();
+        let live = Live::new(organisations.sharing());
         let issues = Issues::new(storage.clone(), clock.clone());
         let cron_monitors = CronMonitors::new(storage.clone(), clock.clone());
         cron_monitors.start_listening().await?;

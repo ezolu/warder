@@ -169,6 +169,26 @@ pub fn outside_around(
     finish(visit, &page)
 }
 
+/// A page about the User alone, such as their Account, in the frame of the Organisation that the request is in, if any:
+/// where there is one, that one, and where there are many, mostly none.
+pub fn of_user(
+    visit: &Visit,
+    user: &User,
+    title: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    let page = SignedIn {
+        visit,
+        user,
+        member: visit.member().filter(|_| visit.area != Area::Outside),
+        section: None,
+        title,
+        middle: &middle.render()?,
+        stylesheet: None,
+    };
+    finish(visit, &page)
+}
+
 /// The Member whose Organisation the frame shows: none outside any Organisation, where there are many.
 fn shown<'a>(visit: &Visit, member: &'a Member) -> Option<&'a Member> {
     (visit.area != Area::Outside).then_some(member)

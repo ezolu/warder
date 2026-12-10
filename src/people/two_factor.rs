@@ -19,9 +19,8 @@ use subtle::ConstantTimeEq;
 use url::form_urlencoded;
 
 use super::{
-    Member, People, Token,
+    People, Token, User,
     account::{AccountError, ProofError, Typed, Unproved},
-    members::find,
 };
 use crate::storage::{self, timestamp};
 
@@ -292,16 +291,16 @@ impl People {
         Ok(token)
     }
 
-    /// The 2FA of `member`, if they use it.
-    pub async fn two_factor(&self, member: &Member) -> Result<Option<TwoFactor>, storage::Error> {
-        let member = member.id;
+    /// The 2FA of `user`, if they use it.
+    pub async fn two_factor(&self, user: &User) -> Result<Option<TwoFactor>, storage::Error> {
+        let user = user.id;
         let find = move |transaction: &Transaction<'_>| {
             let found = transaction.query_row(
                 "SELECT since, (SELECT count(*) FROM recovery_codes AS codes
                     WHERE codes.user_id = two_factor.user_id)
                 FROM two_factor
-                WHERE user_id = (SELECT user_id FROM members WHERE id = ?1)",
-                [member],
+                WHERE user_id = ?1",
+                [user],
                 |row| {
                     Ok(TwoFactor {
                         since: timestamp(0, row.get(0)?)?,
@@ -314,13 +313,13 @@ impl People {
         self.storage.read(find).await
     }
 
-    /// Turns 2FA on for `member` with an app that has `key`, if `code` shows that it has. Returns their recovery codes.
+    /// Turns 2FA on for `user` with an app that has `key`, if `code` shows that it has. Returns their recovery codes.
     ///
     /// It ends all their sessions but the one with `token`: none of them was started with a code. If they use 2FA
     /// already, it does nothing and returns `None`, because replacing it would have to ask for more.
     pub async fn turn_on_2fa(
         &self,
-        member: &Member,
+        user: &User,
         key: Key,
         code: &str,
         token: &Token,
@@ -328,25 +327,26 @@ impl People {
         let now = self.clock.now();
         let step = key.step_of(&plain(code), now);
         let step = step.ok_or(AccountError::Unproved(Unproved::WrongCode))?;
-        let (member, token) = (member.clone(), token.stored());
+        let (user, token) = (user.id, token.stored());
         let guesses = self.guesses.clone();
         let turn_on = move |transaction: &Transaction<'_>| {
-            let found = find(transaction, &member.organisation, member.id)?;
-            let found = found.ok_or(AccountError::Gone)?;
+            let sql = "SELECT email FROM users WHERE id = ?1";
+            let email = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
+            let email = email.optional()?.ok_or(AccountError::Gone)?;
             let added = transaction.execute(
                 "INSERT INTO two_factor (user_id, secret, last_step, since)
                 VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                (found.user, key.0, step, now.as_millisecond()),
+                (user, key.0, step, now.as_millisecond()),
             )?;
             if added == 0 {
                 return Ok(None);
             }
-            let codes = replace_codes(transaction, found.user)?;
+            let codes = replace_codes(transaction, user)?;
             let sql = "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2";
-            transaction.execute(sql, (found.user, token))?;
+            transaction.execute(sql, (user, token))?;
             // Those were for another app.
-            guesses.forget(found.user);
-            Ok::<_, AccountError>(Some((codes, found.email)))
+            guesses.forget(user);
+            Ok::<_, AccountError>(Some((codes, email)))
         };
         let Some((codes, email)) = self.write(turn_on).await? else {
             return Ok(None);
@@ -355,14 +355,14 @@ impl People {
         Ok(Some(codes))
     }
 
-    /// Gives `member` new recovery codes, if what they `typed` is right. Those from before stop working. Returns `None` if
+    /// Gives `user` new recovery codes, if what they `typed` is right. Those from before stop working. Returns `None` if
     /// they do not use 2FA.
     pub async fn renew_recovery_codes(
         &self,
-        member: &Member,
+        user: &User,
         typed: Typed,
     ) -> Result<Option<Vec<String>>, AccountError> {
-        let proof = self.prove(member, typed).await?;
+        let proof = self.prove(user, typed).await?;
         let renew = move |transaction: &Transaction<'_>| {
             let found = proof.holder(transaction)?;
             let sql = "SELECT EXISTS (SELECT 1 FROM two_factor WHERE user_id = ?1)";
@@ -379,9 +379,9 @@ impl People {
         Ok(Some(codes))
     }
 
-    /// Turns off the 2FA of `member`, if what they `typed` is right.
-    pub async fn turn_off_2fa(&self, member: &Member, typed: Typed) -> Result<(), AccountError> {
-        let proof = self.prove(member, typed).await?;
+    /// Turns off the 2FA of `user`, if what they `typed` is right.
+    pub async fn turn_off_2fa(&self, user: &User, typed: Typed) -> Result<(), AccountError> {
+        let proof = self.prove(user, typed).await?;
         let turn_off = move |transaction: &Transaction<'_>| {
             let found = proof.holder(transaction)?;
             turn_off(transaction, found.user)?;

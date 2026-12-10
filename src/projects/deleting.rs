@@ -9,7 +9,7 @@ use super::{Closed, PENDING_FOR, Project, Projects};
 use crate::{
     cron_monitors::{Changed, CronMonitors},
     notifications::{self, Channels},
-    people::{Member, Proof, ProofError, Role, Unproved},
+    people::{Member, MemberProof, ProofError, Role, Unproved},
     storage,
 };
 
@@ -63,7 +63,7 @@ impl Projects {
         &self,
         project: &Project,
         typed_name: &str,
-        proof: Proof,
+        proof: MemberProof,
         (cron_monitors, channels): (&CronMonitors, &Channels),
         tell: impl FnOnce(&Deletion) + Send + 'static,
     ) -> Result<bool, DeleteError> {
@@ -155,7 +155,7 @@ impl Projects {
         &self,
         project: &Project,
         typed_name: &str,
-        proof: Proof,
+        proof: MemberProof,
     ) -> Result<bool, DeleteError> {
         let (id, now, typed_name) = (project.id, self.clock.now(), typed_name.trim().to_owned());
         let by_email = proof.member().user.email.clone();
@@ -187,7 +187,7 @@ fn confirm(
     main: &Transaction<'_>,
     id: i64,
     typed_name: &str,
-    proof: &Proof,
+    proof: &MemberProof,
 ) -> Result<(), DeleteError> {
     let name: Option<String> = main
         .query_row("SELECT name FROM projects WHERE id = ?1", [id], |row| {

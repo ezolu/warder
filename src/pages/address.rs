@@ -20,7 +20,7 @@ use super::{
 use crate::{
     links::{Link, Links},
     mailer::Email,
-    people::{AccountError, AddressChange, Member, MoveError, People, Token, Typed},
+    people::{AccountError, AddressChange, MoveError, People, Token, Typed, User},
 };
 
 #[derive(Default, Deserialize)]
@@ -44,7 +44,7 @@ struct Confirm<'a> {
 pub async fn ask(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(typed): Form<Fields>,
 ) -> Result<Response, Failure> {
     let Some(mailer) = &app.mailer else {
@@ -61,7 +61,7 @@ pub async fn ask(
         ..News::default()
     };
     let typed = Typed { password, code };
-    match app.people.ask_to_move(&member, &email, typed).await {
+    match app.people.ask_to_move(&user, &email, typed).await {
         Ok((token, mut being_sent)) => {
             let settled = being_sent.settled();
             let people = app.people.clone();
@@ -76,7 +76,7 @@ pub async fn ask(
         Err(AccountError::Unproved(why)) => news.unproved = Some((Asking::Address, why)),
         Err(error) => return account::otherwise(&app, error),
     }
-    account::refuse(&app, &visit, &member, news).await
+    account::refuse(&app, &visit, &user, news).await
 }
 
 /// The email to the new address, unless the link has ended while it waited. It may go to a stranger, so it has nothing
@@ -119,11 +119,11 @@ async fn write_confirmation(people: People, links: Links, token: Token) -> Optio
 pub async fn page(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Path(link): Path<String>,
 ) -> Result<Response, Failure> {
     let link = Token::parse(&link).ok_or(Failure::AddressLinkEnded)?;
-    let change = app.people.address_change(&link, Some(&member)).await?;
+    let change = app.people.address_change(&link, Some(&user)).await?;
     let change = change.ok_or(Failure::AddressLinkEnded)?;
     if app.mailer.is_none() {
         return Err(Failure::AddressLinkEnded);
@@ -136,12 +136,12 @@ pub async fn page(
         address: app.links.change_address(&link),
         change: &change,
     };
-    frames::signed_in(&visit, &member, None, "Change your address", &middle)
+    frames::of_user(&visit, &user, "Change your address", &middle)
 }
 
 pub async fn submit(
     State(app): State<App>,
-    member: Member,
+    user: User,
     Path(link): Path<String>,
 ) -> Result<Response, Failure> {
     let link = Token::parse(&link).ok_or(Failure::AddressLinkEnded)?;
@@ -152,7 +152,7 @@ pub async fn submit(
         let notice = write_notice(&links, change);
         mailer.send(async { Some(notice) });
     };
-    match app.people.move_address(&link, &member, tell).await {
+    match app.people.move_address(&link, &user, tell).await {
         Ok(()) => Ok(redirect(&account::after(&app.links, "email"))),
         Err(MoveError::Ended) => Err(Failure::AddressLinkEnded),
         Err(MoveError::Taken) => Err(Failure::AddressTaken),

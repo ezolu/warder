@@ -1,6 +1,8 @@
 //! The Members of the Organisation, whom every Member sees, and its open Invitations, which Owners and Admins see and
 //! make. What the link of one leads to is in `joining.rs`.
 
+use std::collections::HashSet;
+
 use askama::Template;
 use axum::{
     Form,
@@ -80,6 +82,11 @@ struct Members<'a> {
     just_without_2fa: Option<i64>,
     /// The only Owner was to be one no longer.
     needs_owner: bool,
+    /// The Member whose 2FA was to be turned off, but whose User belongs to another Organisation too.
+    kept_2fa: Option<i64>,
+    /// The Members whose Users belong to another Organisation too, where there are many, so that nobody here may turn off
+    /// their 2FA (ADR 0017).
+    elsewhere_too: HashSet<i64>,
     /// Why a new link for an Invitation was not made.
     not_renewed: Option<&'a str>,
     /// The Channels that email a Member, or one who was.
@@ -111,6 +118,8 @@ enum News<'a> {
     JustWithout2fa(i64),
     /// The only Owner was to be one no longer.
     NeedsOwner,
+    /// The 2FA of the Member with this id was to be turned off, but their User belongs to another Organisation too.
+    ElsewhereToo(i64),
 }
 
 impl Role {
@@ -245,6 +254,17 @@ impl Members<'_> {
     fn is_only_owner(&self, listed: &Member) -> bool {
         let mut owners = self.members.iter().filter(|it| it.role == Role::Owner);
         listed.role == Role::Owner && owners.all(|owner| owner.id == listed.id)
+    }
+
+    /// Whether the Member may turn off the 2FA of `listed`, who uses it.
+    fn may_turn_off_2fa(&self, listed: &Member) -> bool {
+        listed.user.uses_2fa && !self.elsewhere_too.contains(&listed.id)
+    }
+
+    /// The Member whose 2FA was to be turned off, and was not, because their User belongs to another Organisation too.
+    fn kept_2fa(&self) -> Option<&Member> {
+        let mut members = self.members.iter();
+        members.find(|listed| Some(listed.id) == self.kept_2fa)
     }
 
     fn manage(&self, listed: &Member, action: &str) -> Link {
@@ -395,6 +415,10 @@ pub async fn turn_off_2fa(
     MemberId(other): MemberId,
 ) -> Result<Response, Failure> {
     let turning_off = app.people.turn_off_2fa_of(&member, other).await;
+    if let Err(ManageError::ElsewhereToo) = turning_off {
+        let page = draw(&app, &visit, &member, News::ElsewhereToo(other)).await?;
+        return Ok((StatusCode::CONFLICT, page).into_response());
+    }
     let news = format!("without_2fa={other}");
     managed(&app, &visit, &member, turning_off, &news).await
 }
@@ -425,9 +449,10 @@ async fn managed(
 impl From<ManageError> for Failure {
     fn from(error: ManageError) -> Self {
         match error {
-            ManageError::Forbidden | ManageError::LastOwner | ManageError::Oneself => {
-                Self::Forbidden
-            }
+            ManageError::Forbidden
+            | ManageError::LastOwner
+            | ManageError::Oneself
+            | ManageError::ElsewhereToo => Self::Forbidden,
             ManageError::Gone => Self::NotFound,
             ManageError::Storage(error) => error.into(),
         }
@@ -534,7 +559,7 @@ async fn draw(
 ) -> Result<Response, Failure> {
     let (mut new_link, mut just_sent) = (None, None);
     let (mut just_changed, mut just_removed, mut needs_owner) = (None, None, false);
-    let (mut just_without_2fa, mut not_renewed) = (None, None);
+    let (mut just_without_2fa, mut not_renewed, mut kept_2fa) = (None, None, None);
     let (mut email, mut role, mut problem) = ("", Role::Contributor, None);
     match news {
         News::None => {}
@@ -545,6 +570,7 @@ async fn draw(
         News::JustRemoved(id) => just_removed = Some(id),
         News::JustWithout2fa(id) => just_without_2fa = Some(id),
         News::NeedsOwner => needs_owner = true,
+        News::ElsewhereToo(id) => kept_2fa = Some(id),
         News::NotRenewed(why) => not_renewed = Some(why),
     }
     let inviting = if member.invites() {
@@ -575,6 +601,11 @@ async fn draw(
         just_removed,
         just_without_2fa,
         needs_owner,
+        kept_2fa,
+        elsewhere_too: match app.links.holds_many() && member.role >= Role::Admin {
+            true => app.people.elsewhere_too(&member.organisation).await?,
+            false => HashSet::new(),
+        },
         not_renewed,
         emailing: match member.role >= Role::Admin {
             true => app.channels.emailing_members(&member.organisation).await?,

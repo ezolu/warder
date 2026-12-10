@@ -1,5 +1,5 @@
-{%- if member.must_set_up_2fa() %}
-<p class="banner" data-variant="warning"><b>{{ member.organisation.name }} requires 2FA.</b> Set it up to continue.</p>
+{%- if let Some(organisation) = requiring %}
+<p class="banner" data-variant="warning"><b>{{ organisation.name }} requires 2FA.</b> {% if visit.links.holds_many() %}Set it up to open its pages.{% else %}Set it up to continue.{% endif %}</p>
 {%- endif %}
 <svg class="qr" viewBox="0 0 {{ qr.size }} {{ qr.size }}" role="img" aria-label="QR code for your authenticator app" shape-rendering="crispEdges"><path d="{{ qr.dark }}"/></svg>
 <details class="inline">
@@ -19,7 +19,7 @@
 <button>Turn on 2FA</button>
 </form>
 <p class="help">This signs you out everywhere else.</p>
-{%- if member.must_set_up_2fa() %}
+{%- if requiring.is_some() && !visit.links.holds_many() %}
 <form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}
 <button data-variant="secondary">Sign out</button>

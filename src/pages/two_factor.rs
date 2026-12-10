@@ -24,7 +24,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    people::{AccountError, Key, Member, Unproved},
+    people::{AccountError, Key, Member, Organisation, Unproved, User},
 };
 
 /// The address of the page to set it up, and where its form is sent to.
@@ -49,7 +49,9 @@ pub struct Fields {
 #[template(path = "two_factor/set_up.html")]
 struct SetUp<'a> {
     visit: &'a Visit,
-    member: &'a Member,
+    /// The first of the User's Organisations that requires 2FA, which they do not use yet. Where there is one, they can do
+    /// nothing else; where there are many, the others stay open to them.
+    requiring: Option<&'a Organisation>,
     next: &'a str,
     key: String,
     qr: Qr,
@@ -107,19 +109,19 @@ pub fn then(links: &Links, next: &str) -> Link {
 pub async fn page(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Query(Asked { next }): Query<Asked>,
 ) -> Result<Response, Failure> {
-    if app.people.two_factor(&member).await?.is_some() {
+    if app.people.two_factor(&user).await?.is_some() {
         return Ok(redirect(&app.links.of_installation(ACCOUNT)));
     }
-    draw(&visit, &member, &next, &Key::random(), None)
+    draw(&visit, &user, &next, &Key::random(), None)
 }
 
 pub async fn turn_on(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(Fields { next, key, code }): Form<Fields>,
 ) -> Result<Response, Failure> {
     let Some(key) = Key::parse(&key) else {
@@ -127,11 +129,12 @@ pub async fn turn_on(
         return Ok(redirect(&then(&app.links, &next)));
     };
     let text = key.text();
-    let turning_on = app.people.turn_on_2fa(&member, key, &code, &visit.token);
+    let turning_on = app.people.turn_on_2fa(&user, key, &code, &visit.token);
     match turning_on.await {
         Ok(Some(codes)) => {
             // Whoever was sent here goes on to where they wanted, and others back to their Account.
-            let start = if member.must_set_up_2fa() {
+            let memberships = visit.session.iter().flat_map(|it| &it.memberships);
+            let start = if memberships.into_iter().any(Member::must_set_up_2fa) {
                 "/"
             } else {
                 ACCOUNT
@@ -142,7 +145,7 @@ pub async fn turn_on(
         Ok(None) => Ok(redirect(&app.links.of_installation(ACCOUNT))),
         Err(AccountError::Unproved(why)) => {
             let key = Key::parse(&text).expect("it was read before");
-            let page = draw(&visit, &member, &next, &key, Some(why))?;
+            let page = draw(&visit, &user, &next, &key, Some(why))?;
             Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
         }
         Err(error) => account::otherwise(&app, error),
@@ -151,18 +154,20 @@ pub async fn turn_on(
 
 fn draw(
     visit: &Visit,
-    member: &Member,
+    user: &User,
     next: &str,
     key: &Key,
     problem: Option<Unproved>,
 ) -> Result<Response, Failure> {
     let field = Field::new("Code from the app", "code", "text", "one-time-code").number();
+    let memberships = visit.session.iter().flat_map(|it| &it.memberships);
+    let mut requiring = memberships.filter(|it| it.must_set_up_2fa());
     let middle = SetUp {
         visit,
-        member,
+        requiring: requiring.next().map(|it| &it.organisation),
         next,
         key: key.text(),
-        qr: Qr::new(&key.address(&member.user.email)),
+        qr: Qr::new(&key.address(&user.email)),
         fields: focus_on_problem([field.problem(problem.map(Unproved::explained))]),
     };
     let intro = "Scan this with an authenticator app, then enter the code it shows.";

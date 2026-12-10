@@ -9,7 +9,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
-    Member, Organisation, People, Role, Token, email_problem, name_problem, normal_email,
+    Member, Organisation, People, Role, Token, User, email_problem, name_problem, normal_email,
     password_problem, role,
     sending::{BeingSent, Delivery},
 };
@@ -71,11 +71,15 @@ pub enum InviteError {
 pub struct Offer {
     invitation: i64,
     organisation_id: i64,
+    /// The id of the Organisation in the addresses of its pages.
+    public_id: String,
     pub organisation: String,
     pub email: String,
     pub role: Role,
     pub inviter: String,
     pub expires_at: Timestamp,
+    /// Whether a User has the address already, who joins by signing in, and not with a name and a password.
+    pub has_user: bool,
 }
 
 /// What is wrong with what someone typed to join, in words for them.
@@ -89,6 +93,10 @@ pub enum JoinError {
     Problems(JoinProblems),
     /// There is no such Invitation, or not any more.
     Ended,
+    /// A User has the address, who has to sign in to join.
+    HasUser,
+    /// The User who is signed in has another address than the Invitation.
+    OtherUser,
     Storage(storage::Error),
 }
 
@@ -309,6 +317,9 @@ impl People {
         let now = self.clock.now().as_millisecond();
         let create = move |transaction: &Transaction<'_>| {
             let offer = find(transaction)?.ok_or(JoinError::Ended)?;
+            if offer.has_user {
+                return Err(JoinError::HasUser);
+            }
             let sql = "DELETE FROM invitations WHERE id = ?1";
             transaction.execute(sql, [offer.invitation])?;
             transaction.execute(
@@ -328,6 +339,49 @@ impl People {
         let (email, role) = (offer.email, offer.role.stored());
         tracing::info!(email, role, "someone joined through an Invitation");
         Ok(token)
+    }
+
+    /// Uses up the Invitation with the token `link` for `user`, who has the address that it was made for and is signed in:
+    /// they become a Member with its Role, and keep their sign-in as it is. Returns the Organisation that they joined.
+    pub async fn join_as(&self, link: &Token, user: &User) -> Result<Organisation, JoinError> {
+        let find = self.find_offer(link);
+        let (user, now) = (user.id, self.clock.now().as_millisecond());
+        let join = move |transaction: &Transaction<'_>| {
+            let offer = find(transaction)?.ok_or(JoinError::Ended)?;
+            // As it is now, in case it changed since the User was signed in.
+            let sql = "SELECT email FROM users WHERE id = ?1";
+            let email = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
+            if email.optional()?.as_ref() != Some(&offer.email) {
+                return Err(JoinError::OtherUser);
+            }
+            let sql = "DELETE FROM invitations WHERE id = ?1";
+            transaction.execute(sql, [offer.invitation])?;
+            // Unless they joined meanwhile.
+            transaction.execute(
+                "INSERT INTO members (organisation_id, user_id, role, created_at)
+                SELECT ?1, ?2, ?3, ?4
+                WHERE NOT EXISTS (SELECT 1 FROM members WHERE organisation_id = ?1 AND user_id = ?2)",
+                (offer.organisation_id, user, offer.role.stored(), now),
+            )?;
+            let sql = "SELECT requires_2fa FROM organisations WHERE id = ?1";
+            let requires_2fa =
+                transaction.query_row(sql, [offer.organisation_id], |row| row.get(0))?;
+            let organisation = Organisation {
+                id: offer.organisation_id,
+                public_id: offer.public_id.clone(),
+                name: offer.organisation.clone(),
+                requires_2fa,
+            };
+            Ok::<_, JoinError>((offer, organisation))
+        };
+        let (offer, organisation) = self.write(join).await?;
+        let (email, role) = (&offer.email, offer.role.stored());
+        tracing::info!(
+            email,
+            role,
+            "a User joined through an Invitation, signed in"
+        );
+        Ok(organisation)
     }
 
     /// The limits of the Organisation of `member`, as an Extension says. Asked before the writer is, as answering may
@@ -380,7 +434,8 @@ impl People {
             let found = transaction.query_row(
                 "SELECT invitations.id, organisations.id, organisations.name, invitations.email,
                     invitations.role, coalesce(users.name, invitations.inviter_name),
-                    invitations.expires_at
+                    invitations.expires_at, organisations.public_id,
+                    EXISTS (SELECT 1 FROM users AS invited WHERE invited.email = invitations.email)
                 FROM invitations
                 JOIN organisations ON organisations.id = invitations.organisation_id
                 LEFT JOIN members ON members.id = invitations.inviter
@@ -396,6 +451,8 @@ impl People {
                         role: role(row, 4)?,
                         inviter: row.get(5)?,
                         expires_at: timestamp(6, row.get(6)?)?,
+                        public_id: row.get(7)?,
+                        has_user: row.get(8)?,
                     })
                 },
             );

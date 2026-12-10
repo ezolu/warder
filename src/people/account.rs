@@ -4,7 +4,7 @@
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
-    LONGEST_PASSWORD, Member, People, Token,
+    LONGEST_PASSWORD, Member, People, Token, User,
     address_changes::end_address_changes,
     members::{Found, find},
     name_problem, password_problem,
@@ -59,16 +59,47 @@ impl From<ProofError> for AccountError {
     }
 }
 
-/// That a Member has just given their password. It counts only together with [`Proof::holder`], in the transaction
-/// that makes the change: the password may have changed while it was being checked, and a code is used up there.
+/// That a User has just given their password. It counts only together with [`Proof::holder`], in the transaction that
+/// makes the change: the password may have changed while it was being checked, and a code is used up there.
 pub struct Proof {
-    member: Member,
+    user: User,
     /// The hash that the password was checked against.
     checked: String,
     code: TypedCode,
 }
 
+/// The same, given as a Member, for what is about their place in an Organisation.
+pub struct MemberProof {
+    member: Member,
+    proof: Proof,
+}
+
+/// The User who gave a [`Proof`], as they are in the transaction.
+pub struct Holder {
+    pub(super) user: i64,
+    pub(super) email: String,
+}
+
 impl Proof {
+    /// The User who gave it, as they are in this transaction. Call it once, because a code works once.
+    pub fn holder(&self, transaction: &Transaction<'_>) -> Result<Holder, ProofError> {
+        let sql = "SELECT email, password_hash FROM users WHERE id = ?1";
+        let found = transaction.query_row(sql, [self.user.id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        });
+        let (email, password_hash) = found.optional()?.ok_or(ProofError::Gone)?;
+        if password_hash != self.checked {
+            return Err(ProofError::Unproved(Unproved::WrongPassword));
+        }
+        self.code.check(transaction, self.user.id)?;
+        Ok(Holder {
+            user: self.user.id,
+            email,
+        })
+    }
+}
+
+impl MemberProof {
     /// Who gave it, as they were when they signed in.
     pub fn member(&self) -> &Member {
         &self.member
@@ -76,57 +107,68 @@ impl Proof {
 
     /// The Member who gave it, as they are in this transaction. Call it once, because a code works once.
     pub fn holder(&self, transaction: &Transaction<'_>) -> Result<Found, ProofError> {
+        self.proof.holder(transaction)?;
         let found = find(transaction, &self.member.organisation, self.member.id)?;
-        let found = found.ok_or(ProofError::Gone)?;
-        if found.password_hash != self.checked {
-            return Err(ProofError::Unproved(Unproved::WrongPassword));
-        }
-        self.code.check(transaction, found.user)?;
-        Ok(found)
+        found.ok_or(ProofError::Gone)
     }
 }
 
 impl People {
-    /// Checks whether the password is that of `member`. [`Proof::holder`] checks the code.
+    /// Checks whether the password is that of `user`. [`Proof::holder`] checks the code.
     pub async fn prove(
         &self,
-        member: &Member,
+        user: &User,
         Typed { password, code }: Typed,
     ) -> Result<Proof, ProofError> {
         if password.len() > LONGEST_PASSWORD {
             return Err(ProofError::Unproved(Unproved::WrongPassword));
         }
         let look_up = {
-            let member = member.clone();
+            let user = user.id;
             move |transaction: &Transaction<'_>| {
-                let found = find(transaction, &member.organisation, member.id)?;
-                found.ok_or(ProofError::Gone)
+                let sql = "SELECT password_hash FROM users WHERE id = ?1";
+                let found = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
+                found.optional()?.ok_or(ProofError::Gone)
             }
         };
-        let checked = self.storage.read(look_up).await?.password_hash;
+        let checked = self.storage.read(look_up).await?;
         let is_right = self.passwords.is_right(password, Some(checked.clone()));
         if !is_right.await {
             return Err(ProofError::Unproved(Unproved::WrongPassword));
         }
         Ok(Proof {
-            member: member.clone(),
+            user: user.clone(),
             checked,
             code: self.typed_code(&code),
         })
     }
 
-    /// Gives `member` the name `name`, from now on and on what they did before.
-    pub async fn rename(&self, member: &Member, name: &str) -> Result<(), AccountError> {
+    /// The same for `member`, for what is about their place in their Organisation. [`MemberProof::holder`] checks the code
+    /// and that they are still a Member.
+    pub async fn prove_member(
+        &self,
+        member: &Member,
+        typed: Typed,
+    ) -> Result<MemberProof, ProofError> {
+        let proof = self.prove(&member.user, typed).await?;
+        Ok(MemberProof {
+            member: member.clone(),
+            proof,
+        })
+    }
+
+    /// Gives `user` the name `name`, from now on and on what they did before.
+    pub async fn rename(&self, user: &User, name: &str) -> Result<(), AccountError> {
         let name = name.trim().to_owned();
         if let Some(problem) = name_problem(&name) {
             return Err(AccountError::Problem(problem));
         }
-        let member = member.clone();
+        let user = user.id;
         let change = move |transaction: &Transaction<'_>| {
-            let found = find(transaction, &member.organisation, member.id)?;
-            let found = found.ok_or(AccountError::Gone)?;
             let sql = "UPDATE users SET name = ?2 WHERE id = ?1";
-            transaction.execute(sql, (found.user, name))?;
+            if transaction.execute(sql, (user, name))? == 0 {
+                return Err(AccountError::Gone);
+            }
             Ok(())
         };
         self.storage.write(change).await
@@ -175,13 +217,13 @@ impl People {
         Ok(())
     }
 
-    /// Gives `member` the password `new`, if `current` is right. It ends all their sessions and links, and signs them in
+    /// Gives `user` the password `new`, if `current` is right. It ends all their sessions and links, and signs them in
     /// again.
     ///
     /// `previous` is the browser's token until now, and the returned one takes its place.
     pub async fn change_password(
         &self,
-        member: &Member,
+        user: &User,
         current: Typed,
         new: String,
         previous: &Token,
@@ -189,7 +231,7 @@ impl People {
         if let Some(problem) = password_problem(&new) {
             return Err(AccountError::Problem(problem));
         }
-        let proof = self.prove(member, current).await?;
+        let proof = self.prove(user, current).await?;
         let password_hash = self.passwords.hash(new).await;
         let sign_in = self.sign_in_to(previous);
         let change = move |transaction: &Transaction<'_>| {

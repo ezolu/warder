@@ -15,12 +15,15 @@
 {%- if let Some(changed) = self.changed() %}
 <p class="banner" data-variant="success" role="status"><b>{% if self.is_own(changed) %}You are{% else %}{{ changed.user.name }} is{% endif %} now {{ changed.role.with_article() }}.</b> {{ changed.role.explained() }}</p>
 {%- endif %}
+{%- if let Some(listed) = self.kept_2fa() %}
+<p class="banner" data-variant="destructive" role="alert"><b>The 2FA of {{ listed.user.name }} stays on.</b> They belong to other Organisations too, so only they can turn it off, on their Account, or whoever runs the server.</p>
+{%- endif %}
 {%- if let Some(listed) = self.lost_2fa() %}
 <p class="banner" data-variant="success" role="status"><b>{{ listed.user.name }} now signs in with only their password.</b> {% if listed.must_set_up_2fa() %}They have to set up 2FA again before anything else.{% else %}They can set up 2FA again on their Account.{% endif %}</p>
 {%- endif %}
 {%- if self.was_removed() %}
 <div class="banner stack" data-variant="success" role="status">
-<p><b>The Member was removed.</b> They were signed out everywhere, and their sign-in was deleted.</p>
+<p><b>The Member was removed.</b> {% if visit.links.holds_many() %}They lost access at once. Their sign-in and their other Organisations stay.{% else %}They were signed out everywhere, and their sign-in was deleted.{% endif %}</p>
 {%- let orphans = self.without_recipient() %}
 {%- if !orphans.is_empty() %}
 <p>{% if orphans.len() == 1 %}1 Channel needs{% else %}{{ orphans.len() }} Channels need{% endif %} a new recipient: {% for channel in orphans %}{% if !loop.first %}, {% endif %}<a href="{{ self.channels_of(channel) }}">{{ channel.channel_name }} ({{ channel.project_name }})</a>{% endfor %}.</p>
@@ -125,7 +128,7 @@
 </form>
 </details>
 {%- endif %}
-{%- if listed.user.uses_2fa %}
+{%- if self.may_turn_off_2fa(listed) %}
 <details class="inline">
 <summary class="btn" data-variant="secondary" aria-label="Turn off the 2FA of {{ listed.user.name }}">Turn off 2FA</summary>
 <form method="post" action="{{ self.manage(listed, "2fa/off") }}">
@@ -139,7 +142,7 @@
 <summary class="btn" data-variant="secondary" aria-label="Remove {{ listed.user.name }}">{{ visit.icon("x") }}Remove</summary>
 <form method="post" action="{{ self.manage(listed, "remove") }}">
 {{ visit.form_token() }}
-<p><b>{{ listed.user.name }} is signed out everywhere at once, and their sign-in is deleted.</b> Their name stays on what they did, marked as a former Member. To come back, they need a new Invitation.</p>
+<p><b>{% if visit.links.holds_many() %}{{ listed.user.name }} loses access to {{ member.organisation.name }} at once. Their sign-in and their other Organisations stay.{% else %}{{ listed.user.name }} is signed out everywhere at once, and their sign-in is deleted.{% endif %}</b> Their name stays on what they did, marked as a former Member. To come back, they need a new Invitation.</p>
 {%- let emailing = self.emailing(listed) %}
 {%- if !emailing.is_empty() %}
 <table class="listing">

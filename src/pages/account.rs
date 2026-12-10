@@ -1,5 +1,8 @@
-//! The Account of whoever is signed in: their name, password, 2FA and email address, and
-//! their own place in the Organisation, which they can leave. How the address changes is in `address.rs`.
+//! The Account of whoever is signed in: their name, password, 2FA and email address, and their place in each Organisation,
+//! which they can leave. How the address changes is in `address.rs`.
+//!
+//! Everything about the User alone has an address outside any Organisation. Their Notification emails and leaving are
+//! about one Organisation, so where there are many, those forms are sent to its addresses.
 
 use askama::Template;
 use axum::{
@@ -18,14 +21,14 @@ use super::{
     members::PAGE as MEMBERS,
     redirect, sign_in,
     two_factor::{self, PAGE as SET_UP_2FA},
-    visit::{Area, Visit, end_session, start_session},
+    visit::{Visit, end_session, start_session},
 };
 use crate::{
     links::{Link, Links},
     notifications::EmailsMember,
     people::{
         AccountError, AwaitedChange, Delivery, LONGEST_NAME, LeaveError, Member, RECOVERY_CODES,
-        SHORTEST_PASSWORD, TwoFactor, Typed, Unproved,
+        SHORTEST_PASSWORD, TwoFactor, Typed, Unproved, User,
     },
 };
 
@@ -72,6 +75,8 @@ impl Unproved {
 pub struct Asked {
     /// What was just changed, such as `name`.
     changed: String,
+    /// In which Organisation, by its id in addresses, where there are many.
+    organisation: String,
 }
 
 #[derive(Default, Deserialize)]
@@ -109,13 +114,16 @@ pub enum Asking {
     Password,
     NewCodes,
     TurningOff,
-    Leaving,
+    /// Leaving the Organisation of the Member with this id.
+    Leaving(i64),
 }
 
 /// What the page shows beside what is stored: what was just done, or why it was not.
 #[derive(Default)]
 pub struct News<'a> {
     pub changed: &'a str,
+    /// The Organisation that `changed` is about, by its id in addresses, where there are many.
+    pub organisation: &'a str,
     /// The name that was typed, and what is wrong with it.
     pub name: Option<(&'a str, &'static str)>,
     pub new_password: Option<&'static str>,
@@ -124,35 +132,76 @@ pub struct News<'a> {
     pub email_problem: Option<&'static str>,
     /// What was wrong with the password or the code, and in which form.
     pub unproved: Option<(Asking, Unproved)>,
+    /// The Member who could not leave, because they are the only Owner.
+    pub only_owner: Option<i64>,
+}
+
+/// The User's place in one Organisation, as the page shows it.
+struct Place {
+    member: Member,
+    is_last_owner: bool,
+    /// Whether they get the Organisation's Notifications by email.
+    wants_emails: bool,
+    /// The Channels that email them.
+    emailing: Vec<EmailsMember>,
+    /// The ids of the fields to leave, which differ for each.
+    leave_ids: (String, String),
 }
 
 #[derive(Template)]
 #[template(path = "account.html")]
 struct Account<'a> {
     visit: &'a Visit,
-    member: &'a Member,
-    is_last_owner: bool,
+    user: &'a User,
+    /// Each of the User's places, in the order in which they joined. Where there is one Organisation, there is one.
+    places: Vec<Place>,
     can_email: bool,
     awaited: Option<AwaitedChange>,
     two_factor: Option<TwoFactor>,
-    /// Whether they get the Organisation's Notifications by email.
-    wants_emails: bool,
-    /// The Channels that email them.
-    emailing: Vec<EmailsMember>,
     news: News<'a>,
 }
 
 /// What the template uses.
 impl Account<'_> {
-    /// Whether the page shows the Member's place in their Organisation. Where there are many, the Account is outside
-    /// any of them.
-    fn in_organisation(&self) -> bool {
-        self.visit.area != Area::Outside
+    /// Whether the installation holds many Organisations. Then the page is outside any of them, and lists each.
+    fn holds_many(&self) -> bool {
+        self.visit.links.holds_many()
+    }
+
+    /// The place in the one Organisation, where there is one.
+    fn place(&self) -> Option<&Place> {
+        self.places.first().filter(|_| !self.holds_many())
+    }
+
+    /// The place in which the Notification emails were just turned on or off, as `changed` says, if they are so now.
+    fn emails_changed(&self, changed: &str, wanted: bool) -> Option<&Place> {
+        if self.news.changed != changed {
+            return None;
+        }
+        let mut places = self.places.iter();
+        let place = match self.holds_many() {
+            true => places.find(|it| it.member.organisation.public_id == self.news.organisation),
+            false => places.next(),
+        };
+        place.filter(|it| it.wants_emails == wanted)
+    }
+
+    /// The place in the one Organisation, where there is one, if it requires 2FA.
+    fn requiring_2fa(&self) -> Option<&Place> {
+        self.place()
+            .filter(|it| it.member.organisation.requires_2fa)
+    }
+
+    /// Whether one of the User's Organisations requires 2FA.
+    fn is_2fa_required(&self) -> bool {
+        self.places
+            .iter()
+            .any(|it| it.member.organisation.requires_2fa)
     }
 
     /// The Channels that email them, as in "On call (Shop), Nightly (Jobs)".
-    fn emailing_them(&self) -> String {
-        let all = self.emailing.iter();
+    fn emailing_them(&self, place: &Place) -> String {
+        let all = place.emailing.iter();
         let named = all.map(|it| format!("{} ({})", it.channel_name, it.project_name));
         named.collect::<Vec<_>>().join(", ")
     }
@@ -160,7 +209,7 @@ impl Account<'_> {
     fn name(&self) -> [Field<'_>; 1] {
         let (value, problem) = match self.news.name {
             Some((typed, problem)) => (typed, Some(problem)),
-            None => (self.member.user.name.as_str(), None),
+            None => (self.user.name.as_str(), None),
         };
         focus_on_problem([Field::new("Your name", "name", "text", "name")
             .value(value)
@@ -188,13 +237,18 @@ impl Account<'_> {
     }
 
     /// The fields that prove that it is the User: the password, and then a code if they use 2FA.
-    fn proof(&self, form: Asking) -> Vec<Field<'static>> {
+    fn proof(&self, form: Asking) -> Vec<Field<'_>> {
         let (password_id, code_id) = match form {
             Asking::Address => ("password-to-move", "code-to-move"),
             Asking::Password => ("current_password", "code-for-password"),
             Asking::NewCodes => ("password-for-codes", "code-for-codes"),
             Asking::TurningOff => ("password-to-turn-off", "code-to-turn-off"),
-            Asking::Leaving => ("password-to-leave", "code-to-leave"),
+            Asking::Leaving(member) => {
+                let mut places = self.places.iter();
+                let place = places.find(|it| it.member.id == member);
+                let (password, code) = &place.expect("a place of the User's").leave_ids;
+                (password.as_str(), code.as_str())
+            }
         };
         let (label, name) = match form {
             Asking::Password => ("Current password", "current_password"),
@@ -217,34 +271,46 @@ impl Account<'_> {
         focus_on_problem([password].into_iter().chain(code).collect())
     }
 
+    /// The fields to leave the Organisation of `place`.
+    fn leaving(&self, place: &Place) -> Vec<Field<'_>> {
+        self.proof(Asking::Leaving(place.member.id))
+    }
+
     /// Whether `form` was sent and refused, so that it has to be open.
     fn is_refused(&self, form: Asking) -> bool {
         self.news
             .unproved
             .is_some_and(|(refused, _)| refused == form)
     }
+
+    /// Whether the form to leave the Organisation of `place` has to be open.
+    fn is_leaving(&self, place: &Place) -> bool {
+        self.is_refused(Asking::Leaving(place.member.id))
+            || self.news.only_owner == Some(place.member.id)
+    }
 }
 
 pub async fn page(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Query(asked): Query<Asked>,
 ) -> Result<Response, Failure> {
     let news = News {
         changed: &asked.changed,
+        organisation: &asked.organisation,
         ..News::default()
     };
-    draw(&app, &visit, &member, news).await
+    draw(&app, &visit, &user, news).await
 }
 
 pub async fn rename(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(NewName { name }): Form<NewName>,
 ) -> Result<Response, Failure> {
-    let problem = match app.people.rename(&member, &name).await {
+    let problem = match app.people.rename(&user, &name).await {
         Ok(()) => return Ok(redirect(&after(&app.links, "name"))),
         Err(AccountError::Problem(problem)) => problem,
         Err(error) => return otherwise(&app, error),
@@ -253,9 +319,11 @@ pub async fn rename(
         name: Some((&name, problem)),
         ..News::default()
     };
-    refuse(&app, &visit, &member, news).await
+    refuse(&app, &visit, &user, news).await
 }
 
+/// Whether the Member gets the Notifications of their Organisation by email. It is about that Organisation, so its address
+/// is the Organisation's.
 pub async fn choose_emails(
     State(app): State<App>,
     member: Member,
@@ -265,7 +333,7 @@ pub async fn choose_emails(
     match app.people.choose_notification_emails(&member, wanted).await {
         Ok(()) => {
             let what = if wanted { "emails-on" } else { "emails-off" };
-            Ok(redirect(&after(&app.links, what)))
+            Ok(redirect(&after_in(&app.links, what, &member)))
         }
         Err(error) => otherwise(&app, error),
     }
@@ -274,7 +342,7 @@ pub async fn choose_emails(
 pub async fn change_password(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(typed): Form<NewPassword>,
 ) -> Result<Response, Failure> {
     let current = Typed {
@@ -283,7 +351,7 @@ pub async fn change_password(
     };
     let new = typed.new_password;
     let people = &app.people;
-    let changing = people.change_password(&member, current, new, &visit.token);
+    let changing = people.change_password(&user, current, new, &visit.token);
     let mut news = News::default();
     match changing.await {
         Ok(token) => {
@@ -295,9 +363,11 @@ pub async fn change_password(
         Err(AccountError::Unproved(why)) => news.unproved = Some((Asking::Password, why)),
         Err(error) => return otherwise(&app, error),
     }
-    refuse(&app, &visit, &member, news).await
+    refuse(&app, &visit, &user, news).await
 }
 
+/// Leaving an Organisation. It is about that Organisation, so its address is the Organisation's. Where there is one, the
+/// User goes with it; where there are many, the User stays, signed in, and the Account says that they left.
 pub async fn leave(
     State(app): State<App>,
     visit: Visit,
@@ -305,8 +375,12 @@ pub async fn leave(
     Form(Proof { password, code }): Form<Proof>,
 ) -> Result<Response, Failure> {
     let typed = Typed { password, code };
+    let user = &member.user;
     match app.people.leave(&member, typed).await {
         // Someone has just removed them, which comes to the same.
+        Ok(()) | Err(LeaveError::Gone) if app.links.holds_many() => {
+            Ok(redirect(&after(&app.links, "left")))
+        }
         Ok(()) | Err(LeaveError::Gone) => {
             let mut response = redirect(&sign_in::after_leaving(&app.links));
             end_session(&app.links, &mut response);
@@ -314,14 +388,18 @@ pub async fn leave(
         }
         Err(LeaveError::Unproved(why)) => {
             let news = News {
-                unproved: Some((Asking::Leaving, why)),
+                unproved: Some((Asking::Leaving(member.id), why)),
                 ..News::default()
             };
-            refuse(&app, &visit, &member, news).await
+            refuse(&app, &visit, user, news).await
         }
         // The page says it.
         Err(LeaveError::LastOwner) => {
-            let page = draw(&app, &visit, &member, News::default()).await?;
+            let news = News {
+                only_owner: Some(member.id),
+                ..News::default()
+            };
+            let page = draw(&app, &visit, user, news).await?;
             Ok((StatusCode::CONFLICT, page).into_response())
         }
         Err(LeaveError::Storage(error)) => Err(error.into()),
@@ -332,11 +410,11 @@ pub async fn leave(
 pub async fn renew_codes(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(Proof { password, code }): Form<Proof>,
 ) -> Result<Response, Failure> {
     let typed = Typed { password, code };
-    match app.people.renew_recovery_codes(&member, typed).await {
+    match app.people.renew_recovery_codes(&user, typed).await {
         Ok(Some(codes)) => two_factor::draw_codes(&visit, &codes, PAGE),
         // It was turned off meanwhile. The page says so.
         Ok(None) => Ok(redirect(&app.links.of_installation(PAGE))),
@@ -345,7 +423,7 @@ pub async fn renew_codes(
                 unproved: Some((Asking::NewCodes, why)),
                 ..News::default()
             };
-            refuse(&app, &visit, &member, news).await
+            refuse(&app, &visit, &user, news).await
         }
         Err(error) => otherwise(&app, error),
     }
@@ -354,18 +432,18 @@ pub async fn renew_codes(
 pub async fn turn_off_2fa(
     State(app): State<App>,
     visit: Visit,
-    member: Member,
+    user: User,
     Form(Proof { password, code }): Form<Proof>,
 ) -> Result<Response, Failure> {
     let typed = Typed { password, code };
-    match app.people.turn_off_2fa(&member, typed).await {
+    match app.people.turn_off_2fa(&user, typed).await {
         Ok(()) => Ok(redirect(&after(&app.links, "2fa"))),
         Err(AccountError::Unproved(why)) => {
             let news = News {
                 unproved: Some((Asking::TurningOff, why)),
                 ..News::default()
             };
-            refuse(&app, &visit, &member, news).await
+            refuse(&app, &visit, &user, news).await
         }
         Err(error) => otherwise(&app, error),
     }
@@ -385,44 +463,66 @@ pub fn after(links: &Links, what: &str) -> Link {
     links.of_installation(&format!("{PAGE}?changed={what}"))
 }
 
+/// The page, which says that `what` was changed about the place of `member`.
+fn after_in(links: &Links, what: &str, member: &Member) -> Link {
+    match links.holds_many() {
+        true => {
+            let id = &member.organisation.public_id;
+            links.of_installation(&format!("{PAGE}?changed={what}&organisation={id}"))
+        }
+        false => after(links, what),
+    }
+}
+
 /// The page, with what is wrong with something that was typed.
 pub async fn refuse(
     app: &App,
     visit: &Visit,
-    member: &Member,
+    user: &User,
     news: News<'_>,
 ) -> Result<Response, Failure> {
-    let page = draw(app, visit, member, news).await?;
+    let page = draw(app, visit, user, news).await?;
     Ok((StatusCode::UNPROCESSABLE_ENTITY, page).into_response())
 }
 
-async fn draw(
-    app: &App,
-    visit: &Visit,
-    member: &Member,
-    news: News<'_>,
-) -> Result<Response, Failure> {
+async fn draw(app: &App, visit: &Visit, user: &User, news: News<'_>) -> Result<Response, Failure> {
     let can_email = app.mailer.is_some();
     let awaited = if can_email {
-        app.people.awaited_address_change(member).await?
+        app.people.awaited_address_change(user).await?
     } else {
         None
     };
+    let memberships = visit.session.as_ref().map(|it| it.memberships.clone());
+    let mut places = Vec::new();
+    for member in memberships.into_iter().flatten() {
+        let emailing = app.channels.emailing_members(&member.organisation).await?;
+        let id = &member.organisation.public_id;
+        let leave_ids = match app.links.holds_many() {
+            true => (
+                format!("password-to-leave-{id}"),
+                format!("code-to-leave-{id}"),
+            ),
+            false => ("password-to-leave".to_owned(), "code-to-leave".to_owned()),
+        };
+        places.push(Place {
+            is_last_owner: app.people.is_last_owner(&member).await?,
+            wants_emails: app.people.wants_notification_emails(&member).await?,
+            emailing: emailing
+                .into_iter()
+                .filter(|it| it.member == member.id)
+                .collect(),
+            leave_ids,
+            member,
+        });
+    }
     let middle = Account {
         visit,
-        member,
-        is_last_owner: app.people.is_last_owner(member).await?,
+        user,
+        places,
         can_email,
         awaited,
-        two_factor: app.people.two_factor(member).await?,
-        wants_emails: app.people.wants_notification_emails(member).await?,
-        emailing: {
-            let all = app.channels.emailing_members(&member.organisation).await?;
-            all.into_iter()
-                .filter(|it| it.member == member.id)
-                .collect()
-        },
+        two_factor: app.people.two_factor(user).await?,
         news,
     };
-    frames::signed_in(visit, member, None, "Account", &middle)
+    frames::of_user(visit, user, "Account", &middle)
 }

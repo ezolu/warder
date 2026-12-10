@@ -23,7 +23,7 @@ const MOST_RESETS: i64 = 5;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
     /// Someone who runs the server asked for it there (ADR 0011). It also turns off the User's 2FA, and makes
-    /// them an Owner if their Organisation has none.
+    /// them an Owner if their Organisation has none, unless there are many Organisations (ADR 0017).
     Recovery,
     /// Someone asked for it on the page to sign in, and it was emailed to the User. It changes the password
     /// and nothing else, so the User then signs in like anyone.
@@ -158,6 +158,9 @@ impl People {
         let password_hash = self.passwords.hash(password).await;
         let find = self.find_link(link);
         let sign_in = self.sign_in_to(previous);
+        // Where there are many, the server's recovery restores a sign-in and never grants a Role (ADR 0017): whoever runs
+        // it does not decide who owns an Organisation.
+        let may_make_owner = !self.holds_many();
         let change = move |transaction: &Transaction<'_>| {
             let found = find(transaction)?.ok_or(SetPasswordError::LinkEnded)?;
             let user = found.user;
@@ -165,7 +168,7 @@ impl People {
             let (became_owner, token) = match found.purpose {
                 Purpose::Recovery => {
                     turn_off(transaction, user)?;
-                    let became_owner = become_missing_owner(transaction, user)?;
+                    let became_owner = may_make_owner && become_missing_owner(transaction, user)?;
                     (became_owner, Some(sign_in(transaction, user)?))
                 }
                 Purpose::Reset => (false, None),

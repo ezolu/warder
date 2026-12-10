@@ -1,19 +1,21 @@
 <header class="page-header">
 <div>
 <h1>Account</h1>
-<p class="muted">{% if self.in_organisation() %}Your sign-in, and your place in {{ member.organisation.name }}.{% else %}Your sign-in.{% endif %}</p>
+<p class="muted">{% if let Some(place) = self.place() %}Your sign-in, and your place in {{ place.member.organisation.name }}.{% else %}Your sign-in, for every Organisation.{% endif %}</p>
 </div>
 </header>
 {%- if news.changed == "name" %}
-<p class="banner" data-variant="success" role="status"><b>Your name is now {{ member.user.name }}.</b> It also shows on what you did before.</p>
+<p class="banner" data-variant="success" role="status"><b>Your name is now {{ user.name }}.</b> It also shows on what you did before.</p>
 {%- else if news.changed == "password" %}
 <p class="banner" data-variant="success" role="status"><b>Your password was changed.</b> You are signed in here, and signed out everywhere else.</p>
 {%- else if news.changed == "email" %}
-<p class="banner" data-variant="success" role="status"><b>Your address is now {{ member.user.email }}.</b> Sign in with it from now on.</p>
-{%- else if news.changed == "emails-off" && !wants_emails %}
-<p class="banner" data-variant="success" role="status"><b>You no longer get the Notifications of {{ member.organisation.name }} by email.</b> Emails about your sign-in and the Organisation still arrive.</p>
-{%- else if news.changed == "emails-on" && wants_emails %}
-<p class="banner" data-variant="success" role="status"><b>You get the Notifications of {{ member.organisation.name }} by email again.</b></p>
+<p class="banner" data-variant="success" role="status"><b>Your address is now {{ user.email }}.</b> Sign in with it from now on.</p>
+{%- else if let Some(place) = self.emails_changed("emails-off", false) %}
+<p class="banner" data-variant="success" role="status"><b>You no longer get the Notifications of {{ place.member.organisation.name }} by email.</b> Emails about your sign-in and the Organisation still arrive.</p>
+{%- else if let Some(place) = self.emails_changed("emails-on", true) %}
+<p class="banner" data-variant="success" role="status"><b>You get the Notifications of {{ place.member.organisation.name }} by email again.</b></p>
+{%- else if news.changed == "left" && self.holds_many() %}
+<p class="banner" data-variant="success" role="status"><b>You have left the Organisation.</b> Your sign-in and your other Organisations stay.</p>
 {%- else if news.changed == "2fa" && two_factor.is_none() %}
 <p class="banner" data-variant="success" role="status"><b>2FA is off.</b> You sign in with only your password, and your recovery codes no longer work.</p>
 {%- endif %}
@@ -37,7 +39,7 @@
 <p class="help">You sign in with it, and Warder sends your email there.</p>
 </div>
 <div class="stack">
-<p><b>{{ member.user.email }}</b></p>
+<p><b>{{ user.email }}</b></p>
 {%- if can_email %}
 {%- if let Some(awaited) = awaited %}
 {%- match awaited.delivery %}
@@ -68,18 +70,66 @@
 {%- endif %}
 </div>
 </section>
-{%- if self.in_organisation() %}
+{%- if let Some(place) = self.place() %}
 <section class="section-row" aria-labelledby="notification-emails">
 <div>
 <h2 id="notification-emails">Notification emails</h2>
-<p class="help">Whether the email Channels of {{ member.organisation.name }} send to you. Not emails about your sign-in or the Organisation itself.</p>
+<p class="help">Whether the email Channels of {{ place.member.organisation.name }} send to you. Not emails about your sign-in or the Organisation itself.</p>
 </div>
-<form class="stack" method="post" action="{{ visit.links.in_organisation(member.organisation, NOTIFICATIONS) }}">
+<form class="stack" method="post" action="{{ visit.links.in_organisation(place.member.organisation, NOTIFICATIONS) }}">
 {{ visit.form_token() }}
-<div class="checks"><label><input type="checkbox" name="emails" value="on"{% if wants_emails %} checked{% endif %}>Email me the Notifications of {{ member.organisation.name }}</label></div>
-<p class="help">{% if emailing.is_empty() %}No Channel emails you.{% else %}Channels that email you: {{ self.emailing_them() }}{% endif %}</p>
+<div class="checks"><label><input type="checkbox" name="emails" value="on"{% if place.wants_emails %} checked{% endif %}>Email me the Notifications of {{ place.member.organisation.name }}</label></div>
+<p class="help">{% if place.emailing.is_empty() %}No Channel emails you.{% else %}Channels that email you: {{ self.emailing_them(place) }}{% endif %}</p>
 <div><button data-variant="secondary">Save choice</button></div>
 </form>
+</section>
+{%- else if self.holds_many() %}
+<section class="section-row" aria-labelledby="organisations">
+<div>
+<h2 id="organisations">Your Organisations</h2>
+<p class="help">Your Role in each, and whether its email Channels send to you. Not emails about your sign-in or the Organisation itself.</p>
+</div>
+{%- if places.is_empty() %}
+<p>You are in no Organisation.</p>
+{%- else %}
+<div class="table-wrap">
+<table class="listing">
+<thead><tr><th scope="col">Organisation</th><th scope="col">Role</th><th scope="col">Email me its Notifications</th><th scope="col"><span class="sr-only">Leave</span></th></tr></thead>
+<tbody>
+{%- for place in places %}
+<tr>
+<td><a href="{{ visit.links.in_organisation(place.member.organisation, "/") }}">{{ place.member.organisation.name }}</a></td>
+<td>{{ place.member.role.name() }}</td>
+<td>
+<form class="form-row" method="post" action="{{ visit.links.in_organisation(place.member.organisation, NOTIFICATIONS) }}">
+{{ visit.form_token() }}
+<div class="checks"><label><input type="checkbox" name="emails" value="on"{% if place.wants_emails %} checked{% endif %}><span class="sr-only">Email me the Notifications of {{ place.member.organisation.name }}</span></label></div>
+<button data-variant="secondary" aria-label="Save choice for {{ place.member.organisation.name }}">Save</button>
+</form>
+</td>
+<td>
+{%- if place.is_last_owner %}
+<span class="muted">The only Owner, so you cannot leave</span>
+{%- else %}
+<details class="inline"{% if self.is_leaving(place) %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Leave {{ place.member.organisation.name }}">{{ visit.icon("log-out") }}Leave</summary>
+<form method="post" action="{{ visit.links.in_organisation(place.member.organisation, LEAVE) }}">
+{{ visit.form_token() }}
+<p><b>You lose access to {{ place.member.organisation.name }} at once.</b> Your sign-in and your other Organisations stay. Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.{% if !place.emailing.is_empty() %} The Channels that email you there stop.{% endif %}</p>
+{%- for field in self.leaving(place) %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive" aria-label="Leave {{ place.member.organisation.name }} now">Leave Organisation</button></div>
+</form>
+</details>
+{%- endif %}
+</td>
+</tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+{%- endif %}
 </section>
 {%- endif %}
 <section class="section-row" aria-labelledby="password">
@@ -119,7 +169,7 @@
 <summary class="btn" data-variant="secondary">Turn off</summary>
 <form method="post" action="{{ visit.links.of_installation(TURN_OFF_2FA) }}">
 {{ visit.form_token() }}
-<p>{% if self.in_organisation() && member.organisation.requires_2fa %}{{ member.organisation.name }} requires 2FA, so you then have to set it up again before anything else, such as on a new device.{% else %}You will sign in with only your password.{% endif %}</p>
+<p>{% if let Some(place) = self.requiring_2fa() %}{{ place.member.organisation.name }} requires 2FA, so you then have to set it up again before anything else, such as on a new device.{% else if self.holds_many() && self.is_2fa_required() %}One of your Organisations requires 2FA, so you then have to set it up again before you open its pages.{% else %}You will sign in with only your password.{% endif %}</p>
 {%- for field in self.proof(Asking::TurningOff) %}
 {{ field }}
 {%- endfor %}
@@ -133,23 +183,23 @@
 {%- endif %}
 </div>
 </section>
-{%- if self.in_organisation() %}
+{%- if let Some(place) = self.place() %}
 <section class="section-row" aria-labelledby="leave">
 <div>
-<h2 id="leave">Leave {{ member.organisation.name }}</h2>
+<h2 id="leave">Leave {{ place.member.organisation.name }}</h2>
 <p class="help">Deletes your sign-in.</p>
 </div>
 <div class="stack">
-<p>You are {{ member.role.with_article() }}.</p>
-{%- if is_last_owner %}
-<p>You are the only Owner, so you cannot leave. <a href="{{ visit.links.in_organisation(member.organisation, MEMBERS) }}">Make someone else an Owner</a> first.</p>
+<p>You are {{ place.member.role.with_article() }}.</p>
+{%- if place.is_last_owner %}
+<p>You are the only Owner, so you cannot leave. <a href="{{ visit.links.in_organisation(place.member.organisation, MEMBERS) }}">Make someone else an Owner</a> first.</p>
 {%- else %}
-<details class="inline"{% if self.is_refused(Asking::Leaving) %} open{% endif %}>
+<details class="inline"{% if self.is_leaving(place) %} open{% endif %}>
 <summary class="btn" data-variant="secondary">{{ visit.icon("log-out") }}Leave</summary>
-<form method="post" action="{{ visit.links.in_organisation(member.organisation, LEAVE) }}">
+<form method="post" action="{{ visit.links.in_organisation(place.member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
-<p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.{% if !emailing.is_empty() %} The Channels that email you stop.{% endif %}</p>
-{%- for field in self.proof(Asking::Leaving) %}
+<p><b>You are signed out everywhere, and your sign-in is deleted.</b> Your name stays on what you did, marked as a former Member. To come back, you need a new Invitation.{% if !place.emailing.is_empty() %} The Channels that email you stop.{% endif %}</p>
+{%- for field in self.leaving(place) %}
 {{ field }}
 {%- endfor %}
 <div><button data-variant="destructive">Leave Organisation</button></div>

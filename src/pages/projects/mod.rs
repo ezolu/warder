@@ -703,7 +703,11 @@ pub async fn delete(
     if name.trim() != open.project.name {
         return refuse(Some(WRONG_NAME), None).await;
     }
-    let proof = match app.people.prove(&member, Typed { password, code }).await {
+    let proof = match app
+        .people
+        .prove_member(&member, Typed { password, code })
+        .await
+    {
         Ok(proof) => proof,
         Err(ProofError::Unproved(why)) => return refuse(None, Some(why)).await,
         Err(ProofError::Gone) => return Err(Failure::Forbidden),
@@ -818,7 +822,11 @@ pub async fn purge(
     if name.trim() != project.name {
         return refuse(Some(WRONG_NAME), None).await;
     }
-    let proof = match app.people.prove(&member, Typed { password, code }).await {
+    let proof = match app
+        .people
+        .prove_member(&member, Typed { password, code })
+        .await
+    {
         Ok(proof) => proof,
         Err(ProofError::Unproved(why)) => return refuse(None, Some(why)).await,
         Err(ProofError::Gone) => return Err(Failure::Forbidden),

@@ -35,7 +35,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
 pub use self::{
-    account::{AccountError, Proof, ProofError, Typed, Unproved},
+    account::{AccountError, MemberProof, ProofError, Typed, Unproved},
     address_changes::{AddressChange, AwaitedChange, MoveError},
     invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},
@@ -235,6 +235,11 @@ impl People {
             organisation_id: member.organisation.id,
             role: member.role,
         })
+    }
+
+    /// Whether the installation holds many Organisations (ADR 0017).
+    pub fn holds_many(&self) -> bool {
+        self.extension.organisations().are_many()
     }
 
     /// Runs `work` as [`Storage::write`] does. Everything that could end a session, or change who is a Member

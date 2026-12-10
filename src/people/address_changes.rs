@@ -12,7 +12,7 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Transaction};
 
 use super::{
-    AccountError, Member, People, Purpose, Token, Typed, email_problem, normal_email,
+    AccountError, People, Purpose, Token, Typed, User, email_problem, normal_email,
     sending::{BeingSent, Delivery},
 };
 use crate::storage::{self, timestamp};
@@ -50,10 +50,10 @@ pub enum MoveError {
 from_storage!(MoveError);
 
 impl People {
-    /// Makes a link for `member` to move to the address `email`, if what they `typed` is right. The one before stops working.
+    /// Makes a link for `user` to move to the address `email`, if what they `typed` is right. The one before stops working.
     pub async fn ask_to_move(
         &self,
-        member: &Member,
+        user: &User,
         email: &str,
         typed: Typed,
     ) -> Result<(Token, BeingSent), AccountError> {
@@ -61,10 +61,10 @@ impl People {
         if let Some(problem) = email_problem(&email) {
             return Err(AccountError::Problem(problem));
         }
-        if email == member.user.email {
+        if email == user.email {
             return Err(AccountError::Problem("This is your address already."));
         }
-        let proof = self.prove(member, typed).await?;
+        let proof = self.prove(user, typed).await?;
         let token = Token::random();
         // Before it is stored, so that nobody sees it as lost.
         let being_sent = self.under_way.add(&token);
@@ -93,7 +93,7 @@ impl People {
             }
         };
         self.storage.write(create).await?;
-        let email = &member.user.email;
+        let email = &user.email;
         tracing::info!(email, "made a link to change an email address");
         Ok((token, being_sent))
     }
@@ -110,20 +110,19 @@ impl People {
         }
     }
 
-    /// The change that `member` asked for, if its link still works.
+    /// The change that `user` asked for, if its link still works.
     pub async fn awaited_address_change(
         &self,
-        member: &Member,
+        user: &User,
     ) -> Result<Option<AwaitedChange>, storage::Error> {
-        let member = member.id;
+        let user = user.id;
         let now = self.clock.now().as_millisecond();
         let under_way = self.under_way.now();
         let find = move |transaction: &Transaction<'_>| {
             let found = transaction.query_row(
                 "SELECT email, delivery, token_hash, expires_at FROM address_changes
-                WHERE user_id = (SELECT user_id FROM members WHERE id = ?1)
-                    AND NOT has_ended AND expires_at > ?2",
-                (member, now),
+                WHERE user_id = ?1 AND NOT has_ended AND expires_at > ?2",
+                (user, now),
                 |row| {
                     Ok(AwaitedChange {
                         email: row.get(0)?,
@@ -137,28 +136,28 @@ impl People {
         self.storage.read(find).await
     }
 
-    /// What the link with `token` would do, if it still works, and if it is that of `member` when one is given.
+    /// What the link with `token` would do, if it still works, and if it is that of `user` when one is given.
     pub async fn address_change(
         &self,
         token: &Token,
-        member: Option<&Member>,
+        user: Option<&User>,
     ) -> Result<Option<AddressChange>, storage::Error> {
-        let find = self.find_change(token, member);
+        let find = self.find_change(token, user);
         let find = move |transaction: &Transaction<'_>| Ok::<_, storage::Error>(find(transaction)?);
         self.storage.read(find).await
     }
 
-    /// Uses up the link with `token`, which `member` asked for: from now on they sign in with the new address. An
+    /// Uses up the link with `token`, which `user` asked for: from now on they sign in with the new address. An
     /// Invitation to it ends, and so do links to reset the password, which went to the old address.
     ///
     /// `tell` runs once that is stored, even if the one who asked has gone.
     pub async fn move_address(
         &self,
         token: &Token,
-        member: &Member,
+        user: &User,
         tell: impl FnOnce(&AddressChange) + Send + 'static,
     ) -> Result<(), MoveError> {
-        let find = self.find_change(token, Some(member));
+        let find = self.find_change(token, Some(user));
         let change = move |transaction: &Transaction<'_>| {
             let change = find(transaction)?.ok_or(MoveError::Ended)?;
             if change.is_taken {
@@ -192,12 +191,12 @@ impl People {
     fn find_change(
         &self,
         token: &Token,
-        member: Option<&Member>,
+        user: Option<&User>,
     ) -> impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Option<AddressChange>> + Send + use<>
     {
         let token = token.stored_for_link();
         let now = self.clock.now().as_millisecond();
-        let member = member.map(|member| member.id);
+        let user = user.map(|user| user.id);
         move |transaction| {
             let found = transaction.query_row(
                 "SELECT users.id, users.email, change.email,
@@ -205,9 +204,8 @@ impl People {
                 FROM address_changes AS change
                 JOIN users ON users.id = change.user_id
                 WHERE change.token_hash = ?1 AND NOT change.has_ended AND change.expires_at > ?2
-                    AND (?3 IS NULL
-                        OR users.id = (SELECT user_id FROM members WHERE members.id = ?3))",
-                (token, now, member),
+                    AND (?3 IS NULL OR users.id = ?3)",
+                (token, now, user),
                 |row| {
                     Ok(AddressChange {
                         user: row.get(0)?,

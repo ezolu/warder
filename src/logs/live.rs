@@ -12,22 +12,30 @@ use std::{
 use tokio::sync::watch;
 
 use super::Position;
-use crate::storage::LogFile;
+use crate::{room::Sharing, storage::LogFile};
 
-/// How many can watch at the same time in an installation. Each can take some 100 KB of memory.
+/// How many can watch at the same time in an installation. Each can take some 100 KB of memory. Where there are many
+/// Organisations, they share them by ingest's rule (ADR 0014): one may start to watch only while it watches fewer than are
+/// still free, so one alone has at most half.
 const MOST_WATCHES: usize = 50;
 
 /// How many Logs wait for one who watches. If more arrive before they are read, the first are left out.
 const MOST_WAITING: usize = 5000;
 
 /// Everyone who watches now. Cloning it gives the same.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct Live(Arc<Mutex<Watches>>);
 
-#[derive(Default)]
 struct Watches {
     all: Vec<Watching>,
     is_closed: bool,
+    sharing: Sharing,
+}
+
+impl Default for Live {
+    fn default() -> Self {
+        Self::new(Sharing::Projects)
+    }
 }
 
 #[derive(Clone)]
@@ -67,6 +75,15 @@ pub enum New {
 }
 
 impl Live {
+    /// Shared as `sharing` says: among Organisations first, where there are many.
+    pub fn new(sharing: Sharing) -> Self {
+        Self(Arc::new(Mutex::new(Watches {
+            all: Vec::new(),
+            is_closed: false,
+            sharing,
+        })))
+    }
+
     fn lock(&self) -> MutexGuard<'_, Watches> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -74,7 +91,18 @@ impl Live {
     /// Returns `None` if too many watch already.
     pub fn watch(&self, organisation_id: i64, project_id: Option<i64>) -> Option<Watch> {
         let mut watches = self.lock();
-        if watches.all.len() >= MOST_WATCHES {
+        let free = MOST_WATCHES.saturating_sub(watches.all.len());
+        let is_full = match watches.sharing {
+            Sharing::Projects => free == 0,
+            Sharing::Organisations => {
+                let all = watches.all.iter();
+                let own = all
+                    .filter(|it| it.organisation_id == organisation_id)
+                    .count();
+                own >= free
+            }
+        };
+        if is_full {
             return None;
         }
         let arrivals = Arrivals {

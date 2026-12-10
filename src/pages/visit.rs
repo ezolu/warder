@@ -14,7 +14,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    people::{Member, SESSION, Session, Token},
+    people::{Member, SESSION, Session, Token, User},
 };
 
 const SESSION_COOKIE: &str = "warder_session";
@@ -175,6 +175,18 @@ impl FromRequestParts<App> for Member {
 
     async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self, Failure> {
         parts.extensions.get().cloned().ok_or(Failure::Forbidden)
+    }
+}
+
+/// The User who sent the request, for what is about them alone. There is always one where the route needs someone
+/// signed in.
+impl FromRequestParts<App> for User {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, _: &App) -> Result<Self, Failure> {
+        let visit = parts.extensions.get::<Visit>();
+        let session = visit.and_then(|visit| visit.session.as_ref());
+        session.map(|it| it.user.clone()).ok_or(Failure::Forbidden)
     }
 }
 

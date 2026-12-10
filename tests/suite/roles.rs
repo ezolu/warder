@@ -283,7 +283,7 @@ async fn add_channel(owner: &mut Browser, name: &str) -> Page {
 }
 
 /// The one of `routes` that answers `method` at `address`.
-fn route_of<'a>(routes: &'a [String], method: &str, address: &str) -> &'a str {
+pub fn route_of<'a>(routes: &'a [String], method: &str, address: &str) -> &'a str {
     let path = address.split(['?', '#']).next().unwrap();
     let sent: Vec<_> = path.split('/').collect();
     let found = routes.iter().filter_map(|route| {
