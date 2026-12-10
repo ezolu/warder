@@ -19,7 +19,7 @@ use super::{Channels, HeldBack, from_json};
 use crate::{
     extension::{Limits, Unreadable},
     links::Links,
-    mailer::Email,
+    mailer::{Email, Of},
     people::{Member, Organisation, Role, Token, hex, note_made},
     projects::Project,
     storage::{self, timestamp},
@@ -622,8 +622,9 @@ impl Channels {
         if let Some(told) = told {
             tracing::info!(address = reader.address, "an address stopped Notifications");
             if let Some(mailer) = &self.mailer {
+                let of = Of::Organisation(told.organisation.id);
                 for email in told.emails(&self.links) {
-                    mailer.send(async { Some(email) });
+                    mailer.send(of, async { Some(email) });
                 }
             }
         }

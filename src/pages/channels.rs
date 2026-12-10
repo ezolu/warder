@@ -25,6 +25,7 @@ use super::{
 use crate::{
     extension::Limits,
     links::Link,
+    mailer::Of,
     notifications::{
         AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Recipient,
         Reconnect, Saved, Settings, TestState, To,
@@ -1127,7 +1128,8 @@ fn saved(
     };
     if let Some(mailer) = &app.mailer {
         let email = request.email(&app.links);
-        mailer.send(async { Some(email) });
+        let of = Of::Organisation(member.organisation.id);
+        mailer.send(of, async { Some(email) });
     }
     back(app, member, open, "?done=asked")
 }

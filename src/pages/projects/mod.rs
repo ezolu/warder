@@ -30,7 +30,7 @@ use crate::{
     events::{EventId, hex_id},
     links::{Link, Links},
     losses::{DAYS_OF_DROPS, Loss, Reason, SdkReason},
-    mailer::{Email, Mailer},
+    mailer::{Email, Mailer, Of},
     people::{LONGEST_NAME, Member, Organisation, ProofError, Role, Typed, Unproved},
     projects::{DeleteError, Deletion, Key, NameError, PENDING_FOR, Project},
     storage::Day,
@@ -760,7 +760,7 @@ fn tell_owners(mailer: &Mailer, links: &Links, organisation: &Organisation, dele
             subject: subject.clone(),
             text: text.clone(),
         };
-        mailer.send(async { Some(email) });
+        mailer.send(Of::Organisation(organisation.id), async { Some(email) });
     }
 }
 

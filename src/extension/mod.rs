@@ -17,8 +17,8 @@ pub use self::{
     jobs::{Job, Next},
     pages::{Access, Link, Markup, Method, Pages, PagesError, Reply, Request, User},
     places::{
-        Banner, Icon, Item, Menu, Organisation, PLACES_WAIT, Places, PlacesAnswer, To, Tone,
-        Viewing,
+        Banner, ClosedOrganisation, Icon, Item, Menu, Organisation, PLACES_WAIT, Places,
+        PlacesAnswer, To, Tone, Viewing,
     },
     tables::{Migration, Tables, TablesError},
 };
@@ -28,7 +28,8 @@ pub use crate::people::{CreateError, Created, Owner};
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
 /// further methods that add nothing by default, as are its pages, what it puts into the core's pages and the switch for
-/// many Organisations, and what later becomes of it too, such as closing an Organisation.
+/// many Organisations, and what later becomes of it too. What it does to the core, such as closing an Organisation, it
+/// does through the [`Core`].
 pub trait Extension: Send + Sync + 'static {
     /// Whether the installation holds one Organisation or many (ADR 0017). It is code, not a setting: it is asked once, as
     /// the server starts. With many, each address of an Organisation's pages starts with `/o/<id>` (ADR 0019), first-run
@@ -404,7 +405,8 @@ pub struct Reason {
 }
 
 /// The names of the core's own reasons, which no Extension may take.
-const CORE_NAMES: [&str; 9] = [
+const CORE_NAMES: [&str; 10] = [
+    "organization_closed",
     "project_archived",
     "project_pending_deletion",
     "rate_limit",

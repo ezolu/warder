@@ -13,8 +13,10 @@ use super::{
 };
 use crate::{
     Clock, Usage,
+    cron_monitors::CronMonitors,
     notifications::Channels,
     people::{CreateError, Created, Owner, People},
+    projects::{Closing, Projects},
     storage::{Error, Storage},
 };
 
@@ -29,6 +31,8 @@ struct Inner {
     clock: Clock,
     channels: Channels,
     people: People,
+    projects: Projects,
+    cron_monitors: CronMonitors,
     rules: Rules,
     extension: Arc<dyn Extension>,
     /// Each job's, by its name.
@@ -41,6 +45,7 @@ impl Core {
         clock: Clock,
         channels: Channels,
         people: People,
+        (projects, cron_monitors): (Projects, CronMonitors),
         extension: Arc<dyn Extension>,
         jobs: &[Arc<dyn super::Job>],
     ) -> Self {
@@ -60,6 +65,8 @@ impl Core {
             clock,
             channels,
             people,
+            projects,
+            cron_monitors,
             rules,
             extension,
             jobs,
@@ -78,6 +85,38 @@ impl Core {
         self.0
             .people
             .create_organisation(name, owner, holds_many)
+            .await
+    }
+
+    /// Closes the Organisation with the id `organisation_id`, in a transaction of its own, without losing its data (ADR
+    /// 0018). While it is closed, ingest refuses all that its DSNs are sent, Check-ins too, for an hour at a time, with
+    /// the scope `organization` and the reason `organization_closed`. Nothing about it is sent: no Notification, also
+    /// none of [`Change::notify`], no Invitation and no request to confirm an address, and no email to its Owners; what
+    /// waits for its Channels is dropped. Its pages are shut to every Member, who see only that it is closed, with what
+    /// [`Places::closed_organisation`](super::Places::closed_organisation) gives. Its Cron Monitors stop expecting runs.
+    /// Its data is kept, and expires by age as ever, and a Project pending deletion is still purged when its time comes.
+    ///
+    /// Returns whether it was open until now. It stays closed until [`Core::open_organisation`], also over a restart.
+    pub async fn close_organisation(&self, organisation_id: i64) -> Result<bool, Error> {
+        let closing = Closing {
+            cron_monitors: &self.0.cron_monitors,
+            channels: &self.0.channels,
+            people: &self.0.people,
+        };
+        let projects = &self.0.projects;
+        projects.close_organisation(organisation_id, closing).await
+    }
+
+    /// Opens the Organisation with the id `organisation_id` again, in a transaction of its own. The same DSNs take data at
+    /// once, though SDKs that were refused wait for up to an hour first. Its Projects are as they were: an Archived
+    /// Project is still archived, and one pending deletion still is, with its time counted on. Each Cron Monitor waits for
+    /// its next Check-in before it expects runs again. Nothing that happened while it was closed is sent. Returns whether
+    /// it was closed until now.
+    pub async fn open_organisation(&self, organisation_id: i64) -> Result<bool, Error> {
+        let people = &self.0.people;
+        self.0
+            .projects
+            .open_organisation(organisation_id, people)
             .await
     }
 
@@ -213,7 +252,7 @@ impl Change<'_> {
     /// pauses and turns. Returns to how many Channels.
     ///
     /// Nothing is sent while the Operator has muted all Notifications, nor about a Project that is archived, pending
-    /// deletion or gone; that is not sent later either.
+    /// deletion or gone, or whose Organisation is closed; that is not sent later either.
     pub fn notify(&self, project: i64, message: &Message) -> Result<usize, Error> {
         let queued = as_the_core(|| {
             crate::notifications::queue_message(self.transaction, project, message, self.now)

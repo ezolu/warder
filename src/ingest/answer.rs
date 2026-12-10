@@ -94,7 +94,8 @@ pub enum Refusal {
     Malformed,
     /// The disk failed. It was logged where it happened.
     NotSaved,
-    /// The Project is archived or pending deletion, so nothing is taken. SDKs are told to wait an hour.
+    /// The Project is archived or pending deletion, or its Organisation is closed, so nothing is taken. SDKs are told to
+    /// wait an hour.
     Closed(Closed),
 }
 
@@ -104,6 +105,15 @@ impl Closed {
         match self {
             Self::Archived => Reason::Archived,
             Self::PendingDeletion => Reason::PendingDeletion,
+            Self::Organisation => Reason::OrganisationClosed,
+        }
+    }
+
+    /// For whom SDKs are to wait, in Sentry's word.
+    fn scope(self) -> &'static str {
+        match self {
+            Self::Archived | Self::PendingDeletion => "project",
+            Self::Organisation => "organization",
         }
     }
 }
@@ -182,6 +192,10 @@ impl Refusal {
             Self::Closed(Closed::PendingDeletion) => (
                 StatusCode::TOO_MANY_REQUESTS,
                 "the Project is pending deletion, and takes nothing unless it is restored",
+            ),
+            Self::Closed(Closed::Organisation) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                "the Organisation is closed, and takes nothing until it is opened again",
             ),
         }
     }
@@ -303,8 +317,8 @@ impl IntoResponse for Outcome {
         let mut limits = Vec::new();
         let mut wait = self.limits.iter().map(|limit| limit.seconds).max();
         if let Some(Refusal::Closed(closed)) = self.refusal {
-            let reason = closed.reason().name();
-            limits.push(format!("{ARCHIVED_FOR}:{EVERY_CATEGORY}:project:{reason}"));
+            let (scope, reason) = (closed.scope(), closed.reason().name());
+            limits.push(format!("{ARCHIVED_FOR}:{EVERY_CATEGORY}:{scope}:{reason}"));
             wait = Some(ARCHIVED_FOR);
         }
         let refused = |kind| self.limits.iter().any(|limit| limit.kind == kind);

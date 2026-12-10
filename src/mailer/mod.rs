@@ -4,6 +4,9 @@
 //! other. They wait in memory, because they can hold links that let someone in, and those are never
 //! stored. An email that fails is logged and not sent again: whoever waits for it can ask for another.
 //!
+//! An email of an Organisation is not sent while it is closed (ADR 0018): whether it is, is asked once it is the email's
+//! turn, before it is written.
+//!
 //! Notifications are sent in places of their own, each through a connection of its own, with
 //! [`Mailer::send_notification`], so that they never make the others wait.
 
@@ -20,7 +23,7 @@ use jiff::Timestamp;
 
 use self::smtp::Sender;
 pub use self::smtp::{Failure, InvalidSmtp, Smtp, Step, hand_over, message};
-use crate::{BaseUrl, Clock};
+use crate::{BaseUrl, Clock, projects::ClosedOrganisations};
 
 /// How long sending one email may take.
 const TIME_TO_SEND: Duration = Duration::from_secs(10);
@@ -35,6 +38,15 @@ pub struct Email {
     pub text: String,
 }
 
+/// Whom an email is about.
+#[derive(Clone, Copy, Debug)]
+pub enum Of {
+    /// A User alone, such as the link to set a new password.
+    User,
+    /// The Organisation with this id, such as an Invitation. None is sent while it is closed.
+    Organisation(i64),
+}
+
 /// Writes an email when it is its turn, or finds that there is none to send.
 type Writing = Pin<Box<dyn Future<Output = Option<Email>> + Send>>;
 
@@ -44,8 +56,15 @@ type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
 /// Takes emails to send. Cloning it is cheap.
 #[derive(Clone)]
 pub struct Mailer {
-    waiting: mpsc::Sender<(Writing, Option<Then>)>,
+    waiting: mpsc::Sender<Waiting>,
     sender: Arc<Sender>,
+}
+
+/// An email that waits for its turn.
+struct Waiting {
+    of: Of,
+    writing: Writing,
+    then: Option<Then>,
 }
 
 /// The task that sends them.
@@ -56,15 +75,22 @@ pub struct Sending {
 
 impl Mailer {
     /// Starts to send through `smtp`, as the server that people open at `base_url`.
+    /// `closed` says which Organisations are closed.
     pub async fn start(
         smtp: Smtp,
         base_url: &BaseUrl,
         clock: Clock,
+        closed: ClosedOrganisations,
     ) -> Result<(Self, Sending), InvalidSmtp> {
         let sender = Arc::new(Sender::new(smtp, base_url).await?);
         let (mailer, waiting) = mpsc::channel(MOST_WAITING);
         let (stop, stopping) = oneshot::channel();
-        let task = tokio::spawn(send_until_stopped(sender.clone(), clock, waiting, stopping));
+        let sending = Turns {
+            sender: sender.clone(),
+            clock,
+            closed,
+        };
+        let task = tokio::spawn(sending.send_until_stopped(waiting, stopping));
         let stop = Some(stop);
         let mailer = Self {
             waiting: mailer,
@@ -74,12 +100,13 @@ impl Mailer {
     }
 
     /// Sends the email that `writing` returns, if it returns one. This does not wait for any of it, so it
-    /// takes as long whether there is an email or not.
+    /// takes as long whether there is an email or not. If it is `of` an Organisation that is closed when it is its turn,
+    /// `writing` does not run, and nothing is sent.
     ///
     /// `writing` runs in the sending place, so it may look things up and store them, but must not wait for
     /// anything outside Warder.
-    pub fn send(&self, writing: impl Future<Output = Option<Email>> + Send + 'static) {
-        self.queue(Box::pin(writing), None);
+    pub fn send(&self, of: Of, writing: impl Future<Output = Option<Email>> + Send + 'static) {
+        self.queue(of, Box::pin(writing), None);
     }
 
     /// The same, and runs `then` once the mail server has taken the email. Whatever else becomes of it, `then` is
@@ -89,14 +116,16 @@ impl Mailer {
     /// `then` runs in the sending place too.
     pub fn send_then(
         &self,
+        of: Of,
         writing: impl Future<Output = Option<Email>> + Send + 'static,
         then: impl Future<Output = ()> + Send + 'static,
     ) {
-        self.queue(Box::pin(writing), Some(Box::pin(then)));
+        self.queue(of, Box::pin(writing), Some(Box::pin(then)));
     }
 
-    fn queue(&self, writing: Writing, then: Option<Then>) {
-        if self.waiting.try_send((writing, then)).is_err() {
+    fn queue(&self, of: Of, writing: Writing, then: Option<Then>) {
+        let waiting = Waiting { of, writing, then };
+        if self.waiting.try_send(waiting).is_err() {
             tracing::warn!("an email was dropped, because too many wait or the server is stopping");
         }
     }
@@ -128,24 +157,43 @@ impl Sending {
     }
 }
 
-async fn send_until_stopped(
+/// What sends the emails that wait, each in its turn.
+struct Turns {
     sender: Arc<Sender>,
     clock: Clock,
-    mut waiting: mpsc::Receiver<(Writing, Option<Then>)>,
-    mut stopping: oneshot::Receiver<()>,
-) {
-    loop {
-        let next = tokio::select! {
-            biased;
-            _ = &mut stopping, if !waiting.is_closed() => {
-                waiting.close();
+    closed: ClosedOrganisations,
+}
+
+impl Turns {
+    async fn send_until_stopped(
+        self,
+        mut waiting: mpsc::Receiver<Waiting>,
+        mut stopping: oneshot::Receiver<()>,
+    ) {
+        loop {
+            let next = tokio::select! {
+                biased;
+                _ = &mut stopping, if !waiting.is_closed() => {
+                    waiting.close();
+                    continue;
+                }
+                next = waiting.recv() => next,
+            };
+            let Some(Waiting { of, writing, then }) = next else {
+                return;
+            };
+            if let Of::Organisation(organisation) = of
+                && self.closed.is_closed(organisation)
+            {
+                tracing::info!(
+                    organisation,
+                    "an email of a closed Organisation was not sent"
+                );
                 continue;
             }
-            next = waiting.recv() => next,
-        };
-        let Some((writing, then)) = next else { return };
-        if let Some(email) = writing.await {
-            send(&sender, &clock, &email, then).await;
+            if let Some(email) = writing.await {
+                send(&self.sender, &self.clock, &email, then).await;
+            }
         }
     }
 }

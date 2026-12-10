@@ -258,6 +258,12 @@ impl People {
         self.storage.write_then(work, tell).await
     }
 
+    /// Tells whoever waits for [`People::changes`] to ask again, after a change that was not written with
+    /// [`People::write`], such as closing an Organisation, whose pages are then shut to every Member.
+    pub(crate) fn may_have_changed(&self) {
+        self.changes.send_modify(|count| *count += 1);
+    }
+
     /// A number that changes whenever a session may have ended, or a Member, their Role or whether they
     /// have to set up 2FA may have changed.
     /// Whoever was let in and stays can wait for that, and ask again.

@@ -131,8 +131,8 @@ fn record(
         // It is from before that, and only the next one starts it again.
         environment.expect(main, &monitor, None)?;
     } else if is_closed(main, environment.project_id)? {
-        // It arrived before the Project was archived or deleted. Only one after unarchiving or restoring it starts it
-        // again (ADRs 0012 and 0013).
+        // It arrived before the Project was archived or deleted, or its Organisation closed. Only one after unarchiving or
+        // restoring it, or opening the Organisation again, starts it again (ADRs 0012, 0013 and 0018).
         environment.expect(main, &monitor, None)?;
     } else if environment.next_at.is_none() {
         let next = monitor.times().and_then(|times| times.next(now));
@@ -464,9 +464,11 @@ fn find_run(
     Ok(found.optional()?)
 }
 
-/// Whether the Project with the id `project` is archived or pending deletion.
+/// Whether the Project with the id `project` is archived or pending deletion, or its Organisation is closed.
 fn is_closed(main: &Transaction<'_>, project: i64) -> rusqlite::Result<bool> {
-    let sql = "SELECT 1 FROM projects
-        WHERE id = ?1 AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL)";
+    let sql =
+        "SELECT 1 FROM projects JOIN organisations ON organisations.id = projects.organisation_id
+        WHERE projects.id = ?1
+            AND (archived_at IS NOT NULL OR deleted_at IS NOT NULL OR closed_at IS NOT NULL)";
     main.prepare_cached(sql)?.exists([project])
 }

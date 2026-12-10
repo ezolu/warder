@@ -27,7 +27,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    mailer::{Email, Mailer},
+    mailer::{Email, Mailer, Of},
     notifications::EmailsMember,
     people::{
         Delivery, Invitation, InviteError, Invited, ManageError, Member, Offer, People, Role,
@@ -491,7 +491,8 @@ async fn deliver(
     };
     let address = format!("{PAGE}?invited={}", invited.id);
     // After that, the list says it.
-    wait_to_see(app, send(app, mailer, invited, link)).await;
+    let of = Of::Organisation(member.organisation.id);
+    wait_to_see(app, send(app, mailer, of, invited, link)).await;
     Ok(redirect(
         &app.links.in_organisation(&member.organisation, &address),
     ))
@@ -501,6 +502,7 @@ async fn deliver(
 fn send(
     app: &App,
     mailer: &Mailer,
+    of: Of,
     invited: Invited,
     link: String,
 ) -> impl Future<Output = ()> + Send + use<> {
@@ -515,7 +517,7 @@ fn send(
     let writing = write_invitation(people.clone(), app.links.clone(), token, link);
     // Dropped without running if the email is not sent, and `being_sent` with it.
     let sent = async move { people.invitation_was_sent(being_sent).await };
-    mailer.send_then(writing, sent);
+    mailer.send_then(of, writing, sent);
     settled
 }
 

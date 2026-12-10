@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    mailer::Email,
+    mailer::{Email, Of},
     people::{
         People, Purpose, SHORTEST_PASSWORD, SetPasswordError, Token, email_problem, normal_email,
     },
@@ -68,7 +68,10 @@ pub async fn send_link(
     let intro = format!(
         "If {email} has a sign-in here, a link is on its way. It works once, for one hour."
     );
-    mailer.send(write_reset(app.people.clone(), app.links.clone(), email));
+    mailer.send(
+        Of::User,
+        write_reset(app.people.clone(), app.links.clone(), email),
+    );
     frames::split(
         &visit,
         "Check your email",

@@ -1,6 +1,6 @@
 //! What an Extension puts into five places of the core's own pages (ADR 0019): a menu at the top of the side rail, a
-//! banner, tabs, and links. The fifth, the text for a Closed Organisation, comes with closing one. It answers with data,
-//! never HTML: the core draws it, escapes its text and builds its links.
+//! banner, tabs, links, and the text on the page of a Closed Organisation (ADR 0018). It answers with data, never HTML:
+//! the core draws it, escapes its text and builds its links.
 
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -50,6 +50,17 @@ pub struct Places {
     pub account_links: Vec<Item>,
     /// Links under the form to sign in.
     pub sign_in_links: Vec<Item>,
+    /// What the page that every address of a Closed Organisation answers says, below that it is closed. Only that page
+    /// shows it.
+    pub closed_organisation: Option<ClosedOrganisation>,
+}
+
+/// Why an Organisation is closed, or what opens it again, perhaps with a link after it. A link into the Organisation
+/// leads to the same page, so it would lead to one outside it, or to another site.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClosedOrganisation {
+    pub text: String,
+    pub link: Option<Item>,
 }
 
 /// A menu with a label, which opens its items.

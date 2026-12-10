@@ -173,6 +173,43 @@ impl CronMonitors {
         Ok(changed)
     }
 
+    /// Expects no more runs of any Cron Monitor of the Organisation with the id `organisation`, which is being closed
+    /// (ADR 0018), after what was due until now has been judged. Each waits for its next Check-in, which is refused until
+    /// the Organisation is open again. Nobody stopped them, and their Issues stay as they are. This is a part of closing
+    /// it, in its transaction. After the commit, [`CronMonitors::changed`] has to follow.
+    pub fn expect_nothing_in(
+        &self,
+        main: &Transaction<'_>,
+        organisation: i64,
+    ) -> Result<Changed, storage::Error> {
+        let expect_nothing = |main: &Transaction<'_>| {
+            let now = self.clock.now();
+            let sql =
+                "SELECT cron_environments.id, cron_monitor_id, project_id FROM cron_environments
+                JOIN cron_monitors ON cron_monitors.id = cron_monitor_id
+                WHERE cron_monitors.organisation_id = ?1 AND next_at IS NOT NULL
+                ORDER BY cron_environments.id";
+            let mut query = main.prepare_cached(sql)?;
+            let found = query.query_map([organisation], |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
+            })?;
+            for (environment, monitor, project) in
+                found.collect::<Result<Vec<(i64, i64, i64)>, _>>()?
+            {
+                let Some(monitor) = find(main, project, monitor)? else {
+                    continue;
+                };
+                let due_until = self.storage.listening().recorded_until(project).min(now);
+                let mut environment = Expecting::read(main, environment)?;
+                environment.catch_up(main, &monitor, due_until)?;
+                environment.expect(main, &monitor, None)?;
+            }
+            Ok(())
+        };
+        let ((), changed) = self.change(main, expect_nothing)?;
+        Ok(changed)
+    }
+
     /// Does `work` with the one of `project` with the id `id`, and lets the timer follow. Returns `None` if there is none.
     async fn manage<T: Send + 'static>(
         &self,

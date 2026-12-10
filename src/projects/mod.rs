@@ -3,6 +3,7 @@
 mod active_keys;
 mod archiving;
 mod closed;
+mod closing;
 mod deleting;
 mod purging;
 mod rate_limits;
@@ -22,7 +23,8 @@ use self::{
     rate_limits::RateLimits,
 };
 pub use self::{
-    closed::Closed,
+    closed::{Closed, ClosedOrganisations},
+    closing::Closing,
     deleting::{DeleteError, Deletion},
     purging::Purging,
     rate_limits::OverLimit,

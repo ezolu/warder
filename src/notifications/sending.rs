@@ -23,6 +23,7 @@ use super::{
 use crate::{
     events::State,
     links::Links,
+    mailer::Of,
     people::{Member, Organisation},
     room::Sender,
     storage::{self, timestamp},
@@ -196,8 +197,9 @@ impl Channels {
     /// Emails the Owners and Admins that a Channel stopped, if there is a mail server.
     fn tell(&self, stopped: &Stopped) {
         let Some(mailer) = &self.mailer else { return };
+        let of = Of::Organisation(stopped.organisation_id());
         for email in stopped.emails(&self.links) {
-            mailer.send(async { Some(email) });
+            mailer.send(of, async { Some(email) });
         }
     }
 }

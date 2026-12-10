@@ -90,6 +90,13 @@ impl Sdk {
         }
     }
 
+    /// The same SDK, sending to `server`, which was started again on the same data directory.
+    pub fn on(&self, server: &super::server::TestServer) -> Self {
+        let mut dsn = self.dsn.clone();
+        dsn.set_port(Some(server.address().port())).unwrap();
+        Self::with_dsn(dsn.as_str())
+    }
+
     /// Where it sends envelopes.
     pub fn address(&self) -> Url {
         let (path, project) = self.dsn.path().rsplit_once('/').unwrap();

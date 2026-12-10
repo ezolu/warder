@@ -243,9 +243,11 @@ impl Server {
                 open: opened,
             },
         );
+        let closed = projects.closed_organisations().clone();
         let (mailer, sending) = match config.smtp {
             Some(smtp) => {
-                let started = Mailer::start(smtp, links.base(), clock.clone()).await?;
+                let started =
+                    Mailer::start(smtp, links.base(), clock.clone(), closed.clone()).await?;
                 (Some(started.0), Some(started.1))
             }
             None => (None, None),
@@ -270,6 +272,7 @@ impl Server {
             clock.clone(),
             channels.clone(),
             people.clone(),
+            (projects.clone(), cron_monitors.clone()),
             config.extension.clone(),
             &jobs,
         );

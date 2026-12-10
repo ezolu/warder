@@ -21,13 +21,13 @@ use url::form_urlencoded;
 use super::{
     App,
     failure::Failure,
-    frames, projects, redirect, sign_in, two_factor,
+    frames, organisation, projects, redirect, sign_in, two_factor,
     visit::{self, Area, InAddress, Visit},
 };
 use crate::{
     Clock, links,
     people::{Member, People, Role, Token},
-    projects::Closed,
+    projects::{Closed, ClosedOrganisations},
 };
 
 /// The name of the field that holds each form's token.
@@ -76,6 +76,16 @@ enum Whose {
 }
 
 impl Access {
+    /// Whether the page is the Organisation's where it is `area`, so that it is shut while the Organisation is closed
+    /// (ADR 0018). The User's own pages, and the Operator's, stay open.
+    fn shuts_with(self, area: Area) -> bool {
+        match self.whose() {
+            Whose::Organisation => true,
+            Whose::Either => area != Area::Outside,
+            Whose::Installation => false,
+        }
+    }
+
     fn whose(self) -> Whose {
         match self {
             Self::Member(_) | Self::ChangesProject(_) | Self::RestoresProject(_) => {
@@ -385,6 +395,17 @@ async fn check(app: &App, access: Access, request: Request) -> Result<Request, R
                 }
             }
         };
+        // Whatever their Role, and before anything else is asked of them, so that nobody learns more than that (ADR 0018).
+        if let Some(member) = &member
+            && access.shuts_with(visit.area)
+            && app
+                .projects
+                .closed_organisations()
+                .is_closed(member.organisation.id)
+        {
+            visit.fill_places(app, &parts.uri).await;
+            return Err(organisation::closed(&visit, member));
+        }
         let is_exempt = matches!(access, Access::BeforeTwoFactor) || visit.area == Area::Outside;
         if !is_exempt && member.as_ref().is_some_and(Member::must_set_up_2fa) {
             return Err(redirect(&two_factor::then(&app.links, &visit.here)));
@@ -451,6 +472,7 @@ async fn closed_project(app: &App, parts: &mut Parts, member: &Member) -> Option
 /// in front of the handler ran once, when it began.
 pub struct Staying {
     people: People,
+    closed: ClosedOrganisations,
     clock: Clock,
     token: Token,
     member: Member,
@@ -464,6 +486,7 @@ impl Staying {
     pub fn new(app: &App, visit: &Visit, member: &Member) -> Option<Self> {
         Some(Self {
             people: app.people.clone(),
+            closed: app.projects.closed_organisations().clone(),
             clock: app.clock.clone(),
             token: visit.token.clone(),
             member: member.clone(),
@@ -474,7 +497,7 @@ impl Staying {
     }
 
     /// Returns once the session has ended, or they are no longer a Member with the same Role, or have to set
-    /// up 2FA first. With another Role, the browser has to ask anew. This sleeps until there was a change, or the session expires.
+    /// up 2FA first, or the Organisation was closed. With another Role, the browser has to ask anew. This sleeps until there was a change, or the session expires.
     pub async fn ended(&mut self) {
         let expires_at = self.expires_at;
         let clock = self.clock.clone();
@@ -509,8 +532,11 @@ impl Staying {
         let memberships = session.map(|session| session.memberships);
         let mut memberships = memberships.into_iter().flatten();
         let member = memberships.find(|it| it.organisation.id == self.member.organisation.id);
-        let is_same = member
-            .is_some_and(|member| member.role == self.member.role && !member.must_set_up_2fa());
+        let is_same = member.is_some_and(|member| {
+            member.role == self.member.role
+                && !member.must_set_up_2fa()
+                && !self.closed.is_closed(member.organisation.id)
+        });
         if is_same {
             self.allowed_at = Some(count);
         }

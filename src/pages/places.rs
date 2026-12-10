@@ -26,6 +26,7 @@ pub struct Filled {
     pub operator_tabs: Vec<Drawn>,
     pub account_links: Vec<Drawn>,
     pub sign_in_links: Vec<Drawn>,
+    pub closed_organisation: Option<FilledText>,
 }
 
 /// Nothing anywhere, as without an Extension.
@@ -36,12 +37,19 @@ pub static NOTHING: Filled = Filled {
     operator_tabs: Vec::new(),
     account_links: Vec::new(),
     sign_in_links: Vec::new(),
+    closed_organisation: None,
 };
 
 #[derive(Debug)]
 pub struct FilledMenu {
     pub label: String,
     pub items: Vec<Drawn>,
+}
+
+#[derive(Debug)]
+pub struct FilledText {
+    pub text: String,
+    pub link: Option<Drawn>,
 }
 
 #[derive(Debug)]
@@ -198,9 +206,19 @@ impl Checking<'_> {
                 link,
             })
         });
+        let closed_organisation = places.closed_organisation.and_then(|closed| {
+            let place = "page of a Closed Organisation";
+            let text = self.label(closed.text, place)?;
+            let link = match closed.link {
+                Some(link) => Some(self.item(link, place)?),
+                None => None,
+            };
+            Some(FilledText { text, link })
+        });
         Filled {
             menu,
             banner,
+            closed_organisation,
             organisation_tabs: self.items(places.organisation_tabs, "tabs"),
             operator_tabs: self.items(places.operator_tabs, "tabs"),
             account_links: self.items(places.account_links, "account menu"),

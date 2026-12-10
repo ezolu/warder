@@ -69,8 +69,8 @@ struct Entry {
     alerted: Option<Alerted>,
     is_muted: bool,
     happened_at: i64,
-    /// Whether its Project is archived or pending deletion by now. Nothing about one is sent, also not once it is
-    /// unarchived or restored (ADRs 0012 and 0013).
+    /// Whether its Project is archived or pending deletion by now, or its Organisation closed. Nothing about one is sent,
+    /// also not once it is unarchived, restored or open again (ADRs 0012, 0013 and 0018).
     is_closed: bool,
 }
 
@@ -86,9 +86,11 @@ pub(super) fn gather(
         "SELECT entry.id, entry.organisation_id, issues.project_id, entry.issue_id, kind, state,
             entry.happened_at,
             projects.archived_at IS NOT NULL OR projects.deleted_at IS NOT NULL
+                OR organisations.closed_at IS NOT NULL
         FROM issue_history AS entry
         JOIN issues ON issues.id = entry.issue_id
         JOIN projects ON projects.id = issues.project_id
+        JOIN organisations ON organisations.id = projects.organisation_id
         WHERE entry.id > ?1 ORDER BY entry.id LIMIT ?2",
     )?;
     let entries = query.query_map((after, READ_TOGETHER as i64), |row| {

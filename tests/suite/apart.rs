@@ -3,6 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    sync::Arc,
     time::Duration,
 };
 
@@ -29,27 +30,35 @@ use crate::{
 };
 
 /// A server that holds many Organisations: Acme, whose Owner is Amira, and Globex, whose Owner is Bo.
-async fn acme_and_globex() -> (TestServer, Created, Created) {
+pub(crate) async fn acme_and_globex() -> (TestServer, Created, Created) {
     acme_and_globex_with(None).await
 }
 
 /// The same, with `mail` to send email through, if there is one.
-async fn acme_and_globex_with(mail: Option<&MailServer>) -> (TestServer, Created, Created) {
+pub(crate) async fn acme_and_globex_with(
+    mail: Option<&MailServer>,
+) -> (TestServer, Created, Created) {
     let extension = TestExtension::of_many();
     let server = match mail {
         Some(mail) => TestServer::start_with_mail_and_extension(mail, extension.clone()).await,
         None => TestServer::start_with_extension(extension.clone()).await,
     };
+    let (acme, globex) = create_acme_and_globex(&extension).await;
+    (server, acme, globex)
+}
+
+/// Creates Acme, whose Owner is Amira, and Globex, whose Owner is Bo, through `extension` of a server that runs.
+pub(crate) async fn create_acme_and_globex(extension: &TestExtension) -> (Created, Created) {
     let core = extension.core();
     let owner = new_owner("Amira Khan", "amira@example.com");
     let acme = core.create_organisation("Acme", owner).await.unwrap();
     let owner = new_owner("Bo Lind", "bo@example.com");
     let globex = core.create_organisation("Globex", owner).await.unwrap();
-    (server, acme, globex)
+    (acme, globex)
 }
 
 /// The address of `address` in the Organisation `created`.
-fn of(created: &Created, address: &str) -> String {
+pub(crate) fn of(created: &Created, address: &str) -> String {
     format!("/o/{}{address}", created.public_id)
 }
 
@@ -343,7 +352,7 @@ async fn recovery_from_the_server_restores_a_sign_in_and_never_grants_a_role() {
 }
 
 /// Creates a Project called `name` in `organisation`, and returns its SDK.
-async fn sdk_in(browser: &mut Browser, organisation: &Created, name: &str) -> Sdk {
+pub(crate) async fn sdk_in(browser: &mut Browser, organisation: &Created, name: &str) -> Sdk {
     let projects = browser.open(&of(organisation, "/projects")).await;
     let settings = browser
         .submit(&projects, "Create Project", &[("name", name)])
@@ -609,9 +618,9 @@ const ACME_ONLY: [&str; 8] = [
 
 /// One form on a page: where it is sent, and what it sends.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Form {
-    action: String,
-    fields: BTreeMap<String, String>,
+pub(crate) struct Form {
+    pub action: String,
+    pub fields: BTreeMap<String, String>,
 }
 
 /// Every form on `page` that is sent to an address that starts with `start`, once for each button with a name.
@@ -727,10 +736,32 @@ async fn crawl(
     (pages, forms)
 }
 
-#[tokio::test]
-async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
+/// Acme, filled with something of every kind, and Globex beside it, on a server with `mail`.
+pub(crate) struct FilledAcme {
+    pub server: TestServer,
+    pub extension: Arc<TestExtension>,
+    pub mail: MailServer,
+    pub acme: Created,
+    pub globex: Created,
+    /// Acme's Owner.
+    pub amira: Browser,
+    /// A Viewer of Acme, who uses 2FA.
+    pub cai: Browser,
+    /// Globex's Owner.
+    pub bo: Browser,
+    /// Every page of Acme that Amira reaches from its Dashboard, one address for each route, as she saw it.
+    pub pages: BTreeMap<String, Page>,
+    /// Every form on them that is sent to an address of Acme, and those about a place in Acme on Amira's and Cai's
+    /// Account.
+    pub forms: BTreeSet<Form>,
+}
+
+/// Fills Acme with something of every kind, as [`FilledAcme`] has it.
+pub(crate) async fn filled_acme() -> FilledAcme {
     let mut mail = MailServer::start();
-    let (server, acme, globex) = acme_and_globex_with(Some(&mail)).await;
+    let extension = TestExtension::of_many();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    let (acme, globex) = create_acme_and_globex(&extension).await;
     let (mut amira, _) = sign_in(&server, "amira@example.com").await;
     let shop = sdk_in(&mut amira, &acme, "Storefront").await;
     let event = json!({ "message": "It broke at Acme", "release": "1.0.0" });
@@ -829,6 +860,33 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
         let account = browser.open("/account").await;
         forms.extend(forms_on(&account, &format!("{acme_path}/")));
     }
+    FilledAcme {
+        server,
+        extension,
+        mail,
+        acme,
+        globex,
+        amira,
+        cai,
+        bo,
+        pages,
+        forms,
+    }
+}
+
+#[tokio::test]
+async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
+    let FilledAcme {
+        server,
+        acme,
+        globex,
+        mut amira,
+        mut bo,
+        pages,
+        forms,
+        ..
+    } = filled_acme().await;
+    let acme_path = of(&acme, "");
     let streams: Vec<String> = pages.values().filter_map(Page::live).collect();
     assert_eq!(streams.len(), 2, "{streams:?}");
     let routes = server.routes();
@@ -901,7 +959,7 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
 
 /// The routes outside any Organisation, which have no `/o/<id>` in front: the User's own, those for anyone, the Operator
 /// area, and outside calls.
-const OUTSIDE: [&str; 40] = [
+pub(crate) const OUTSIDE: [&str; 40] = [
     "GET /up",
     "GET /assets/{name}",
     "POST /organisation/notifications",

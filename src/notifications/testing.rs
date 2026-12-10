@@ -139,6 +139,8 @@ impl Channels {
                 WHERE id = ?1 AND is_on
                     AND (SELECT archived_at IS NULL AND deleted_at IS NULL FROM projects
                         WHERE projects.id = project_id)
+                    AND (SELECT closed_at IS NULL FROM organisations
+                        WHERE organisations.id = organisation_id)
                 RETURNING connection, organisation_id, project_id",
                 (channel, id, now.as_millisecond()),
                 |row| {
@@ -160,7 +162,7 @@ impl Channels {
             }
             Ok::<_, storage::Error>(Some((connection, sender)))
         };
-        // It may just have been turned off or deleted, or its Project archived or deleted.
+        // It may just have been turned off or deleted, or its Project archived or deleted, or its Organisation closed.
         let Some((connection, sender)) = self.storage.write(start).await? else {
             return Ok(());
         };

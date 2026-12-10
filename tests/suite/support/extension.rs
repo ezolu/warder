@@ -11,10 +11,10 @@ use jiff::{SignedDuration, Timestamp};
 use tokio::sync::{oneshot, watch};
 use warder::{
     extension::{
-        Access, Answer, Argument, Asked, Banner, Category, Change, CommandAnswer, CommandInfo,
-        Core, Extension, Icon, Item, Job, Limits, LimitsAnswer, Member, Menu, Message, Migration,
-        Next, Organisations, Pages, Places, PlacesAnswer, Ready, Reason, Refusal, Reply, Request,
-        Role, Scope, Tables, To, Tone, Unreadable, Viewing,
+        Access, Answer, Argument, Asked, Banner, Category, Change, ClosedOrganisation,
+        CommandAnswer, CommandInfo, Core, Extension, Icon, Item, Job, Limits, LimitsAnswer, Member,
+        Menu, Message, Migration, Next, Organisations, Pages, Places, PlacesAnswer, Ready, Reason,
+        Refusal, Reply, Request, Role, Scope, Tables, To, Tone, Unreadable, Viewing,
     },
     storage::Error,
 };
@@ -354,6 +354,13 @@ pub fn every_place() -> Places {
             "Create an account",
             To::OfInstallation("/plans".to_owned()),
         )],
+        closed_organisation: Some(ClosedOrganisation {
+            text: "The trial is <i>over</i>.".to_owned(),
+            link: Some(Item::new(
+                "Choose a plan",
+                To::Site(format!("{PAY_SITE}/plans")),
+            )),
+        }),
     }
 }
 

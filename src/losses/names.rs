@@ -64,6 +64,7 @@ named! {
 /// the Rate limit".
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Reason {
+    OrganisationClosed,
     Archived,
     PendingDeletion,
     RateLimit,
@@ -79,7 +80,8 @@ pub enum Reason {
 
 impl Reason {
     /// The core's own.
-    pub const CORE: [Self; 9] = [
+    pub const CORE: [Self; 10] = [
+        Self::OrganisationClosed,
         Self::Archived,
         Self::PendingDeletion,
         Self::RateLimit,
@@ -93,6 +95,7 @@ impl Reason {
 
     pub fn name(self) -> &'static str {
         match self {
+            Self::OrganisationClosed => "organization_closed",
             Self::Archived => "project_archived",
             Self::PendingDeletion => "project_pending_deletion",
             Self::RateLimit => "rate_limit",
@@ -119,6 +122,7 @@ impl Reason {
 
     pub fn words(self) -> &'static str {
         match self {
+            Self::OrganisationClosed => "while the Organisation was closed",
             Self::Archived => "while the Project was archived",
             Self::PendingDeletion => "while the Project was pending deletion",
             Self::RateLimit => "over the Rate limit",

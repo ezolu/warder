@@ -4,8 +4,8 @@
 //! Whether something is taken is decided from memory, before the writer (ADR 0014), in this order:
 //!
 //! 1. An unknown DSN: [`Ingest::sender`].
-//! 2. A Project that takes nothing at all, as it is archived or pending deletion: [`Projects::closed`], which says why
-//!    in a [`Closed`]. That is where a closed Organisation goes too (ADR 0018).
+//! 2. A Project that takes nothing at all, as its Organisation is closed (ADR 0018), or it is archived or pending
+//!    deletion: [`Projects::why_closed`], which says why in a [`Closed`].
 //! 3. For each Event and batch of Logs, in [`Ingest::may_take`]: the Rate limit, the Extension's answer (ADR 0017), and
 //!    the free-space floor.
 //! 4. Room, which may be waited for.
@@ -316,7 +316,10 @@ impl Ingest {
                 self.sender(project, dsn.ok_or(Refusal::Key)?.username())?
             }
         };
-        if let Some(closed) = self.projects.closed(sender.project_id) {
+        if let Some(closed) = self
+            .projects
+            .why_closed(sender.organisation_id, sender.project_id)
+        {
             drop(arrival);
             return Err(self.refuse_closed(sender, closed, &mut body).await);
         }
@@ -359,7 +362,10 @@ impl Ingest {
         let received_at = self.clock.now();
         let key = key_of_request(parts).ok_or(Refusal::Key)?;
         let sender = self.sender(project, &key)?;
-        if let Some(closed) = self.projects.closed(sender.project_id) {
+        if let Some(closed) = self
+            .projects
+            .why_closed(sender.organisation_id, sender.project_id)
+        {
             self.count_refused(sender, Kind::Events, closed.reason(), 1);
             return Err(Refusal::Closed(closed));
         }
@@ -645,7 +651,10 @@ impl Ingest {
         query: &str,
     ) -> Result<Outcome, Refusal> {
         let sender = self.sender(project, key)?;
-        if let Some(closed) = self.projects.closed(sender.project_id) {
+        if let Some(closed) = self
+            .projects
+            .why_closed(sender.organisation_id, sender.project_id)
+        {
             self.count_refused(sender, Kind::CheckIns, closed.reason(), 1);
             return Err(Refusal::Closed(closed));
         }
@@ -745,7 +754,7 @@ impl Ingest {
         }
     }
 
-    /// Refuses all of an envelope to a Project that is archived or pending deletion. Its items are read only to count what
+    /// Refuses all of an envelope to a Project that takes nothing, as [`Projects::why_closed`] says. Its items are read only to count what
     /// they hold, and dropped as they are read.
     async fn refuse_closed(&self, sender: Sender, closed: Closed, body: &mut Body<'_>) -> Refusal {
         let mut payload = Vec::new();

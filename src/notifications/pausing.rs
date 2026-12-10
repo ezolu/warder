@@ -131,6 +131,11 @@ pub(super) struct Stopped {
 }
 
 impl Stopped {
+    /// The id of the Organisation of the Channel.
+    pub fn organisation_id(&self) -> i64 {
+        self.organisation.id
+    }
+
     /// One email for each Owner and Admin.
     pub fn emails(&self, links: &Links) -> Vec<Email> {
         let address = format!("/projects/{}/notifications", self.project);

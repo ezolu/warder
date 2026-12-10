@@ -827,8 +827,8 @@ impl Channels {
 }
 
 /// Puts `message` of an Extension into the queue of each Channel of `project` that may send, due at `now`. Nothing is put
-/// there while the Operator has muted all Notifications, nor for a Project that is archived, pending deletion or gone.
-/// Returns for how many Channels.
+/// there while the Operator has muted all Notifications, nor for a Project that is archived, pending deletion or gone, or
+/// whose Organisation is closed. Returns for how many Channels.
 pub(crate) fn queue_message(
     main: &Transaction<'_>,
     project: i64,
@@ -847,8 +847,10 @@ pub(crate) fn queue_message(
             "INSERT INTO notifications (organisation_id, project_id, channel_id, is_digest, due_at, message)
             SELECT channels.organisation_id, channels.project_id, channels.id, 0, ?2, ?3 FROM channels
             JOIN projects ON projects.id = channels.project_id
+            JOIN organisations ON organisations.id = projects.organisation_id
             WHERE channels.project_id = ?1 AND channels.is_on AND {HAS_RECIPIENT}
-                AND projects.archived_at IS NULL AND projects.deleted_at IS NULL"
+                AND projects.archived_at IS NULL AND projects.deleted_at IS NULL
+                AND organisations.closed_at IS NULL"
         ),
         (project, now.as_millisecond(), message.to_string()),
     )
@@ -862,6 +864,15 @@ pub fn drop_waiting(main: &Transaction<'_>, project: i64) -> rusqlite::Result<Ve
         .execute([project])?;
     let mut query = main.prepare_cached("SELECT id FROM channels WHERE project_id = ?1")?;
     let channels = query.query_map([project], |row| row.get(0))?;
+    channels.collect()
+}
+
+/// The same for every Project of the Organisation with the id `organisation`, which is being closed (ADR 0018).
+pub fn drop_waiting_in(main: &Transaction<'_>, organisation: i64) -> rusqlite::Result<Vec<i64>> {
+    main.prepare_cached("DELETE FROM notifications WHERE organisation_id = ?1")?
+        .execute([organisation])?;
+    let mut query = main.prepare_cached("SELECT id FROM channels WHERE organisation_id = ?1")?;
+    let channels = query.query_map([organisation], |row| row.get(0))?;
     channels.collect()
 }
 

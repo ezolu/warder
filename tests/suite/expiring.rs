@@ -40,7 +40,7 @@ pub async fn until_status(browser: &mut Browser, address: &str, status: u16) {
 }
 
 /// Waits until Project 1 has no payloads left. They go after the rows of their Events.
-async fn until_no_payloads(data_dir: &Path) {
+pub(crate) async fn until_no_payloads(data_dir: &Path) {
     let are_gone = async {
         while !payload_days(data_dir, 1).is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;

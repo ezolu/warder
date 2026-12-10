@@ -19,7 +19,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    mailer::Email,
+    mailer::{Email, Of},
     people::{AccountError, AddressChange, MoveError, People, Token, Typed, User},
 };
 
@@ -68,7 +68,7 @@ pub async fn ask(
             let writing = write_confirmation(people.clone(), app.links.clone(), token);
             // Dropped without running if the email is not sent, and `being_sent` with it.
             let sent = async move { people.address_change_was_sent(being_sent).await };
-            mailer.send_then(writing, sent);
+            mailer.send_then(Of::User, writing, sent);
             wait_to_see(&app, settled).await;
             return Ok(redirect(&app.links.of_installation(ACCOUNT)));
         }
@@ -150,7 +150,7 @@ pub async fn submit(
     let links = app.links.clone();
     let tell = move |change: &AddressChange| {
         let notice = write_notice(&links, change);
-        mailer.send(async { Some(notice) });
+        mailer.send(Of::User, async { Some(notice) });
     };
     match app.people.move_address(&link, &user, tell).await {
         Ok(()) => Ok(redirect(&account::after(&app.links, "email"))),

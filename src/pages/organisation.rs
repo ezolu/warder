@@ -2,9 +2,14 @@
 //! Organisations, the Operator's pages are in an area of their own, with tabs of their own (ADR 0019).
 
 use askama::{Template, filters::HtmlSafe};
+use axum::{
+    http::StatusCode,
+    response::{IntoResponse, Response},
+};
 
 use super::{
-    members, self_health, settings,
+    failure::Failure,
+    frames, members, self_health, settings,
     visit::{Area, Visit},
 };
 use crate::{
@@ -92,5 +97,25 @@ impl Tabs<'_> {
     /// Whether the Extension's tabs of the Operator area go here.
     fn has_operator_tabs(&self) -> bool {
         self.is_operator && self.visit.area != Area::Organisation
+    }
+}
+
+#[derive(Template)]
+#[template(path = "organisation/closed.html")]
+struct Closed<'a> {
+    visit: &'a Visit,
+    member: &'a Member,
+}
+
+/// What every address of a Closed Organisation answers, whoever opens it (ADR 0018): only that it is closed, with what
+/// the Extension says about it, if it could. The frame shows nothing of the Organisation either.
+pub fn closed(visit: &Visit, member: &Member) -> Response {
+    let title = format!("{} is closed", member.organisation.name);
+    let drawn = Closed { visit, member }.render().map_err(Failure::from);
+    let drawn =
+        drawn.and_then(|middle| frames::outside_around(visit, &member.user, &title, &middle, None));
+    match drawn {
+        Ok(page) => (StatusCode::NOT_FOUND, page).into_response(),
+        Err(failure) => failure.into_response(),
     }
 }

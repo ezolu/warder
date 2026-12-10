@@ -1,10 +1,14 @@
 //! A scheduled job that checks in, and what its page says about its runs.
 
-use std::time::{Duration, Instant};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use jiff::Timestamp;
 use rusqlite::Connection;
 use serde_json::{Value, json};
+use warder::extension::Extension;
 
 use super::{
     PATIENCE,
@@ -53,7 +57,16 @@ impl Job {
 
     /// One that sends the settings in `config`.
     pub async fn with(config: Value) -> Self {
-        let server = TestServer::start().await;
+        Self::on(TestServer::start().await, config).await
+    }
+
+    /// The same, on a binary built on the core with `extension`, which holds one Organisation.
+    pub async fn built_with(extension: Arc<dyn Extension>) -> Self {
+        let server = TestServer::start_with_extension(extension).await;
+        Self::on(server, crontab(DAILY)).await
+    }
+
+    async fn on(server: TestServer, config: Value) -> Self {
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
         Self {

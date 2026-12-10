@@ -63,6 +63,7 @@ pub(super) const MAIN: &[Migration] = migrations![
     "0038_extensions",
     "0039_organisations_in_addresses",
     "0040_email_recipients",
+    "0041_closed_organisations",
 ];
 
 /// The Backlog's.

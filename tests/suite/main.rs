@@ -46,6 +46,7 @@ mod certificates;
 mod channels;
 mod chat;
 mod checking_in;
+mod closing;
 mod confirming;
 mod counting;
 mod crashes;
