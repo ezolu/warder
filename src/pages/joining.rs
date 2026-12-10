@@ -50,6 +50,8 @@ struct WithUser<'a> {
     signed_in_as: Option<&'a str>,
     is_signed_in: bool,
     sign_in: Link,
+    /// The address of the page, to come back to after switching to that User.
+    here: String,
 }
 
 pub async fn page(
@@ -124,6 +126,7 @@ async fn draw(
             signed_in_as: signed_in_as.filter(|it| *it != offer.email),
             is_signed_in: signed_in_as == Some(offer.email.as_str()),
             sign_in: sign_in::then(&visit.links, &here(link)),
+            here: here(link),
         }
     });
     let fields = match with_user {

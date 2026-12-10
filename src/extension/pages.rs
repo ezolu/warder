@@ -7,7 +7,10 @@ use askama::filters::HtmlSafe;
 use axum::http::HeaderMap;
 use url::Url;
 
-use super::{Core, Member, Role};
+use super::{
+    Core, Member, Role,
+    people::{Browser, FoundOrganisation, Operator, SignIn},
+};
 use crate::{links, pages::failure::Failure, people};
 
 /// What an Extension adds of pages: each with who may open it, one stylesheet and one file of icons, and the other sites
@@ -320,6 +323,8 @@ pub struct Request {
     pub(crate) is_operator: bool,
     pub(crate) links: links::Links,
     pub(crate) form_token: String,
+    /// The browser's token.
+    pub(crate) token: people::Token,
     pub(crate) icons: links::Link,
     pub(crate) own_icons: Option<links::Link>,
     /// The tabs of the Organisation's area, drawn for the Member.
@@ -401,6 +406,18 @@ impl Request {
         self.is_operator
     }
 
+    /// That an Operator asked, for what only an Operator may do, such as [`super::Change::turn_off_two_factor`]; `None`
+    /// if they are none.
+    pub fn operator(&self) -> Option<Operator> {
+        let user = self.user.as_ref().filter(|_| self.is_operator)?;
+        Some(Operator { user_id: user.id })
+    }
+
+    /// The browser that asked, to sign a User in with [`super::Change::sign_in`].
+    pub fn browser(&self) -> Browser {
+        Browser(self.token.clone())
+    }
+
     /// A link to `address`, which shows or changes the data of the Member's Organisation, such as `/billing?page=2`.
     /// Without a Member it is an address of the installation, as there is no Organisation to show.
     /// Where there are many Organisations, the address starts with that of the Organisation (ADR 0019).
@@ -409,6 +426,15 @@ impl Request {
             Some(member) => self.links.in_organisation(&member.organisation, address),
             None => self.links.of_installation(address),
         })
+    }
+
+    /// A link to `address`, which shows or changes the data of `organisation`, such as one that the User has just
+    /// created or joined.
+    pub fn in_organisation_at(&self, organisation: &FoundOrganisation, address: &str) -> Link {
+        Link(
+            self.links
+                .in_organisation_at(&organisation.public_id, address),
+        )
     }
 
     /// A link to `address`, which is outside any Organisation, such as `/plans`.
@@ -484,7 +510,7 @@ impl fmt::Display for Markup {
 }
 
 /// What a page answers.
-pub struct Reply(pub(crate) Replying);
+pub struct Reply(pub(crate) Replying, pub(crate) Option<SignIn>);
 
 pub(crate) enum Replying {
     Page {
@@ -512,25 +538,37 @@ impl Reply {
     /// A page with the side rail, for a Member. `middle` is HTML, the Extension's own, and brings its heading. Anyone who
     /// is not a Member gets it in the split frame.
     pub fn signed_in(title: &str, middle: String) -> Self {
-        Self(Replying::Page {
-            frame: Frame::SignedIn,
-            title: title.to_owned(),
-            middle,
-            status: 200,
-        })
+        Self(
+            Replying::Page {
+                frame: Frame::SignedIn,
+                title: title.to_owned(),
+                middle,
+                status: 200,
+            },
+            None,
+        )
     }
 
     /// A page in the split frame of the page to sign in, which shows `title` as the heading and `intro` below it.
     /// `middle` is HTML, the Extension's own, and follows.
     pub fn split(title: &str, intro: &str, middle: String) -> Self {
-        Self(Replying::Page {
-            frame: Frame::Split {
-                intro: intro.to_owned(),
+        Self(
+            Replying::Page {
+                frame: Frame::Split {
+                    intro: intro.to_owned(),
+                },
+                title: title.to_owned(),
+                middle,
+                status: 200,
             },
-            title: title.to_owned(),
-            middle,
-            status: 200,
-        })
+            None,
+        )
+    }
+
+    /// The same, and the browser is signed in with `sign_in`, which [`super::Change::sign_in`] started.
+    pub fn signing_in(mut self, sign_in: SignIn) -> Self {
+        self.1 = Some(sign_in);
+        self
     }
 
     /// The same page with another status, such as 422 for a form with mistakes. One that is no status is 500.
@@ -543,37 +581,40 @@ impl Reply {
 
     /// Sends the browser on to another page of Warder.
     pub fn redirect(to: Link) -> Self {
-        Self(Replying::Redirect(to.0))
+        Self(Replying::Redirect(to.0), None)
     }
 
     /// Sends the browser on to `address` on another site, after a form on one of the Extension's pages. Its site has to
     /// be one of [`Pages::forms_lead_to`], or the person gets the page that something went wrong.
     pub fn to_site(address: &str) -> Self {
-        Self(Replying::ToSite(address.to_owned()))
+        Self(Replying::ToSite(address.to_owned()), None)
     }
 
     /// The core's page that nothing is there.
     pub fn not_found() -> Self {
-        Self(Replying::Failure(Failure::NotFound))
+        Self(Replying::Failure(Failure::NotFound), None)
     }
 
     /// The core's page that the Member's Role does not allow it.
     pub fn forbidden() -> Self {
-        Self(Replying::Failure(Failure::Forbidden))
+        Self(Replying::Failure(Failure::Forbidden), None)
     }
 
     /// The core's page that something went wrong. Say what in the Extension's own log.
     pub fn failed() -> Self {
-        Self(Replying::Failure(Failure::Internal))
+        Self(Replying::Failure(Failure::Internal), None)
     }
 
     /// `body` as it is, such as an answer to an [`Access::OutsideCall`] or a file to download.
     pub fn plain(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
-        Self(Replying::Plain {
-            status,
-            content_type,
-            body: body.into(),
-        })
+        Self(
+            Replying::Plain {
+                status,
+                content_type,
+                body: body.into(),
+            },
+            None,
+        )
     }
 }
 

@@ -69,10 +69,10 @@ pub enum InviteError {
 
 /// What someone sees who opens the link.
 pub struct Offer {
-    invitation: i64,
-    organisation_id: i64,
+    pub(crate) invitation: i64,
+    pub(crate) organisation_id: i64,
     /// The id of the Organisation in the addresses of its pages.
-    public_id: String,
+    pub(crate) public_id: String,
     pub organisation: String,
     pub email: String,
     pub role: Role,
@@ -344,36 +344,9 @@ impl People {
     /// Uses up the Invitation with the token `link` for `user`, who has the address that it was made for and is signed in:
     /// they become a Member with its Role, and keep their sign-in as it is. Returns the Organisation that they joined.
     pub async fn join_as(&self, link: &Token, user: &User) -> Result<Organisation, JoinError> {
-        let find = self.find_offer(link);
-        let (user, now) = (user.id, self.clock.now().as_millisecond());
-        let join = move |transaction: &Transaction<'_>| {
-            let offer = find(transaction)?.ok_or(JoinError::Ended)?;
-            // As it is now, in case it changed since the User was signed in.
-            let sql = "SELECT email FROM users WHERE id = ?1";
-            let email = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
-            if email.optional()?.as_ref() != Some(&offer.email) {
-                return Err(JoinError::OtherUser);
-            }
-            let sql = "DELETE FROM invitations WHERE id = ?1";
-            transaction.execute(sql, [offer.invitation])?;
-            // Unless they joined meanwhile.
-            transaction.execute(
-                "INSERT INTO members (organisation_id, user_id, role, created_at)
-                SELECT ?1, ?2, ?3, ?4
-                WHERE NOT EXISTS (SELECT 1 FROM members WHERE organisation_id = ?1 AND user_id = ?2)",
-                (offer.organisation_id, user, offer.role.stored(), now),
-            )?;
-            let sql = "SELECT requires_2fa FROM organisations WHERE id = ?1";
-            let requires_2fa =
-                transaction.query_row(sql, [offer.organisation_id], |row| row.get(0))?;
-            let organisation = Organisation {
-                id: offer.organisation_id,
-                public_id: offer.public_id.clone(),
-                name: offer.organisation.clone(),
-                requires_2fa,
-            };
-            Ok::<_, JoinError>((offer, organisation))
-        };
+        let (link, user, now) = (link.stored_for_link(), user.id, self.clock.now());
+        let join =
+            move |transaction: &Transaction<'_>| accept(transaction, Which::Link(link), user, now);
         let (offer, organisation) = self.write(join).await?;
         let (email, role) = (&offer.email, offer.role.stored());
         tracing::info!(
@@ -435,36 +408,121 @@ impl People {
         token: &Token,
     ) -> impl FnOnce(&Transaction<'_>) -> rusqlite::Result<Option<Offer>> + Send + use<> {
         let token = token.stored_for_link();
-        let now = self.clock.now().as_millisecond();
-        move |transaction| {
-            let found = transaction.query_row(
-                "SELECT invitations.id, organisations.id, organisations.name, invitations.email,
-                    invitations.role, coalesce(users.name, invitations.inviter_name),
-                    invitations.expires_at, organisations.public_id,
-                    EXISTS (SELECT 1 FROM users AS invited WHERE invited.email = invitations.email)
-                FROM invitations
-                JOIN organisations ON organisations.id = invitations.organisation_id
-                LEFT JOIN members ON members.id = invitations.inviter
-                LEFT JOIN users ON users.id = members.user_id
-                WHERE invitations.token_hash = ?1 AND invitations.expires_at > ?2",
-                (token, now),
-                |row| {
-                    Ok(Offer {
-                        invitation: row.get(0)?,
-                        organisation_id: row.get(1)?,
-                        organisation: row.get(2)?,
-                        email: row.get(3)?,
-                        role: role(row, 4)?,
-                        inviter: row.get(5)?,
-                        expires_at: timestamp(6, row.get(6)?)?,
-                        public_id: row.get(7)?,
-                        has_user: row.get(8)?,
-                    })
-                },
-            );
-            found.optional()
-        }
+        let now = self.clock.now();
+        move |transaction| find_offer(transaction, Which::Link(token), now)
     }
+}
+
+/// How an Invitation is known.
+#[derive(Clone, Copy)]
+pub(crate) enum Which {
+    /// By what is stored of the token in its link.
+    Link([u8; 32]),
+    /// By its id, for the User whose address it is.
+    Id(i64),
+}
+
+/// The Invitation that `which` names, if it still works at `now`, as part of a read or a write.
+fn find_offer(
+    transaction: &Transaction<'_>,
+    which: Which,
+    now: Timestamp,
+) -> rusqlite::Result<Option<Offer>> {
+    let (condition, key): (_, &dyn rusqlite::ToSql) = match &which {
+        Which::Link(token) => ("invitations.token_hash = ?1", token),
+        Which::Id(id) => ("invitations.id = ?1", id),
+    };
+    let sql = format!("{OFFERS} WHERE {condition} AND invitations.expires_at > ?2");
+    let found = transaction.query_row(&sql, (key, now.as_millisecond()), offer);
+    found.optional()
+}
+
+/// The Invitations to the address of the User with the id `user` that still work at `now`, of Organisations of which they
+/// are no Member, the one that expires first first, as part of a read.
+pub(crate) fn offers_to(
+    transaction: &Transaction<'_>,
+    user: i64,
+    now: Timestamp,
+) -> rusqlite::Result<Vec<Offer>> {
+    let sql = format!(
+        "{OFFERS}
+        JOIN users AS invited ON invited.email = invitations.email
+        WHERE invited.id = ?1 AND invitations.expires_at > ?2
+            AND NOT EXISTS (
+                SELECT 1 FROM members AS joined
+                WHERE joined.organisation_id = invitations.organisation_id AND joined.user_id = invited.id
+            )
+        ORDER BY invitations.expires_at, invitations.id"
+    );
+    let mut query = transaction.prepare(&sql)?;
+    let offers = query.query_map((user, now.as_millisecond()), offer)?;
+    offers.collect()
+}
+
+/// What finds Invitations, with what [`offer`] reads.
+const OFFERS: &str =
+    "SELECT invitations.id, organisations.id, organisations.name, invitations.email,
+        invitations.role, coalesce(users.name, invitations.inviter_name),
+        invitations.expires_at, organisations.public_id,
+        EXISTS (SELECT 1 FROM users AS any_user WHERE any_user.email = invitations.email)
+    FROM invitations
+    JOIN organisations ON organisations.id = invitations.organisation_id
+    LEFT JOIN members ON members.id = invitations.inviter
+    LEFT JOIN users ON users.id = members.user_id";
+
+fn offer(row: &rusqlite::Row<'_>) -> rusqlite::Result<Offer> {
+    Ok(Offer {
+        invitation: row.get(0)?,
+        organisation_id: row.get(1)?,
+        organisation: row.get(2)?,
+        email: row.get(3)?,
+        role: role(row, 4)?,
+        inviter: row.get(5)?,
+        expires_at: timestamp(6, row.get(6)?)?,
+        public_id: row.get(7)?,
+        has_user: row.get(8)?,
+    })
+}
+
+/// Uses up the Invitation that `which` names for the User with the id `user`, as part of a write: they become a Member with
+/// its Role, unless they are one already. Only the User whose email address it was made for can: anyone else gets
+/// [`JoinError::OtherUser`], and nothing changes.
+pub(crate) fn accept(
+    transaction: &Transaction<'_>,
+    which: Which,
+    user: i64,
+    now: Timestamp,
+) -> Result<(Offer, Organisation), JoinError> {
+    let offer = find_offer(transaction, which, now)?.ok_or(JoinError::Ended)?;
+    // As it is now, in case it changed since the User was signed in.
+    let sql = "SELECT email FROM users WHERE id = ?1";
+    let email = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
+    if email.optional()?.as_ref() != Some(&offer.email) {
+        return Err(JoinError::OtherUser);
+    }
+    let sql = "DELETE FROM invitations WHERE id = ?1";
+    transaction.execute(sql, [offer.invitation])?;
+    // Unless they joined meanwhile.
+    transaction.execute(
+        "INSERT INTO members (organisation_id, user_id, role, created_at)
+        SELECT ?1, ?2, ?3, ?4
+        WHERE NOT EXISTS (SELECT 1 FROM members WHERE organisation_id = ?1 AND user_id = ?2)",
+        (
+            offer.organisation_id,
+            user,
+            offer.role.stored(),
+            now.as_millisecond(),
+        ),
+    )?;
+    let sql = "SELECT requires_2fa FROM organisations WHERE id = ?1";
+    let requires_2fa = transaction.query_row(sql, [offer.organisation_id], |row| row.get(0))?;
+    let organisation = Organisation {
+        id: offer.organisation_id,
+        public_id: offer.public_id.clone(),
+        name: offer.organisation.clone(),
+        requires_2fa,
+    };
+    Ok((offer, organisation))
 }
 
 /// Notes, as part of a write, that `organisation` makes an Invitation or a new link for one at `now`, unless it has made

@@ -21,7 +21,7 @@ use super::{
     organisation::Tabs,
     places::Filling,
     redirect,
-    visit::{Area, Visit},
+    visit::{Area, Visit, start_session},
 };
 use crate::{
     extension::{
@@ -243,13 +243,14 @@ impl Added {
             member: member.clone(),
             links: app.links.clone(),
             form_token: visit.token.for_forms(),
+            token: visit.token.clone(),
             icons: visit.asset("icons.svg"),
             own_icons: Self::link(app, self.icons.as_ref()),
             tabs,
             core,
         };
         let reply = (page.handler)(asked).await;
-        match reply.0 {
+        let mut response = match reply.0 {
             Replying::Page {
                 frame,
                 title,
@@ -303,7 +304,11 @@ impl Added {
                 let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 (status, [(header::CONTENT_TYPE, content_type)], body).into_response()
             }
+        };
+        if let Some(sign_in) = reply.1 {
+            start_session(&app.links, &mut response, &sign_in.0);
         }
+        response
     }
 
     /// Sends the browser on to `address`, if its site is one that the Extension's forms may lead to.

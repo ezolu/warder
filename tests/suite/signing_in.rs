@@ -1001,7 +1001,14 @@ pub(crate) async fn all_pages_with(
 }
 
 /// The addresses of the pages that [`TestExtension`] adds.
-const OF_THE_EXTENSION: [&str; 4] = ["/plans", "/welcome", "/billing", "/installation/plans"];
+const OF_THE_EXTENSION: [&str; 6] = [
+    "/plans",
+    "/welcome",
+    "/billing",
+    "/installation/plans",
+    "/installation/people",
+    "/sign-up",
+];
 
 /// Those that [`TestExtension`] adds, for someone signed out and for Amira in `browser`.
 async fn pages_of_the_extension(
@@ -1011,6 +1018,15 @@ async fn pages_of_the_extension(
     org: &str,
 ) -> Vec<Page> {
     let mut pages = vec![visitor.open(&format!("{path}/plans")).await];
+    let sign_up = visitor.open(&format!("{path}/sign-up")).await;
+    let wrong = visitor.submit(&sign_up, "Email me a link", &[]).await;
+    assert_eq!(wrong.status, 422);
+    let ended = visitor.open(&format!("{path}/sign-up/none")).await;
+    assert_eq!(ended.status, 410);
+    let welcome = browser.open(&format!("{path}/welcome")).await;
+    let unnamed = browser.submit(&welcome, "Create Organisation", &[]).await;
+    assert_eq!(unnamed.status, 422);
+    pages.extend([sign_up, wrong, ended, unnamed]);
     for address in OF_THE_EXTENSION.iter().chain(&["/billing/1", "/billing/2"]) {
         let start = if address.starts_with("/billing") {
             org
@@ -1213,6 +1229,8 @@ async fn pages_only_use_files_of_their_own_and_a_script_only_where_it_is_needed(
 }
 
 async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailServer>) {
+    // Each file of icons, once: every icon of every page would be a connection, and a computer has only so many ports.
+    let mut files = std::collections::HashMap::new();
     for page in all_pages(server, mail).await {
         let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
             frame-ancestors 'none'; base-uri 'none'";
@@ -1282,10 +1300,13 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
             }
             if tag.name == "use" {
                 let (file, icon) = tag.attributes["href"].split_once('#').unwrap();
-                let file = get(server.url(file)).await;
-                let keeps = "public, max-age=31536000, immutable";
-                assert_eq!(file.headers()["cache-control"], keeps);
-                let icons = file.text().await.unwrap();
+                if !files.contains_key(file) {
+                    let got = get(server.url(file)).await;
+                    let keeps = "public, max-age=31536000, immutable";
+                    assert_eq!(got.headers()["cache-control"], keeps);
+                    files.insert(file.to_owned(), got.text().await.unwrap());
+                }
+                let icons = &files[file];
                 assert!(icons.contains(&format!("id=\"{icon}\"")), "no icon {icon}");
             }
         }

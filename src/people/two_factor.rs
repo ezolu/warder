@@ -277,6 +277,7 @@ impl People {
         let Half { user, checked, .. } = half.ok_or(CodeError::Ended)?;
         let code = self.typed_code(code);
         let sign_in = self.sign_in_to(previous);
+        let now = self.clock.now();
         let finish = move |transaction: &Transaction<'_>| {
             // First, so that whoever knows an old password cannot use up the guesses.
             let sql = "SELECT EXISTS (SELECT 1 FROM users WHERE id = ?1 AND password_hash = ?2)";
@@ -284,6 +285,8 @@ impl People {
             if !unchanged || !code.check(transaction, user)? {
                 return Err(CodeError::Ended);
             }
+            let sql = "UPDATE two_factor SET signed_in_at = ?2 WHERE user_id = ?1";
+            transaction.execute(sql, (user, now.as_millisecond()))?;
             Ok(sign_in(transaction, user)?)
         };
         let token = self.write(finish).await?;
@@ -395,7 +398,7 @@ impl People {
 
 /// Turns a User's 2FA off, and ends their recovery codes. Returns whether they used it. Only for [`People::write`], because
 /// their Organisation may require it.
-pub(super) fn turn_off(transaction: &Transaction<'_>, user: i64) -> rusqlite::Result<bool> {
+pub(crate) fn turn_off(transaction: &Transaction<'_>, user: i64) -> rusqlite::Result<bool> {
     let sql = "DELETE FROM two_factor WHERE user_id = ?1";
     Ok(transaction.execute(sql, [user])? > 0)
 }

@@ -331,6 +331,17 @@ async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
     visitor.submit(&forgot, "Email me a link", &fields).await;
     emails.push(check_links(&server, &mut amira, (PATH, &globex), mail.next().await).await);
 
+    // What the Extension sends: to someone who signs up, and to the Owners of an Organisation that it created.
+    let sign_up = visitor.open(&format!("{PATH}/sign-up")).await;
+    let fields = [("email", "hana@example.com")];
+    visitor.submit(&sign_up, "Email me a link", &fields).await;
+    emails.push(check_links(&server, &mut amira, (PATH, &globex), mail.next().await).await);
+    let welcome = amira.open(&format!("{PATH}/welcome")).await;
+    let fields = [("name", "Initech")];
+    let initech = amira.submit(&welcome, "Create Organisation", &fields).await;
+    let initech = initech.address.trim_end_matches('/').to_owned();
+    emails.push(check_links(&server, &mut amira, (PATH, &initech), mail.next().await).await);
+
     let subjects: Vec<_> = emails.iter().map(|email| email.subject.as_str()).collect();
     for kind in [
         "Test from Warder for Shop",
@@ -341,13 +352,15 @@ async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
         "deleted the Project Shop",
         "Confirm Notifications from Warder",
         "desk@example.com stopped the Notifications of Globex",
+        "Sign up for Warder",
+        "Welcome to Initech",
     ] {
         assert!(
             subjects.iter().any(|it| it.contains(kind)),
             "{kind} in {subjects:?}"
         );
     }
-    assert_eq!(emails.len(), 12);
+    assert_eq!(emails.len(), 14);
 }
 
 /// Checks that every link in `email` leads within Warder at `path`: into the Organisation at `organisation`, where it

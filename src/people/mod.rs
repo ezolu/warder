@@ -34,17 +34,21 @@ use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use tokio::sync::watch;
 
-pub(crate) use self::invitations::note_made;
 pub use self::{
     account::{AccountError, MemberProof, ProofError, Typed, Unproved},
     address_changes::{AddressChange, AwaitedChange, MoveError},
     invitations::{Invitation, InviteError, Invited, JoinError, JoinProblems, Offer, Way},
     members::{LeaveError, ManageError},
-    organisations::{CreateError, Created, Owner},
+    organisations::{CreateError, Created, NewUser, Owner},
     password_links::{Purpose, SetPasswordError},
     sending::Delivery,
     token::{Token, hex},
     two_factor::{CodeError, Key, RECOVERY_CODES, TwoFactor},
+};
+pub(crate) use self::{
+    invitations::{Which, accept, note_made, offers_to},
+    organisations::{checked_name, create_organisation, create_user},
+    two_factor::turn_off,
 };
 use self::{
     password::Passwords,
@@ -367,20 +371,9 @@ impl People {
         &self,
         previous: &Token,
     ) -> impl FnOnce(&Transaction<'_>, i64) -> rusqlite::Result<Token> + Send + use<> {
-        let previous = previous.stored();
+        let previous = previous.clone();
         let now = self.clock.now();
-        move |transaction, user| {
-            transaction.execute(
-                "DELETE FROM sessions WHERE token_hash = ?1 OR expires_at <= ?2",
-                (previous, now.as_millisecond()),
-            )?;
-            let token = Token::random();
-            transaction.execute(
-                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
-                (token.stored(), user, (now + SESSION).as_millisecond()),
-            )?;
-            Ok(token)
-        }
+        move |transaction, user| start_session(transaction, user, &previous, now)
     }
 
     /// Who is signed in with `token` now, with the Role they have now.
@@ -472,6 +465,26 @@ impl Setup {
     }
 }
 
+/// Starts a session for the User with the id `user`, as part of a write, and returns its token. It ends the one that the
+/// browser's token `previous` had, and clears away those that have expired.
+pub(crate) fn start_session(
+    transaction: &Transaction<'_>,
+    user: i64,
+    previous: &Token,
+    now: Timestamp,
+) -> rusqlite::Result<Token> {
+    transaction.execute(
+        "DELETE FROM sessions WHERE token_hash = ?1 OR expires_at <= ?2",
+        (previous.stored(), now.as_millisecond()),
+    )?;
+    let token = Token::random();
+    transaction.execute(
+        "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?1, ?2, ?3)",
+        (token.stored(), user, (now + SESSION).as_millisecond()),
+    )?;
+    Ok(token)
+}
+
 fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, storage::Error> {
     let sql = "SELECT id, name, requires_2fa, public_id FROM organisations ORDER BY id LIMIT 1";
     let found = transaction.query_row(sql, [], |row| {
@@ -485,7 +498,7 @@ fn organisation(transaction: &Transaction<'_>) -> Result<Option<Organisation>, s
     Ok(found.optional()?)
 }
 
-fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Role> {
+pub(crate) fn role(row: &Row<'_>, column: usize) -> rusqlite::Result<Role> {
     let stored: String = row.get(column)?;
     Role::parse(&stored).ok_or_else(|| {
         let error = format!("unknown Role {stored}").into();

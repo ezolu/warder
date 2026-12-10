@@ -59,7 +59,7 @@ async fn notes(extension: &TestExtension) -> Vec<String> {
     let read = |reading: &warder::extension::Reading<'_>| {
         let mut query = reading.prepare("SELECT note FROM test_notes ORDER BY rowid")?;
         let notes = query.query_map([], |row| row.get(0))?;
-        Ok(notes.collect::<Result<_, _>>()?)
+        Ok::<_, Error>(notes.collect::<Result<_, _>>()?)
     };
     extension.core().read(read).await.unwrap()
 }
@@ -261,9 +261,12 @@ async fn its_migrations_run_once_after_the_cores_and_a_newer_database_is_refused
         rows.unwrap().collect::<Result<_, _>>().unwrap()
     };
     let test = |position, name: &str| ("test_".to_owned(), position, name.to_owned());
-    assert_eq!(applied, [test(0, "reminders"), test(1, "notes")]);
+    assert_eq!(
+        applied,
+        [test(0, "reminders"), test(1, "notes"), test(2, "accounts")]
+    );
     // As a newer version of the Extension leaves it.
-    let sql = "INSERT INTO extension_migrations (prefix, position, name, applied_at) VALUES ('test_', 2, 'labels', 0)";
+    let sql = "INSERT INTO extension_migrations (prefix, position, name, applied_at) VALUES ('test_', 3, 'labels', 0)";
     main.execute(sql, []).unwrap();
     drop(main);
     let refused = stopped.refused_with(TestExtension::new()).await;

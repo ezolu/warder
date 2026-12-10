@@ -6,12 +6,17 @@
 mod handle;
 mod jobs;
 pub(crate) mod pages;
+mod people;
 pub(crate) mod places;
 pub(crate) mod tables;
 
 use std::{fmt, future::Future, pin::Pin, sync::Arc};
 
 pub(crate) use self::jobs::Jobs;
+pub use self::people::{
+    AcceptError, Browser, CreatedUser, FOUND_AT_MOST, FoundOrganisation, Membership,
+    OpenInvitation, Operator, Project, ProjectState, SignIn, Told, TwoFactorUse,
+};
 pub use self::{
     handle::{Change, Core, Message, Reading},
     jobs::{Job, Next},
@@ -22,7 +27,10 @@ pub use self::{
     },
     tables::{Migration, Tables, TablesError},
 };
-pub use crate::people::{CreateError, Created, Owner};
+pub use crate::{
+    mailer::{Email, Of},
+    people::{CreateError, Created, NewUser, Owner},
+};
 
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///

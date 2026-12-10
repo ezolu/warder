@@ -119,8 +119,13 @@ impl Links {
 
     /// An address that shows or changes the data of `organisation`.
     pub fn in_organisation(&self, organisation: &Organisation, address: &str) -> Link {
+        self.in_organisation_at(&organisation.public_id, address)
+    }
+
+    /// The same, for the Organisation whose id in addresses is `public_id`.
+    pub fn in_organisation_at(&self, public_id: &str, address: &str) -> Link {
         match self.0.holds_many {
-            true => self.link(&format!("{PREFIX}{}{address}", organisation.public_id)),
+            true => self.link(&format!("{PREFIX}{public_id}{address}")),
             false => self.link(address),
         }
     }

@@ -270,9 +270,9 @@ impl Server {
         let core = Core::new(
             storage.clone(),
             clock.clone(),
-            channels.clone(),
             people.clone(),
             (projects.clone(), cron_monitors.clone()),
+            (channels.clone(), links.clone(), mailer.clone()),
             config.extension.clone(),
             &jobs,
         );

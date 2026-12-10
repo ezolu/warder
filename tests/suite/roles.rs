@@ -212,13 +212,17 @@ const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
     ("POST /emails/stop/{link}", "/emails/stop/none", &[], 410),
     ("POST /emails/allow/{link}", "/emails/allow/none", &[], 410),
     ("POST /theme", "/theme", &[("theme", "dark"), ("back", "/up")], 200),
+    ("POST /sign-up", "/sign-up", &[], 422),
+    ("POST /sign-up/{token}", "/sign-up/none", &[], 410),
 ];
 
 /// The pages behind the links in emails to an address that is no Member's, which anyone opens. With one Organisation there
-/// are no such links, so each says for everyone that it does not work.
-const ENDED_LINKS: [(&str, &str); 2] = [
+/// are no such links, so each says for everyone that it does not work; nor is there a mail server here, through which the
+/// Extension would send its link to sign up.
+const ENDED_LINKS: [(&str, &str); 3] = [
     ("GET /emails/confirm/{link}", "/emails/confirm/none"),
     ("GET /emails/stop/{link}", "/emails/stop/none"),
+    ("GET /sign-up/{token}", "/sign-up/none"),
 ];
 
 /// For programs, which have no Role.
@@ -234,6 +238,13 @@ const EXTENSION_FORMS: [(&str, Who, &str); 2] = [
     ("POST /billing/pay", BILLING, "Pay"),
 ];
 const EXTENSION_CALL: &str = "POST /hooks/paid";
+/// What the Extension's page for a User in no Organisation, or any, sends: for any User, of themselves.
+const EXTENSION_OWN: [&str; 2] = [
+    "POST /welcome/organisations",
+    "POST /welcome/invitations/{invitation}",
+];
+/// What the Extension's page for Operators sends.
+const EXTENSION_OPERATOR: &str = "POST /installation/people/{user}/two-factor";
 
 /// Every page, at an address where it has something to show.
 #[rustfmt::skip]
@@ -285,6 +296,8 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
         ("GET /billing", BILLING, "/billing".to_owned()),
         ("GET /billing/{invoice}", BILLING, "/billing/1".to_owned()),
         ("GET /installation/plans", RUN_INSTALLATION, "/installation/plans".to_owned()),
+        ("GET /installation/people", RUN_INSTALLATION, "/installation/people?q=example.com".to_owned()),
+        ("GET /sign-up", Who::Anyone, "/sign-up".to_owned()),
     ]
 }
 
@@ -366,7 +379,11 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(FOR_ANYONE.iter().map(|form| (form.0, Who::Anyone)))
         .chain([(OUTSIDE_CALL, Who::Anyone), (LEAVE, Who::EveryMember)])
         .chain(EXTENSION_FORMS.map(|(route, who, _)| (route, who)))
-        .chain([(EXTENSION_CALL, Who::Anyone)])
+        .chain([
+            (EXTENSION_CALL, Who::Anyone),
+            (EXTENSION_OPERATOR, RUN_INSTALLATION),
+        ])
+        .chain(EXTENSION_OWN.map(|route| (route, Who::EveryMember)))
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))

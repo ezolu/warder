@@ -182,6 +182,19 @@ async fn an_invitation_to_someone_with_a_user_adds_them_once_they_sign_in() {
     cai.post(&link, &fields).await;
     let members = bo.open(&of(&globex, "/members")).await;
     assert!(!members.html.contains("cai@example.com"));
+    // They are asked to switch: that signs them out, and leads back to the Invitation once Amira has signed in.
+    let switching = cai.submit(&wrong, "Switch to amira@example.com", &[]).await;
+    assert!(
+        switching.address.starts_with("/sign-in?"),
+        "{}",
+        switching.address
+    );
+    let signed_out = cai.open("/welcome").await;
+    assert!(signed_out.address.starts_with("/sign-in?"));
+    let fields = [("email", "amira@example.com"), ("password", PASSWORD)];
+    let switched = cai.submit(&switching, "Sign in", &fields).await;
+    assert_eq!(switched.address, link);
+    assert!(switched.offers("Join Globex"));
 
     let joined = amira.submit(&back, "Join Globex", &[]).await;
     assert_eq!(joined.address, of(&globex, "/"));
@@ -959,7 +972,7 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
 
 /// The routes outside any Organisation, which have no `/o/<id>` in front: the User's own, those for anyone, the Operator
 /// area, and outside calls.
-pub(crate) const OUTSIDE: [&str; 40] = [
+pub(crate) const OUTSIDE: [&str; 48] = [
     "GET /up",
     "GET /assets/{name}",
     "POST /organisation/notifications",
@@ -998,6 +1011,14 @@ pub(crate) const OUTSIDE: [&str; 40] = [
     "POST /theme",
     "GET /plans",
     "GET /welcome",
+    "POST /welcome/organisations",
+    "POST /welcome/invitations/{invitation}",
+    "GET /sign-up",
+    "POST /sign-up",
+    "GET /sign-up/{token}",
+    "POST /sign-up/{token}",
     "GET /installation/plans",
+    "GET /installation/people",
+    "POST /installation/people/{user}/two-factor",
     "POST /hooks/paid",
 ];

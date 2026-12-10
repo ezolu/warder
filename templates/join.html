@@ -8,8 +8,9 @@
 {%- else if let Some(other) = with_user.signed_in_as %}
 <form class="stack" method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}
-<p>This Invitation is for {{ with_user.email }}, and you are signed in as {{ other }}. Sign out, then open the link again and sign in as {{ with_user.email }}.</p>
-<div><button data-variant="secondary">Sign out</button></div>
+<input type="hidden" name="next" value="{{ with_user.here }}">
+<p>This Invitation is for {{ with_user.email }}, and you are signed in as {{ other }}. Switch User to join: you are signed out, and come back here once you have signed in as {{ with_user.email }}.</p>
+<div><button>Switch to {{ with_user.email }}</button></div>
 </form>
 {%- else %}
 <div class="stack">

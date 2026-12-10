@@ -174,9 +174,21 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
     Ok((status, page).into_response())
 }
 
-pub async fn sign_out(State(app): State<App>, visit: Visit) -> Result<Response, Failure> {
+/// What a form to sign out may carry.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub struct SigningOut {
+    /// Where to go after signing in again, for someone who switches to another User.
+    next: String,
+}
+
+pub async fn sign_out(
+    State(app): State<App>,
+    visit: Visit,
+    Form(SigningOut { next }): Form<SigningOut>,
+) -> Result<Response, Failure> {
     app.people.sign_out(&visit.token).await?;
-    let mut response = redirect(&app.links.of_installation("/sign-in"));
+    let mut response = redirect(&then(&app.links, &next));
     end_session(&app.links, &mut response);
     Ok(response)
 }
