@@ -53,3 +53,25 @@ ENTRYPOINT ["/usr/local/bin/warder"]
 FROM scratch AS warder
 COPY --from=build /usr/local/bin/warder /warder
 ENTRYPOINT ["/warder"]
+
+# The same with a binary that a release already built, which takes the place of the stage `release`, so that the budget
+# is measured on what is published:
+#   docker build --build-context release=dist --target released .
+FROM scratch AS released
+ARG TARGETARCH
+COPY --from=release --chmod=755 /warder-linux-${TARGETARCH} /warder
+ENTRYPOINT ["/warder"]
+
+# Warder built on the core with the Extension of the tests (`examples/test_extension.rs`), as releases are built, which
+# `tests/suite/budget.rs` runs with the same limits.
+FROM build AS build-extension
+ARG TARGETARCH
+RUN --mount=type=cache,id=warder-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=warder-target-${TARGETARCH},target=/warder/target \
+    cargo build --release --locked --example test_extension \
+    && cp target/release/examples/test_extension /usr/local/bin/warder
+RUN ! readelf --dynamic /usr/local/bin/warder | grep NEEDED
+
+FROM scratch AS extension
+COPY --from=build-extension /usr/local/bin/warder /warder
+ENTRYPOINT ["/warder"]

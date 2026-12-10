@@ -1,7 +1,9 @@
-//! Whether Warder fits its budget (ADR 0016). `docs/budget.md` says how to run this and what came out.
+//! Whether Warder fits its budget (ADR 0016), which is the gate that every release passes. `docs/budget.md` says how to
+//! run this and what came out.
 //!
 //! The release build runs in a container with 1 CPU and 512 MB. The load comes from this process, outside
-//! those limits, and so does what watches it. To load Warder with something new, add it to `Load`.
+//! those limits, and so does what watches it. To load Warder with something new, add it to `Load`, or to `Alongside`
+//! for what people and Operators do meanwhile.
 
 use std::{
     env,
@@ -14,9 +16,10 @@ use std::{
 };
 
 use async_compression::tokio::write::{BrotliEncoder, GzipEncoder};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::{
     io::AsyncWriteExt,
+    sync::watch,
     task::JoinSet,
     time::{Instant, sleep, sleep_until},
 };
@@ -24,10 +27,13 @@ use url::Url;
 
 use crate::support::{
     browser::{Browser, Page},
-    container::{BASE_URL, Container, Limits, Observer, Sample},
+    container::{BASE_URL, Binary, Container, Limits, Observer, Receiver, Sample},
     generated::{Application, Random, application_event, event_size, shop_log},
     people::set_up_in,
-    sdk::{Answer, Sdk, answer, create_project, envelope, logs_envelope},
+    sdk::{
+        Answer, Sdk, answer, check_in_envelope, create_project, envelope, logs_envelope,
+        open_until_it_shows,
+    },
 };
 
 const EVENTS_A_SECOND: usize = 10;
@@ -121,39 +127,67 @@ struct Run {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker, and takes a quarter of an hour"]
 async fn the_release_build_fits_its_budget() {
+    gate(Binary::Warder).await;
+}
+
+/// The same, with Warder built on the core with the Extension of the tests, which is asked about all that is sent,
+/// keeps its tables, adds pages and runs a job, through which it sends a Notification (ADR 0017).
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs Docker, and takes a quarter of an hour"]
+async fn built_with_an_extension_warder_fits_the_same_budget() {
+    gate(Binary::WithExtension).await;
+}
+
+/// How many Logs are there from the 30 days before the run, so that a count of Log patterns has a month to read.
+const LOGS_OF_A_MONTH: usize = 300_000;
+
+/// The load of the budget, on a server with 30 days of Logs, Cron Monitors that are not due and Channels, while a count
+/// of Log patterns over the 30 days follows the other, people open pages, and the Operator takes a backup. Then it is
+/// left alone, and must neither write nor wake.
+async fn gate(binary: Binary) {
     let limits = limits();
     let seconds = seconds(10.0);
     let hours = setting("HOURS", 0.0);
-    let (warder, processes, shift) = if hours > 0.0 {
-        let warder = Container::start(None).await;
-        let (_, mut processes) = set_up(&warder).await;
+    let receiver = Receiver::start();
+    // The receiver is at an address that is not public.
+    let settings = [format!("CHANNEL_HOSTS={}:80=unencrypted", receiver.address)];
+    // With limits from the start, unless much is stored first.
+    let first_limits = (hours == 0.0).then_some(&limits);
+    let warder = Container::start(binary, first_limits, &settings).await;
+    let (mut browser, mut processes) = set_up(&warder).await;
+    furnish(&mut browser, &processes, &receiver).await;
+    let month_ago = now() - 29.0 * A_DAY;
+    fill(&processes, month_ago, 28.0 * A_DAY, LOGS_OF_A_MONTH, 100).await;
+    let (warder, shift) = if hours > 0.0 {
         let until = hours * 3600.0;
         let midnight = now() - until;
         let midnight = midnight - midnight % A_DAY;
-        fill(&processes, midnight, hours).await;
-        let mut observer = warder.observe();
-        while observer.ask("sample").await.get("waiting") > 0.0 {
-            sleep(Duration::from_secs(1)).await;
-        }
-        drop(observer);
-        // With its limits from the start, and nothing in memory that it did not read itself.
+        let logs = (until * LOGS_A_SECOND as f64) as usize;
+        fill(&processes, midnight, until, logs, 500).await;
+        until_drained(&mut warder.observe()).await;
+        // With its limits, and nothing in memory that it did not read itself.
         let warder = warder.restart(Some(&limits)).await;
         for process in &mut processes {
             find(&warder, &mut process.sdk);
         }
-        (warder, processes, now() - midnight - until)
+        browser = browser.moved_to(warder.url.clone(), BASE_URL.to_owned());
+        (warder, now() - midnight - until)
     } else {
-        let warder = Container::start(Some(&limits)).await;
-        let (_, processes) = set_up(&warder).await;
-        (warder, processes, until_midnight_halfway(seconds))
+        (warder, until_midnight_halfway(seconds))
     };
     let mut observer = warder.observe();
+    until_drained(&mut observer).await;
     let before = observer.ask("stored").await;
     observer.ask("forget").await;
+    let alongside = Alongside::start(&warder, binary, &browser, seconds);
+    drop(browser);
     let run = run(&mut observer, processes, seconds, shift).await;
+    let alongside = alongside.end(&receiver).await;
 
-    // Until the system has written what it still held, and Warder's threads have ended.
+    // Until Warder's threads have ended. The system may still hold what Warder wrote before, which it writes up to 45
+    // seconds later or more, and the page of SQLite's index of a database that a read last changed.
     sleep(Duration::from_secs(45)).await;
+    observer.ask("sync").await;
     let idle_from = observer.ask("process").await;
     sleep(Duration::from_secs(60)).await;
     let idle_to = observer.ask("process").await;
@@ -163,20 +197,24 @@ async fn the_release_build_fits_its_budget() {
     report.load(&run);
     report.backlog(&run);
     report.resources(&run);
+    report.alongside(&alongside);
     report.idle(&idle_from, &idle_to);
-    report.stored(&run, &before, &stored);
+    report.stored(&run, &before, &stored, None);
     report.finish(&warder);
 }
 
 /// The same load, while one more Project sends as many Events of nearly 1 MB as it can, 50 at a time. That
-/// is far over the budget, and many are refused. The others lose nothing (ADR 0014).
+/// is far over the budget, and many are refused. The others lose nothing (ADR 0014), and what was taken of the flood is
+/// stored too.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker, and takes a few minutes"]
 async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
-    let warder = Container::start(Some(&limits())).await;
+    let warder = Container::start(Binary::Warder, Some(&limits()), &[]).await;
     let mut observer = warder.observe();
     let (mut browser, processes) = set_up(&warder).await;
     let noisy = sdk_of(&warder, &create_project(&mut browser, "noisy").await);
+    drop(browser);
+    let noisy_id: i64 = noisy.dsn.path().trim_matches('/').parse().unwrap();
     let app = app("noisy", "python");
     let mut random = Random::new(7);
     // The id in the envelope's own header is the one that counts.
@@ -210,6 +248,7 @@ async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
             }
         });
     }
+    let before = observer.ask("stored").await;
     let seconds = seconds(2.0);
     let shift = until_midnight_halfway(seconds);
     let run = run(&mut observer, processes, seconds, shift).await;
@@ -217,15 +256,26 @@ async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
         ended.unwrap();
     }
     flood.shutdown().await;
+    until_drained(&mut observer).await;
+    let stored = observer.ask("stored").await;
 
     let mut report = Report::default();
-    report.line(format!(
-        "\nOf the flood, {} Events were taken and {} refused.",
+    let (taken, refused) = (
         taken.load(Ordering::Relaxed),
-        refused.load(Ordering::Relaxed)
+        refused.load(Ordering::Relaxed),
+    );
+    report.line(format!(
+        "\nOf the flood, {taken} Events were taken and {refused} refused."
     ));
     report.load(&run);
     report.resources(&run);
+    report.stored(&run, &before, &stored, Some(noisy_id));
+    // Those that were under way as the flood was stopped may have been stored without their answer.
+    let flooded = stored.get(&format!("events_of_{noisy_id}"));
+    report.check(
+        &format!("what was taken of the flood is stored ({flooded} Events, {taken} answered 200)"),
+        flooded >= taken as f64 && flooded <= (taken + 50) as f64,
+    );
     report.finish(&warder);
 }
 
@@ -256,21 +306,18 @@ fn limits() -> Limits {
     }
 }
 
-/// Sends the Logs of so many hours after `midnight` as fast as they are taken. Their files grow with the
-/// day, and so does the work for each Log.
-async fn fill(processes: &[Process], midnight: f64, hours: f64) {
-    /// How many Logs are in a batch. They are as many as a process writes in some minutes.
-    const BATCH: usize = 500;
-    let a_second = LOGS_A_SECOND as f64 / processes.len() as f64;
-    let length = BATCH as f64 / a_second;
-    let batches = (hours * 3600.0 / length) as usize;
+/// Sends `logs` Logs of the `seconds` after `from` as fast as they are taken, in batches of `batch`, each of the time in
+/// which a process writes so many. Their files grow with the day, and so does the work for each Log.
+async fn fill(processes: &[Process], from: f64, seconds: f64, logs: usize, batch: usize) {
+    let batches = logs / processes.len() / batch;
+    let length = seconds / batches as f64;
     let mut sending = JoinSet::new();
     for process in processes.iter().cloned() {
         sending.spawn(async move {
-            let mut random = Random::new(2_000 + process.number as u64);
-            for batch in 0..batches {
-                let start = midnight + batch as f64 * length;
-                let mut times: Vec<_> = (0..BATCH).map(|_| random.seconds(length)).collect();
+            let mut random = Random::new(2_000 + process.number as u64 + from as u64);
+            for number in 0..batches {
+                let start = from + number as f64 * length;
+                let mut times: Vec<_> = (0..batch).map(|_| random.seconds(length)).collect();
                 times.sort_by(f64::total_cmp);
                 let logs: Vec<_> = times
                     .iter()
@@ -288,11 +335,21 @@ async fn fill(processes: &[Process], midnight: f64, hours: f64) {
     }
 }
 
+/// Waits until nothing waits in the Backlog.
+async fn until_drained(observer: &mut Observer) {
+    while observer.ask("sample").await.get("waiting") > 0.0 {
+        sleep(Duration::from_secs(1)).await;
+    }
+}
+
 /// Sends the load, and takes a sample every second.
 async fn run(observer: &mut Observer, processes: Vec<Process>, seconds: usize, shift: f64) -> Run {
     let fresh = observer.ask("sample").await;
+    // The limits hold, here and on any other computer.
     assert_eq!(fresh.get("memory.max"), 512.0 * MB);
     assert_eq!(fresh.get("memory.swap.max"), 0.0);
+    assert_eq!(fresh.get("processors"), 1.0);
+    assert_eq!(fresh.get("cpu_max"), limits().cpus);
     let load = Load {
         processes,
         start: Instant::now() + Duration::from_secs(2),
@@ -347,6 +404,189 @@ async fn set_up(warder: &Container) -> (Browser, Vec<Process>) {
         }
     }
     (browser, processes)
+}
+
+/// The id of the Project that `sdk` sends to.
+fn project_of(sdk: &Sdk) -> i64 {
+    sdk.dsn.path().trim_matches('/').parse().unwrap()
+}
+
+/// Gives each Project a Cron Monitor that is not due for hours, and a webhook Channel to `receiver` with an Alert rule
+/// for Regressions, to which a test is delivered. Nothing that the load sends makes either due, and nothing of them may
+/// keep an idle server busy.
+async fn furnish(browser: &mut Browser, processes: &[Process], receiver: &Receiver) {
+    let later = (now() + 12.0 * 3600.0) % A_DAY;
+    let (hour, minute) = ((later / 3600.0) as u32, (later % 3600.0 / 60.0) as u32);
+    let mut projects: Vec<_> = processes.iter().map(|it| it.sdk.clone()).collect();
+    projects.dedup_by_key(|it| project_of(it));
+    for sdk in projects {
+        let id = project_of(&sdk);
+        let check_in = json!({
+            "check_in_id": format!("{id:032x}"),
+            "monitor_slug": "nightly",
+            "status": "ok",
+            "duration": 4.2,
+            "environment": "production",
+            "monitor_config": { "schedule": { "type": "crontab", "value": format!("{minute} {hour} * * *") } },
+        });
+        let answer = sdk.send(check_in_envelope(&check_in)).await;
+        assert_eq!(answer.status, 200, "{answer:?}");
+        open_until_it_shows(browser, &format!("/projects/{id}/cron-monitors"), "nightly").await;
+
+        let notifications = format!("/projects/{id}/notifications");
+        let page = browser.open(&notifications).await;
+        let address = format!("http://{}/hooks/{id}", receiver.address);
+        let fields = [("name", "On call"), ("address", &address)];
+        let added = browser.submit(&page, "Add webhook Channel", &fields).await;
+        added.shows("The Channel was added.");
+        // The Channels are numbered across all Projects, as these are.
+        let channel = format!("channel-{id}");
+        let fields = [
+            ("name", "Regressions"),
+            ("new_issues", ""),
+            ("ended_mutes", ""),
+            (&channel, "on"),
+        ];
+        let saved = browser.submit(&added, "Save new Alert rule", &fields).await;
+        saved.shows("The Alert rule was saved.");
+        let tested = browser.submit(&saved, "Send test", &[]).await;
+        tested.shows("The test was delivered");
+    }
+}
+
+/// The search that a count of Log patterns has to read every Log for, over the 30 days.
+const A_MONTH_OF_PATTERNS: &str = "/logs?range=30d&view=patterns&q=NOT+lost";
+
+/// What the Extension reminds Project 1's Channels of, through its job, a minute after it is told.
+const REMINDER: &str = "Rotate the keys";
+
+/// One page that was opened, and how.
+struct Opened {
+    address: String,
+    status: u16,
+    /// In milliseconds.
+    took: f64,
+    /// How far back a count of Log patterns got, if it did not count all.
+    back_to: Option<String>,
+}
+
+/// What people and the Operator do while the load runs: one count of Log patterns over the 30 days after the other,
+/// someone who opens the Dashboard, the lists and Self-health in turn, a backup, and, with the Extension, a reminder
+/// that its job sends.
+struct Alongside {
+    stop: watch::Sender<bool>,
+    counting: tokio::task::JoinHandle<Vec<Opened>>,
+    reading: tokio::task::JoinHandle<Vec<Opened>>,
+    operating: tokio::task::JoinHandle<Vec<(String, f64, String)>>,
+}
+
+/// What came of it.
+struct DoneAlongside {
+    counts: Vec<Opened>,
+    pages: Vec<Opened>,
+    /// Each command of the Operator, with how long it took in seconds and what it printed.
+    commands: Vec<(String, f64, String)>,
+    reminded: bool,
+}
+
+impl Alongside {
+    fn start(warder: &Container, binary: Binary, browser: &Browser, seconds: usize) -> Self {
+        let (stop, stopped) = watch::channel(false);
+        let browser = || browser.moved_to(warder.url.clone(), BASE_URL.to_owned());
+        let counting = tokio::spawn(open_again_and_again(
+            browser(),
+            vec![A_MONTH_OF_PATTERNS],
+            Duration::ZERO,
+            stopped.clone(),
+        ));
+        let mut pages = vec![
+            "/",
+            "/issues",
+            "/logs",
+            "/projects/1/cron-monitors",
+            "/organisation/self-health",
+        ];
+        if matches!(binary, Binary::WithExtension) {
+            pages.extend(["/plans", "/billing"]);
+        }
+        let reading = tokio::spawn(open_again_and_again(
+            browser(),
+            pages,
+            Duration::from_millis(2_500),
+            stopped,
+        ));
+        let mut commands = Vec::new();
+        if matches!(binary, Binary::WithExtension) {
+            let remind = ["remind", "1", "1", REMINDER, "Before the end of the month."];
+            commands.push((10.0, remind.join(" "), warder.command(&remind)));
+        }
+        commands.push((
+            seconds as f64 / 3.0,
+            "backup".to_owned(),
+            warder.command(&["backup"]),
+        ));
+        let operating = tokio::spawn(async move {
+            let start = Instant::now();
+            let mut done = Vec::new();
+            for (after, command, running) in commands {
+                sleep_until(start + Duration::from_secs_f64(after)).await;
+                let started = Instant::now();
+                let printed = running.await;
+                done.push((command, started.elapsed().as_secs_f64(), printed));
+            }
+            done
+        });
+        Self {
+            stop,
+            counting,
+            reading,
+            operating,
+        }
+    }
+
+    /// Ends what still goes on, and says what came of it once the Channels were sent what was due.
+    async fn end(self, receiver: &Receiver) -> DoneAlongside {
+        self.stop.send_replace(true);
+        let commands = self.operating.await.unwrap();
+        let reminds = commands
+            .iter()
+            .any(|(command, ..)| command.starts_with("remind"));
+        // Its job sends it a minute after it was told, long before this.
+        let reminded = receiver.received().contains(REMINDER);
+        DoneAlongside {
+            counts: self.counting.await.unwrap(),
+            pages: self.reading.await.unwrap(),
+            commands,
+            reminded: reminded || !reminds,
+        }
+    }
+}
+
+/// Opens each of `addresses` in turn, waiting `between` after each, until `stopped`.
+async fn open_again_and_again(
+    mut browser: Browser,
+    addresses: Vec<&'static str>,
+    between: Duration,
+    mut stopped: watch::Receiver<bool>,
+) -> Vec<Opened> {
+    let mut opened = Vec::new();
+    for address in addresses.iter().cycle() {
+        if *stopped.borrow() {
+            break;
+        }
+        let started = Instant::now();
+        let page = browser.open(address).await;
+        let back_to = page.html.split("Counted back to ").nth(1);
+        let back_to = back_to.and_then(|rest| rest.split(". Older").next());
+        opened.push(Opened {
+            address: (*address).to_owned(),
+            status: page.status,
+            took: started.elapsed().as_secs_f64() * 1000.0,
+            back_to: back_to.map(str::to_owned),
+        });
+        let _ = tokio::time::timeout(between, stopped.wait_for(|it| *it)).await;
+    }
+    opened
 }
 
 /// An SDK with the DSN that the settings show, which finds the container.
@@ -699,6 +939,95 @@ impl Report {
         ));
     }
 
+    fn alongside(&mut self, done: &DoneAlongside) {
+        self.line("\n## Alongside\n");
+        self.line(
+            "| Page | Opened | Answer, median | Longest | Counted back to, at most | at least |",
+        );
+        self.line("| --- | --- | --- | --- | --- | --- |");
+        let mut addresses: Vec<&str> = Vec::new();
+        for opened in done.counts.iter().chain(&done.pages) {
+            if !addresses.contains(&opened.address.as_str()) {
+                addresses.push(&opened.address);
+            }
+        }
+        for address in addresses {
+            let opened: Vec<_> = done
+                .counts
+                .iter()
+                .chain(&done.pages)
+                .filter(|it| it.address == address)
+                .collect();
+            let took = |part| percentile(opened.iter().map(|it| it.took), part);
+            let mut back_to: Vec<_> = opened
+                .iter()
+                .filter_map(|it| it.back_to.as_deref())
+                .collect();
+            back_to.sort_unstable();
+            let whole = opened.len() - back_to.len();
+            self.line(format!(
+                "| `{address}` | {} | {:.0} ms | {:.0} ms | {} | {} |",
+                opened.len(),
+                took(0.5),
+                took(1.0),
+                back_to.last().map_or("-".to_owned(), |it| (*it).to_owned()),
+                if whole > 0 {
+                    format!("all 30 days {whole} times")
+                } else {
+                    back_to
+                        .first()
+                        .map_or("-".to_owned(), |it| (*it).to_owned())
+                },
+            ));
+        }
+        self.line("");
+        for (command, took, printed) in &done.commands {
+            self.line(format!(
+                "`warder {command}` took {took:.1} s, and printed: {printed}"
+            ));
+        }
+        self.line("");
+        let failed: Vec<_> = done
+            .counts
+            .iter()
+            .chain(&done.pages)
+            .filter(|it| it.status != 200)
+            .collect();
+        self.check(
+            &format!(
+                "a count of Log patterns over 30 days always runs, and every page opens ({} counts, {} pages, {} failed)",
+                done.counts.len(),
+                done.pages.len(),
+                failed.len()
+            ),
+            failed.is_empty() && !done.counts.is_empty() && !done.pages.is_empty(),
+        );
+        if let Some(first) = failed.first() {
+            self.line(format!(
+                "  The first: {} answered {}",
+                first.address, first.status
+            ));
+        }
+        let backup = done
+            .commands
+            .iter()
+            .find(|(command, ..)| command == "backup");
+        self.check(
+            "a backup is taken while the load goes on",
+            backup.is_some_and(|(_, _, printed)| printed.starts_with("Took a backup")),
+        );
+        if done
+            .commands
+            .iter()
+            .any(|(command, ..)| command.starts_with("remind"))
+        {
+            self.check(
+                "what the Extension's job sends reaches the Channel",
+                done.reminded,
+            );
+        }
+    }
+
     fn idle(&mut self, from: &Sample, to: &Sample) {
         let more = |name| to.get(name) - from.get(name);
         self.line("\n## Idle, after the load\n");
@@ -711,8 +1040,9 @@ impl Report {
         ));
         self.check(
             &format!(
-                "an idle server writes nothing ({} calls to write, {} bytes to disk)",
+                "an idle server writes nothing ({} calls to write, {} bytes changed in files, {} bytes to disk)",
                 more("syscw"),
+                more("write_bytes"),
                 more("disk_bytes")
             ),
             more("syscw") == 0.0 && more("write_bytes") == 0.0 && more("disk_bytes") == 0.0,
@@ -728,7 +1058,8 @@ impl Report {
         );
     }
 
-    fn stored(&mut self, run: &Run, before: &Sample, stored: &Sample) {
+    /// Whether all that the load had taken was stored, leaving out the Events of the Project `besides`.
+    fn stored(&mut self, run: &Run, before: &Sample, stored: &Sample, besides: Option<i64>) {
         let (sent, samples) = (&run.sent, &run.samples);
         let items = |kind| {
             let sent = sent
@@ -736,8 +1067,13 @@ impl Report {
                 .filter(|it| it.kind == kind && it.refused.is_none());
             sent.map(|it| it.items).sum::<usize>() as f64
         };
-        let more = |name| stored.get(name) - before.get(name);
-        let (events, logs) = (more("events"), more("logs"));
+        let events_in = |sample: &Sample| {
+            let projects = sample.starting_with("events_of_");
+            let projects = projects.filter(|(id, _)| Some(id.parse().unwrap()) != besides);
+            projects.map(|(_, events)| events).sum::<f64>()
+        };
+        let events = events_in(stored) - events_in(before);
+        let logs = stored.get("logs") - before.get("logs");
         self.line("\n## Stored\n");
         self.check(
             &format!("everything that was taken is stored, once ({events} Events and {logs} Logs, beside {} Logs before)", before.get("logs")),

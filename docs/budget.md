@@ -4,21 +4,25 @@ Every release must fit 1 CPU and 512 MB of memory (`adr/0016-every-release-fits-
 
 ## Measure it
 
-It needs Docker with cgroup v2, and about 12 minutes:
+It needs Docker with cgroup v2. It is the gate of every release: the release workflow runs all three tests, one after the other, with the binaries that it built, and publishes nothing if one fails. Each also runs alone:
 
 ```sh
-cargo test --locked budget::the_release -- --ignored --nocapture
+cargo test --locked budget::the_release -- --ignored --nocapture        # about 15 minutes
+cargo test --locked budget::built_with -- --ignored --nocapture         # the same, with an Extension
+cargo test --locked budget::a_flood -- --ignored --nocapture            # about 4 minutes
+cargo test --locked --test suite budget:: -- --ignored --nocapture --test-threads=1   # all three, as the gate
 ```
 
-It prints the tables below, and fails if any part of the budget is missed. Let nothing else that is heavy run meanwhile. These change it:
+Each prints the tables below, and fails if any part of the budget is missed. Let nothing else that is heavy run meanwhile. These change it:
 
 | Setting | What it does |
 | --- | --- |
-| `MINUTES=30` | How long the load runs. It is 10 without this. |
+| `MINUTES=30` | How long the load runs. It is 10 without this, and 2 for the flood. |
 | `CPUS=0.25` | Gives Warder less than 1 CPU, to see how much is to spare. A release is judged without this. |
 | `HOURS=23` | First stores the Logs of that many hours of the day, without limits. Then Warder is started again with them, and nothing of its files in the system's cache. 23 hours take an hour, 10 GB of disk and some 500 GB of writes. |
+| `WARDER_RELEASE=dist` | Measures the binary for this computer's processor in a directory that `scripts/assemble-release` made, as the release workflow does, instead of building one. |
 
-`cargo test --locked budget::a_flood -- --ignored --nocapture` runs the same load while one more Project sends Events of 1 MB, 50 at a time, as fast as it can. It takes `MINUTES` (2 without it) and `CPUS`.
+`budget::the_release_build_fits_its_budget` is the budget itself. `budget::built_with_an_extension_warder_fits_the_same_budget` runs the same with `examples/test_extension.rs`, which is Warder built on the core with the Extension of the tests, as another binary would be: it is asked about everything that is sent, keeps its tables, adds pages, and its job sends a Notification. The `Dockerfile` builds it as releases are built, in the stage `extension`; `cargo build --release --example test_extension` builds it for this computer. `budget::a_flood_costs_the_others_nothing_and_takes_little_memory` runs the same load while one more Project sends Events of 1 MB, 50 at a time, as fast as it can.
 
 ## What runs
 
@@ -29,13 +33,45 @@ It prints the tables below, and fails if any part of the budget is missed. Let n
 - **Compression** is what each SDK does: gzip, brotli, or none.
 - **The observer** is a container of its own without limits, which reads what the kernel says about Warder's process and cgroup every second, and looks into the Backlog.
 
-To load Warder with something new, add it to `Load` in `tests/suite/budget.rs`. Nobody opens pages during the run yet.
+- **Before the load**, each Project gets a Cron Monitor that is not due for 12 hours, and a webhook Channel with an Alert rule for Regressions, to which a test is delivered. The receiver is a container of its own, at an address that is listed in `CHANNEL_HOSTS`. Then 300,000 Logs of the 30 days before are stored, in batches of 100.
+- **Alongside the load**, but not with the flood: someone counts the Log patterns of every Log of the 30 days in all Projects, one count after the other, so that one always runs (ADR 0021); someone else opens the Dashboard, the lists of Issues and Logs, the Cron Monitors and Self-health in turn, every 2.5 seconds, and with the Extension its pages; and the Operator takes a backup with `warder backup` a third of the way in, at its 32 MB/s. With the Extension, the Operator also tells it with its own command to send a reminder to a Project's Channels a minute later.
+
+To load Warder with something new, add it to `Load` in `tests/suite/budget.rs`, or to `Alongside` for what people and the Operator do meanwhile.
 
 **Memory of the process** is all of its memory that is resident: anonymous memory, which is what Warder allocates, and pages of files that are mapped into it, which are the program itself and SQLite's shared indexes. The peak is the kernel's own (`VmHWM`), so nothing between two samples is missed. The system's cache of the files that Warder reads and writes is not in it. That counts towards the 512 MB, and the kernel takes it back when memory is needed.
 
 **The Backlog does not keep growing** if nothing in it is ever older than 5 seconds, and it is empty after the load.
 
-**No measurable CPU** is less than 10 µs a second. An idle server is watched for 60 seconds, from 45 seconds after the load.
+**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load.
+
+**The limits** are checked in the container's cgroup before the load: 512 MB without swap, one processor, and a quota of 1 CPU.
+
+## Results of 2026-12-10: the gate
+
+The first run of the whole gate, on the same computer as below, with Rust 1.100.1. The budget is met, with an Extension too, but the flood is not: see the end of this section. MB are 1,048,576 bytes.
+
+| | Warder | With the Extension | Flood, first run | Flood, second run |
+| --- | --- | --- | --- | --- |
+| Requests refused | 0 of 15,600 | 0 of 15,600 | 0 of 3,120 | 0 of 3,120 |
+| Events: median, 99%, longest answer | 2.3, 10.0, 798 ms | 2.3, 10.3, 781 ms | 5.3, 37.4, 242 ms | 5.0, 43.2, 270 ms |
+| Logs: median, 99%, longest answer | 2.1, 9.3, 780 ms | 2.1, 9.0, 910 ms | 4.6, 37.5, 204 ms | 4.9, 39.1, 274 ms |
+| Backlog: the oldest | 0.90 s | 0.02 s | 5.78 s | 5.71 s |
+| Process: peak | 51.1 MB | 53.7 MB | **101.8 MB** | **104.0 MB** |
+| Process: mean | 32.6 MB | 33.3 MB | 90.9 MB | 90.4 MB |
+| CPU: mean | 99.2% | 99.2% | 84.7% | 85.3% |
+| Written to disk: mean | 9.5 MB/s | 9.4 MB/s | 75.1 MB/s | 75.2 MB/s |
+| Idle: CPU, wakes, writes | 0, 0, 0 | 0, 0, 0 | | |
+| Counts of Log patterns over 30 days | 1,314, 457 ms median, 1.3 s longest | 1,310, 458 ms, 1.1 s | | |
+| Pages opened, longest answer | 241, 8 ms | 241, 8 ms | | |
+| `warder backup` of 456 MB | 13.0 s | 13.0 s | | |
+
+All that was taken was stored, once: 6,000 Events and 120,000 Logs beside the 300,000 of the month before; with the flood, 1,200 Events and 24,000 Logs of the load, and all 5,816 and 5,823 Events of the flood that were answered `200`. In each run, one count of Log patterns did not get through all 30 days in its second, and said how far back it got. The Extension's reminder reached its Channel.
+
+- **CPU** is at 99% because a count of Log patterns always runs and reads for as long as it may. Ingest still answers 99% within 10 ms, as before. The longest answers, near a second, and the Backlog's oldest of 0.90 s are from the minute of the backup, which reads 9 MB/s and writes 16 MB/s besides the load.
+- **Memory** before the load is 31 MB, after the Logs of the month were stored as fast as Warder took them; the peak, about 51 MB, is from then too, and the load adds to neither. The 30.2 MB of 2026-12-08 had no month of Logs.
+- **The Backlog's file** stays at about 255 MB after the month of Logs was stored at full speed: SQLite does not give the room back.
+- **The first run of `the_release` failed** on the idle server: 4,096 bytes were written to disk, with no call to write, no CPU and no wake. That was the system writing a page of SQLite's index of a database, which a read had changed just before the idle minute: in this virtual machine the system writes a changed page 30 to 45 seconds later, and a read was measured to be written after 32. The test now has the system write all it holds before it watches.
+- **The flood misses the budget.** The process peaked at 101.8 and 104.0 MB, against 94.2 MB on 2026-12-08 and 97.8 MB later. Sampled every 50 ms, its anonymous memory rose to 78 to 82 MB under the flood, with 12 MB of files, and the peak is a jump of about 12 MB within 50 ms at the new UTC day, halfway through, when each Project's new file of Logs gets a dictionary trained from the day before (`src/logs/dictionary.rs`, up to 1,000 samples of 4 KB). The number of threads stayed at 7. So the level under the flood has crept up, probably with what each Event now writes, and the new day's dictionaries no longer fit above it. Neither the design nor the budget was changed for this.
 
 ## Results of 2026-12-08
 

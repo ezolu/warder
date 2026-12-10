@@ -5,3 +5,5 @@
 !once
 !src
 !templates
+!examples
+!tests/suite/support/extension.rs

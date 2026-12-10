@@ -332,7 +332,7 @@ async fn a_project_that_floods_warder_costs_the_others_nothing() {
 }
 
 #[tokio::test]
-async fn an_idle_server_does_not_wake_and_writes_nothing() {
+async fn an_idle_server_with_cron_monitors_and_channels_does_not_wake_and_writes_nothing() {
     let data_dir = tempfile::tempdir().unwrap();
     let warder = WarderProcess::start(data_dir.path());
     let (mut browser, sdk) = set_up(&warder).await;
@@ -341,6 +341,30 @@ async fn an_idle_server_does_not_wake_and_writes_nothing() {
     open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
     sdk.log(&[log(0.0, "Paid")]).await;
     open_until_it_shows(&mut browser, "/projects/1/logs", "Paid").await;
+    // A Cron Monitor that is not due for hours, and a Channel with an Alert rule.
+    let later = SystemTime::now() + Duration::from_secs(12 * 3600);
+    let later = later
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        % 86_400;
+    let schedule = format!("{} {} * * *", later % 3600 / 60, later / 3600);
+    let check_in = json!({
+        "monitor_slug": "nightly",
+        "status": "ok",
+        "monitor_config": { "schedule": { "type": "crontab", "value": schedule } },
+    });
+    sdk.check_in(&check_in).await;
+    open_until_it_shows(&mut browser, "/projects/1/cron-monitors", "nightly").await;
+    let page = browser.open("/projects/1/notifications").await;
+    let fields = [
+        ("name", "On call"),
+        ("address", "https://hooks.example.com/in"),
+    ];
+    let added = browser.submit(&page, "Add webhook Channel", &fields).await;
+    let fields = [("name", "Regressions"), ("channel-1", "on")];
+    let saved = browser.submit(&added, "Save new Alert rule", &fields).await;
+    saved.shows("The Alert rule was saved.");
     // Whoever looks at how it is doing, a person or a check from outside, starts nothing that goes on. Logs are shown
     // a moment before their envelope leaves the Backlog.
     let health = "/organisation/self-health";

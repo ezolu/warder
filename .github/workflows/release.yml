@@ -1,7 +1,8 @@
 # Builds a release and the image for ONCE from its binaries, installs it on a clean Linux server with systemd, checks the
-# image against ONCE's contract, and publishes both when a version is tagged, such as v1.2.0, which has to be the
-# version in Cargo.toml. A pull request that changes how releases are made builds and tests them too, but nothing in it
-# can publish: only the job `publish` can write, and it runs only for a tag.
+# image against ONCE's contract, passes the binaries through the gate, and publishes both when a version is tagged, such
+# as v1.2.0, which has to be the version in Cargo.toml and have its notes in docs/releases. A pull request that changes
+# how releases are made builds and tests them too, but nothing in it can publish: only the job `publish` can write, and
+# it runs only for a tag, once everything else has passed.
 name: release
 
 on:
@@ -22,6 +23,10 @@ on:
       - tests/suite/once.rs
       - tests/suite/support/linux.rs
       - tests/suite/support/once.rs
+      - tests/budget/**
+      - tests/suite/budget.rs
+      - tests/suite/support/container.rs
+      - examples/**
 
 permissions: {}
 
@@ -52,6 +57,7 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test "$GITHUB_REF_NAME" = "v$version" || { echo "the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          test -s "docs/releases/$version.md" || { echo "docs/releases/$version.md has no notes for this release"; exit 1; }
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
       - name: Build the binary
@@ -79,6 +85,41 @@ jobs:
           name: once-${{ matrix.arch }}
           path: once-${{ matrix.arch }}.tar
           if-no-files-found: error
+
+  # The gate that every release passes, on each processor (ADR 0016): all the tests, among them those in which one
+  # Organisation's receivers hang and one Project floods, and the budget, with the binary that was built, in Docker with
+  # 1 CPU and 512 MB, which the test checks in the container's cgroup. It measures that binary on 30 days of Logs while a
+  # count of Log patterns runs, pages are opened and a backup is taken, then left idle; the same built with the Extension
+  # of the tests; and a flood. The budget's tests run one after the other, and take about 40 minutes.
+  gate:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: warder-linux-${{ matrix.arch }}
+          path: dist
+      - name: Tests
+        run: cargo test --locked
+      - name: The budget
+        run: "cargo test --locked --test suite budget:: -- --ignored --nocapture --test-threads=1"
+        env:
+          WARDER_RELEASE: dist
 
   # The binaries that were tested, with the installer, the notices and the checksums of all.
   assemble:
@@ -112,7 +153,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    needs: assemble
+    needs: [assemble, gate]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -120,6 +161,10 @@ jobs:
       contents: write
       packages: write
     steps:
+      # For the notes of the release.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release
@@ -147,4 +192,6 @@ jobs:
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md"

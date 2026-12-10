@@ -2,6 +2,7 @@
 
 use std::{
     collections::HashMap,
+    env, fs,
     path::Path,
     process::{Command, Stdio},
     thread,
@@ -25,10 +26,23 @@ pub struct Limits {
     pub megabytes: usize,
 }
 
+/// Which binary runs.
+#[derive(Clone, Copy)]
+pub enum Binary {
+    /// Warder, as releases are built. With `WARDER_RELEASE` set to a directory that `scripts/assemble-release` made, the
+    /// binary there for this computer's processor, which is what a release publishes.
+    Warder,
+    /// Warder built on the core with the Extension of the tests, `examples/test_extension.rs`, as releases are built.
+    WithExtension,
+}
+
 /// A `warder` in a container, with a volume of its own for its data. Dropping it removes both.
 pub struct Container {
     id: String,
     volume: String,
+    binary: Binary,
+    /// Its environment, beside what every one has.
+    settings: Vec<String>,
     /// Where it can be reached from here.
     pub url: String,
 }
@@ -44,8 +58,8 @@ pub fn docker(arguments: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_owned()
 }
 
-/// Builds `warder`, from the Dockerfile that builds releases, with the Rust version of this repository, or the
-/// `observer` of `tests/budget/Dockerfile`.
+/// Builds a stage of the Dockerfile that builds releases, with the Rust version of this repository, or the `observer`
+/// of `tests/budget/Dockerfile`.
 fn build(target: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let toolchain = include_str!("../../../rust-toolchain.toml");
@@ -54,32 +68,35 @@ fn build(target: &str) -> String {
         .find_map(|line| line.strip_prefix("channel = "))
         .unwrap();
     let image = format!("warder-budget-{target}");
-    docker(&[
-        "build",
-        "--quiet",
-        "--build-arg",
-        &format!("RUST={}", rust.trim_matches('"')),
-        "--file",
-        root.join(match target {
-            "warder" => "Dockerfile",
-            _ => "tests/budget/Dockerfile",
-        })
-        .to_str()
-        .unwrap(),
-        "--target",
-        target,
-        "--tag",
-        &image,
-        root.to_str().unwrap(),
-    ]);
+    let rust = format!("RUST={}", rust.trim_matches('"'));
+    let file = root.join(match target {
+        "observer" => "tests/budget/Dockerfile",
+        _ => "Dockerfile",
+    });
+    let mut arguments = vec![
+        "build".to_owned(),
+        "--quiet".to_owned(),
+        "--build-arg".to_owned(),
+        rust,
+        "--file".to_owned(),
+        file.to_str().unwrap().to_owned(),
+    ];
+    if target == "released" {
+        let release = env::var("WARDER_RELEASE").unwrap();
+        let release = fs::canonicalize(release).expect("WARDER_RELEASE is a directory");
+        arguments.push(format!("--build-context=release={}", release.display()));
+    }
+    arguments
+        .extend(["--target", target, "--tag", &image, root.to_str().unwrap()].map(str::to_owned));
+    docker(&arguments.iter().map(String::as_str).collect::<Vec<_>>());
     image
 }
 
 impl Container {
-    /// Builds the binary as releases are, and starts it.
-    pub async fn start(limits: Option<&Limits>) -> Self {
+    /// Builds the binary as releases are, and starts it with `settings` in its environment, such as `NAME=value`.
+    pub async fn start(binary: Binary, limits: Option<&Limits>, settings: &[String]) -> Self {
         let volume = docker(&["volume", "create"]);
-        Self::start_on(volume, limits).await
+        Self::start_on(volume, binary, limits, settings.to_vec()).await
     }
 
     /// Stops it, and starts it again on the same data with other limits.
@@ -88,11 +105,24 @@ impl Container {
         docker(&["rm", &self.id]);
         // Nothing is left for `drop` to remove.
         self.id.clear();
-        Self::start_on(std::mem::take(&mut self.volume), limits).await
+        let (volume, settings) = (
+            std::mem::take(&mut self.volume),
+            std::mem::take(&mut self.settings),
+        );
+        Self::start_on(volume, self.binary, limits, settings).await
     }
 
-    async fn start_on(volume: String, limits: Option<&Limits>) -> Self {
-        let image = build("warder");
+    async fn start_on(
+        volume: String,
+        binary: Binary,
+        limits: Option<&Limits>,
+        settings: Vec<String>,
+    ) -> Self {
+        let image = build(match binary {
+            Binary::Warder if env::var_os("WARDER_RELEASE").is_some() => "released",
+            Binary::Warder => "warder",
+            Binary::WithExtension => "extension",
+        });
         let limits = limits.map(|limits| {
             let memory = limits.megabytes;
             [
@@ -116,11 +146,18 @@ impl Container {
             "--publish=127.0.0.1::3000",
         ];
         arguments.extend(limits.iter().flatten().map(String::as_str));
+        let environment = settings
+            .iter()
+            .map(|it| format!("--env={it}"))
+            .collect::<Vec<_>>();
+        arguments.extend(environment.iter().map(String::as_str));
         arguments.push(&image);
         let id = docker(&arguments);
         let mut container = Self {
             id,
             volume,
+            binary,
+            settings,
             url: String::new(),
         };
         let port = docker(&["port", &container.id, "3000/tcp"]);
@@ -142,6 +179,20 @@ impl Container {
     /// Everything that Warder logged.
     pub fn log(&self) -> String {
         docker(&["logs", &self.id])
+    }
+
+    /// Runs a command of the binary in its container, as an Operator would on the server, once what this returns is
+    /// awaited, and returns what it printed.
+    pub fn command(&self, arguments: &[&str]) -> impl Future<Output = String> + Send + 'static {
+        let mut command = vec!["exec", self.id.as_str(), "/warder"];
+        command.extend(arguments);
+        let command: Vec<String> = command.into_iter().map(str::to_owned).collect();
+        async move {
+            let ran = tokio::task::spawn_blocking(move || {
+                docker(&command.iter().map(String::as_str).collect::<Vec<_>>())
+            });
+            ran.await.unwrap()
+        }
     }
 
     /// Starts to watch it, from a container without limits.
@@ -185,11 +236,48 @@ impl Drop for Container {
     }
 }
 
+/// Stands in for the receiver of a webhook Channel, in a container of its own beside Warder's, which answers every
+/// request with `204` (`tests/budget/receive`). Dropping it removes it.
+pub struct Receiver {
+    id: String,
+    /// Its address, which Warder can reach.
+    pub address: String,
+}
+
+impl Receiver {
+    pub fn start() -> Self {
+        let image = build("observer");
+        let id = docker(&["run", "--detach", "--entrypoint=receive", &image]);
+        let format = "--format={{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}";
+        let address = docker(&["inspect", format, &id]);
+        Self { id, address }
+    }
+
+    /// Every request that it received so far, one after the other.
+    pub fn received(&self) -> String {
+        docker(&["logs", &self.id])
+    }
+}
+
+impl Drop for Receiver {
+    fn drop(&mut self) {
+        let _ = Command::new("docker")
+            .args(["rm", "--force", &self.id])
+            .output();
+    }
+}
+
 /// Numbers by their names, as `tests/budget/observe` prints them.
 #[derive(Clone, Debug)]
 pub struct Sample(HashMap<String, f64>);
 
 impl Sample {
+    /// Those whose names start with `prefix`, with the rest of their names.
+    pub fn starting_with<'a>(&'a self, prefix: &'a str) -> impl Iterator<Item = (&'a str, f64)> {
+        let named = self.0.iter();
+        named.filter_map(move |(name, value)| Some((name.strip_prefix(prefix)?, *value)))
+    }
+
     #[track_caller]
     pub fn get(&self, name: &str) -> f64 {
         *self

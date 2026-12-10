@@ -257,7 +257,7 @@ async fn warder_does_not_wake_between_renewals() {
     let data_dir = tempfile::tempdir().unwrap();
     let warder = start(data_dir.path(), &authority);
     next_certificate(&authority, &warder, None).await;
-    // As in `process::an_idle_server_does_not_wake_and_writes_nothing`.
+    // As in `process::an_idle_server_with_cron_monitors_and_channels_does_not_wake_and_writes_nothing`.
     tokio::time::sleep(Duration::from_secs(12)).await;
     let activity = warder.activity();
     tokio::time::sleep(Duration::from_secs(5)).await;
