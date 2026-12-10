@@ -43,6 +43,10 @@ pub struct Manifest {
     pub largest_batch: Option<usize>,
     /// Whether the SDK can send Check-ins.
     pub check_ins: bool,
+    /// What the SDK keeps sending after it was told to stop, as it stops only what an Event says in
+    /// the same envelope.
+    #[serde(default)]
+    pub cannot_stop: Vec<String>,
     /// The language of its snippet on a Project's settings, if the application can run that.
     pub snippet: Option<String>,
 }
@@ -97,6 +101,17 @@ impl Item {
     /// Whether it is one that Warder stores, or counts.
     pub fn is_wanted(&self) -> bool {
         ["event", "log", "check_in", "client_report"].contains(&self.kind())
+    }
+}
+
+/// When a Log says that it was written, in seconds since 1970. Most SDKs write a number, Go a date.
+pub fn written_at(log: &Value) -> f64 {
+    match &log["timestamp"] {
+        Value::String(date) => {
+            let date: jiff::Timestamp = date.parse().unwrap();
+            date.as_duration().as_secs_f64()
+        }
+        seconds => seconds.as_f64().unwrap(),
     }
 }
 
@@ -228,10 +243,12 @@ fn personal(text: &str) -> Vec<&str> {
                 && word
                     .split_once('@')
                     .is_some_and(|(name, domain)| !name.is_empty() && domain.contains('.'));
-            // Chromium gives its version as 156.0.0.0.
+            // Versions look like addresses: Chromium gives its own as 156.0.0.0, .NET those of its
+            // assemblies as 7.1.0.0, and Java its own as 25.0.5.1. One that ends in 0 is that of a
+            // network, not of a computer.
             let is_address = word.parse().is_ok_and(|it: Ipv4Addr| {
-                !it.is_loopback() && !it.is_documentation() && it.octets()[1..] != [0, 0, 0]
-            });
+                !it.is_loopback() && !it.is_documentation() && it.octets()[3] != 0
+            }) && !text.contains(&format!(r#""version":"{word}""#));
             is_email && !word.ends_with("example.com") || is_address
         })
         .collect();
@@ -245,12 +262,14 @@ fn personal_data_is_found() {
     for text in [
         r#"{"email":"ada@corp.test"}"#,
         "from 192.168.1.20.",
+        r#"{"ip_address":"25.0.5.1"}"#,
         r#"{"abs_path":"/Users/ada/shop/app.py"}"#,
         r#"{"abs_path":"C:\\Users\\ada\\app.py"}"#,
     ] {
         assert_eq!(personal(text).len(), 1, "{text}");
     }
-    let made_up = "ada@example.com shop@1.4.2 Chrome/156.0.0.0 3.14.10 127.0.0.1 /app/app.py";
+    let made_up = r#"ada@example.com shop@1.4.2 Chrome/156.0.0.0 Sentry 7.1.0.0 3.14.10 127.0.0.1
+        {"version":"25.0.5.1"} /app/app.py"#;
     assert!(personal(made_up).is_empty());
 }
 

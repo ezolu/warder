@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     browser::Browser,
-    captures::{ENVIRONMENT, RELEASE, Step, apps, items_of},
+    captures::{ENVIRONMENT, RELEASE, Step, apps, items_of, written_at},
     generated::{Random, shop_log},
     people::set_up,
     sdk::{
@@ -26,7 +26,7 @@ async fn the_logs_of_real_sdks_are_listed_and_can_be_opened() {
         let sent = items_of(&captures, Step::Logs).await;
         let batch = sent[0].json();
         versions.insert(batch.get("version").and_then(Value::as_i64));
-        let last = batch["items"][5]["timestamp"].as_f64().unwrap();
+        let last = written_at(&batch["items"][5]);
         let server = TestServer::start_when(last + 60.0).await;
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);

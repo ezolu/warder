@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::support::{
     browser::{Browser, Page},
-    captures::{Step, apps, items_of},
+    captures::{Step, apps, items_of, written_at},
     log_files::{change, make_endless, mend, until_it_is_read},
     people::set_up,
     sdk::{START, Sdk, create_project, event_id, log, open_until_it_shows, until_processed},
@@ -427,7 +427,7 @@ async fn the_events_and_logs_of_real_sdks_are_linked() {
         let captures = app.captures();
         let logs = items_of(&captures, Step::Logs).await;
         let batch = logs[0].json();
-        let last = batch["items"][5]["timestamp"].as_f64().unwrap();
+        let last = written_at(&batch["items"][5]);
         let server = TestServer::start_when(last + 60.0).await;
         let (mut browser, _) = set_up(&server).await;
         let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);

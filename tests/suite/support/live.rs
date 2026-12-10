@@ -139,6 +139,8 @@ pub struct Running {
     _container: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
+    /// What it printed besides the words that it says when it is ready, and not taken yet.
+    printed: Vec<String>,
 }
 
 impl Drop for Running {
@@ -218,8 +220,9 @@ impl Running {
             _container: container,
             input,
             output,
+            printed: Vec::new(),
         };
-        running.wait_for("ready").await;
+        running.wait_for(|line| line == "ready").await;
         running
     }
 
@@ -234,18 +237,39 @@ impl Running {
         let name = serde_json::to_value(step).unwrap();
         let line = format!("{}\n", name.as_str().unwrap());
         self.input.write_all(line.as_bytes()).await.unwrap();
-        self.wait_for("done").await;
+        self.wait_for(|line| line == "done").await;
         std::mem::take(&mut self.recorder.exchanges.lock().unwrap())
     }
 
-    /// Waits until the application prints `word`, and passes on what else it prints.
-    async fn wait_for(&mut self, word: &str) {
+    /// Returns what the application printed besides `ready` and `done` since this was last asked.
+    pub fn printed(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.printed)
+    }
+
+    /// Waits until the application prints a line with `text` in it, if it has not yet, and takes that
+    /// line and those before it.
+    pub async fn wait_until_printed(&mut self, text: &str) {
+        match self.printed.iter().position(|line| line.contains(text)) {
+            Some(found) => drop(self.printed.drain(..=found)),
+            None => {
+                self.wait_for(|line| line.contains(text)).await;
+                self.printed.clear();
+            }
+        }
+    }
+
+    /// Waits until the application prints a line that `is_it`, and keeps and passes on what else it
+    /// prints.
+    async fn wait_for(&mut self, is_it: impl Fn(&str) -> bool) {
         loop {
             let line = timeout(STEP, self.output.next_line()).await;
             let line = line.unwrap_or_else(|_| panic!("{} takes too long", self.name));
             match line.unwrap() {
-                Some(line) if line == word => return,
-                Some(line) => println!("{}: {line}", self.name),
+                Some(line) if is_it(&line) => return,
+                Some(line) => {
+                    println!("{}: {line}", self.name);
+                    self.printed.push(line);
+                }
                 None => panic!("{} ended", self.name),
             }
         }

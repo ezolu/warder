@@ -93,7 +93,9 @@ mod check {
             let second = running.take(Step::Stopped).await;
             let items = items_of(&requests(&second), Step::Stopped).await;
             let kinds: Vec<_> = items.iter().map(|item| item.kind()).collect();
-            assert_eq!(kinds, ["event"], "{}", app.name);
+            let mut expected = vec!["event"];
+            expected.extend(app.sdk.cannot_stop.iter().map(String::as_str));
+            assert_eq!(kinds, expected, "{}", app.name);
             assert!(second.iter().all(|it| it.answer.status == 200));
         }
     }
@@ -129,6 +131,40 @@ mod check {
             let check_ins = items_of(&rest, Step::CheckIns).await;
             let expected = if app.sdk.check_ins { 2 } else { 0 };
             assert_eq!(check_ins.len(), expected, "{}", app.name);
+        }
+    }
+
+    /// .NET counts each answer that names limits as a hit, and halves its sample rates every 10
+    /// seconds while hits keep coming. So Warder names them only where a request carried what it
+    /// stops. The application prints the lines of the SDK's own log about hits and sample rates.
+    #[tokio::test]
+    #[ignore = "needs Docker"]
+    async fn dotnet_keeps_its_sample_rates() {
+        for app in apps().into_iter().filter(|app| app.name == "dotnet") {
+            let server = TestServer::start().await;
+            let (mut browser, _) = set_up(&server).await;
+            let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);
+            let mut running = Running::start(&app, Mode::Everything, &sdk).await;
+            let everything = [Step::Event, Step::Logs, Step::CheckIns, Step::Event];
+            for step in everything {
+                running.take(step).await;
+            }
+            assert_eq!(running.printed(), [""; 0], "{}", app.name);
+
+            // The first that is stopped is a hit. The SDK cuts its rates at its next check, and puts
+            // them back at the one after, as it is never told again.
+            running.take(Step::Stopped).await;
+            running.wait_until_printed("rate limit headers").await;
+            running
+                .wait_until_printed("increasing downsample level to 1.")
+                .await;
+            running
+                .wait_until_printed("resetting downsample level")
+                .await;
+            for step in everything.into_iter().chain([Step::Stopped]) {
+                running.take(step).await;
+            }
+            assert_eq!(running.printed(), [""; 0], "{}", app.name);
         }
     }
 

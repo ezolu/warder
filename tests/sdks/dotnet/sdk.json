@@ -1,0 +1,8 @@
+{
+  "name": "sentry.dotnet",
+  "version": "7.1.0",
+  "title": "System.InvalidOperationException: order 17 has no price",
+  "logs": true,
+  "check_ins": true,
+  "snippet": ".NET"
+}

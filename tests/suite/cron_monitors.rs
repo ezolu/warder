@@ -59,7 +59,7 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
         }
         count += 1;
     }
-    assert_eq!(count, 6);
+    assert_eq!(count, 9);
 }
 
 #[tokio::test]
