@@ -40,6 +40,20 @@
 <dt><code>timeout region:eu</code></dt><dd>All of it has to be true of the same Event, with the Environment and the Release.</dd>
 </dl>
 </details>
+{%- if listed.is_some() %}
+{#- They need `assets/keys.js`, which shows this. -#}
+<details data-keys hidden>
+<summary>Keyboard shortcuts</summary>
+<dl class="facts">
+<dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Go to the next or the previous Issue.</dd>
+<dt><kbd>Enter</kbd></dt><dd>Open it: beside the list on a wide screen, and in its place on a small one.</dd>
+{%- if selecting.is_some() %}
+<dt><kbd>x</kbd></dt><dd>Select it, or not.</dd>
+{%- endif %}
+</dl>
+<p class="help">Not while typing in a field.</p>
+</details>
+{%- endif %}
 <nav class="segmented" aria-label="State">
 {%- for (shown, link, is_this) in self.states() %}
 <a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
@@ -51,6 +65,7 @@
 {%- if let Some(listed) = listed %}
 {#- On a small screen, a preview is there instead of the list. -#}
 <div class="issue-results" data-address="{{ self.to(&asked.address(page)) }}">
+<p class="unseen" role="status" data-said></p>
 <div class="issue-list">
 {%- if let Some(selecting) = selecting %}
 <form method="post" action="{{ selecting.to }}" novalidate>
@@ -149,4 +164,5 @@
 {%- endif %}
 </div>
 <script type="module" src="{{ script }}"></script>
+<script type="module" src="{{ keys }}"></script>
 {%- endif %}

@@ -14,8 +14,9 @@
 //! - `certificates`: TLS that Warder serves itself. Most need a certificate authority in Docker, and run only
 //!   when asked.
 //! - `live`: real SDKs that send to the same server from Docker. They run only when asked.
-//! - `browsers`: real browsers in Docker, which send a form on an Extension's page that leads to another site. They run
-//!   only when asked.
+//! - `browsers`: real browsers in Docker, which send a form on an Extension's page that leads to another site, go through
+//!   a list of Issues with the keyboard shortcuts, and open every page on a phone and a computer, light and dark, with the
+//!   keyboard and an accessibility check. They run only when asked.
 //! - `budget`: the release build in a container with 1 CPU and 512 MB, under load. It runs only when asked.
 //! - `process`: the built binary as a process, only for what cannot be seen from inside one:
 //!   signals, commands and what an idle server does.

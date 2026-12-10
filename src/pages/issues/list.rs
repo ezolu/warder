@@ -270,6 +270,8 @@ struct List<'a> {
     /// What came of the Issues that someone has just acted on.
     results: Option<&'a Results>,
     script: Link,
+    /// The keyboard shortcuts.
+    keys: Link,
 }
 
 /// What the template uses.
@@ -601,6 +603,7 @@ pub async fn draw(
         selecting: selecting.as_ref(),
         results: results.as_ref(),
         script: visit.links.of_installation(&assets::address("preview.js")),
+        keys: visit.links.of_installation(&assets::address("keys.js")),
     };
     let name = preview.as_ref().map_or(&title, |it| &it.issue.title);
     let mut drawn = frames::signed_in(visit, member, Some(section), name, &middle)?;

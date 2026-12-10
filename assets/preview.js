@@ -2,6 +2,8 @@
 // again, so that the list stays where it is. Without this script, and on a small screen, its links open pages.
 
 const results = document.querySelector(".issue-results");
+// Tells a screen reader what changed, as the focus stays in the list.
+const said = results.querySelector("[data-said]");
 // As in app.css, where the preview stands beside the list.
 const isBeside = matchMedia("(min-width: 1152px)");
 
@@ -42,6 +44,8 @@ async function show(address, keepPlace, loadInstead) {
   putBack();
   shown = chosen;
   document.title = page.title;
+  const title = results.querySelector("#preview-title")?.textContent;
+  said.textContent = title ? `Preview: ${title}` : "Preview closed";
 }
 
 // The list gets narrower or wider, and so its rows move. The one that was chosen stays where it is.

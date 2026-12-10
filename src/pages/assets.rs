@@ -21,7 +21,7 @@ struct Asset {
     name: String,
 }
 
-static ASSETS: LazyLock<[Asset; 6]> = LazyLock::new(|| {
+static ASSETS: LazyLock<[Asset; 7]> = LazyLock::new(|| {
     [
         (
             "app.css",
@@ -37,6 +37,11 @@ static ASSETS: LazyLock<[Asset; 6]> = LazyLock::new(|| {
             "preview.js",
             "text/javascript; charset=utf-8",
             include_str!("../../assets/preview.js"),
+        ),
+        (
+            "keys.js",
+            "text/javascript; charset=utf-8",
+            include_str!("../../assets/keys.js"),
         ),
         (
             "icons.svg",

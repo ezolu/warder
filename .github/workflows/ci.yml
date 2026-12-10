@@ -43,10 +43,12 @@ jobs:
       - name: Live SDKs
         run: cargo test --locked live::check -- --ignored
 
-  # A form on an Extension's page that leads to another site, in Chromium, Firefox and WebKit in Docker.
+  # In Chromium, Firefox and WebKit in Docker: a form on an Extension's page that leads to another site, the keyboard
+  # shortcuts of a list of Issues, and every page on a phone and a computer, light and dark, with the keyboard and
+  # axe-core.
   browsers:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:

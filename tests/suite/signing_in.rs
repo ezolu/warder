@@ -512,12 +512,12 @@ async fn pages_of_addresses(
 
 /// Every page, and the one for a failure in both frames. A new page goes here too. Some differ if `server`
 /// has a mail server.
-async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
+pub(crate) async fn all_pages(server: &TestServer, mail: Option<&mut MailServer>) -> Vec<Page> {
     all_pages_with(server, mail, None).await
 }
 
 /// The same, on a server that holds many Organisations if `many` is its Extension, which then creates Amira's.
-async fn all_pages_with(
+pub(crate) async fn all_pages_with(
     server: &TestServer,
     mail: Option<&mut MailServer>,
     many: Option<&TestExtension>,
@@ -1216,13 +1216,13 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
     for page in all_pages(server, mail).await {
         let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
             frame-ancestors 'none'; base-uri 'none'";
-        // The stream of Logs, and the lists of Issues for their preview.
-        let script = match page.live() {
-            Some(_) => Some("/assets/live."),
+        // The stream of Logs, and the lists of Issues for their preview and keyboard shortcuts.
+        let script: Option<&[&str]> = match page.live() {
+            Some(_) => Some(&["/assets/live."]),
             None => page
                 .html
                 .contains("class=\"issue-results\"")
-                .then_some("/assets/preview."),
+                .then_some(&["/assets/preview.", "/assets/keys."]),
         };
         let policy = match script.is_some() {
             true => format!("{policy}; script-src 'self'; connect-src 'self'"),
@@ -1252,7 +1252,8 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
             assert!(tag.name != "style", "{tag:?}");
             if tag.name == "script" {
                 let script = script.unwrap_or_else(|| panic!("{tag:?} on {}", page.address));
-                assert!(tag.attributes["src"].starts_with(script), "{tag:?}");
+                let src = &tag.attributes["src"];
+                assert!(script.iter().any(|it| src.starts_with(it)), "{tag:?}");
             }
             let blocked = |name: &String| name == "style" || name.starts_with("on");
             assert!(!tag.attributes.keys().any(blocked), "{tag:?}");
