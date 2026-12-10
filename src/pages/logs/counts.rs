@@ -95,7 +95,7 @@ impl Beside {
             rows: most
                 .values
                 .iter()
-                .map(|(value, logs)| counted(shown(value), *logs, attribute_term(key, value)))
+                .map(|(value, logs)| counted(told_apart(value), *logs, attribute_term(key, value)))
                 .collect(),
             others: most.others,
         });
@@ -137,8 +137,9 @@ impl Beside {
     }
 }
 
-/// A value of an Attribute. A text has quotes only if it could be taken for something else without.
-fn shown(value: &Value) -> String {
+/// A value of an Attribute among the others of its key, where a text and a number can both be `42`. A text has quotes
+/// only if it could be taken for something else without, or would not be seen.
+fn told_apart(value: &Value) -> String {
     match value {
         Value::String(text)
             if !text.trim().is_empty() && serde_json::from_str::<Value>(text).is_err() =>

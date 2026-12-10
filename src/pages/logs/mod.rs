@@ -203,8 +203,8 @@ fn exact(time: &Timestamp) -> String {
     time.strftime("%-d %b %Y, %H:%M:%S%.6f UTC").to_string()
 }
 
-/// The value of an Attribute. A text is shown without quotes.
-fn shown(value: &Value) -> String {
+/// The value of an Attribute where it stands alone beside its key, on a Log's page. A text is shown without quotes.
+fn bare(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         other => other.to_string(),
@@ -521,7 +521,7 @@ pub async fn log(
     });
     let attributes = log.attributes.iter().map(|(key, value)| Fact {
         name: key,
-        value: shown(value),
+        value: bare(value),
         add: add(terms.attribute(key)),
     });
     let trace = match log.trace_id {
