@@ -59,6 +59,86 @@ fn the_installer_takes_every_setting_and_the_guide_explains_each() {
     }
 }
 
+/// What a release names of the code of others in its binary: each crate, with the licence that the crate itself declares
+/// and the texts of it.
+#[test]
+#[ignore = "needs Docker"]
+fn the_notices_of_a_release_name_every_crate_in_its_binary_with_its_licence() {
+    let release = release();
+    let notices = fs::read_to_string(release.join("THIRD-PARTY-NOTICES.txt")).unwrap();
+    let binary = fs::read(release.join(format!("warder-linux-{}", arch()))).unwrap();
+    let crates = crates_named_in(&binary);
+    // Most crates keep the paths of their source in the binary, for the places of panics.
+    assert!(crates.len() > 50, "{crates:?}");
+    let metadata = Command::new(env!("CARGO"))
+        .args(["metadata", "--locked", "--format-version", "1"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(metadata.status.success());
+    let metadata: serde_json::Value = serde_json::from_slice(&metadata.stdout).unwrap();
+    let packages = metadata["packages"].as_array().unwrap();
+    for (name, version) in &crates {
+        let package = packages
+            .iter()
+            .find(|it| it["name"] == name.as_str() && it["version"] == version.as_str());
+        let licence = package.and_then(|it| it["license"].as_str());
+        let licence = licence.unwrap_or_else(|| panic!("{name} {version} declares no licence"));
+        let row = format!("{name} {version}: {licence}");
+        let row = notices.lines().find(|line| {
+            line.starts_with(&format!("{row}."))
+                || line.starts_with(&format!("{row}, taken under MIT."))
+        });
+        let row = row.unwrap_or_else(|| panic!("{name} {version} under {licence} is not listed"));
+        let texts = row
+            .split(". Text ")
+            .nth(1)
+            .unwrap()
+            .split('.')
+            .next()
+            .unwrap();
+        for text in texts.split(", ") {
+            let heading = format!("\nText {text}, for ");
+            let (_, rest) = notices
+                .split_once(&heading)
+                .unwrap_or_else(|| panic!("{row}"));
+            let names = rest.lines().next().unwrap();
+            let named = names
+                .split(", ")
+                .any(|it| it == format!("{name} {version}"));
+            assert!(named, "Text {text} is not for {name} {version}: {names}");
+        }
+    }
+}
+
+/// The crates, by name and version, whose source the binary has paths of, as Cargo's registry lays them out.
+fn crates_named_in(binary: &[u8]) -> std::collections::BTreeSet<(String, String)> {
+    const REGISTRY: &[u8] = b"/registry/src/";
+    let mut crates = std::collections::BTreeSet::new();
+    for (at, _) in binary
+        .windows(REGISTRY.len())
+        .enumerate()
+        .filter(|(_, it)| *it == REGISTRY)
+    {
+        let path = &binary[at + REGISTRY.len()..];
+        let mut parts = path.split(|it| *it == b'/');
+        let (Some(_index), Some(directory)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let Ok(directory) = std::str::from_utf8(directory) else {
+            continue;
+        };
+        let split = directory.char_indices().find(|(at, it)| {
+            *it == '-' && directory[at + 1..].starts_with(|it: char| it.is_ascii_digit())
+        });
+        if let Some((split, _)) = split {
+            let (name, version) = (&directory[..split], &directory[split + 1..]);
+            crates.insert((name.to_owned(), version.to_owned()));
+        }
+    }
+    crates
+}
+
 #[test]
 #[ignore = "needs Docker"]
 fn one_command_installs_a_locked_down_service_that_serves_tls_and_running_it_again_does_no_harm() {
