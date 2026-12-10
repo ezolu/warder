@@ -17,9 +17,7 @@ const focusedRow = (page) =>
   page.evaluate(() => document.activeElement.closest(".issues > li")?.querySelector("a[data-preview]").textContent);
 
 for (const [name, type, args] of browsers) {
-  // Firefox warns of a password field on a page without TLS in a pop-up of its own, which can take a click or a key.
-  const firefoxUserPrefs = { "security.insecure_field_warning.contextual.enabled": false };
-  const browser = await type.launch({ args, firefoxUserPrefs });
+  const browser = await type.launch({ args });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   const saw = (what) => console.log(`${name}: ${what}`);
   page.on("console", (message) => {
@@ -32,6 +30,9 @@ for (const [name, type, args] of browsers) {
     await page.goto(`${WARDER}/sign-in`);
     await page.locator('input[name="email"]').fill(EMAIL);
     await page.locator('input[name="password"]').fill(PASSWORD);
+    // On a page without TLS, Firefox may open a pop-up of its own at a password field, which takes the next press of
+    // the mouse.
+    await page.keyboard.press("Escape");
     await Promise.all([page.waitForURL((url) => url.pathname === "/"), page.getByRole("button", { name: "Sign in" }).click()]);
     await page.goto(`${WARDER}/issues`);
     saw(`shortcuts are ${(await page.locator("[data-keys]").isVisible()) ? "listed" : "not listed"}`);

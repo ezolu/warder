@@ -29,8 +29,6 @@ const launching = {
   firefox: [],
   webkit: [],
 };
-// Firefox warns of a password field on a page without TLS in a pop-up of its own, which can take a click or a key.
-const firefoxUserPrefs = { "security.insecure_field_warning.contextual.enabled": false };
 // The width of a small phone, and of a computer.
 const PHONE = { width: 360, height: 740 };
 const COMPUTER = { width: 1280, height: 800 };
@@ -290,7 +288,7 @@ await Promise.all(
     for (const pass of only.filter((pass) => pass.engine === engineName)) {
       const todo = unique.filter(([, sent]) => !pass.scripts || sent.html.includes("<script"));
       const working = Array.from({ length: 2 }, async () => {
-        const browser = await engine.launch({ args: launching[engineName], firefoxUserPrefs });
+        const browser = await engine.launch({ args: launching[engineName] });
         const context = await browser.newContext({ viewport: pass.viewport, colorScheme: pass.theme });
         // What the checks run in the page, where a script of the page's own could not bring them.
         await context.addInitScript({ content: `window.__checks = { focusable: ${focusable}, focused: ${focused} };` });
