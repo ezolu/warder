@@ -1,16 +1,20 @@
 //! First-run setup, signing in and out, and what every page and form has in common.
 
-use std::{fs, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    time::Duration,
+};
 
 use serde_json::json;
 
 use crate::support::{
     authenticator::{Authenticator, recovery_codes, set_up_2fa},
-    browser::{Browser, Page},
+    browser::{Browser, Page, Tag, tags},
     extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
     get,
     mail::MailServer,
-    people::{AMIRA, PASSWORD, invite, set_up, shown_link},
+    people::{AMIRA, PASSWORD, invite, set_up, shown_link, sign_in},
     process::recovery_link,
     sdk::{Sdk, event_id, log, made_from, open_until_it_shows},
     server::TestServer,
@@ -1362,4 +1366,109 @@ async fn visitors_write_nothing_to_disk() {
         visitor.submit(&sign_in, "Sign in", &[]).await;
     }
     assert_eq!(sizes(), before);
+}
+
+/// Every edit and confirmation opens in place, inside the page that it is about, on every page that has them. One that
+/// is refused shows the same page again with it open and what was typed, and an edit that is saved leads back to that
+/// page, so the person keeps their place.
+#[tokio::test]
+async fn edits_and_confirmations_open_in_place_and_keep_the_page() {
+    const INLINE: &str = "<details class=\"inline\"";
+    let server = TestServer::start().await;
+    let pages = all_pages(&server, None).await;
+    let (mut browser, _) = sign_in(&server, "amira@example.com").await;
+    let mut addresses: Vec<_> = pages
+        .iter()
+        .filter(|it| it.status == 200 && it.html.contains(INLINE))
+        .map(|it| it.address.split('#').next().unwrap().to_owned())
+        .collect();
+    addresses.sort();
+    addresses.dedup();
+    // Too long for any field that it is typed into.
+    let typed = "x".repeat(5000);
+    let mut tried = BTreeSet::new();
+    for address in &addresses {
+        let count = browser.open(address).await.html.matches(INLINE).count();
+        for index in 1..=count {
+            // Afresh each time, as something may have changed.
+            let page = browser.open(address).await;
+            let Some(inline) = page.html.split(INLINE).nth(index) else {
+                continue;
+            };
+            let inline = inline.split("</details>").next().unwrap();
+            let Some(form) = inline.split("<form").nth(1) else {
+                continue;
+            };
+            let tags = tags(&format!("<form{}", form.split("</form>").next().unwrap()));
+            if tags[0].attributes.get("method").map(String::as_str) != Some("post") {
+                continue;
+            }
+            let action = &tags[0].attributes["action"];
+            let (as_shown, mistyped, types_text) = fields_of(&tags, &typed);
+            if !mistyped.values().any(|it| *it == typed) {
+                continue;
+            }
+            let path = |address: &str| address.split('?').next().unwrap().to_owned();
+            tried.insert(path(address));
+
+            let refused = browser.post(action, &mistyped).await;
+            let about = format!("{action} on {address}");
+            assert_eq!(refused.status, 422, "{about}");
+            assert_eq!(title(&refused.html), title(&page.html), "{about}");
+            let action_in_html = format!("action=\"{}\"", action.replace('&', "&amp;"));
+            let open = format!("{INLINE} open>");
+            let is_open = refused.html.split(&open).skip(1);
+            let is_open = is_open
+                .map(|it| it.split("</details>").next().unwrap())
+                .any(|it| it.contains(&action_in_html));
+            assert!(is_open, "{about}: {}", refused.html);
+            assert!(!types_text || refused.html.contains(&typed), "{about}");
+
+            if action.ends_with("/settings") {
+                let saved = browser.post(action, &as_shown).await;
+                assert_eq!(saved.status, 200, "{about}");
+                assert_eq!(path(&saved.address), path(address), "{about}");
+            }
+        }
+    }
+    assert!(tried.len() >= 10, "{tried:?}");
+}
+
+/// The fields of a form as it is shown, the same with `typed` in each field that takes typing, and whether one of those
+/// is not a password, which the page shows again.
+fn fields_of(
+    tags: &[Tag],
+    typed: &str,
+) -> (BTreeMap<String, String>, BTreeMap<String, String>, bool) {
+    const TYPED: [&str; 6] = ["text", "password", "email", "url", "number", "search"];
+    let (mut as_shown, mut mistyped, mut types_text) = (BTreeMap::new(), BTreeMap::new(), false);
+    for tag in tags
+        .iter()
+        .filter(|it| it.name == "input" || it.name == "textarea")
+    {
+        let Some(name) = tag.attributes.get("name") else {
+            continue;
+        };
+        let kind = tag.attributes.get("type").map_or("text", String::as_str);
+        let is_choice = kind == "checkbox" || kind == "radio";
+        if is_choice && !tag.attributes.contains_key("checked") {
+            continue;
+        }
+        let value = tag.attributes.get("value").cloned().unwrap_or_default();
+        as_shown.insert(name.clone(), value.clone());
+        let takes_typing = TYPED.contains(&kind) || tag.name == "textarea";
+        types_text |= takes_typing && kind != "password";
+        let value = if takes_typing {
+            typed.to_owned()
+        } else {
+            value
+        };
+        mistyped.insert(name.clone(), value);
+    }
+    (as_shown, mistyped, types_text)
+}
+
+fn title(html: &str) -> &str {
+    let title = html.split("<title>").nth(1).unwrap();
+    title.split("</title>").next().unwrap()
 }
