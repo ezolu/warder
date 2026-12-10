@@ -357,6 +357,39 @@ impl Kind {
     }
 }
 
+/// The kinds of Channel that post to a chat through its incoming webhook.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChatKind {
+    Slack,
+    Mattermost,
+    Discord,
+    Teams,
+}
+
+impl From<ChatKind> for Kind {
+    fn from(chat: ChatKind) -> Self {
+        match chat {
+            ChatKind::Slack => Self::Slack,
+            ChatKind::Mattermost => Self::Mattermost,
+            ChatKind::Discord => Self::Discord,
+            ChatKind::Teams => Self::Teams,
+        }
+    }
+}
+
+impl Kind {
+    /// Which kind of chat it is, if it is one.
+    pub fn chat(self) -> Option<ChatKind> {
+        match self {
+            Self::Slack => Some(ChatKind::Slack),
+            Self::Mattermost => Some(ChatKind::Mattermost),
+            Self::Discord => Some(ChatKind::Discord),
+            Self::Teams => Some(ChatKind::Teams),
+            Self::Webhook | Self::Telegram | Self::Email => None,
+        }
+    }
+}
+
 /// The key of a destination of the kind `kind`, from what tells it apart, which can be secret.
 fn destination_key(kind: Kind, exactly: &str) -> String {
     let hash = digest::digest(&digest::SHA256, exactly.as_bytes());
@@ -406,10 +439,13 @@ impl Connection {
             Self::Email(mail) => mail.send(channels, notification, now).await,
             Self::Webhook(webhook) => webhook.send(connector, notification, now).await,
             Self::Telegram(telegram) => telegram.send(connector, notification).await,
-            Self::Slack(chat)
-            | Self::Mattermost(chat)
-            | Self::Discord(chat)
-            | Self::Teams(chat) => chat.send(self.kind(), connector, notification).await,
+            Self::Slack(chat) => chat.send(ChatKind::Slack, connector, notification).await,
+            Self::Mattermost(chat) => {
+                chat.send(ChatKind::Mattermost, connector, notification)
+                    .await
+            }
+            Self::Discord(chat) => chat.send(ChatKind::Discord, connector, notification).await,
+            Self::Teams(chat) => chat.send(ChatKind::Teams, connector, notification).await,
         }
     }
 
@@ -420,10 +456,10 @@ impl Connection {
             Self::Webhook(webhook) => webhook.destination(),
             Self::Email(mail) => mail.destination(),
             Self::Telegram(telegram) => telegram.destination(),
-            Self::Slack(chat)
-            | Self::Mattermost(chat)
-            | Self::Discord(chat)
-            | Self::Teams(chat) => chat.destination(self.kind()),
+            Self::Slack(chat) => chat.destination(ChatKind::Slack),
+            Self::Mattermost(chat) => chat.destination(ChatKind::Mattermost),
+            Self::Discord(chat) => chat.destination(ChatKind::Discord),
+            Self::Teams(chat) => chat.destination(ChatKind::Teams),
         }
     }
 
@@ -456,7 +492,7 @@ impl Connection {
 /// What a new chat Channel connects to.
 pub enum Connect {
     /// Slack, Mattermost, Discord or Teams, with the address of its incoming webhook.
-    Chat(Kind, Address),
+    Chat(ChatKind, Address),
     Telegram {
         token: BotToken,
         chat: ChatId,
@@ -661,13 +697,12 @@ impl Channels {
         connect: Connect,
     ) -> Result<(), storage::Error> {
         let connection = match connect {
-            Connect::Chat(Kind::Slack, address) => Connection::Slack(Chat { address }),
-            Connect::Chat(Kind::Mattermost, address) => Connection::Mattermost(Chat { address }),
-            Connect::Chat(Kind::Discord, address) => Connection::Discord(Chat { address }),
-            Connect::Chat(Kind::Teams, address) => Connection::Teams(Chat { address }),
-            Connect::Chat(Kind::Webhook | Kind::Telegram | Kind::Email, _) => {
-                unreachable!("they are not added with an address of a chat")
+            Connect::Chat(ChatKind::Slack, address) => Connection::Slack(Chat { address }),
+            Connect::Chat(ChatKind::Mattermost, address) => {
+                Connection::Mattermost(Chat { address })
             }
+            Connect::Chat(ChatKind::Discord, address) => Connection::Discord(Chat { address }),
+            Connect::Chat(ChatKind::Teams, address) => Connection::Teams(Chat { address }),
             Connect::Telegram { token, chat } => Connection::Telegram(Telegram { token, chat }),
         };
         self.add(by, project, name, connection).await

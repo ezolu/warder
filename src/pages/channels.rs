@@ -27,8 +27,8 @@ use crate::{
     links::Link,
     mailer::Of,
     notifications::{
-        AlertRule, BotToken, Channel, ChatId, Connect, Happenings, HeldBack, Kind, Recipient,
-        Reconnect, Saved, Settings, TestState, To,
+        AlertRule, BotToken, Channel, ChatId, ChatKind, Connect, Happenings, HeldBack, Kind,
+        Recipient, Reconnect, Saved, Settings, TestState, To,
         email::{EmailSettings, LONGEST_SMTP},
         recipients::{
             Choosing, MOST_REQUESTS, NextRequest, Refused as NotAdmitted, Request, Unconfirmed,
@@ -580,23 +580,23 @@ impl Notifications<'_> {
 }
 
 /// What the field of an address says, for each kind of Channel that has one.
-fn address_help(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Slack => {
+fn address_help(chat: Option<ChatKind>) -> &'static str {
+    match chat {
+        Some(ChatKind::Slack) => {
             "The address of an incoming webhook of a Slack app, such as https://hooks.slack.com/services/…. It is \
             not shown again."
         }
-        Kind::Mattermost => {
+        Some(ChatKind::Mattermost) => {
             "The address of an incoming webhook, from Integrations in Mattermost. It is not shown again."
         }
-        Kind::Discord => {
+        Some(ChatKind::Discord) => {
             "The address of a webhook, from Integrations in the settings of a Discord channel. It is not shown again."
         }
-        Kind::Teams => {
+        Some(ChatKind::Teams) => {
             "The address of a workflow in Teams that posts to a chat or channel when a webhook request is received, \
             and that anyone may start. It is not shown again."
         }
-        Kind::Webhook | Kind::Telegram | Kind::Email => {
+        None => {
             "Where requests are sent, such as https://example.com/hooks/1. It is not shown again."
         }
     }
@@ -645,7 +645,7 @@ fn draw_fields(
                 .id(&ids[1])
                 .value(typed(|it| &it.address))
                 .longest(LONGEST_ADDRESS)
-                .help(address_help(kind))
+                .help(address_help(kind.chat()))
                 .problem(problem(|it| it.address));
             let address = match changing {
                 true => keep_field(address),
@@ -851,14 +851,16 @@ pub async fn add(
     }
     let news = match typed.read(kind, false) {
         Ok(read) => {
-            let connect = match (kind, read.address, read.token, read.chat) {
-                (Kind::Webhook, Some(address), ..) => {
+            let connect = match (kind, kind.chat(), read.address, read.token, read.chat) {
+                (Kind::Webhook, _, Some(address), ..) => {
                     let adding = channels.add_webhook(&member, project, read.name, address);
                     let news = News::Secret(adding.await?, false);
                     return draw(&app, &visit, &member, &open, news).await;
                 }
-                (Kind::Telegram, _, Some(token), Some(chat)) => Connect::Telegram { token, chat },
-                (kind, Some(address), ..) => Connect::Chat(kind, address),
+                (Kind::Telegram, _, _, Some(token), Some(chat)) => {
+                    Connect::Telegram { token, chat }
+                }
+                (_, Some(chat), Some(address), ..) => Connect::Chat(chat, address),
                 // Without them it was refused.
                 _ => return Err(Failure::NotFound),
             };

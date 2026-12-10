@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use url::Url;
 
-use super::{Attempt, Kind, Notification, Outcome, webhook::Address};
+use super::{Attempt, ChatKind, Kind, Notification, Outcome, webhook::Address};
 use crate::outbound::{Answer, Connector};
 
 /// How much of an answer is read, for the providers that say in it how long to wait.
@@ -164,26 +164,26 @@ impl Telegram {
 }
 
 impl Chat {
-    pub(super) fn destination(&self, kind: Kind) -> String {
-        super::destination_key(kind, &String::from(self.address.clone()))
+    pub(super) fn destination(&self, kind: ChatKind) -> String {
+        super::destination_key(kind.into(), &String::from(self.address.clone()))
     }
 
     pub(super) async fn send(
         &self,
-        kind: Kind,
+        kind: ChatKind,
         connector: &Connector,
         notification: &Notification,
     ) -> Attempt {
         let mut address = self.address.url().clone();
         let message = read(notification);
         let body = match kind {
-            Kind::Slack => json!({
+            ChatKind::Slack => json!({
                 "text": text(Markup::Slack, &message),
                 "unfurl_links": false,
                 "unfurl_media": false,
             }),
-            Kind::Mattermost => json!({ "text": text(Markup::Mattermost, &message) }),
-            Kind::Discord => {
+            ChatKind::Mattermost => json!({ "text": text(Markup::Mattermost, &message) }),
+            ChatKind::Discord => {
                 // Without it, Discord answers before it knows whether the message can be posted.
                 let others: Vec<_> = address
                     .query_pairs()
@@ -200,12 +200,9 @@ impl Chat {
                     "allowed_mentions": { "parse": [] },
                 })
             }
-            Kind::Teams => card(&message),
-            Kind::Webhook | Kind::Telegram | Kind::Email => {
-                unreachable!("they are not sent as a chat")
-            }
+            ChatKind::Teams => card(&message),
         };
-        send(kind, connector, &address, &body).await
+        send(kind.into(), connector, &address, &body).await
     }
 }
 
