@@ -70,13 +70,14 @@ pub enum PlacesRule {
     Hang,
 }
 
-/// Takes everything, names every Owner an Operator and gives the installation's limits until it is told otherwise, and
+/// Takes everything, leaves the Operators to the core's default and gives the installation's limits until it is told otherwise, and
 /// keeps what it was asked.
 pub struct TestExtension {
     rule: Mutex<Rule>,
     asked: Mutex<Vec<Asked>>,
     ready: Mutex<Option<oneshot::Receiver<()>>>,
-    operators: Mutex<Operators>,
+    /// Who the Operators are, if it has been told; else the core's default decides.
+    operators: Mutex<Option<Operators>>,
     limits: Mutex<LimitsRule>,
     /// How often it was asked for the limits of each Organisation, by its id.
     limits_asked: Arc<watch::Sender<Vec<i64>>>,
@@ -101,7 +102,7 @@ impl TestExtension {
             rule: Mutex::new(Box::new(|_| Answer::Take)),
             asked: Mutex::default(),
             ready: Mutex::default(),
-            operators: Mutex::new(Box::new(|member| member.role == Role::Owner)),
+            operators: Mutex::default(),
             limits: Mutex::new(LimitsRule::Are(Limits::default())),
             limits_asked: Arc::default(),
             prefix: "test_",
@@ -169,7 +170,7 @@ impl TestExtension {
 
     /// From now on, those for whom `rule` is true are the Operators.
     pub fn name_operators(&self, rule: impl Fn(&Member) -> bool + Send + 'static) {
-        *lock(&self.operators) = Box::new(rule);
+        *lock(&self.operators) = Some(Box::new(rule));
     }
 
     /// From now on, it answers as `rule` says when it is asked for limits.
@@ -241,7 +242,10 @@ impl Extension for TestExtension {
     }
 
     fn is_operator(&self, member: &Member) -> bool {
-        lock(&self.operators)(member)
+        match &*lock(&self.operators) {
+            Some(rule) => rule(member),
+            None => Defaults(self.organisations).is_operator(member),
+        }
     }
 
     fn limits(&self, organisation_id: i64) -> LimitsAnswer {
@@ -1188,4 +1192,13 @@ pub fn refuse(
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// An Extension that answers only how many Organisations there are, so that each other question gets the core's default.
+struct Defaults(Organisations);
+
+impl Extension for Defaults {
+    fn organisations(&self) -> Organisations {
+        self.0
+    }
 }

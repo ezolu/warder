@@ -537,9 +537,10 @@ pub(crate) async fn all_pages_with(
                 password: PASSWORD.to_owned(),
             };
             let core = extension.core();
-            core.create_organisation("Acme & Sons", owner)
-                .await
-                .unwrap();
+            let created = core.create_organisation("Acme & Sons", owner).await;
+            let amira = created.unwrap().user_id;
+            // So that the Operator's pages are among them.
+            extension.name_operators(move |member| member.user_id == amira);
             let mut browser = Browser::new(server);
             let sign_in = browser.open(&format!("{path}/sign-in")).await;
             let wrong = browser.submit(&sign_in, "Sign in", &[]).await;

@@ -254,7 +254,11 @@ async fn a_user_sees_their_open_invitations_and_joins_and_nobody_else_can_for_th
 
 #[tokio::test]
 async fn an_operator_finds_organisations_and_users_with_their_owners_projects_and_counts() {
-    let (server, acme, globex) = acme_and_globex_with(None).await;
+    let extension = TestExtension::of_many();
+    let server = TestServer::start_with_extension(extension.clone()).await;
+    let (acme, globex) = create_acme_and_globex(&extension).await;
+    let amira = acme.user_id;
+    extension.name_operators(move |member| member.user_id == amira);
     let (mut amira, dashboard) = sign_in(&server, "amira@example.com").await;
     let project = amira
         .submit(&dashboard, "Create Project", &[("name", "Checkout")])

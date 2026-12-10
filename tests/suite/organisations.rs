@@ -217,6 +217,20 @@ async fn the_operator_area_is_apart_and_shows_projects_by_id() {
 }
 
 #[tokio::test]
+async fn with_many_organisations_nobody_is_an_operator_unless_the_extension_says_so() {
+    // The Extension of `two_organisations` leaves Operators to the core's default.
+    let (server, acme, _) = two_organisations().await;
+    let (mut amira, _) = sign_in(&server, "amira@example.com").await;
+    let settings = amira
+        .open(&format!("/o/{}/organisation/settings", acme.public_id))
+        .await;
+    settings.shows("Two-factor sign-in");
+    assert!(settings.link_in_rail("Operator area").is_none());
+    assert_eq!(amira.open("/organisation/self-health").await.status, 403);
+    assert_eq!(amira.open("/organisation/settings").await.status, 403);
+}
+
+#[tokio::test]
 async fn every_link_in_an_email_about_an_organisation_has_it_in_front() {
     const PATH: &str = "/tools/warder";
     let mut mail = MailServer::start();

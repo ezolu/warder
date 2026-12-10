@@ -72,9 +72,10 @@ pub trait Extension: Send + Sync + 'static {
 
     /// Is `member` an Operator, who runs the installation (ADR 0018)? It is asked at each request to what is the
     /// Operator's, and wherever a page shows or hides it. It is an ordinary call: answer from memory. It may not wait,
-    /// use the disk or the network, or fail. By default, every Owner is one.
+    /// use the disk or the network, or fail. By default, with one Organisation, every Owner is one; with many, nobody
+    /// is, as the Owners of an Organisation do not run the installation.
     fn is_operator(&self, member: &Member) -> bool {
-        member.role == Role::Owner
+        self.organisations() == Organisations::One && member.role == Role::Owner
     }
 
     /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
