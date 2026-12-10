@@ -28,6 +28,11 @@ const SAMPLES: usize = 1000;
 /// In bytes.
 const LONGEST_SAMPLE: usize = 4 * 1024;
 
+/// The most that the samples take together, in bytes, a hundred times the dictionary as zstd advises. It is
+/// allocated once, and only what is written to takes memory, so training costs little more than zstd's own tables,
+/// which are about 10 MB.
+const ALL_SAMPLES: usize = 100 * LARGEST;
+
 /// How far back to look for a file to make a dictionary from, in days.
 const DAYS_BACK: i64 = 30;
 
@@ -102,16 +107,24 @@ fn next(logs: &Transaction<'_>, dictionary: &[u8]) -> Result<Vec<u8>, Error> {
     let mut query =
         logs.prepare("SELECT message, attributes FROM logs ORDER BY id DESC LIMIT ?1")?;
     let mut rows = query.query([SAMPLES as i64])?;
-    let (mut samples, mut sizes) = (Vec::new(), Vec::new());
-    while let Some(row) = rows.next()? {
+    let (mut samples, mut sizes) = (Vec::with_capacity(ALL_SAMPLES), Vec::new());
+    // Whether there were enough Logs, or else enough of them to fill the samples.
+    let mut enough = false;
+    let mut read = 0;
+    'rows: while let Some(row) = rows.next()? {
+        read += 1;
         for column in 0..2 {
             let text = reader.text(row.get_ref(column)?)?;
             let sample = &text.as_bytes()[..text.len().min(LONGEST_SAMPLE)];
+            if samples.len() + sample.len() > ALL_SAMPLES {
+                enough = true;
+                break 'rows;
+            }
             samples.extend_from_slice(sample);
             sizes.push(sample.len());
         }
     }
-    if sizes.len() < 2 * SAMPLES {
+    if !enough && read < SAMPLES {
         return Ok(dictionary.to_owned());
     }
     // It can fail if they are all the same or have too little in them.

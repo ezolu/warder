@@ -247,3 +247,37 @@ fn a_search_is_stored_with_a_version_and_the_types_of_its_values() {
     let later = json!({ "version": "2", "condition": null });
     assert!(serde_json::from_value::<Search>(later).is_err());
 }
+
+/// The samples of a new dictionary are bounded, and a day with long Logs fills them before it runs out of Logs.
+#[tokio::test]
+async fn a_day_of_long_logs_still_gives_the_next_a_dictionary_of_its_own() {
+    let mut shop = Shop::open().await;
+    let words = ["order", "paid", "refunded", "shipped", "cart", "timed out"];
+    let logs: Vec<_> = (0..1000_usize)
+        .map(|number| {
+            let message: Vec<_> = (0..500)
+                .map(|word| format!("{} {}", words[(number + word) % words.len()], number * word))
+                .collect();
+            json!({
+                "timestamp": format!("2029-12-31T10:{:02}:{:02}Z", number / 60 % 60, number % 60),
+                "body": message.join(" "),
+                "attributes": {},
+            })
+        })
+        .collect();
+    for batch in logs.chunks(100) {
+        shop.store(batch).await;
+    }
+    let next_day = json!({ "timestamp": "2030-01-01T00:00:01Z", "body": "Paid", "attributes": {} });
+    shop.store(&[next_day]).await;
+    let files = shop.storage.log_files();
+    let dictionary = |day: &str| {
+        let file = LogFile {
+            project_id: 1,
+            day: day.parse().unwrap(),
+        };
+        let kept = files.read(file, |_, kept| Ok(kept.to_vec()));
+        kept.unwrap().unwrap()
+    };
+    assert_ne!(dictionary("2030-01-01"), dictionary("2029-12-31"));
+}
