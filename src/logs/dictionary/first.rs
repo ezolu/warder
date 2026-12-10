@@ -24,11 +24,11 @@ const SDKS: &[(&str, &str, Values)] = &[
     ("sentry.ruby", "7.3.0", RUBY),
     ("sentry.ruby.rails", "7.3.0", RUBY),
     ("sentry.rust", "0.49.6", RUST),
-    ("sentry.java", "8.20.0", &[]),
-    ("sentry.java.spring-boot.jakarta", "8.20.0", &[]),
-    ("sentry.dotnet", "5.14.0", &[]),
-    ("sentry.dotnet.aspnetcore", "5.14.0", &[]),
-    ("sentry.go", "0.35.0", &[]),
+    ("sentry.java", "8.67.0", &[]),
+    ("sentry.java.spring-boot.jakarta", "8.67.0", &[]),
+    ("sentry.dotnet", "7.1.0", &[]),
+    ("sentry.dotnet.aspnetcore", "7.1.0", &[]),
+    ("sentry.go", "0.50.0", &[]),
 ];
 
 const PYTHON: Values = &[
@@ -130,15 +130,22 @@ fn sample(random: &mut Random) -> (String, String) {
                 let name = ["id", "duration"][number];
                 set(name, json!(value));
                 set(&format!("sentry.message.parameter.{name}"), json!(value));
+            } else if sdk == "sentry.go" {
+                // It names them in the plural, and sends each as text.
+                let name = format!("sentry.message.parameters.{number}");
+                set(&name, json!(value.to_string()));
             } else {
                 set(&format!("sentry.message.parameter.{number}"), json!(value));
             }
         }
     }
     let is_browser = sdk.starts_with("sentry.javascript") && sdk != "sentry.javascript.node";
-    if !is_browser {
-        let host = format!("{:08x}", random.below(1 << 30));
-        set("server.address", json!(host));
+    let host = json!(format!("{:08x}", random.below(1 << 30)));
+    // .NET does not say which host it runs on, and Go names it in its own way.
+    if sdk == "sentry.go" {
+        set("sentry.server.address", host);
+    } else if !is_browser && !sdk.starts_with("sentry.dotnet") {
+        set("server.address", host);
     }
     if sdk.starts_with("sentry.javascript") {
         set("sentry.timestamp.sequence", json!(random.below(10)));
