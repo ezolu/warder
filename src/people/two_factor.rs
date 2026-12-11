@@ -20,7 +20,7 @@ use url::form_urlencoded;
 
 use super::{
     People, Token, User,
-    account::{AccountError, ProofError, Typed, Unproved},
+    account::{AccountError, Holder, ProofError, Typed, Unproved},
 };
 use crate::storage::{self, timestamp};
 
@@ -316,34 +316,45 @@ impl People {
         self.storage.read(find).await
     }
 
-    /// Turns 2FA on for `user` with an app that has `key`, if `code` shows that it has. Returns their recovery codes.
+    /// Turns 2FA on for `user` with an app that has `key`, if `password` is theirs and `code` shows that the app has it.
+    /// Returns their recovery codes.
     ///
-    /// It ends all their sessions but the one with `token`: none of them was started with a code. If they use 2FA
-    /// already, it does nothing and returns `None`, because replacing it would have to ask for more.
+    /// The password is asked as for any other change to how they sign in, so that whoever finds a browser signed in cannot
+    /// shut them out with an app of their own. It ends all their sessions but the one with `token`: none of them was
+    /// started with a code. If they use 2FA already, it does nothing and returns `None`, because replacing it would have to
+    /// ask for more.
     pub async fn turn_on_2fa(
         &self,
         user: &User,
+        password: String,
         key: Key,
         code: &str,
         token: &Token,
     ) -> Result<Option<Vec<String>>, AccountError> {
         let now = self.clock.now();
         let step = key.step_of(&plain(code), now);
+        // Without a code, as they use no 2FA yet: the one from the new app is checked against its key here.
+        let proof = self.prove(
+            user,
+            Typed {
+                password,
+                code: String::new(),
+            },
+        );
+        let proof = proof.await?;
         let step = step.ok_or(AccountError::Unproved(Unproved::WrongCode))?;
         let (user, token) = (user.id, token.stored());
         let guesses = self.guesses.clone();
         let turn_on = move |transaction: &Transaction<'_>| {
-            let sql = "SELECT email FROM users WHERE id = ?1";
-            let email = transaction.query_row(sql, [user], |row| row.get::<_, String>(0));
-            let email = email.optional()?.ok_or(AccountError::Gone)?;
-            let added = transaction.execute(
-                "INSERT INTO two_factor (user_id, secret, last_step, since)
-                VALUES (?1, ?2, ?3, ?4) ON CONFLICT DO NOTHING",
-                (user, key.0, step, now.as_millisecond()),
-            )?;
-            if added == 0 {
+            let sql = "SELECT EXISTS (SELECT 1 FROM two_factor WHERE user_id = ?1)";
+            if transaction.query_row(sql, [user], |row| row.get(0))? {
                 return Ok(None);
             }
+            let Holder { email, .. } = proof.holder(transaction)?;
+            transaction.execute(
+                "INSERT INTO two_factor (user_id, secret, last_step, since) VALUES (?1, ?2, ?3, ?4)",
+                (user, key.0, step, now.as_millisecond()),
+            )?;
             let codes = replace_codes(transaction, user)?;
             let sql = "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2";
             transaction.execute(sql, (user, token))?;

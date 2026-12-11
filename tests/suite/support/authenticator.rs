@@ -6,6 +6,7 @@ use aws_lc_rs::hmac;
 
 use super::{
     browser::{Browser, Page},
+    people::PASSWORD,
     server::TestServer,
 };
 
@@ -117,7 +118,7 @@ pub async fn set_up_2fa(
 ) -> (Authenticator, Vec<String>) {
     let page = browser.open("/account/2fa").await;
     let app = Authenticator::scan(&page);
-    let typed = [("code", &*app.code(server))];
+    let typed = [("password", PASSWORD), ("code", &*app.code(server))];
     let done = browser.submit(&page, "Turn on 2FA", &typed).await;
     (app, recovery_codes(&done))
 }

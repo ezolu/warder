@@ -1069,7 +1069,10 @@ async fn pages_about_2fa(
     let nowhere = amira.open(&format!("{path}/nothing")).await;
     let wrong = amira.submit(&must, "Turn on 2FA", &[]).await;
     assert_eq!(wrong.status, 422);
-    let fields = [("code", &*Authenticator::scan(&must).code(server))];
+    let fields = [
+        ("password", PASSWORD),
+        ("code", &*Authenticator::scan(&must).code(server)),
+    ];
     let codes = amira.submit(&must, "Turn on 2FA", &fields).await;
     let recovery = recovery_codes(&codes);
     let required = amira.open(&settings).await;

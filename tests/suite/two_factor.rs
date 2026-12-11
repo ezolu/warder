@@ -51,7 +51,11 @@ async fn a_user_sets_up_2fa_and_signs_in_with_a_code_from_their_app() {
 
     let wrong = app.wrong_code(&server);
     let refused = amira
-        .submit(&page, "Turn on 2FA", &[("code", &wrong)])
+        .submit(
+            &page,
+            "Turn on 2FA",
+            &[("password", PASSWORD), ("code", &wrong)],
+        )
         .await;
     refuses(&refused, "This code is wrong.");
     // The app needs no other key.
@@ -62,7 +66,11 @@ async fn a_user_sets_up_2fa_and_signs_in_with_a_code_from_their_app() {
     // As most apps show it.
     let spaced = format!("{} {}", &code[..3], &code[3..]);
     let done = amira
-        .submit(&refused, "Turn on 2FA", &[("code", &spaced)])
+        .submit(
+            &refused,
+            "Turn on 2FA",
+            &[("password", PASSWORD), ("code", &spaced)],
+        )
         .await;
 
     let codes = recovery_codes(&done);
@@ -104,6 +112,27 @@ async fn a_user_sets_up_2fa_and_signs_in_with_a_code_from_their_app() {
     assert_eq!(browser.open("/projects").await.address, "/projects");
 }
 
+/// Someone who finds a browser signed in cannot turn 2FA on with their own app and shut its User out.
+#[tokio::test]
+async fn turning_on_2fa_asks_for_the_password() {
+    let server = TestServer::start().await;
+    let (mut amira, _) = set_up(&server).await;
+    let page = amira.open("/account/2fa").await;
+    let app = Authenticator::scan(&page);
+    let code = app.code(&server);
+    for wrong in ["", "not her password at all"] {
+        let typed = [("password", wrong), ("code", &*code)];
+        let refused = amira.submit(&page, "Turn on 2FA", &typed).await;
+        refuses(&refused, "This password is wrong.");
+        assert_eq!(Authenticator::scan(&refused).scanned, app.scanned);
+    }
+    assert!(amira.open("/account").await.link("Set up 2FA").is_some());
+
+    let typed = [("password", PASSWORD), ("code", &*code)];
+    recovery_codes(&amira.submit(&page, "Turn on 2FA", &typed).await);
+    assert!(amira.open("/account").await.link("Set up 2FA").is_none());
+}
+
 /// The examples of RFC 6238, of which an app shows the last six digits.
 #[tokio::test]
 async fn codes_are_those_of_the_standard() {
@@ -120,7 +149,7 @@ async fn codes_are_those_of_the_standard() {
         let page = amira.open("/account/2fa").await;
         // The key of the examples, as an app would have it.
         let key = data_encoding::BASE32_NOPAD.encode(b"12345678901234567890");
-        let typed = [("key", &key[..]), ("code", code)];
+        let typed = [("key", &key[..]), ("password", PASSWORD), ("code", code)];
         recovery_codes(&amira.submit(&page, "Turn on 2FA", &typed).await);
     }
 }
@@ -341,14 +370,20 @@ async fn setting_it_up_ends_every_session_that_was_started_without_a_code() {
     assert_eq!(thief.open("/").await.address, "/sign-in");
     assert_eq!(amira.open("/").await.address, "/");
 
-    // It is not replaced by setting it up again, which asks for neither the password nor a code.
+    // It is not replaced by setting it up again, which would have to ask for a code of the app in use, even with the
+    // password.
     assert_eq!(amira.open("/account/2fa").await.address, "/account");
     let app = Authenticator::scan(&page);
     let key = app.scanned.query_pairs().next().unwrap().1.into_owned();
     let own = amira.open("/account").await;
     let token = own.field("form_token").attributes["value"].clone();
     let code = app.code(&server);
-    let fields = [("form_token", &*token), ("key", &key), ("code", &code)];
+    let fields = [
+        ("form_token", &*token),
+        ("key", &key),
+        ("password", PASSWORD),
+        ("code", &code),
+    ];
     let refused = amira.post_all("/account/2fa", &fields).await;
     assert_eq!(refused.address, "/account");
     let (mut browser, page) = sign_in(&server, AMIRA).await;
@@ -588,7 +623,11 @@ async fn an_owner_requires_2fa_and_who_has_none_is_sent_to_set_it_up() {
     let app = Authenticator::scan(&page);
     let wrong = app.wrong_code(&server);
     let refused = colin
-        .submit(&page, "Turn on 2FA", &[("code", &wrong)])
+        .submit(
+            &page,
+            "Turn on 2FA",
+            &[("password", PASSWORD), ("code", &wrong)],
+        )
         .await;
     refuses(&refused, "Acme &#38; Sons requires 2FA.");
     assert_eq!(
@@ -597,7 +636,11 @@ async fn an_owner_requires_2fa_and_who_has_none_is_sent_to_set_it_up() {
     );
     let code = app.code(&server);
     let done = colin
-        .submit(&refused, "Turn on 2FA", &[("code", &code)])
+        .submit(
+            &refused,
+            "Turn on 2FA",
+            &[("password", PASSWORD), ("code", &code)],
+        )
         .await;
     recovery_codes(&done);
     assert_eq!(done.link("I have saved them").unwrap(), "/projects?a=b");
@@ -615,7 +658,13 @@ async fn an_owner_requires_2fa_and_who_has_none_is_sent_to_set_it_up() {
     let (mut dana, page) = sign_in(&server, "dana@example.com").await;
     assert_eq!(page.address, "/account/2fa");
     let code = Authenticator::scan(&page).code(&server);
-    let done = dana.submit(&page, "Turn on 2FA", &[("code", &code)]).await;
+    let done = dana
+        .submit(
+            &page,
+            "Turn on 2FA",
+            &[("password", PASSWORD), ("code", &code)],
+        )
+        .await;
     assert_eq!(done.link("I have saved them").unwrap(), "/");
 
     // Turning it off is a way to another device, and not around it.

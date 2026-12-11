@@ -42,6 +42,7 @@ pub struct Asked {
 pub struct Fields {
     next: String,
     key: String,
+    password: String,
     code: String,
 }
 
@@ -55,7 +56,7 @@ struct SetUp<'a> {
     next: &'a str,
     key: String,
     qr: Qr,
-    fields: [Field<'a>; 1],
+    fields: [Field<'a>; 2],
 }
 
 #[derive(Template)]
@@ -122,14 +123,21 @@ pub async fn turn_on(
     State(app): State<App>,
     visit: Visit,
     user: User,
-    Form(Fields { next, key, code }): Form<Fields>,
+    Form(Fields {
+        next,
+        key,
+        password,
+        code,
+    }): Form<Fields>,
 ) -> Result<Response, Failure> {
     let Some(key) = Key::parse(&key) else {
         // The page gives none like that.
         return Ok(redirect(&then(&app.links, &next)));
     };
     let text = key.text();
-    let turning_on = app.people.turn_on_2fa(&user, key, &code, &visit.token);
+    let turning_on = app
+        .people
+        .turn_on_2fa(&user, password, key, &code, &visit.token);
     match turning_on.await {
         Ok(Some(codes)) => {
             // Whoever was sent here goes on to where they wanted, and others back to their Account.
@@ -159,7 +167,15 @@ fn draw(
     key: &Key,
     problem: Option<Unproved>,
 ) -> Result<Response, Failure> {
-    let field = Field::new("Code from the app", "code", "text", "one-time-code").number();
+    let (wrong_password, wrong_code) = match problem {
+        Some(Unproved::WrongPassword) => (problem, None),
+        _ => (None, problem),
+    };
+    let password = Field::new("Your password", "password", "password", "current-password")
+        .problem(wrong_password.map(Unproved::explained));
+    let code = Field::new("Code from the app", "code", "text", "one-time-code")
+        .number()
+        .problem(wrong_code.map(Unproved::explained));
     let memberships = visit.session.iter().flat_map(|it| &it.memberships);
     let mut requiring = memberships.filter(|it| it.must_set_up_2fa());
     let middle = SetUp {
@@ -168,9 +184,10 @@ fn draw(
         next,
         key: key.text(),
         qr: Qr::new(&key.address(&user.email)),
-        fields: focus_on_problem([field.problem(problem.map(Unproved::explained))]),
+        fields: focus_on_problem([password, code]),
     };
-    let intro = "Scan this with an authenticator app, then enter the code it shows.";
+    let intro =
+        "Scan this with an authenticator app, then enter your password and the code it shows.";
     frames::split(visit, "Set up 2FA", intro, &middle)
 }
 
