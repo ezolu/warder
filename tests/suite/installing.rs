@@ -273,10 +273,13 @@ fn a_release_is_installed_only_if_it_has_its_checksum_and_then_replaces_the_one_
         "cd /srv/releases/download/v0.0.1 && grep -v ' {binary}$' SHA256SUMS > sums \
         && sha256sum {binary} >> sums && mv sums SHA256SUMS"
     ));
-    let replaced = server.install("WARDER_VERSION=v0.0.1");
+    // As an update is, after a backup.
+    let replaced = server.install("WARDER_VERSION=v0.0.1 WARDER_WATCH=1");
     assert!(replaced.succeeded, "{}", replaced.stderr);
     assert!(
-        replaced.stdout.contains("runs, as the service warder"),
+        replaced
+            .stdout
+            .contains("runs, and is kept. The backup taken before it is"),
         "{}",
         replaced.stdout
     );
@@ -286,6 +289,24 @@ fn a_release_is_installed_only_if_it_has_its_checksum_and_then_replaces_the_one_
     );
     assert_ne!(server.main_pid(), pid);
     assert_eq!(server.certificate(), certificate);
+}
+
+/// The latest release on GitHub is never a pre-release, which the release workflow marks as one. Nor can one be asked for,
+/// as the daily update would then go to the latest, which is older.
+#[test]
+#[ignore = "needs Docker"]
+fn a_pre_release_is_never_installed() {
+    let server = LinuxServer::start();
+    for version in ["v9.0.0-rc.1", "v9.0.0+build", "v9.0", "9.0.0"] {
+        let refused = server.install(&format!("BASE_URL=https://{HOST} WARDER_VERSION={version}"));
+        assert!(!refused.succeeded, "{version}");
+        assert_eq!(
+            refused.stderr.trim(),
+            "warder: WARDER_VERSION is latest or a version such as v1.2.0",
+            "{version}"
+        );
+    }
+    server.must("! test -e /usr/local/lib/warder");
 }
 
 #[test]

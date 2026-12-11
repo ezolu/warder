@@ -152,6 +152,44 @@ fn put_latest(server: &LinuxServer, binary: &[u8]) -> String {
     installed_checksum_of(server, &format!("/srv/releases/latest/download/{name}"))
 }
 
+/// A release of `version`, or the latest, with `binary` in place of Warder's and `installer` in place of its installer, each
+/// as it is in the release if `None`.
+fn put_version(
+    server: &LinuxServer,
+    version: &str,
+    binary: Option<&[u8]>,
+    installer: Option<&[u8]>,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    for file in fs::read_dir(release()).unwrap() {
+        let file = file.unwrap();
+        fs::copy(file.path(), directory.path().join(file.file_name())).unwrap();
+    }
+    let name = format!("warder-linux-{}", arch());
+    for (name, made_up) in [(&*name, binary), ("install.sh", installer)] {
+        if let Some(made_up) = made_up {
+            fs::write(directory.path().join(name), made_up).unwrap();
+        }
+    }
+    let path = match version {
+        "latest" => "latest/download".to_owned(),
+        version => format!("download/{version}"),
+    };
+    server.put_release(directory.path(), &path);
+    server.must(&format!(
+        "cd /srv/releases/{path} && grep -v ' {name}$' SHA256SUMS | grep -v ' install.sh$' > sums \
+        && sha256sum {name} install.sh >> sums && mv sums SHA256SUMS"
+    ));
+}
+
+/// The installer of this release, which fails as soon as an update hands it the files, before it changes anything.
+fn failing_installer() -> Vec<u8> {
+    let installer = fs::read_to_string(release().join("install.sh")).unwrap();
+    let (shebang, rest) = installer.split_once('\n').unwrap();
+    let fails = "if [ -n \"${WARDER_FILES:-}\" ]; then echo 'it broke' >&2; exit 1; fi";
+    format!("{shebang}\n{fails}\n{rest}").into_bytes()
+}
+
 /// A release that is good: Warder's own binary, with one more byte after it, which nothing reads.
 fn good_release() -> Vec<u8> {
     let mut binary = fs::read(release().join(format!("warder-linux-{}", arch()))).unwrap();
@@ -297,15 +335,16 @@ fn a_release_that_does_not_start_or_is_not_well_is_undone_and_not_tried_again_ev
     );
     assert_eq!(server.main_pid(), pid);
 
-    // One that starts, but is not well.
+    // One that starts, but is not well. Another version, as the failure of one is kept by its version.
     let unwell =
         made_up_release("echo '{\"fields\":{\"message\":\"listening\"}}'; exec sleep infinity");
-    put_latest(&server, &unwell);
+    let unwell = String::from_utf8(unwell).unwrap().replace("9.0.0", "9.0.1");
+    put_latest(&server, unwell.as_bytes());
     let daily = update_daily(&server);
     assert!(!daily.succeeded);
     let log = update_log(&server);
     assert!(
-        log.contains("warder 9.0.0 is not well: processing is stuck"),
+        log.contains("warder 9.0.1 is not well: processing is stuck"),
         "{log}"
     );
     assert_eq!(installed(&server), old);
@@ -374,4 +413,82 @@ fn an_update_cut_off_by_a_loss_of_power_goes_back_before_the_server_starts() {
         "{}",
         update_log(&server)
     );
+}
+
+#[test]
+#[ignore = "needs Docker"]
+fn installing_another_release_over_an_installation_is_an_update_that_can_go_back() {
+    let server = installed_server(1);
+    let (pid, certificate, old) = (server.main_pid(), server.certificate(), installed(&server));
+    let crashes = made_up_release("echo 'it crashed' >&2; exit 1");
+    put_version(&server, "v9.0.0", Some(&crashes), None);
+    let install = || server.install("WARDER_VERSION=v9.0.0 WARDER_WATCH=1");
+
+    // Not while an update is under way, nor once one was cut off.
+    server.must(
+        "systemd-run --quiet --unit=holder flock /run/warder-update.lock sleep infinity \
+        && timeout 60 sh -c 'while flock -n /run/warder-update.lock true; do sleep 0.1; done'",
+    );
+    let refused = install();
+    assert!(!refused.succeeded, "{}", refused.stdout);
+    assert_eq!(refused.stderr.trim(), "warder: another update is under way");
+    server.must("systemctl stop holder");
+    server.must("touch /var/lib/warder/updating");
+    let refused = install();
+    assert!(!refused.succeeded, "{}", refused.stdout);
+    assert!(
+        refused.stderr.contains("an update was cut off"),
+        "{}",
+        refused.stderr
+    );
+    assert_eq!(
+        (installed(&server), server.main_pid()),
+        (old.clone(), pid.clone())
+    );
+    server.must("rm /var/lib/warder/updating");
+
+    let failed = install();
+    assert!(!failed.succeeded, "{}", failed.stdout);
+    assert!(
+        failed
+            .stdout
+            .contains("updating warder 0.1.0 to warder 9.0.0"),
+        "{}",
+        failed.stdout
+    );
+    assert!(
+        failed.stdout.contains("its data come back"),
+        "{}",
+        failed.stdout
+    );
+    assert_eq!(installed(&server), old);
+    assert_ne!(server.main_pid(), "0");
+    assert_eq!(server.certificate(), certificate);
+    server.must("! test -e /var/lib/warder/updating");
+}
+
+#[test]
+#[ignore = "needs Docker"]
+fn a_release_that_changes_only_the_installer_and_fails_is_not_tried_again_every_day() {
+    let server = installed_server(1);
+    let old = installed(&server);
+    put_version(&server, "latest", None, Some(&failing_installer()));
+    let daily = update_daily(&server);
+    assert!(!daily.succeeded);
+    assert!(
+        update_log(&server).contains("it broke"),
+        "{}",
+        update_log(&server)
+    );
+    assert_eq!(installed(&server), old);
+
+    let pid = server.main_pid();
+    let daily = update_daily(&server);
+    assert!(daily.succeeded, "{}", update_log(&server));
+    assert!(
+        update_log(&server).contains("failed here before, so it is not tried again"),
+        "{}",
+        update_log(&server)
+    );
+    assert_eq!(server.main_pid(), pid);
 }

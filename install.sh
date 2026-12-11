@@ -12,8 +12,8 @@
 #
 # Every day, the installed copy of this file looks for a new release and updates to it, after a backup. If the new
 # version does not start, or is not well after WARDER_WATCH seconds [default: 120], the version before and its data
-# come back, with all that the server took meanwhile, and that release is not tried again by itself. To update now,
-# also to a release that failed before:
+# come back, with all that the server took meanwhile, and that release is not tried again by itself. Running this again
+# to install another release over an installation does the same. To update now, also to a release that failed before:
 #   sudo warder update
 # To stop the daily updates:
 #   sudo systemctl disable --now warder-update.timer
@@ -41,8 +41,11 @@ DATA=/var/lib/warder
 RELEASES_FILE=$LIB/releases
 # What the installation was before an update, to go back to: the files of the release and the units.
 PREVIOUS=$LIB/previous.tar
-# The checksums of the binaries that failed in an update, which the daily update does not try again.
+# The versions of the releases that failed in an update, as their binaries say them, which the daily update does not try
+# again.
 FAILED=$LIB/failed
+# The version of the release that an update installs, which is added to those that failed if it goes back.
+INSTALLING=$LIB/installing
 # Says that an update is under way, and holds where its backup is once it is taken. While it is there, the server keeps
 # what leaves its Backlog, so that going back to the backup loses nothing that the server answered.
 UPDATING=$DATA/updating
@@ -115,10 +118,12 @@ until_it_listens() {
     done
 }
 
-# Takes the turn to update or to go back after an update, or says that another has it.
+# Takes the turn to update or to go back after an update, or says that another has it. It is held until this ends. A
+# lock needs no right to write, so an Operator who is not root takes it too.
 take_turn() {
     command -v flock >/dev/null || fail "this needs flock"
-    exec 9>"$TURN"
+    as_root test -e "$TURN" || as_root touch "$TURN"
+    exec 9<"$TURN"
     flock -n 9
 }
 
@@ -138,12 +143,14 @@ go_back() {
     if [ "$start" = yes ]; then
         as_root systemctl stop warder.service
     fi
-    failed=$(checksum "$LIB/warder")
+    # By its version, as one that changes only this file or the units fails as surely as one with another binary.
+    failed=$(as_root cat "$INSTALLING" 2>/dev/null || true)
     units=$(cat "$UNIT" "$UPDATE_UNIT" "$TIMER" "$RECOVERY_UNIT" 2>/dev/null | sha256sum)
     as_root tar --extract --absolute-names --file "$PREVIOUS"
-    if [ "$(checksum "$LIB/warder")" != "$failed" ]; then
+    if [ -n "$failed" ]; then
         printf '%s\n' "$failed" | as_root tee -a "$FAILED" >/dev/null
     fi
+    as_root rm -f "$INSTALLING"
     if [ "$(cat "$UNIT" "$UPDATE_UNIT" "$TIMER" "$RECOVERY_UNIT" 2>/dev/null | sha256sum)" != "$units" ]; then
         as_root systemctl daemon-reload
     fi
@@ -218,28 +225,41 @@ case "$releases" in
     *) fail "WARDER_RELEASES must begin with https:// or file://" ;;
 esac
 case "$releases" in *[!A-Za-z0-9._~:/+-]*) fail "WARDER_RELEASES has a character that an address does not need" ;; esac
-case "$version" in
-    latest) from=$releases/latest/download ;;
-    v[0-9]*.[0-9]*.[0-9]*) from=$releases/download/$version ;;
-    *) fail "WARDER_VERSION is latest or a version such as v1.2.0" ;;
-esac
-case "$version" in *[!A-Za-z0-9.+-]*) fail "WARDER_VERSION is latest or a version such as v1.2.0" ;; esac
+# Never a pre-release, such as v1.2.0-rc.1: the daily update follows the latest release, which could be older.
+if [ "$version" = latest ]; then
+    from=$releases/latest/download
+elif printf '%s\n' "$version" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+'; then
+    from=$releases/download/$version
+else
+    fail "WARDER_VERSION is latest or a version such as v1.2.0"
+fi
 case "$watch" in '' | *[!0-9]*) fail "WARDER_WATCH is a number of seconds" ;; esac
 # An update hands the files that it checked to the installer of the new release.
 if [ -n "${WARDER_FILES:-}" ]; then from=file://$WARDER_FILES; fi
 
 under_way=no
-if [ "$mode" = update ]; then
+# An update hands the files to the installer of the new release while it holds the turn, and that installs them.
+# Anything else that changes an installation takes the turn, as an update does.
+if [ -z "${WARDER_FILES:-}" ] && { [ "$mode" = update ] || as_root test -e "$LIB/warder"; }; then
     take_turn || fail "another update is under way"
     if as_root test -e "$UPDATING"; then
-        go_back "an update was cut off" yes
+        if [ "$mode" = update ]; then
+            go_back "an update was cut off" yes
+        else
+            fail "an update was cut off, so nothing was changed. 'sudo warder update' puts the version before it back, and then updates"
+        fi
     fi
 fi
 
-work=$(mktemp -d)
-# An update that does not finish goes back, whatever ended it.
-trap 'rm -rf "$work"; if [ "$under_way" = yes ]; then go_back "the update did not finish" yes; fi' EXIT
+# Not in /tmp, where many a server runs nothing: in the installer's own directory, where the binary runs from anyway.
+work=
+# An update that does not finish goes back, whatever ended it. A first installation that did not get far leaves nothing.
+trap 'if [ -n "$work" ]; then as_root rm -rf "$work"; as_root rmdir "$LIB" 2>/dev/null || true; fi
+if [ "$under_way" = yes ]; then go_back "the update did not finish" yes; fi' EXIT
 trap 'exit 1' HUP INT TERM
+as_root install -d -m 755 "$LIB"
+work=$(as_root mktemp -d "$LIB/staging.XXXXXXXX")
+as_root chown "$(id -u):$(id -g)" "$work"
 
 binary=warder-linux-$arch
 for name in SHA256SUMS "$binary" install.sh; do
@@ -256,6 +276,14 @@ done
 chmod 755 "$work/$binary"
 installing=$("$work/$binary" --version) || fail "the binary of the release does not run here"
 
+# Another release over an installation is installed as an update, with a backup to go back to if it fails.
+if [ "$mode" = install ] && [ -z "${WARDER_FILES:-}" ] && as_root test -e "$LIB/warder"; then
+    if [ "$(sha256sum <"$work/$binary" | cut -d ' ' -f 1)" != "$(checksum "$LIB/warder")" ] ||
+        [ "$(checksum "$work/install.sh")" != "$(checksum "$LIB/install.sh")" ]; then
+        mode=update why=asked
+    fi
+fi
+
 if [ "$mode" = update ]; then
     new=$(sha256sum <"$work/$binary" | cut -d ' ' -f 1)
     if [ "$new" = "$(checksum "$LIB/warder")" ] &&
@@ -263,7 +291,7 @@ if [ "$mode" = update ]; then
         say "$installing is installed already, so there is nothing to update."
         exit 0
     fi
-    if [ "$why" = daily ] && as_root grep -qx "$new" "$FAILED" 2>/dev/null; then
+    if [ "$why" = daily ] && as_root grep -qxF "$installing" "$FAILED" 2>/dev/null; then
         say "$installing failed here before, so it is not tried again by itself. 'sudo warder update' tries it."
         exit 0
     fi
@@ -291,6 +319,7 @@ if [ "$mode" = update ]; then
     done
     # shellcheck disable=SC2086 # The paths have no spaces.
     as_root tar --create --absolute-names --file "$PREVIOUS" $files
+    printf '%s\n' "$installing" | as_root tee "$INSTALLING" >/dev/null
     # Only now is there something to go back to.
     printf '%s\n' "$backup" | as_root tee "$UPDATING.new" >/dev/null
     as_root chown warder:warder "$UPDATING.new"
@@ -313,7 +342,7 @@ if [ "$mode" = update ]; then
     well=$(as_root "$COMMAND" status 2>&1) || fail "$installing is not well: ${well#error: }"
 
     under_way=no
-    as_root rm -f "$UPDATING"
+    as_root rm -f "$UPDATING" "$INSTALLING"
     as_root sync
     say "$installing runs, and is kept. The backup taken before it is $backup."
     exit 0

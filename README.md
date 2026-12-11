@@ -23,9 +23,9 @@ It asks for `sudo` if you are not root. There is no Docker. The installer:
 
 Then open the address at once: whoever opens it first creates the Organisation and becomes its Owner.
 
-The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0`, and `WARDER_RELEASES`, another place with releases in GitHub's layout.
+The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0` (never a pre-release, such as `v1.2.0-rc.1`), and `WARDER_RELEASES`, another place with releases in GitHub's layout.
 
-**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. Warder also updates itself, as below.
+**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. Another release is installed as an update is, below: after a backup, and the version before comes back if the new one fails. It waits while an update is under way. Warder also updates itself, as below.
 
 **Checking a release by hand.** Each release has the binaries, `install.sh`, `SHA256SUMS` with the checksum of every other file, and `THIRD-PARTY-NOTICES.txt` with the licences of the code that the binaries hold. To check the installer before you run it:
 

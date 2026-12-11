@@ -108,6 +108,8 @@ impl LinuxServer {
             "--cgroupns=private",
             "--tmpfs=/run",
             "--tmpfs=/run/lock",
+            // As on many a server, nothing in /tmp may be run.
+            "--tmpfs=/tmp:rw,noexec,nosuid,nodev",
             &format!("--network={}", started.network),
             &format!("--network-alias={HOST}"),
             &format!("--hostname={HOST}"),
