@@ -81,6 +81,24 @@ async fn a_user_sets_a_new_password_through_a_link_in_an_email() {
     dashboard.shows("Amira Khan");
 }
 
+/// Someone else's guesses can make a User wait to sign in. A new password lets them in at once.
+#[tokio::test]
+async fn a_new_password_ends_the_wait_after_wrong_ones() {
+    let mut mail = MailServer::start();
+    let server = TestServer::start_with_mail(&mail).await;
+    set_up(&server).await;
+    for _ in 0..10 {
+        assert_eq!(sign_in(&server, AMIRA, "a guess").await.status, 422);
+    }
+    assert_eq!(sign_in(&server, AMIRA, PASSWORD).await.status, 429);
+
+    ask(&server, AMIRA).await.shows("Check your email");
+    use_link(&server, &mail.next().await).await;
+    sign_in(&server, AMIRA, NEW_PASSWORD)
+        .await
+        .shows("Amira Khan");
+}
+
 #[track_caller]
 fn has_ended(page: &Page) {
     assert_eq!(page.status, 410, "{}", page.html);

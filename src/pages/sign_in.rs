@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     links::{Link, Links},
-    people::GavePassword,
+    people::SigningIn,
 };
 
 #[derive(Default, Deserialize)]
@@ -44,6 +44,10 @@ enum Why {
     /// The code for 2FA came too late.
     Again,
     WrongPassword,
+    /// There were too many wrong passwords for the address, so this one was not looked at.
+    TooManyWrong,
+    /// Too many were signing in at once.
+    Busy,
 }
 
 #[derive(Default, Deserialize)]
@@ -128,13 +132,15 @@ pub async fn submit(
     let password = std::mem::take(&mut fields.password);
     let signed_in = app.people.sign_in(&fields.email, password, &visit.token);
     match signed_in.await? {
-        None => draw(&app, &visit, &fields, Why::WrongPassword).await,
-        Some(GavePassword::SignedIn(token)) => {
+        SigningIn::Wrong => draw(&app, &visit, &fields, Why::WrongPassword).await,
+        SigningIn::TooManyWrong => draw(&app, &visit, &fields, Why::TooManyWrong).await,
+        SigningIn::Busy => draw(&app, &visit, &fields, Why::Busy).await,
+        SigningIn::SignedIn(token) => {
             let mut response = redirect(&visit.link_back(&fields.next));
             start_session(&app.links, &mut response, &token);
             Ok(response)
         }
-        Some(GavePassword::NeedsCode(token)) => {
+        SigningIn::NeedsCode(token) => {
             let mut response = redirect(&sign_in_code::then(&app.links, &fields.next));
             replace_token(&app.links, &mut response, &token);
             Ok(response)
@@ -151,8 +157,23 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
             None => return Ok(redirect(&app.links.of_installation("/setup"))),
         },
     };
-    let was_wrong = why == Why::WrongPassword;
-    let problem = was_wrong.then_some("Email or password is wrong.");
+    let (problem, status) = match why {
+        Why::WrongPassword => (
+            Some("Email or password is wrong."),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        Why::TooManyWrong => (
+            Some(
+                "There were too many wrong passwords for this email address. Try again in a few minutes.",
+            ),
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        Why::Busy => (
+            Some("Many are signing in at once. Try again in a moment."),
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        _ => (None, StatusCode::OK),
+    };
     let form = SignInForm {
         visit,
         next: &typed.next,
@@ -166,11 +187,6 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
         ]),
     };
     let page = frames::split(visit, "Sign in", &intro, &form)?;
-    let status = if was_wrong {
-        StatusCode::UNPROCESSABLE_ENTITY
-    } else {
-        StatusCode::OK
-    };
     Ok((status, page).into_response())
 }
 

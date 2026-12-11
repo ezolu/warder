@@ -21,6 +21,7 @@ use url::form_urlencoded;
 use super::{
     People, Token, User,
     account::{AccountError, Holder, ProofError, Typed, Unproved},
+    guesses::{Guess, Guesses, Steps},
 };
 use crate::storage::{self, timestamp};
 
@@ -152,60 +153,23 @@ impl HalfSignedIn {
     }
 }
 
-/// How many wrong codes from an app were tried for each User since the last right one. After 5 there is a wait of a
-/// minute, and after each further one it is twice as long, up to an hour. That leaves guessing a chance of about 1 in 10,000
-/// in a day. They are in memory: only someone who can restart Warder can clear them.
-#[derive(Clone, Default)]
-pub(super) struct Guesses(Arc<Mutex<HashMap<i64, Tried>>>);
-
-struct Tried {
-    wrong: u32,
-    last: Timestamp,
-    wait_until: Timestamp,
-}
-
-const FREE_GUESSES: u32 = 5;
-const FIRST_WAIT: Duration = Duration::from_secs(60);
-const LONGEST_WAIT: Duration = Duration::from_secs(60 * 60);
-const FORGOTTEN_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
-
-impl Guesses {
-    /// Counts a code as wrong, before anyone looks whether it is, so that many that come at once are all counted.
-    /// Returns `false` if it must not be looked at.
-    fn count(&self, user: i64, email: &str, now: Timestamp) -> bool {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.retain(|_, tried| tried.last + FORGOTTEN_AFTER > now);
-        let tried = all.entry(user).or_insert(Tried {
-            wrong: 0,
-            last: now,
-            wait_until: now,
-        });
-        if tried.wait_until > now {
-            return false;
-        }
-        tried.wrong += 1;
-        tried.last = now;
-        if let Some(further) = tried.wrong.checked_sub(FREE_GUESSES) {
-            let wait = FIRST_WAIT.saturating_mul(2_u32.saturating_pow(further));
-            tried.wait_until = now + wait.min(LONGEST_WAIT);
-            let wrong = tried.wrong;
-            tracing::warn!(email, wrong, "many codes for 2FA were tried");
-        }
-        true
-    }
-
-    fn forget(&self, user: i64) {
-        let mut all = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        all.remove(&user);
-    }
-}
+/// How many wrong codes from an app may be tried for each User since the last right one. After 5 there is a wait of a
+/// minute, and after each further one it is twice as long, up to an hour. That leaves guessing a chance of about 1 in
+/// 10,000 in a day.
+pub(super) const CODES: Steps = Steps {
+    free: 5,
+    first: Duration::from_secs(60),
+    longest: Duration::from_secs(60 * 60),
+    // One for each User at most.
+    room: usize::MAX,
+};
 
 /// A code that someone typed, from their app or a recovery code.
 pub(super) struct TypedCode {
     /// Without what people put between the parts.
     text: String,
     now: Timestamp,
-    guesses: Guesses,
+    guesses: Guesses<i64>,
 }
 
 impl TypedCode {
@@ -235,8 +199,12 @@ impl TypedCode {
         if !is_from_app(&self.text) {
             return wrong;
         }
-        if !self.guesses.count(user, &email, self.now) {
-            return Err(ProofError::Unproved(Unproved::TooManyCodes));
+        match self.guesses.count(&user, self.now) {
+            Guess::Wait => return Err(ProofError::Unproved(Unproved::TooManyCodes)),
+            Guess::LookAndWarn(wrong) => {
+                tracing::warn!(email, wrong, "many codes for 2FA were tried")
+            }
+            Guess::Look => {}
         }
         let Some(step) = key.step_of(&self.text, self.now) else {
             return wrong;
@@ -246,7 +214,7 @@ impl TypedCode {
         }
         let sql = "UPDATE two_factor SET last_step = ?2 WHERE user_id = ?1";
         transaction.execute(sql, (user, step))?;
-        self.guesses.forget(user);
+        self.guesses.forget(&user);
         Ok(true)
     }
 }
@@ -359,7 +327,7 @@ impl People {
             let sql = "DELETE FROM sessions WHERE user_id = ?1 AND token_hash <> ?2";
             transaction.execute(sql, (user, token))?;
             // Those were for another app.
-            guesses.forget(user);
+            guesses.forget(&user);
             Ok::<_, AccountError>(Some((codes, email)))
         };
         let Some((codes, email)) = self.write(turn_on).await? else {

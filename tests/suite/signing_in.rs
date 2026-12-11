@@ -184,6 +184,93 @@ async fn a_wrong_password_and_an_unknown_address_get_the_same_answer() {
     }
 }
 
+/// Sends `password` for `email` from the page to sign in.
+async fn try_password(browser: &mut Browser, page: &Page, email: &str, password: &str) -> Page {
+    let fields = [("email", email), ("password", password)];
+    browser.submit(page, "Sign in", &fields).await
+}
+
+#[track_caller]
+fn waits(page: &Page, email: &str) {
+    assert_eq!(page.status, 429, "{}", page.html);
+    let said = "There were too many wrong passwords for this email address.";
+    assert!(page.html.contains(said), "{}", page.html);
+    assert_eq!(page.field("email").attributes["value"], email);
+}
+
+#[track_caller]
+fn is_wrong(page: &Page) {
+    assert_eq!(page.status, 422, "{}", page.html);
+    assert!(page.html.contains("Email or password is wrong."));
+}
+
+/// Guessing is slowed down for each address, the same whether a User has it or not, so the wait says nothing of who has
+/// an account.
+#[tokio::test]
+async fn wrong_passwords_for_an_address_make_it_wait() {
+    let server = TestServer::start().await;
+    set_up(&server).await;
+    let mut browser = Browser::new(&server);
+    let page = browser.open("/sign-in").await;
+    let minute = Duration::from_secs(60);
+
+    for email in ["amira@example.com", "nobody@example.com"] {
+        for _ in 0..10 {
+            is_wrong(&try_password(&mut browser, &page, email, "a guess").await);
+        }
+        // Not even the right one is looked at now, however it is written.
+        waits(
+            &try_password(&mut browser, &page, email, PASSWORD).await,
+            email,
+        );
+        let shouted = email.to_uppercase();
+        waits(
+            &try_password(&mut browser, &page, &shouted, PASSWORD).await,
+            &shouted,
+        );
+    }
+    // Other addresses do not wait.
+    is_wrong(&try_password(&mut browser, &page, "colin@example.com", "a guess").await);
+
+    server.clock.advance(minute - Duration::from_secs(1));
+    let amira = "amira@example.com";
+    waits(
+        &try_password(&mut browser, &page, amira, PASSWORD).await,
+        amira,
+    );
+    server.clock.advance(Duration::from_secs(1));
+    let signed_in = try_password(&mut browser, &page, amira, PASSWORD).await;
+    assert_eq!(signed_in.address, "/");
+
+    // One more wrong one, and the wait is twice as long.
+    let mut browser = Browser::new(&server);
+    let page = browser.open("/sign-in").await;
+    let nobody = "nobody@example.com";
+    is_wrong(&try_password(&mut browser, &page, nobody, "a guess").await);
+    waits(
+        &try_password(&mut browser, &page, nobody, "a guess").await,
+        nobody,
+    );
+    server.clock.advance(minute);
+    waits(
+        &try_password(&mut browser, &page, nobody, "a guess").await,
+        nobody,
+    );
+    server.clock.advance(minute);
+    is_wrong(&try_password(&mut browser, &page, nobody, "a guess").await);
+
+    // The right password starts the count again.
+    let mut other = Browser::new(&server);
+    let page = other.open("/sign-in").await;
+    for _ in 0..10 {
+        is_wrong(&try_password(&mut other, &page, amira, "a guess").await);
+    }
+    waits(
+        &try_password(&mut other, &page, amira, "a guess").await,
+        amira,
+    );
+}
+
 #[tokio::test]
 async fn a_session_ends_after_seven_days() {
     let server = TestServer::start().await;

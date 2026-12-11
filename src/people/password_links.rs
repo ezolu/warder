@@ -8,7 +8,7 @@ use std::time::Duration;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 
 use super::{
-    People, Role, Token, account::replace_password, normal_email, password_problem,
+    Address, People, Role, Token, account::replace_password, normal_email, password_problem,
     two_factor::turn_off,
 };
 use crate::storage;
@@ -176,6 +176,8 @@ impl People {
             Ok::<_, SetPasswordError>((token, found, became_owner))
         };
         let (token, found, became_owner) = self.write(change).await?;
+        // Whoever guessed the old one made the User wait for nothing.
+        self.wrong_passwords.forget(&Address::of(&found.email));
         let (email, purpose) = (found.email, found.purpose.stored());
         tracing::info!(
             email,

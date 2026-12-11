@@ -19,6 +19,7 @@ macro_rules! from_storage {
 
 mod account;
 mod address_changes;
+mod guesses;
 mod invitations;
 mod members;
 mod organisations;
@@ -32,6 +33,7 @@ use std::{sync::Arc, time::Duration};
 
 use jiff::Timestamp;
 use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
+use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 pub use self::{
@@ -45,15 +47,16 @@ pub use self::{
     token::{Token, hex},
     two_factor::{CodeError, Key, RECOVERY_CODES, TwoFactor},
 };
+use self::{
+    guesses::{Guess, Guesses, Steps},
+    password::Passwords,
+    sending::UnderWay,
+    two_factor::{CODES, HalfSignedIn},
+};
 pub(crate) use self::{
     invitations::{Which, accept, note_made, offers_to},
     organisations::{checked_name, create_organisation, create_user},
     two_factor::turn_off,
-};
-use self::{
-    password::Passwords,
-    sending::UnderWay,
-    two_factor::{Guesses, HalfSignedIn},
 };
 use crate::{
     Clock,
@@ -206,15 +209,52 @@ pub struct People {
     changes: Arc<watch::Sender<u64>>,
     under_way: UnderWay,
     half_signed_in: HalfSignedIn,
-    guesses: Guesses,
+    /// Wrong codes from apps, for each User.
+    guesses: Guesses<i64>,
+    /// Wrong passwords, for each email address that someone tried to sign in with.
+    wrong_passwords: Guesses<Address>,
     extension: Arc<dyn Extension>,
 }
 
-/// What the right password leads to. The token takes the place of the browser's.
-pub enum GavePassword {
+/// What came of an attempt to sign in.
+pub enum SigningIn {
+    /// The token takes the place of the browser's.
     SignedIn(Token),
-    /// They use 2FA, and [`People::sign_in_with_code`] has to follow. Until then the token opens nothing.
+    /// They use 2FA, and [`People::sign_in_with_code`] has to follow. Until then the token, which takes the place of the
+    /// browser's, opens nothing.
     NeedsCode(Token),
+    /// The email address or the password is wrong.
+    Wrong,
+    /// There were so many wrong passwords for the email address that this one was not looked at.
+    TooManyWrong,
+    /// So many were signing in at once that this one was not looked at.
+    Busy,
+}
+
+/// How many wrong passwords may be tried for an email address, whether or not a User has it, since the last right one.
+/// After 10 there is a wait of a minute, and after each further one it is twice as long, up to a quarter of an hour: about
+/// a hundred guesses in a day. The wait is short so that whoever makes a User wait by guessing does not shut them out for
+/// long, and a new password through a link ends it at once.
+const PASSWORDS: Steps = Steps {
+    free: 10,
+    first: Duration::from_secs(60),
+    longest: Duration::from_secs(15 * 60),
+    // About 7 MB at most. Anyone can try any address, but each that is counted costs them a hash.
+    room: 100_000,
+};
+
+/// An email address, as [`PASSWORDS`] counts it: a hash of the one that was typed, written as Warder stores it, so that
+/// the count takes the same room for any.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Address([u8; 16]);
+
+impl Address {
+    fn of(email: &str) -> Self {
+        let hash = Sha256::digest(normal_email(email).as_bytes());
+        let mut first = [0; 16];
+        first.copy_from_slice(&hash[..16]);
+        Self(first)
+    }
 }
 
 impl People {
@@ -227,7 +267,8 @@ impl People {
             changes: Arc::default(),
             under_way: UnderWay::default(),
             half_signed_in: HalfSignedIn::default(),
-            guesses: Guesses::default(),
+            guesses: Guesses::new(&CODES),
+            wrong_passwords: Guesses::new(&PASSWORDS),
             extension,
         }
     }
@@ -317,7 +358,7 @@ impl People {
         self.write(create).await
     }
 
-    /// Signs a User in, or asks for a code if they use 2FA. Returns `None` if the email address or the password is wrong.
+    /// Signs a User in, or asks for a code if they use 2FA.
     ///
     /// `previous` is the browser's token until now.
     pub async fn sign_in(
@@ -325,9 +366,24 @@ impl People {
         email: &str,
         password: String,
         previous: &Token,
-    ) -> Result<Option<GavePassword>, storage::Error> {
+    ) -> Result<SigningIn, storage::Error> {
         if password.len() > LONGEST_PASSWORD {
-            return Ok(None);
+            return Ok(SigningIn::Wrong);
+        }
+        // Both before the password is hashed, so that neither a flood nor a wait costs a hash.
+        let Some(place) = self.passwords.place_for_anyone() else {
+            return Ok(SigningIn::Busy);
+        };
+        let address = Address::of(email);
+        match self.wrong_passwords.count(&address, self.clock.now()) {
+            Guess::Wait => return Ok(SigningIn::TooManyWrong),
+            Guess::LookAndWarn(wrong) => {
+                tracing::warn!(
+                    wrong,
+                    "many wrong passwords were tried for one email address"
+                );
+            }
+            Guess::Look => {}
         }
         let email = normal_email(email);
         let find = move |transaction: &Transaction<'_>| {
@@ -337,8 +393,9 @@ impl People {
         };
         let (user, stored) = self.storage.read(find).await?.unzip();
         let is_right = self.passwords.is_right(password, stored.clone()).await;
+        drop(place);
         let (Some(user), Some(checked), true) = (user, stored, is_right) else {
-            return Ok(None);
+            return Ok(SigningIn::Wrong);
         };
         let sign_in = self.sign_in_to(previous);
         let (half_signed_in, now) = (self.half_signed_in.clone(), self.clock.now());
@@ -352,17 +409,21 @@ impl People {
                 |row| row.get(0),
             );
             Ok::<_, storage::Error>(match found.optional()? {
-                None => None,
-                Some(false) => Some(GavePassword::SignedIn(sign_in(transaction, user)?)),
+                None => SigningIn::Wrong,
+                Some(false) => SigningIn::SignedIn(sign_in(transaction, user)?),
                 Some(true) => {
                     let sql = "DELETE FROM sessions WHERE token_hash = ?1";
                     transaction.execute(sql, [previous])?;
                     let token = half_signed_in.add(user, checked, now);
-                    Some(GavePassword::NeedsCode(token))
+                    SigningIn::NeedsCode(token)
                 }
             })
         };
-        self.write(start).await
+        let signing_in = self.write(start).await?;
+        if !matches!(signing_in, SigningIn::Wrong) {
+            self.wrong_passwords.forget(&address);
+        }
+        Ok(signing_in)
     }
 
     /// What starts a session for a User, as part of a write. It ends the one `previous` had, and
