@@ -1,5 +1,7 @@
 //! What no page shows: that a search has the indexes it needs, and how it can be stored.
 
+use std::{fs, path::Path};
+
 use rusqlite::{Connection, Params, Transaction};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -13,7 +15,7 @@ use crate::{
 const NOW: &str = "2030-01-01T12:00:00Z";
 
 struct Shop {
-    _data_dir: TempDir,
+    data_dir: TempDir,
     storage: Storage,
     dictionaries: Dictionaries,
     file: LogFile,
@@ -31,7 +33,7 @@ impl Shop {
         };
         storage.write(add_project).await.unwrap();
         Self {
-            _data_dir: data_dir,
+            data_dir,
             dictionaries: Dictionaries::new(&storage),
             storage,
             file: LogFile {
@@ -280,4 +282,40 @@ async fn a_day_of_long_logs_still_gives_the_next_a_dictionary_of_its_own() {
         kept.unwrap().unwrap()
     };
     assert_ne!(dictionary("2030-01-01"), dictionary("2029-12-31"));
+}
+
+/// Leaves at `path` what a power cut leaves of a new day of Logs while the writer turns it to WAL: a first page,
+/// and the journal beside it that SQLite rolls back before anyone reads the file. Only a connection that can write
+/// may roll it back.
+fn cut_short(path: &Path) {
+    let scratch = tempfile::tempdir().unwrap();
+    let creating = scratch.path().join("creating.sqlite3");
+    let writer = Connection::open(&creating).unwrap();
+    // So small that what is written goes to the file before the commit, which never comes.
+    writer.pragma_update(None, "cache_size", 1).unwrap();
+    let sql = "BEGIN; CREATE TABLE started (x); INSERT INTO started VALUES (zeroblob(100000));";
+    writer.execute_batch(sql).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::copy(&creating, path).unwrap();
+    let mut journal = path.as_os_str().to_owned();
+    journal.push("-journal");
+    fs::copy(scratch.path().join("creating.sqlite3-journal"), journal).unwrap();
+}
+
+#[tokio::test]
+async fn logs_are_stored_after_a_restart_in_a_day_whose_file_a_power_cut_left_half_created() {
+    let mut shop = Shop::open().await;
+    shop.storage.close().await;
+    let path = shop.data_dir.path().join("logs/p1-d2030-01-01.sqlite3");
+    cut_short(&path);
+
+    let clock = ManualClock::new(NOW.parse().unwrap()).clock();
+    shop.storage = Storage::open(shop.data_dir.path(), &clock).unwrap();
+    shop.dictionaries = Dictionaries::new(&shop.storage);
+    shop.store(&[log(1, "Paid after the power cut", &json!({}))])
+        .await;
+    let count = |file: &Transaction<'_>| {
+        Ok(file.query_row("SELECT count(*) FROM logs", [], |row| row.get::<_, i64>(0))?)
+    };
+    assert_eq!(shop.read(count), 1);
 }

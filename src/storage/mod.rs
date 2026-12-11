@@ -216,6 +216,7 @@ impl Storage {
         let lock = lock(data_dir)?;
         restoring::finish(data_dir)?;
         let log_files = LogFiles::new(data_dir);
+        log_files.roll_back_unfinished()?;
 
         let path = data_dir.join(MAIN);
         let mut main = open_writable(&path)?;

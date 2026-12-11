@@ -16,7 +16,7 @@ use std::{
 };
 
 use jiff::{SignedDuration, Timestamp, civil::Date, tz::Offset};
-use rusqlite::{Connection, ErrorCode, Transaction};
+use rusqlite::{Connection, ErrorCode, OpenFlags, Transaction};
 
 use super::{Error, MAIN, file_error, migrations, open_read_only, open_writable, snapshot::Pins};
 use crate::Clock;
@@ -233,6 +233,39 @@ impl LogFiles {
         File::open(&self.0)
             .and_then(|directory| directory.sync_all())
             .map_err(file_error(&self.0))
+    }
+
+    /// Rolls back each file that Warder stopped writing to halfway, with SQLite's journal still beside it. That is
+    /// left when it stops while it turns a new file to WAL. Until the file is rolled back, a read-only connection
+    /// cannot read it, and processing, which reads its dictionary before the writer opens it, would fail on it
+    /// every time. Nothing may have them open yet. This blocks.
+    pub(super) fn roll_back_unfinished(&self) -> Result<(), Error> {
+        let files = match fs::read_dir(&self.0) {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(file_error(&self.0)(error)),
+        };
+        for file in files {
+            let file = file.map_err(file_error(&self.0))?;
+            let name = file.file_name();
+            let Some(database) = name.to_str().and_then(|name| name.strip_suffix("-journal"))
+            else {
+                continue;
+            };
+            let path = self.0.join(database);
+            if named(database).is_none() || !fs::exists(&path).map_err(file_error(&path))? {
+                continue;
+            }
+            // The first read rolls it back, and takes the journal away.
+            let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+            let rolled_back = Connection::open_with_flags(&path, flags)
+                .and_then(|connection| version(&connection));
+            if let Err(error) = rolled_back {
+                // The rest of the Logs can do without it.
+                tracing::error!(%error, file = %path.display(), "a day of Logs could not be rolled back");
+            }
+        }
+        Ok(())
     }
 
     fn connect(&self, file: LogFile) -> Result<Option<Connection>, Error> {
