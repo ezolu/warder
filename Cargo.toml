@@ -1,0 +1,72 @@
+[package]
+name = "warder"
+version = "0.1.0"
+description = "Self-hosted error tracking for applications that use Sentry's SDKs"
+edition = "2024"
+rust-version = "1.100"
+license = "FSL-1.1-MIT"
+repository = "https://github.com/ezolu/warder"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+strip = "symbols"
+
+# Argon2 is slow by design, and without this it is many times slower still.
+[profile.dev.package]
+argon2 = { opt-level = 3 }
+blake2 = { opt-level = 3 }
+# So are the bodies that tests compress to see how far they may expand.
+brotli = { opt-level = 3 }
+brotli-decompressor = { opt-level = 3 }
+miniz_oxide = { opt-level = 3 }
+# And Logs, which are compressed one by one.
+zstd-sys = { opt-level = 3 }
+
+[dependencies]
+argon2 = "0.6.0"
+askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
+async-compression = { version = "0.4.54", features = ["brotli", "gzip", "tokio", "zlib"] }
+aws-lc-rs = { version = "1.19.0", default-features = false, features = ["aws-lc-sys"] }
+axum = { version = "0.8.9", default-features = false, features = ["form", "http1", "json", "query", "tokio"] }
+clap = { version = "4.6.10", features = ["derive", "env"] }
+data-encoding = "2.11.1"
+flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false }
+getrandom = "0.4.4"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["client", "http1"] }
+hyper-util = { version = "0.1.21", features = ["tokio"] }
+instant-acme = { version = "0.8.6", default-features = false, features = ["aws-lc-rs", "time", "x509-parser"] }
+jiff = { version = "1.1.0", default-features = false, features = ["std", "tzdb-bundle-always"] }
+lettre = { version = "0.11.25", default-features = false, features = ["builder", "smtp-transport", "tokio1-rustls", "aws-lc-rs", "rustls-native-certs"] }
+percent-encoding = "2.3.2"
+qrcodegen = "1.8.0"
+rcgen = { version = "0.14.10", default-features = false, features = ["aws_lc_rs", "pem"] }
+rusqlite = { version = "0.43.0", features = ["backup", "bundled", "functions", "hooks"] }
+rustix = { version = "1.1.6", features = ["fs"] }
+rustls-native-certs = "0.8.5"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"
+subtle = "2.6.1"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["aws_lc_rs", "tls12"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json"] }
+url = "2.5.9"
+x509-parser = { version = "0.18.1", default-features = false }
+zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
+
+[dev-dependencies]
+mail-parser = { version = "1.0.4", default-features = false }
+pem = "4.0.0"
+reqwest = { version = "0.13.5", default-features = false }
+rqrr = { version = "0.11.0", default-features = false }
+rustix = { version = "1.1.6", features = ["process", "system"] }
+standardwebhooks = "1.4.2"
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["process"] }

@@ -1,0 +1,122 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "6081",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64057",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740868, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "4236",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64057",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740868, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "2044",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64057",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740868, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "2050",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64057",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740868, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "6769",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64066",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740869, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "154",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64066",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740869, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "gzip",
+      "content-length": "2592",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64066",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740869, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip;q=1.0,deflate;q=0.6,identity;q=0.3",
+      "content-encoding": "",
+      "content-length": "590",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:64066",
+      "user-agent": "sentry-ruby/7.3.0",
+      "x-sentry-auth": "Sentry sentry_version=7, sentry_timestamp=1796740869, sentry_key=11111111111111111111111111111111, sentry_client=sentry-ruby/7.3.0"
+    }
+  }
+]

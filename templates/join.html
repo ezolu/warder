@@ -1,0 +1,30 @@
+{%- if let Some(with_user) = with_user %}
+{%- if with_user.is_signed_in %}
+<form class="stack" method="post" action="{{ address }}">
+{{ visit.form_token() }}
+<p>You join with your sign-in as {{ with_user.email }}.</p>
+<button>Join {{ organisation }}</button>
+</form>
+{%- else if let Some(other) = with_user.signed_in_as %}
+<form class="stack" method="post" action="{{ visit.links.of_installation("/sign-out") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="next" value="{{ with_user.here }}">
+<p>This Invitation is for {{ with_user.email }}, and you are signed in as {{ other }}. Switch User to join: you are signed out, and come back here once you have signed in as {{ with_user.email }}.</p>
+<div><button>Switch to {{ with_user.email }}</button></div>
+</form>
+{%- else %}
+<div class="stack">
+<p>{{ with_user.email }} has a sign-in here already. Sign in with it to join.</p>
+<p><a class="btn" href="{{ with_user.sign_in }}">Sign in as {{ with_user.email }}</a></p>
+</div>
+{%- endif %}
+{%- else %}
+<form class="stack" method="post" action="{{ address }}">
+{{ visit.form_token() }}
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button>Join {{ organisation }}</button>
+</form>
+{%- endif %}
+<p class="help">This Invitation expires {{ self::date(expires_at) }}.</p>

@@ -1,0 +1,23 @@
+{%- if after_reset %}
+<p class="banner" data-variant="success" role="status"><b>Password changed.</b> You were signed out everywhere. Sign in with the new one.</p>
+{%- endif %}
+{%- if after_leaving %}
+<p class="banner" data-variant="success" role="status"><b>You have left.</b> Your sign-in was deleted. To come back, ask an Owner or Admin for an Invitation.</p>
+{%- endif %}
+{%- if is_again %}
+<p class="banner" data-variant="info" role="status"><b>Start again with your password.</b> The code has to follow within 10 minutes.</p>
+{%- endif %}
+<form class="stack" method="post" action="{{ visit.links.of_installation("/sign-in") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="next" value="{{ next }}">
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button>Sign in</button>
+</form>
+{%- if can_reset %}
+<p class="help"><a href="{{ visit.links.forgot_password() }}">Forgot your password?</a></p>
+{%- else %}
+{% include "partials/recover.html" %}
+{%- endif %}{% for link in visit.places().sign_in_links %}
+<p class="help"><a href="{{ link.href }}">{{ link.label }}</a></p>{% endfor %}

@@ -1,0 +1,34 @@
+<p><a href="{{ self.to(PAGE) }}">Back to Cron Monitors</a></p>
+<header class="page-header"><h1>New Cron Monitor</h1></header>
+<div class="cron-monitor">
+<form class="stack" method="post" action="{{ self.to(PAGE) }}">
+{{ visit.form_token() }}
+<div class="cron-fields">
+{{ fields.draw(Input::Slug) }}
+{{ fields.draw(Input::Name) }}
+</div>
+<h2>Schedule</h2>
+{% include "cron_monitors/schedule.html" %}
+<h2>When a run is a failure</h2>
+<div class="cron-fields">
+{{ fields.draw(Input::MayStartLate) }}
+{{ fields.draw(Input::MayTake) }}
+</div>
+<h2>Issues</h2>
+<div class="cron-fields">
+{{ fields.draw(Input::FailuresToOpen) }}
+{{ fields.draw(Input::SuccessesToResolve) }}
+</div>
+<div><button>Create Cron Monitor</button></div>
+</form>
+<div class="stack">
+<section class="panel" aria-labelledby="from-code">
+<h2 id="from-code">From your code instead</h2>
+<p class="muted">If the job’s Sentry SDK sends its schedule, you need not do this: the Cron Monitor appears at the job’s first run.</p>
+</section>
+<section class="panel" aria-labelledby="next">
+<h2 id="next">What happens next</h2>
+<p class="muted">You get an address for the job to call. Nothing is reported missed until it has checked in once.</p>
+</section>
+</div>
+</div>

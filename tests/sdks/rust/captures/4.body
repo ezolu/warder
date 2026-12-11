@@ -1,0 +1,3 @@
+{}
+{"type":"check_in","length":268}
+{"check_in_id":"7ebc08edb3d44cb0a014aa63b4402f53","monitor_slug":"send-invoices","status":"ok","environment":"staging","duration":1.5,"monitor_config":{"schedule":{"type":"crontab","value":"*/5 * * * *"},"checkin_margin":2,"max_runtime":10,"timezone":"Europe/London"}}

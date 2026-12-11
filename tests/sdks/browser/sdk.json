@@ -1,0 +1,8 @@
+{
+  "name": "sentry.javascript.browser",
+  "version": "11.23.0",
+  "title": "Error: order 17 has no price",
+  "logs": true,
+  "check_ins": false,
+  "snippet": "JavaScript"
+}

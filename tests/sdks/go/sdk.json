@@ -1,0 +1,9 @@
+{
+  "name": "sentry.go",
+  "version": "0.50.0",
+  "title": "main.PriceError: order 17 has no price",
+  "logs": true,
+  "check_ins": true,
+  "cannot_stop": ["attachment"],
+  "snippet": "Go"
+}

@@ -1,0 +1,255 @@
+{%- import "issues/frame.html" as frames -%}
+{%- macro facts(facts) %}
+{%- if !facts.shown.is_empty() %}
+<dl class="facts values">
+{%- for fact in facts.shown %}
+<dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
+{%- endfor %}
+</dl>
+{%- endif %}
+{%- call left_out(facts.left_out, "value is", "values are") %}{% endcall %}
+{%- endmacro %}
+
+{%- macro left_out(count, one, more) %}
+{%- if count > 0 %}
+<p class="help">{{ self.count(count) }} more {% if count == 1 %}{{ one }}{% else %}{{ more }}{% endif %} only in the payload.</p>
+{%- endif %}
+{%- endmacro %}
+
+{%- macro section(id, title, section) %}
+{%- if !section.is_empty() %}
+<section class="stack" aria-labelledby="{{ id }}">
+<h3 id="{{ id }}">{{ title }}</h3>
+{%- for group in section.groups %}
+{%- if let Some(name) = group.name %}
+<h4>{{ name }}</h4>
+{%- endif %}
+{%- call facts(group.facts) %}{% endcall %}
+{%- endfor %}
+{%- call left_out(section.left_out, "group is", "groups are") %}{% endcall %}
+</section>
+{%- endif %}
+{%- endmacro %}
+
+{%- macro crumbs(crumbs) %}
+<ol class="crumbs">
+{%- for crumb in crumbs.iter() %}
+<li>
+<p class="crumb-head">
+{%- if let Some((time, shown)) = crumb.time %}<time datetime="{{ time }}">{{ shown }}</time>{% endif %}
+{%- if let Some(category) = crumb.category %} <span>{{ category }}</span>{% endif %}
+{%- if let Some(level) = crumb.level %} <span class="badge"{% if let Some(variant) = crumb.variant() %} data-variant="{{ variant }}"{% endif %}>{{ level }}</span>{% endif %}</p>
+{%- if let Some(message) = crumb.message %}
+<p class="value">{{ message }}</p>
+{%- endif %}
+{%- call facts(crumb.data) %}{% endcall %}
+</li>
+{%- endfor %}
+</ol>
+{%- endmacro -%}
+
+<p><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}">{{ project.name }} Issues</a></p>
+<header class="page-header">
+<div>
+<h1>{{ issue.title }}</h1>
+<p class="muted"><b>{{ issue.events() }}</b> · <span class="issue-state">{{ issue.status.state().shown() }}</span> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %} · <a href="#history">History</a>{% if self.has_trace() %} · <a href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
+</div>
+</header>
+{{ actions }}
+{%- if let Some(about) = about %}
+{{ about }}
+{%- endif %}
+{%- if let Some(open) = open %}
+{%- let event = open.event %}
+<header class="event-header">
+<div>
+<h2>{% if is_latest %}Latest Event{% else %}Event{% endif %}</h2>
+<p class="muted truncate">{{ self::date(event.happened_at) }}{% if let Some(environment) = event.environment %} · {{ environment }}{% endif %}{% if let Some(release) = event.release %} · {{ release }}{% endif %}</p>
+</div>
+<nav class="steps" aria-label="Events of this Issue">
+{%- for (name, id) in open.steps.named() %}
+{%- if let Some(id) = id %}
+<a class="btn" data-variant="secondary" href="{{ self.event_link(id) }}">{{ name }}</a>
+{%- else %}
+<span class="btn" data-variant="secondary" aria-disabled="true">{{ name }}</span>
+{%- endif %}
+{%- endfor %}
+</nav>
+</header>
+{#- Beside what led to the error stands what it happened to, and the Logs. Those come last, as they can take a
+    second: the browser shows everything else before it has them. -#}
+<div class="event-page">
+<div class="event">
+<div class="event-main">
+{%- if let Some(carried) = carried %}
+{%- if let Some(message) = carried.message %}
+<section class="stack" aria-labelledby="message">
+<h3 id="message">Message</h3>
+<p class="value">{{ message }}</p>
+</section>
+{%- endif %}
+{%- let stacks = carried.stacks %}
+{%- if !stacks.exceptions.is_empty() %}
+<section class="stack" aria-labelledby="stack">
+<div class="stack-header">
+<h3 id="stack">Stack trace</h3>
+{%- if stacks.is_mixed || !asked.frames.is_empty() %}
+<nav class="segmented" aria-label="Frames">
+<a href="{{ self.frames_link(event.id, "") }}"{% if asked.frames.is_empty() %} aria-current="true"{% endif %}>All frames</a>
+<a href="{{ self.frames_link(event.id, OWN) }}"{% if !asked.frames.is_empty() %} aria-current="true"{% endif %}>Only own code</a>
+</nav>
+{%- endif %}
+</div>
+{%- for exception in stacks.exceptions %}
+<div class="exception">
+{%- if let Some(relation) = exception.relation %}
+<p class="help">{{ relation }}</p>
+{%- endif %}
+{%- if let Some(kind) = exception.kind %}
+<h4>{{ kind }}{% if exception.is_unhandled %} <span class="badge" data-variant="destructive">Unhandled</span>{% endif %}</h4>
+{%- endif %}
+{%- if let Some(value) = exception.value %}
+<p class="value">{{ value }}</p>
+{%- endif %}
+{%- if exception.is_foreign %}
+<p class="help">None of its frames is in the application’s own code.</p>
+{%- endif %}
+{%- if !exception.frames.is_empty() %}
+<ol class="frames">
+{%- for frame in exception.frames %}
+<li>
+{%- if frame.has_more() %}
+<details{% if frame.is_open %} open{% endif %}>
+<summary class="frame">{{ visit.icon("chevron-right") }}{% call frames::head(frame) %}{% endcall %}</summary>
+{%- if !frame.lines.is_empty() %}
+{%- call frames::source(frame) %}{% endcall %}
+{%- call left_out(frame.lines_left_out, "line is", "lines are") %}{% endcall %}
+{%- endif %}
+{%- if !frame.facts.is_empty() %}
+<dl class="facts values">
+{%- for fact in frame.facts %}
+<dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
+{%- endfor %}
+</dl>
+{%- endif %}
+{%- if !frame.variables.is_empty() %}
+<h5>Variables</h5>
+{%- call facts(frame.variables) %}{% endcall %}
+{%- endif %}
+</details>
+{%- else %}
+<div class="frame">{% call frames::head(frame) %}{% endcall %}</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ol>
+{%- endif %}
+{%- call left_out(exception.left_out, "frame is", "frames are") %}{% endcall %}
+</div>
+{%- endfor %}
+{%- call left_out(stacks.left_out, "exception is", "exceptions are") %}{% endcall %}
+</section>
+{%- endif %}
+{%- let breadcrumbs = carried.breadcrumbs %}
+{%- if !breadcrumbs.is_empty() %}
+<section class="stack" aria-labelledby="breadcrumbs">
+<h3 id="breadcrumbs">Breadcrumbs</h3>
+{%- call left_out(breadcrumbs.left_out, "breadcrumb is", "breadcrumbs are") %}{% endcall %}
+{%- if !breadcrumbs.earlier.is_empty() %}
+<details>
+<summary>{{ visit.icon("chevron-right") }}{{ breadcrumbs.earlier.len() }} earlier</summary>
+{%- call crumbs(breadcrumbs.earlier) %}{% endcall %}
+</details>
+{%- endif %}
+{%- call crumbs(breadcrumbs.latest) %}{% endcall %}
+</section>
+{%- endif %}
+{%- call section("request", "Request", carried.request) %}{% endcall %}
+{%- call section("contexts", "Contexts", carried.contexts) %}{% endcall %}
+{%- call section("extra", "Extra data", carried.extra) %}{% endcall %}
+{%- else %}
+<p class="banner" data-variant="warning">The file with the rest of this Event cannot be read. The server’s log says why.</p>
+{%- endif %}
+</div>
+<div class="event-side">
+<section class="stack" aria-labelledby="details">
+<h3 id="details">Details</h3>
+<dl class="facts">
+<dt>Event id</dt><dd>{{ event.id }}</dd>
+<dt>Happened</dt><dd>{{ self::date(event.happened_at) }}</dd>
+{%- if let Some(release) = event.release %}
+<dt>Release</dt><dd>{{ release }}</dd>
+{%- endif %}
+{%- if let Some(environment) = event.environment %}
+<dt>Environment</dt><dd>{{ environment }}</dd>
+{%- endif %}
+{%- if let Some(trace_id) = event.trace_id %}
+<dt>Trace id</dt><dd>{{ self::hex(trace_id.as_slice()) }}</dd>
+{%- endif %}
+{%- if let Some(carried) = carried %}
+{%- for fact in carried.details %}
+<dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
+{%- endfor %}
+{%- endif %}
+</dl>
+{%- if is_latest %}
+<p><a href="{{ self.event_link(event.id) }}">Link to this Event</a></p>
+{%- endif %}
+{%- if carried.is_some() %}
+<p><a href="{{ self.payload_link(event.id) }}">Payload as JSON</a></p>
+{%- endif %}
+</section>
+{%- if let Some(carried) = carried %}
+{%- call section("user", "User", carried.user) %}{% endcall %}
+{%- endif %}
+{%- if !event.tags.is_empty() %}
+<section class="stack" aria-labelledby="tags">
+<h3 id="tags">Tags</h3>
+<dl class="facts">
+{%- for (key, value) in event.tags %}
+<dt>{{ key }}</dt><dd>{{ value }}</dd>
+{%- endfor %}
+</dl>
+</section>
+{%- endif %}
+</div>
+</div>
+{%- else if about.is_none() %}
+<p class="help">Its Events have expired. What was counted of them stays, and a new one joins this Issue.</p>
+{%- endif %}
+{%- if let Some(breakdown) = breakdown %}
+{{ breakdown }}
+{%- endif %}
+<section id="history" aria-labelledby="history-title">
+<h2 id="history-title">History</h2>
+<ol class="rows">
+{%- for entry in history.entries %}
+<li>
+<p><b>{{ entry.what(issue) }}</b>{% if entry.is_by_warder() %} by Warder{% endif %}{% if let Some(member) = entry.member %} by {{ member.name }}{% if member.is_former %} (former Member){% endif %}{% endif %}</p>
+<p class="help">{{ self::date(entry.happened_at) }}{% if let Some(end) = entry.about_end(issue) %} · {{ end }}{% endif %}{% if let Some(job) = entry.about_job() %} · {{ job }}{% endif %}{% if let Some(run) = entry.about_run() %} · {{ run }}{% endif %}{% if let Some(release) = entry.about_release() %} · {{ release }}{% endif %}{% if let Some(event) = entry.event %} · <a href="{{ self.event_link(event) }}">Its Event</a>{% endif %}</p>
+</li>
+{%- endfor %}
+</ol>
+{%- if !asked.before.is_empty() || history.rest.is_some() %}
+<nav class="key-actions" aria-label="History">
+{%- if !asked.before.is_empty() %}
+<a class="btn" data-variant="secondary" href="{{ self.history_link(None) }}">Latest history</a>
+{%- endif %}
+{%- if history.rest.is_some() %}
+<a class="btn" data-variant="secondary" href="{{ self.history_link(history.rest.as_ref()) }}">Older history</a>
+{%- endif %}
+</nav>
+{%- endif %}
+</section>
+{%- if open.is_some() %}
+<section class="stack" id="trace-logs" aria-labelledby="trace-logs-title">
+<h2 id="trace-logs-title">Logs of the same trace</h2>
+{%- if self.has_trace() %}
+<p class="help reading">Reading…</p>
+{#- The Logs follow, and then `END_OF_LOGS`. -#}
+{%- else %}
+<p class="help">This Event has no trace, so it is not known which Logs belong to it.</p>
+</section>
+</div>
+{%- endif %}
+{%- endif %}

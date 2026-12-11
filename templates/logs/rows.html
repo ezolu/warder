@@ -1,0 +1,10 @@
+{%- for log in logs %}
+<li><a href="{{ self.link(log) }}"{% if is_stream %} data-position="{{ self.sortable(log) }}"{% endif %}>
+<time datetime="{{ log.happened_at }}" title="{{ super::date(log.happened_at) }}">{{ self.time(log) }}</time>
+<span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span>
+<span class="log-message">{{ log.message }}</span>
+{%- if project.is_none() %}
+<span class="help truncate">{{ self.project_name(log) }}</span>
+{%- endif %}
+</a></li>
+{%- endfor %}

@@ -1,0 +1,139 @@
+{%- macro search_fields() %}
+{{ visit.form_token() }}
+<input type="hidden" name="q" value="{{ asked.q }}">
+<input type="hidden" name="range" value="{{ asked.range }}">
+<input type="hidden" name="from" value="{{ asked.from }}">
+<input type="hidden" name="until" value="{{ asked.until }}">
+<input type="hidden" name="view" value="{{ asked.view }}">
+<input type="hidden" name="order" value="{{ asked.order }}">
+{%- endmacro -%}
+<header class="page-header">
+<div>
+<h1>{{ title }}</h1>
+{%- if let Some(patterns) = patterns %}
+<p class="muted">Log patterns in {{ patterns.period }}. Times are in UTC.</p>
+{%- else if let Some(result) = result %}
+<p class="muted">Logs in {{ result.period }}, the newest first. Times are in UTC.</p>
+{%- else if let Some(stream) = stream %}
+<p class="muted">New Logs, and those of {{ stream.period }}, the newest first. Times are in UTC.</p>
+{%- endif %}
+</div>
+</header>
+<form class="form-row log-search" method="post" action="{{ self.to(page) }}" role="search">
+{{ visit.form_token() }}
+<input type="hidden" name="range" value="{{ asked.range }}">
+<input type="hidden" name="from" value="{{ asked.from }}">
+<input type="hidden" name="until" value="{{ asked.until }}">
+<input type="hidden" name="view" value="{{ asked.view }}">
+<input type="hidden" name="order" value="{{ asked.order }}">
+{%- for field in search %}
+{{ field }}
+{%- endfor %}
+<button>Search</button>
+</form>
+<details>
+<summary>How to search</summary>
+<dl class="facts">
+<dt><code>timeout</code></dt><dd>Logs with this word in their message. Only whole words are found.</dd>
+<dt><code>"card declined"</code></dt><dd>These words, one after the other.</dd>
+<dt><code>severity&gt;=warn</code></dt><dd>Trace, debug, info, warn, error and fatal, in this order. <code>severity:error</code> is only one of them.</dd>
+<dt><code>environment:production</code></dt><dd>Also <code>release</code>, <code>pattern</code>, which is the template, <code>trace_id</code> and <code>span_id</code>.</dd>
+<dt><code>cart.items:3</code></dt><dd>Any Attribute. Numbers can be compared with <code>&gt;</code>, <code>&gt;=</code>, <code>&lt;</code> and <code>&lt;=</code>.</dd>
+<dt><code>user.id:"42"</code></dt><dd>In quotes, a value is text and not a number. So is one with a space in it.</dd>
+<dt><code>attr.release:blue</code></dt><dd>An Attribute whose name means something else here.</dd>
+<dt><code>(a OR b) NOT c</code></dt><dd>Conditions next to each other all have to be true, as with <code>AND</code>. <code>NOT</code> also finds Logs without the value.</dd>
+</dl>
+</details>
+<div class="log-ranges">
+<nav class="segmented" aria-label="View">
+<a href="{{ self.to(&asked.list().address(page)) }}"{% if self.shows(View::List) %} aria-current="true"{% endif %}>List</a>
+<a href="{{ self.to(&asked.patterns(false).address(page)) }}"{% if self.shows(View::Patterns) %} aria-current="true"{% endif %}>Patterns</a>
+<a href="{{ self.to(&asked.stream().address(page)) }}"{% if self.shows(View::Stream) %} aria-current="true"{% endif %}>Stream</a>
+</nav>
+<nav class="segmented" aria-label="How far back">
+{%- for (shown, link, is_this) in self.ranges() %}
+<a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
+{%- endfor %}
+</nav>
+<details class="inline"{% if self.dates_are_open() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">Dates</summary>
+<form method="post" action="{{ self.to(page) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="q" value="{{ asked.q }}">
+<input type="hidden" name="view" value="{{ asked.view }}">
+<input type="hidden" name="order" value="{{ asked.order }}">
+{%- for field in dates %}
+{{ field }}
+{%- endfor %}
+<div><button>Use these dates</button></div>
+</form>
+</details>
+{% include "logs/saved.html" %}
+</div>
+{%- for saved in saved %}
+{%- if self.is_open(saved) %}
+<div class="log-ranges">
+<p class="saved-as">Saved as <b>{{ saved.name }}</b></p>
+{%- if saves_searches %}
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.delete(saved) }}">
+{%- call search_fields() %}{% endcall %}
+<p>It will be gone <b>for everyone</b>. No Logs are deleted.</p>
+<div><button data-variant="destructive">Delete saved search</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+{%- endif %}
+{%- endfor %}
+{%- if let Some(patterns) = patterns %}
+{{ patterns }}
+{%- endif %}
+{%- if let Some(stream) = stream %}
+{{ stream }}
+{%- endif %}
+{%- if let Some(result) = result %}
+<div class="log-results">
+<div class="stack">
+{%- if result.counts.is_some() %}
+<a class="btn to-counts" data-variant="secondary" href="#counts">Counts</a>
+{%- endif %}
+{%- if result.logs.is_empty() %}
+<section class="empty" aria-labelledby="empty">
+{%- if result.searched_to.is_some() %}
+<h2 id="empty">No Logs found yet</h2>
+{%- else if !result.is_first_page %}
+<h2 id="empty">No older Logs in {{ result.period }}</h2>
+{%- else if self.is_search() %}
+<h2 id="empty">No Logs match in {{ result.period }}</h2>
+<p>Search a longer time, or with fewer conditions.</p>
+{%- else %}
+<h2 id="empty">No Logs in {{ result.period }}</h2>
+<p>Logs show here once an application’s Sentry SDK sends them. Some SDKs do that only when their settings turn Logs on.</p>
+{%- endif %}
+</section>
+{%- else %}
+<ul class="logs">
+{{- self.rows(result) }}
+</ul>
+{%- endif %}
+{%- if let Some(time) = result.searched_to %}
+<p class="banner" data-variant="info">Searched back to {{ self::to_the_second(time) }}. There may be more before that.</p>
+{%- endif %}
+{%- if !result.is_first_page || result.older.is_some() %}
+<nav class="key-actions" aria-label="Pages">
+{%- if !result.is_first_page %}
+<a class="btn" data-variant="secondary" href="{{ self.to(&asked.first().address(page)) }}">Newest Logs</a>
+{%- endif %}
+{%- if let Some(older) = result.older %}
+<a class="btn" data-variant="secondary" href="{{ self.to(&older.address(page)) }}">{% if result.searched_to.is_some() %}Search older Logs{% else %}Older Logs{% endif %}</a>
+{%- endif %}
+</nav>
+{%- endif %}
+</div>
+{%- if let Some(counts) = result.counts %}
+{{ counts }}
+{%- endif %}
+</div>
+{%- endif %}

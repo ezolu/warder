@@ -1,0 +1,18 @@
+#!/bin/sh
+# Builds the static binaries of a release with Docker, as warder-linux-<arch> in a directory:
+#   scripts/build-release DIRECTORY amd64 arm64
+# Each is built on its own platform, which Docker emulates if it is not this computer's.
+set -eu
+[ "$#" -ge 2 ] || { echo "usage: $0 DIRECTORY amd64|arm64..." >&2; exit 2; }
+directory=$1
+shift
+root=$(cd "$(dirname "$0")/.." && pwd)
+rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$root/rust-toolchain.toml")
+for arch in "$@"; do
+    case "$arch" in
+        amd64|arm64) ;;
+        *) echo "$0: no release is built for $arch" >&2; exit 2 ;;
+    esac
+    docker build --quiet --platform "linux/$arch" --build-arg "RUST=$rust" --target release \
+        --output "type=local,dest=$directory" "$root"
+done

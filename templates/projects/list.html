@@ -1,0 +1,62 @@
+<header class="page-header">
+<div>
+<h1>Projects</h1>
+<p class="muted">Every Member sees every Project.</p>
+</div>
+</header>
+{%- if active + archived + pending == 0 %}
+{% include "projects/first.html" %}
+{%- else %}
+{%- if member.runs_projects() %}
+<details class="inline"{% if is_creating %} open{% endif %}>
+<summary class="btn">{{ visit.icon("plus") }}New Project</summary>
+{% include "projects/create.html" %}
+</details>
+{%- endif %}
+<nav class="segmented" aria-label="Show">
+{%- for (shown, count, link, is_this) in self.choices() %}
+<a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }} {{ count }}</a>
+{%- endfor %}
+</nav>
+{%- if projects.is_empty() %}
+<p class="muted">{% if shown == Shown::Archived %}No archived Projects.{% else if shown == Shown::PendingDeletion %}No Projects are pending deletion.{% else %}No active Projects.{% endif %}</p>
+{%- else %}
+<ul class="rows">
+{%- for project in projects %}
+{%- if let Some(deleted) = project.deleted %}
+{#- Its pages are closed, so it has no link. #}
+<li><b>{{ project.name }}</b>
+<p class="help">{% if let Some(purged) = self.purged(project) %}Purged on {{ purged }}{% else %}Being purged now{% endif %}. Deleted by {{ deleted.by }}{% if deleted.by_former %} (former Member){% endif %} on {{ self::date(deleted.at) }}.</p>
+{%- if let Some(fields) = self.purge_fields(project) %}
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("restore")) }}">
+{{ visit.form_token() }}
+<button data-variant="secondary">{{ visit.icon("rotate-ccw") }}Restore</button>
+</form>
+<details class="inline"{% if self.is_purging(project) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("trash") }}Delete permanently now</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("purge")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>It is purged now, with everything it holds, and cannot be restored.</li>
+<li>Its DSN stops working for good, and its disk space is freed.</li>
+<li>Backups made before keep it until they expire.</li>
+</ul>
+<p>To confirm, type <b>{{ project.name }}</b> and your password.</p>
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Delete permanently</button></div>
+</form>
+</details>
+{%- endif %}
+</li>
+{%- else if let Some(archived) = project.archived %}
+<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}"><b>{{ project.name }}</b></a>
+<p class="help">Archived {{ self::date(archived.at) }} by {{ archived.by }}{% if archived.by_former %} (former Member){% endif %}. Read-only; its data still expires.</p></li>
+{%- else %}
+<li><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}"><b>{{ project.name }}</b></a></li>
+{%- endif %}
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- endif %}

@@ -1,0 +1,232 @@
+{#- Nothing here may come from a Channel's connection, but a secret that was just made. While the Project is archived,
+    nothing is offered: the routes refuse it. -#}
+<header class="page-header"><h1>{{ project.name }} Notifications</h1></header>
+{{ tabs }}
+{%- match news %}
+{%- when News::Secret with (secret, is_renewed) %}
+<div class="banner stack" data-variant="success" role="status">
+<p><b>{% if *is_renewed %}The Channel has a new signing secret.{% else %}The Channel was added.{% endif %}</b> Give this signing secret to the receiver, which checks with it that requests come from Warder. It is not shown again.</p>
+<pre class="snippet wrap"><code>{{ secret.reveal() }}</code></pre>
+</div>
+{%- when News::Done with (Done::Added) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was added.</b> Send a test to see that it works.</p>
+{%- when News::Done with (Done::Asked) %}
+<p class="banner" data-variant="info" role="status"><b>The address was asked to confirm.</b> The Channel starts by itself once its reader does. The link works for 7 days.</p>
+{%- when News::Done with (Done::Saved) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was saved.</b></p>
+{%- when News::Done with (Done::Deleted) %}
+<p class="banner" data-variant="success" role="status"><b>The Channel was deleted.</b></p>
+{%- when News::Done with (Done::RuleSaved) %}
+<p class="banner" data-variant="success" role="status"><b>The Alert rule was saved.</b></p>
+{%- when News::Done with (Done::RuleDeleted) %}
+<p class="banner" data-variant="success" role="status"><b>The Alert rule was deleted.</b></p>
+{%- when _ %}
+{%- endmatch %}
+{%- if let Some(since) = muted_since %}
+<p class="banner" data-variant="warning"><b>All Notifications are muted on this server since {{ self::date(since) }}.</b> Nothing is sent, tests neither, until the Operator resumes them. What happens meanwhile is not sent later.</p>
+{%- endif %}
+<div>
+<section class="section-row" aria-labelledby="channels">
+<div>
+<h2 id="channels">Channels</h2>
+<p class="help">Where this Project’s Notifications go: an email to a Member or another address, a chat in Slack, Mattermost, Discord, Telegram or Teams, or a webhook. A webhook is an address of yours that takes requests from Warder, signed as Standard Webhooks (standardwebhooks.com) describes.</p>
+</div>
+<div class="stack">
+{%- if channels.is_empty() %}
+<p>No Channels yet.</p>
+{%- else %}
+<ul class="rows">
+{%- for channel in channels %}
+<li>
+<p class="key-text"><b>{{ channel.name }}</b> <span class="badge">{{ channel.kind.name() }}</span> {% if !channel.is_on %}<span class="badge" data-variant="warning">Off</span>{% else %}{% match channel.held_back %}{% when Some(HeldBack::Stopped { .. }) %}<span class="badge" data-variant="destructive">Stopped</span>{% when Some(HeldBack::Paused { .. }) | Some(HeldBack::Limited { .. }) | Some(HeldBack::MailServer { .. }) %}<span class="badge" data-variant="warning">Paused</span>{% when Some(HeldBack::NeedsRecipient) %}<span class="badge" data-variant="destructive">Not sending</span>{% when Some(HeldBack::TurnedOff) | Some(HeldBack::Unconfirmed(_)) %}<span class="badge" data-variant="info">Not sending</span>{% when Some(HeldBack::StoppedByRecipient { .. }) %}<span class="badge" data-variant="destructive">Not sending</span>{% when _ %}<span class="badge" data-variant="success">On</span>{% endmatch %}{% endif %}</p>
+{%- if channel.recipient.is_some() %}
+<p class="help">To {{ self.recipient_of(channel) }}{% if channel.has_own_smtp %}, through its own SMTP server{% endif %}</p>
+{%- endif %}
+{%- match channel.held_back %}
+{%- when Some(HeldBack::Stopped { at, stop }) %}
+<p class="banner" data-variant="destructive"><b>Stopped {{ self::date(at) }}.</b> {{ stop.explained() }} Nothing is sent to it until it is resumed. What waits for it is kept for a day.</p>
+{%- when Some(HeldBack::Paused { until, after }) %}
+<p class="banner" data-variant="warning"><b>Paused until {{ self::date(until) }}, after a failure.</b> {{ after.explained() }} Then one Notification tests it, and what waited goes out together. A Channel that fails for a day is stopped.</p>
+{%- when Some(HeldBack::Limited { until }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}, as every {{ channel.kind.name() }} Channel on this server does.</b> {{ channel.kind.name() }} limits what this server sends, to all of its Channels. Then one Notification tests it. Nothing is wrong with this Channel, and this does not count as a failure.</p>
+{%- when Some(HeldBack::Asked { until }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}</b>, as the receiver asked.</p>
+{%- when Some(HeldBack::MailServer { until, after }) %}
+<p class="banner" data-variant="warning"><b>Waits until {{ self::date(until) }}, as every email through this server’s mail server does.</b> The mail server failed: {{ after.explained() }} Then one email tests it. Nothing is wrong with this Channel, and this does not count as a failure.</p>
+{%- when Some(HeldBack::NeedsRecipient) %}
+<p class="banner" data-variant="destructive"><b>Needs a new recipient.</b> {{ Self::member_of(channel) }} is no longer a Member of {{ member.organisation.name }}, so this Channel sends nothing. Choose who gets its emails instead.</p>
+{%- when Some(HeldBack::TurnedOff) %}
+<p class="banner" data-variant="info"><b>Turned off by the Member.</b> {{ Self::member_of(channel) }} turned off this Organisation’s Notification emails on their Account page, so this Channel sends nothing. Only they can turn them on.</p>
+{%- when Some(HeldBack::Unconfirmed(waiting)) %}
+<div class="banner stack" data-variant="info">
+<p><b>Waiting for confirmation.</b> {{ self.waiting_for(channel, waiting) }}</p>
+{%- if let Some(next) = Self::next_request(waiting) %}
+<p>{{ next }}</p>
+{%- endif %}
+</div>
+{%- when Some(HeldBack::StoppedByRecipient { at }) %}
+<p class="banner" data-variant="destructive"><b>Stopped by its recipient.</b> {{ self.recipient_of(channel) }} stopped every email of {{ member.organisation.name }} {{ self::date(at) }}, so this Channel sends nothing. Only its reader can allow them again, from the link in any earlier email.</p>
+{%- when Some(HeldBack::Spaced { until }) %}
+<p class="help">It sent 5 Notifications in a short time, so the next waits until {{ self::date(until) }}. After 5, a Channel gets one every 10 seconds.</p>
+{%- when None %}
+{%- endmatch %}
+{%- if channel.dropped > 0 %}
+<p class="help">{{ channel.dropped }} Notification{% if channel.dropped != 1 %}s{% endif %} waited a day and {% if channel.dropped == 1 %}was{% else %}were{% endif %} dropped.</p>
+{%- endif %}
+{%- if let Some(test) = channel.test %}
+{%- match test.state %}
+{%- when TestState::UnderWay %}
+<p class="banner" data-variant="info" role="status"><b>The test is being sent.</b> Open this page again in a few seconds to see what came of it.</p>
+{%- when TestState::Interrupted %}
+<p class="banner" data-variant="warning"><b>The test of {{ self::date(test.at) }} was interrupted.</b> It may have arrived or not.</p>
+{%- when TestState::Settled with (outcome) %}
+{%- if outcome.is_delivered() %}
+<p class="help">The test was delivered {{ self::date(test.at) }}.</p>
+{%- else %}
+<p class="banner" data-variant="destructive"><b>The test of {{ self::date(test.at) }} failed.</b> {{ outcome.explained() }}</p>
+{%- endif %}
+{%- endmatch %}
+{%- else %}
+<p class="help">Not tested yet.</p>
+{%- endif %}
+{%- if let Some(waiting) = channel.waiting %}
+<p class="help">{{ waiting.notifications }} Notification{% if waiting.notifications != 1 %}s{% endif %} with {{ waiting.issues }} Issue{% if waiting.issues != 1 %}s{% endif %} wait{% if waiting.notifications == 1 %}s{% endif %}. The next is due {{ self::date(waiting.next_at) }}.</p>
+{%- endif %}
+{%- if may_change %}
+<div class="key-actions">
+{%- if channel.is_on && muted_since.is_none() && !self.lacks_recipient(channel) %}
+<form method="post" action="{{ self.manage(channel, "test") }}">
+{{ visit.form_token() }}
+<button data-variant="secondary" aria-label="Send test to {{ channel.name }}">Send test</button>
+</form>
+{%- endif %}
+{%- if let Some(HeldBack::Unconfirmed(waiting)) = channel.held_back %}
+{%- if !Self::asked_enough(waiting) %}
+<form method="post" action="{{ self.manage(channel, "ask") }}">
+{{ visit.form_token() }}
+<button aria-label="Ask again for {{ self.recipient_of(channel) }} to confirm {{ channel.name }}"{% if !Self::may_ask(waiting) %} disabled{% endif %}>Ask again</button>
+</form>
+{%- endif %}
+{%- endif %}
+{%- if let Some(HeldBack::Stopped { .. }) = channel.held_back %}
+<form method="post" action="{{ self.manage(channel, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="true">
+<button aria-label="Resume {{ channel.name }}">Resume</button>
+</form>
+{%- endif %}
+<form method="post" action="{{ self.manage(channel, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="{{ !channel.is_on }}">
+<button data-variant="secondary" aria-label="Turn {% if channel.is_on %}off{% else %}on{% endif %} {{ channel.name }}"{% if channel.is_on %} title="The Notifications that wait for it are deleted."{% endif %}>{% if channel.is_on %}Turn off{% else %}Turn on{% endif %}</button>
+</form>
+<details class="inline"{% if self.is_changing(channel) %} open{% endif %}>
+<summary class="btn" data-variant="{% if self.needs_recipient(channel) %}primary{% else %}secondary{% endif %}" aria-label="{% if self.needs_recipient(channel) %}Choose a recipient for{% else %}Change{% endif %} {{ channel.name }}">{% if self.needs_recipient(channel) %}Choose a recipient{% else %}Change{% endif %}</summary>
+<form method="post" action="{{ self.manage(channel, "settings") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="kind" value="{{ channel.kind.key() }}">
+{{ self.fields_to_change(channel)|safe }}
+<div><button aria-label="Save Channel {{ channel.name }}">Save Channel</button></div>
+</form>
+</details>
+{%- if channel.kind == Kind::Webhook %}
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="New secret for {{ channel.name }}">{{ visit.icon("refresh-cw") }}New secret</summary>
+<form method="post" action="{{ self.manage(channel, "secret") }}">
+{{ visit.form_token() }}
+<p><b>Requests are signed with the new secret at once.</b> The receiver refuses them until it has that one.</p>
+<div><button data-variant="destructive">Make new secret</button></div>
+</form>
+</details>
+{%- endif %}
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Delete {{ channel.name }}">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.manage(channel, "delete") }}">
+{{ visit.form_token() }}
+<p><b>Nothing more is sent to {{ channel.name }}.</b> What connects it is deleted, and so are the Notifications that wait for it.</p>
+<div><button data-variant="destructive">Delete Channel</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if may_change %}
+<div class="key-actions">
+{%- for kind in Self::kinds() %}
+<details class="inline"{% if self.is_adding(kind) %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}{% if kind == Kind::Webhook %}Webhook{% else %}{{ kind.name() }}{% endif %}</summary>
+<form method="post" action="{{ self.to("channels") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="kind" value="{{ kind.key() }}">
+{{ self.fields_to_add(kind)|safe }}
+<div><button>Add {% if kind == Kind::Webhook %}webhook{% else if kind == Kind::Email %}email{% else %}{{ kind.name() }}{% endif %} Channel</button></div>
+</form>
+</details>
+{%- endfor %}
+</div>
+{%- endif %}
+</div>
+</section>
+<section class="section-row" aria-labelledby="alert-rules">
+<div>
+<h2 id="alert-rules">Alert rules</h2>
+<p class="help">Which happenings send Notifications, and to which Channels. A rule notifies about what happens after it was added. Issues within a minute go out together, and each rule names an Issue at most once in five minutes. After three Notifications in an hour, a Channel gets the rest together at the end of the hour.</p>
+</div>
+<div class="stack">
+{%- if rules.is_empty() %}
+<p>No Alert rules yet.</p>
+{%- else %}
+<ul class="rows">
+{%- for rule in rules %}
+<li>
+<p class="key-text"><b>{{ rule.name }}</b> {% if rule.is_on %}<span class="badge" data-variant="success">On</span>{% else %}<span class="badge" data-variant="warning">Off</span>{% endif %}</p>
+<p class="help">{{ Self::happenings_of(rule) }} to {% if rule.channels.is_empty() %}no Channel: its Channels were deleted. Choose another.{% else %}{{ self.channels_of(rule) }}{% endif %}</p>
+{%- if may_change %}
+<div class="key-actions">
+<form method="post" action="{{ self.manage_rule(rule, "state") }}">
+{{ visit.form_token() }}
+<input type="hidden" name="on" value="{{ !rule.is_on }}">
+<button data-variant="secondary" aria-label="Turn {% if rule.is_on %}off{% else %}on{% endif %} the Alert rule {{ rule.name }}">{% if rule.is_on %}Turn off{% else %}Turn on{% endif %}</button>
+</form>
+<details class="inline"{% if self.is_changing_rule(rule) %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Change the Alert rule {{ rule.name }}">Change</summary>
+<form method="post" action="{{ self.manage_rule(rule, "settings") }}" class="stack">
+{{ visit.form_token() }}
+{%- let typed = RuleTyped::of(rule) %}
+{{ self.rule_fields(Some(rule), typed) }}
+<div><button aria-label="Save Alert rule {{ rule.name }}">Save Alert rule</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary" aria-label="Delete the Alert rule {{ rule.name }}">{{ visit.icon("x") }}Delete</summary>
+<form method="post" action="{{ self.manage_rule(rule, "delete") }}">
+{{ visit.form_token() }}
+<p><b>{{ rule.name }} sends nothing more.</b> What it gathered already is still sent.</p>
+<div><button data-variant="destructive" aria-label="Delete Alert rule {{ rule.name }}">Delete Alert rule</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+{%- endif %}
+{%- if !may_change %}
+{%- else if channels.is_empty() %}
+<p class="help">Add a Channel first, for the rules to send to.</p>
+{%- else %}
+<details class="inline"{% if self.is_adding_rule() %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add Alert rule</summary>
+<form method="post" action="{{ self.to("alert-rules") }}" class="stack">
+{{ visit.form_token() }}
+{{ self.rule_fields(None, new_rule) }}
+<div><button>Save new Alert rule</button></div>
+</form>
+</details>
+{%- endif %}
+</div>
+</section>
+</div>

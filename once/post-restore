@@ -1,0 +1,23 @@
+#!/bin/sh
+# ONCE runs this once it has put a backup of /storage into a new volume, before Warder starts on it, in a container of
+# the image where Warder does not run.
+#
+# ONCE pauses the container while it copies /storage, as the image has no hook to run before a backup, so a backup has
+# the data as a crash at that moment would have left it, which Warder starts on as after a crash. A copy taken while the
+# server wrote would not be: the files change while they are read. Here the data is backed up and restored as Warder
+# does it, which checks every file and database, and mutes all Notifications, so that a copy alerts nobody until an
+# Operator resumes them.
+set -eu
+
+data_dir=${DATA_DIR:-/storage}
+# Warder never started on it, so there is nothing to restore.
+[ -e "$data_dir/warder.sqlite3" ] || exit 0
+
+backups="$data_dir/backups/restoring-from-once"
+rm -rf "$backups"
+# The payloads of Events are linked, not copied, as the backup is on the same disk.
+BACKUP_SPEED=0 warder backup "$backups"
+for backup in "$backups"/*; do
+    warder restore "$backup"
+done
+rm -rf "$backups"

@@ -1,0 +1,212 @@
+# Builds a release and the image for ONCE from its binaries, installs it on a clean Linux server with systemd, checks the
+# image against ONCE's contract, passes the binaries through the gate, and publishes both when a version is tagged, such
+# as v1.2.0, which has to be the version in Cargo.toml and have its notes in docs/releases. A pull request that changes
+# how releases are made builds and tests them too, but nothing in it can publish: only the job `publish` can write, and
+# it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is published as a
+# pre-release, and its image does not become the latest.
+#
+# The first push of the image makes the package `warder` on GHCR private. After the first release, make it public once,
+# in the package's settings, so that ONCE can pull it without signing in.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - .dockerignore
+      - Dockerfile
+      - install.sh
+      - once/**
+      - scripts/assemble-release
+      - scripts/build-release
+      - tests/install/**
+      - tests/suite/installing.rs
+      - tests/suite/updating.rs
+      - tests/suite/once.rs
+      - tests/suite/support/linux.rs
+      - tests/suite/support/once.rs
+      - tests/budget/**
+      - tests/suite/budget.rs
+      - tests/suite/support/container.rs
+      - examples/**
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: The tag is the version in Cargo.toml
+        if: github.event_name == 'push'
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          test "$GITHUB_REF_NAME" = "v$version" || { echo "the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          test -s "docs/releases/$version.md" || { echo "docs/releases/$version.md has no notes for this release"; exit 1; }
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the binary
+        run: scripts/build-release dist ${{ matrix.arch }}
+      - name: Make a release of it
+        run: scripts/assemble-release dist
+      - name: Install it on a clean Linux server, and check the image for ONCE
+        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"
+        env:
+          WARDER_RELEASE: dist
+      # The same as the tests built, from the same binary.
+      - name: Build the image for ONCE
+        run: |
+          rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          docker build --platform linux/${{ matrix.arch }} --build-arg "RUST=$rust" --build-context release=dist \
+            --target once --tag warder-once .
+          docker save warder-once --output once-${{ matrix.arch }}.tar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: warder-linux-${{ matrix.arch }}
+          path: dist/warder-linux-${{ matrix.arch }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: once-${{ matrix.arch }}
+          path: once-${{ matrix.arch }}.tar
+          if-no-files-found: error
+
+  # The gate that every release passes, on each processor (ADR 0016): all the tests, among them those in which one
+  # Organisation's receivers hang and one Project floods, and the budget, with the binary that was built, in Docker with
+  # 1 CPU and 512 MB, which the test checks in the container's cgroup. It measures that binary on 30 days of Logs while a
+  # count of Log patterns runs, pages are opened and a backup is taken, then left idle; the same built with the Extension
+  # of the tests; and a flood. The budget's tests run one after the other, and take about 40 minutes.
+  gate:
+    needs: build
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: warder-linux-${{ matrix.arch }}
+          path: dist
+      - name: Tests
+        run: cargo test --locked
+      - name: The budget
+        run: "cargo test --locked --test suite budget:: -- --ignored --nocapture --test-threads=1"
+        env:
+          WARDER_RELEASE: dist
+
+  # The binaries that were tested, with the installer, the notices and the checksums of all.
+  assemble:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Licences
+        run: scripts/check-licences
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: warder-linux-*
+          merge-multiple: true
+          path: dist
+      - name: Make the release
+        run: |
+          chmod 755 dist/warder-linux-*
+          scripts/assemble-release dist
+          cd dist && sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: release
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    needs: [assemble, gate]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      # For the notes of the release.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: once-*
+          merge-multiple: true
+          path: once
+      # The images that were tested, one for each processor, under one name for both.
+      - name: Publish the image for ONCE
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="ghcr.io/$GITHUB_REPOSITORY"
+          version="${GITHUB_REF_NAME#v}"
+          echo "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for arch in amd64 arm64; do
+            docker load --input "once/once-$arch.tar"
+            docker tag warder-once "$image:$version-$arch"
+            docker push "$image:$version-$arch"
+          done
+          # A pre-release, such as v1.2.0-rc.1, does not become the latest.
+          case "$version" in
+            *-*) docker buildx imagetools create --tag "$image:$version" \
+              "$image:$version-amd64" "$image:$version-arm64" ;;
+            *) docker buildx imagetools create --tag "$image:$version" --tag "$image:latest" \
+              "$image:$version-amd64" "$image:$version-arm64" ;;
+          esac
+      - name: Publish it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A pre-release, such as v1.2.0-rc.1, is marked as one, so that GitHub never gives it as the latest, which
+          # installs and updates take.
+          case "$GITHUB_REF_NAME" in
+            *-*) gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" ;;
+            *) gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" ;;
+          esac

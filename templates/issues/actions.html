@@ -1,0 +1,80 @@
+{#- On the page of an Issue and in its preview. The Role only hides what it cannot do. The route refuses it. -#}
+{%- import "issues/mute.html" as mutes -%}
+{%- macro start(action) %}
+<form method="post" action="{{ to }}">
+{{ visit.form_token() }}
+<input type="hidden" name="action" value="{{ action }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+{%- for (name, value) in fields %}
+<input type="hidden" name="{{ name }}" value="{{ value }}">
+{%- endfor %}
+{%- endmacro -%}
+<div class="issue-actions">
+{%- if is_stale %}
+<p class="banner" data-variant="warning" role="alert"><b>This Issue changed while you were looking at it</b>, so nothing was done. You see now how it is. If you still want to change it, try again.</p>
+{%- endif %}
+{%- if let Some(outlook) = self.outlook() %}
+<p>{{ outlook }}</p>
+{%- endif %}
+{{ labels }}
+{%- if let Some(releases) = releases %}
+<div class="key-actions">
+{%- if self.offers(Action::Resolve) %}
+{%- call start(RESOLVE) %}{% endcall %}
+<button>Resolve now</button>
+</form>
+{%- endif %}
+{%- if self.offers(Action::Open) %}
+{%- call start(OPEN) %}{% endcall %}
+<button data-variant="secondary">{% if self.is_muted() %}End Mute{% else %}Open again{% endif %}</button>
+</form>
+{%- endif %}
+{%- if self.offers(Action::ResolveInNextRelease) %}
+{%- call start(RESOLVE_IN_NEXT) %}{% endcall %}
+<button data-variant="secondary">Resolve in next Release</button>
+</form>
+{%- endif %}
+{%- if !releases.is_empty() %}
+<details class="inline">
+<summary class="btn" data-variant="secondary">Choose a Release</summary>
+{%- call start(RESOLVE_IN) %}{% endcall %}
+<div class="field">
+<label for="fixed_in">Release with the fix</label>
+<select id="fixed_in" name="fixed_in" aria-describedby="fixed_in-note">
+{%- for release in releases %}
+<option value="{{ release.id }}"{% if self.has_fix(release) %} selected{% endif %}>{{ self::short(release.name) }}</option>
+{%- endfor %}
+</select>
+<p class="help" id="fixed_in-note">An Event from this Release or a later one will reopen the Issue.{% if releases.len() == RELEASES_OFFERED %} Only the {{ RELEASES_OFFERED }} highest are here.{% endif %}</p>
+</div>
+<div><button>Resolve in this Release</button></div>
+</form>
+</details>
+{%- endif %}
+<details class="inline"{% if mute.are_open %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{% if self.is_muted() %}Change Mute{% else %}Mute{% endif %}</summary>
+<div>
+<p class="help">{% if job.is_some() %}A muted Issue still counts failures. When its time is over, it opens, or is resolved if the job is well by then.{% else %}A muted Issue still takes Events and counts them. It opens when the Mute ends.{% endif %}</p>
+{%- if self.offers(Action::Mute(Mute::Forever)) %}
+{%- call start(MUTE) %}{% endcall %}
+<button>Mute forever</button>
+</form>
+{%- endif %}
+{%- call start(MUTE_UNTIL) %}{% endcall %}
+<div class="mute-fields">
+{{ mute.until() }}
+</div>
+<button>Mute until then</button>
+</form>
+{%- call start(MUTE_UNTIL_VOLUME) %}{% endcall %}
+<div class="mute-fields">
+{{ mute.events() }}
+{%- call mutes::within("within", mute.seconds) %}{% endcall %}
+</div>
+<button>Mute until that many arrive</button>
+</form>
+</div>
+</details>
+</div>
+{%- endif %}
+</div>

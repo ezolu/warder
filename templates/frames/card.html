@@ -1,0 +1,22 @@
+{#- Pages for whoever reads an email of Warder, who may not use it: one plain card, without what Warder is beside it
+    (ADR 0023). -#}
+<!doctype html>
+<html lang="en" class="{{ visit.theme.name() }}">
+<head>
+{% include "partials/head.html" %}
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="card-frame">
+<main id="main" tabindex="-1" class="card-page">
+{% include "partials/brand.html" %}
+<h1>{{ title }}</h1>
+{{ middle|safe }}
+</main>
+<footer class="split-foot">
+{% include "partials/theme.html" %}
+<a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a>
+</footer>
+</div>
+</body>
+</html>

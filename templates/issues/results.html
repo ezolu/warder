@@ -1,0 +1,13 @@
+{#- What came of the Issues that someone has just acted on together. -#}
+<section class="banner results" role="status" aria-label="What was done">
+{%- for group in groups %}
+<details{% if group.is_open %} open{% endif %}>
+<summary>{{ visit.icon("chevron-right") }}{{ group.summary }}</summary>
+<ul>
+{%- for (title, link) in group.issues %}
+<li>{% if let Some(link) = link %}<a href="{{ link }}">{{ title }}</a>{% else %}{{ title }}{% endif %}</li>
+{%- endfor %}
+</ul>
+</details>
+{%- endfor %}
+</section>

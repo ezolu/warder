@@ -1,0 +1,271 @@
+[
+  {
+    "step": "start",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "485",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58593",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "2431",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58593",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "142",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58593",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "4042",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58593",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "start",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "485",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "490",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "1673",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "527",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "527",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "531",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "4188",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "15816",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "21441",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "4647",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/?sentry_version=7&sentry_key=11111111111111111111111111111111&sentry_client=sentry.javascript.browser%2F11.23.0",
+    "headers": {
+      "accept": "*/*",
+      "accept-encoding": "gzip, deflate",
+      "cache-control": "no-cache",
+      "connection": "keep-alive",
+      "content-length": "800",
+      "content-type": "text/plain;charset=UTF-8",
+      "host": "warder.example.com:58599",
+      "origin": "http://shop.example.com",
+      "pragma": "no-cache",
+      "referer": "http://shop.example.com/",
+      "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/156.0.8078.4 Safari/537.36"
+    }
+  }
+]

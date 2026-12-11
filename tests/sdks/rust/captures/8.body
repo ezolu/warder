@@ -1,0 +1,3 @@
+{}
+{"type":"trace_metric","item_count":1,"content_type":"application/vnd.sentry.items.trace-metric+json"}
+{"items":[{"type":"counter","name":"orders","value":1.0,"timestamp":1796740791.7485802,"trace_id":"61af6feaf01c05367adec437aaa2130d","attributes":{"sentry.environment":{"value":"staging","type":"string"},"sentry.release":{"value":"shop@1.4.2","type":"string"},"sentry.sdk.name":{"value":"sentry.rust","type":"string"},"sentry.sdk.version":{"value":"0.49.6","type":"string"},"server.address":{"value":"shop","type":"string"}}}]}

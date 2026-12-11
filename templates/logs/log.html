@@ -1,0 +1,61 @@
+{%- macro facts(facts) %}
+<dl class="facts" data-columns="3">
+{%- for fact in facts %}
+<dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
+{%- if let Some(add) = fact.add %}<dd><a href="{{ add }}" aria-label="Add to search: {{ fact.name }}">Add to search</a></dd>
+{%- else %}<dd class="help">Too long to search for</dd>
+{%- endif %}
+{%- endfor %}
+</dl>
+{%- endmacro %}
+<p><a href="{{ list.0 }}">Back to {{ list.1 }}</a></p>
+<header class="page-header">
+<div>
+<h1>Log</h1>
+<p class="muted"><span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
+</div>
+</header>
+<section class="stack" aria-labelledby="message">
+<h2 id="message">Message</h2>
+<pre class="snippet wrap"><code>{{ log.message }}</code></pre>
+{%- if let Some(add) = message %}
+<p><a href="{{ add }}" aria-label="Add to search: message">Add to search</a></p>
+{%- endif %}
+{%- call facts(facts) %}{% endcall %}
+</section>
+<section class="stack" aria-labelledby="trace">
+<h2 id="trace">Trace</h2>
+{%- if let Some(trace) = trace %}
+<p><a href="{{ trace.logs }}">All Logs of this trace</a></p>
+<h3>Issues in this trace</h3>
+{%- if trace.issues.is_empty() %}
+<p class="help">No Event of this trace is kept. None was sent, or it has expired.</p>
+{%- else %}
+<ul class="rows">
+{%- for issue in trace.issues %}
+<li><a href="{{ issue.event }}"><b>{{ issue.title }}</b></a>
+<p class="help">{{ issue.project }} · {{ issue.state }}</p></li>
+{%- endfor %}
+</ul>
+{%- if trace.has_more %}
+<p class="help">There are more Issues in this trace. These are the newest.</p>
+{%- endif %}
+{%- endif %}
+{%- else %}
+<p class="help">This Log has no trace.</p>
+{%- endif %}
+</section>
+{%- if !attributes.is_empty() %}
+<section class="stack" aria-labelledby="attributes">
+<h2 id="attributes">Attributes</h2>
+{%- call facts(attributes) %}{% endcall %}
+</section>
+{%- endif %}
+<section class="stack" aria-labelledby="copy">
+<h2 id="copy">Copy</h2>
+<p class="help">One click selects all of it.</p>
+<h3>Link to this Log</h3>
+<pre class="snippet wrap"><code>{{ address }}</code></pre>
+<h3>Log as JSON</h3>
+<pre class="snippet" tabindex="0"><code>{{ json }}</code></pre>
+</section>

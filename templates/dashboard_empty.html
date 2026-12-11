@@ -1,0 +1,10 @@
+<header class="page-header">
+<div>
+<h1>Dashboard</h1>
+<p class="muted">{{ organisation }}</p>
+</div>
+</header>
+{%- if let Some(warning) = warning %}
+{{ warning }}
+{%- endif %}
+{{ first_project }}

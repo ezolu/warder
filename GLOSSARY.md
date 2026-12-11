@@ -39,7 +39,7 @@ One error report sent by an SDK.
 _Avoid_: occurrence, crash report, error (as a noun for the report)
 
 **Issue**:
-A group of Events with the same cause. Grouping decides which Events belong together. An Issue is what people triage, resolve and mute.
+A group of Events with the same cause, or the failures of a Cron Monitor in one Environment. Grouping decides which Events belong together. An Issue is what people triage, resolve and mute.
 _Avoid_: error group, problem, ticket
 
 **Grouping**:
@@ -50,7 +50,7 @@ _Avoid_: dedup, clustering
 A value an application sets on an Event to override Grouping.
 
 **Regression**:
-An Event that arrives for a resolved Issue and reopens it.
+An Event that arrives for a resolved Issue and reopens it. For the Issue of a Cron Monitor, it is a failure that does.
 _Avoid_: recurrence
 
 **Regressed Issue**:
@@ -136,6 +136,10 @@ _Avoid_: disabled, broken or dead Channel
 One message sent to a Channel.
 _Avoid_: alert (as the message itself)
 
+**Digest**:
+One Notification that holds what waited for a Channel: the rest of an hour after its first three Notifications, or what waited while it was paused.
+_Avoid_: summary, storm
+
 **Recipient**:
 Who an email Channel sends to: a Member, or another email address.
 _Avoid_: subscriber, contact
@@ -168,6 +172,14 @@ _Avoid_: spool, queue, buffer
 What happens to accepted data that Warder repeatedly fails to process: it is kept apart for a few days, so the rest can go on.
 _Avoid_: dead letter, quarantine, dropped
 
+**Backup**:
+A copy of everything Warder keeps, as it was at one moment, which `warder restore` puts back on the same server or another. A standalone server takes one every day.
+_Avoid_: snapshot, dump, export
+
+**Update**:
+What a standalone server does every day if there is a new release: it takes a Backup, installs the release, and keeps it only if it starts and is well. Otherwise it goes back to the version before, with the data of the Backup and all that arrived after it.
+_Avoid_: upgrade, rollout; rollback for going back (it is not a restore that an Operator chose)
+
 **Stop list**:
 The categories of data Warder tells SDKs to stop sending, because it does not store them.
 _Avoid_: unsupported list, blocklist, denylist
@@ -175,7 +187,7 @@ _Avoid_: unsupported list, blocklist, denylist
 ## People
 
 **Organisation**:
-The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup.
+The company or group that runs Warder and owns its Projects. An installation has exactly one, made at first-run setup, unless a binary built on the core holds many; then each is in the address of its pages.
 _Avoid_: account, tenant, workspace, team
 
 **Closed Organisation**:
@@ -185,6 +197,14 @@ _Avoid_: disabled, suspended or archived Organisation
 **User**:
 A person who can sign in to Warder: a name, an email address, a password and, if set up, 2FA.
 _Avoid_: account, login
+
+**2FA**:
+A second proof when a User signs in or confirms something: a code from an authenticator app, or a Recovery code. An Owner can require it of every Member.
+_Avoid_: MFA, two-step verification, OTP
+
+**Recovery code**:
+One of ten codes that a User keeps for when they have lost their authenticator app. Each works once.
+_Avoid_: backup code (a backup is of the server), recovery link (that is from `warder recover`)
 
 **Member**:
 A User's place in the Organisation, with one Role.
@@ -223,5 +243,9 @@ _Avoid_: invite link (the link is how an Invitation is delivered)
 ## Building on Warder
 
 **Extension**:
-What another binary built on Warder's core passes to it, to answer the core's questions and add its own tables, pages, commands and jobs.
+What another binary built on Warder's core passes to it, to answer the core's questions, add its own tables, pages, commands and jobs, and fill places in the core's pages: a menu at the top of the side rail, a banner, tabs and links.
 _Avoid_: plugin, module, hook
+
+**Outside call**:
+A request from another server, such as an SDK or a payment provider, to an address that is registered as one. It has no session and needs no form token, and only its handler checks who sent it.
+_Avoid_: webhook (that is what a Channel sends)

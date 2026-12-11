@@ -1,0 +1,89 @@
+{%- import "cron_monitors/marks.html" as marks -%}
+<header class="page-header">
+<div>
+<h1>Cron Monitors</h1>
+<p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
+</div>
+{%- if member.manages_cron_monitors(project) %}
+<a class="btn" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>
+{%- endif %}
+</header>
+{%- if was_deleted %}
+<p class="banner" data-variant="success" role="status"><b>The Cron Monitor was deleted.</b> Its open Issues were resolved, and are kept.</p>
+{%- endif %}
+{%- if listed.all > 0 %}
+<nav class="segmented" aria-label="Which Cron Monitors, by their last 24 hours">
+{%- for (name, count, link, is_this) in self.choices() %}
+<a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ name }} ({{ self::number(*count) }})</a>
+{%- endfor %}
+</nav>
+{%- endif %}
+{%- if !listed.monitors.is_empty() %}
+{% call marks::legend() %}{% endcall %}
+<div class="timelines">
+<div class="timeline-axis">
+<p>Last 24 hours, UTC</p>
+<svg aria-hidden="true">
+{%- for (place, anchor, time) in self.times() %}<text x="{{ place }}%" y="18" text-anchor="{{ anchor }}">{{ time }}</text>{% endfor -%}
+</svg>
+</div>
+<ul class="rows">
+{%- for listed in listed.monitors %}
+{%- let monitor = listed.monitor %}
+<li>
+<a href="{{ self.open(monitor) }}"><b>{{ monitor.name }}</b></a>
+<p class="help">{{ monitor.when() }}</p>
+<ul class="cron-environments">
+{%- if listed.environments.is_empty() %}
+<li><span class="badge" data-variant="info">Waiting for the first Check-in</span></li>
+{%- endif %}
+{%- for (environment, timeline) in listed.environments %}
+{%- let lane = Lane::new(monitor, environment, timeline) %}
+<li>
+<div>
+<p><a href="{{ self.runs_in(monitor, environment, "") }}">{{ environment.name }}</a>
+{%- if environment.next_at.is_none() %} <span class="badge" data-variant="info">Waiting for the next Check-in</span>{% endif %}
+{%- if let Some(run) = environment.last_run %} <span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span>{% endif %}</p>
+{%- if lane.counts.all() > 0 %}
+<p class="help">{{ lane.counts.described() }}</p>
+{%- endif %}
+{%- if let Some((at, place)) = timeline.last_failure %}
+<p class="help">Last failure <a href="{{ self.runs_in(monitor, environment, &place.to_string()) }}">{{ self::date(at) }}</a></p>
+{%- endif %}
+</div>
+{%- if lane.counts.all() > 0 %}
+<svg class="timeline" role="img" aria-label="{{ lane.described }}">
+{%- for mark in lane.marks %}{% call marks::mark(mark) %}{% endcall %}{% endfor -%}
+</svg>
+{%- else %}
+<p class="help">
+{%- if let Some(run) = environment.last_run %}Last run {{ self::date(run.started_at) }}.{% else %}No run is kept.{% endif %}
+{%- if let Some(next) = environment.next_at %} Next run expected {{ self::date(next) }}.{% endif %}</p>
+{%- endif %}
+</li>
+{%- endfor %}
+{%- if listed.more > 0 %}
+<li><a href="{{ self.open(monitor) }}">{{ listed.more }} more Environment{% if listed.more > 1 %}s{% endif %}</a>
+{%- if listed.more_with_failures > 0 %} <span class="badge" data-variant="destructive">{{ listed.more_with_failures }} with failures</span>{% endif %}</li>
+{%- endif %}
+</ul>
+</li>
+{%- endfor %}
+</ul>
+</div>
+{%- if let Some(next) = listed.next %}
+<p><a class="btn" data-variant="secondary" href="{{ self.next(next) }}">More Cron Monitors</a></p>
+{%- endif %}
+{%- else %}
+<section class="empty" aria-labelledby="empty">
+{%- if is_first_page && only_with_failures %}
+<h2 id="empty">No failures in the last 24 hours</h2>
+{%- else if is_first_page %}
+<h2 id="empty">No Cron Monitors yet</h2>
+<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors(project) %}create one{% else if project.archived.is_some() %}an Owner or Admin can create one once the Project is unarchived{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
+<a class="btn" data-variant="secondary" href="{{ self.to("settings") }}">Open the DSN</a>
+{%- else %}
+<h2 id="empty">No more Cron Monitors</h2>
+{%- endif %}
+</section>
+{%- endif %}

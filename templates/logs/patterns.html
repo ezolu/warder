@@ -1,0 +1,53 @@
+{%- macro row(row) %}
+<span class="log-message">{{ row.template }}</span> <span class="help">Since {{ row.since }}</span> <span class="log-count">{{ row.logs }}</span>
+{%- endmacro -%}
+<div class="stack">
+{%- match counts %}
+{%- when None %}
+<section class="empty" aria-labelledby="empty">
+<h2 id="empty">Others are counting Log patterns</h2>
+<p>One count runs at a time, and this one waited for too long.</p>
+{%- for (_, link, is_this) in orders %}
+{%- if *is_this %}
+<a class="btn" data-variant="secondary" href="{{ link }}">Try again</a>
+{%- endif %}
+{%- endfor %}
+</section>
+{%- when Some with (counts) %}
+{%- if let Some(time) = counts.back_to %}
+<p class="banner" data-variant="info">Counted back to {{ time }}. Older Logs are not counted.</p>
+{%- endif %}
+{%- if counts.rows.is_empty() && counts.others == 0 %}
+<section class="empty" aria-labelledby="empty">
+{%- if counts.back_to.is_some() %}
+<h2 id="empty">No Log patterns found yet</h2>
+{%- else %}
+<h2 id="empty">No Log patterns in {{ period }}</h2>
+{%- endif %}
+<p>The Logs that an application writes from the same template are a Log pattern. Not every SDK sends the template.</p>
+</section>
+{%- else %}
+<nav class="segmented" aria-label="Order">
+{%- for (shown, link, is_this) in orders %}
+<a href="{{ link }}"{% if *is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
+{%- endfor %}
+</nav>
+<ul class="logs patterns">
+{%- for row in counts.rows %}
+{%- if let Some(link) = row.list %}
+<li><a href="{{ link }}">{% call row(row) %}{% endcall %}</a></li>
+{%- else %}
+<li><div>{% call row(row) %}{% endcall %}</div></li>
+{%- endif %}
+{%- endfor %}
+{%- if counts.others > 0 %}
+<li><div><span class="log-message">Other patterns</span> <span class="help"></span> <span class="log-count">{{ self::logs(&counts.others) }}</span></div></li>
+{%- endif %}
+</ul>
+<p class="help">“Since” is the first hour, in the time that was counted, with Logs of the Log pattern.</p>
+{%- endif %}
+{%- if counts.without > 0 %}
+<p class="help">{{ self::logs(&counts.without) }} without a Log pattern.</p>
+{%- endif %}
+{%- endmatch %}
+</div>

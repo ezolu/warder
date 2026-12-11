@@ -1,0 +1,4 @@
+brotli==1.2.1
+certifi==2026.11.20
+sentry-sdk==2.76.0
+urllib3==2.8.0

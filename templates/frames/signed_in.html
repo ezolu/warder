@@ -1,0 +1,38 @@
+{#- Pages inside the Organisation. From 1024 px the rail stands at the side. Below that, a bar at the
+    top opens the same rail as a drawer, with the browser's own popover. -#}
+<!doctype html>
+<html lang="en" class="{{ visit.theme.name() }}">
+<head>
+{% include "partials/head.html" %}
+</head>
+<body>
+<a class="skip-link" href="#main">Skip to content</a>
+<div class="app">
+<header class="app-rail">{% include "partials/rail.html" %}</header>
+<div class="app-main">
+<header class="app-bar">
+<button type="button" data-variant="ghost" data-size="icon" popovertarget="drawer" aria-label="Open navigation">{{ visit.icon("menu") }}</button>
+{% include "partials/brand.html" %}
+</header>
+<div class="drawer" id="drawer" popover role="dialog" aria-label="Navigation">
+<button type="button" class="drawer-close" data-variant="secondary" popovertarget="drawer" popovertargetaction="hide">{{ visit.icon("x") }}Close</button>
+{% include "partials/rail.html" %}
+</div>
+<main id="main" class="container" tabindex="-1">
+{%- if let Some(banner) = visit.places().banner.as_ref() %}
+{% include "partials/banner.html" %}
+{%- endif %}
+{%- if let Some(open) = self.open() %}{% if let Some(archived) = open.project.archived %}
+<p class="banner" data-variant="warning"><b>Archived on {{ self::date(archived.at) }} by {{ archived.by }}{% if archived.by_former %} (former Member){% endif %}.</b> It takes no new data, and nobody can change it. Its data still expires.{% if self.role() < Some(Role::Admin) %} An Owner or Admin can unarchive it.{% endif %}</p>
+{%- endif %}{% endif %}
+{%- if let Some(open) = self.open() %}{% if !open.refused.is_empty() %}
+<p class="banner" data-variant="warning"><b>Refused in the last 24 hours:</b>
+{%- for loss in open.refused %} {{ loss.amount() }} {{ loss.reason.words() }}{% if loop.last %}.{% else %},{% endif %}{% endfor %}</p>
+{%- endif %}{% endif %}
+{{ middle|safe }}
+</main>
+<footer class="container site-footer"><a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a></footer>
+</div>
+</div>
+</body>
+</html>

@@ -1,0 +1,137 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "880",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52278",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "826",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52278",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "533",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52278",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "537",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52278",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "321",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52287",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "562",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52287",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "1038",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52287",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "340",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52287",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "application/json",
+      "connection": "close",
+      "content-encoding": "gzip",
+      "content-length": "427",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:52287",
+      "user-agent": "sentry.java/8.67.0",
+      "x-sentry-auth": "Sentry sentry_version=7,sentry_client=sentry.java/8.67.0,sentry_key=11111111111111111111111111111111"
+    }
+  }
+]

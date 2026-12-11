@@ -1,0 +1,36 @@
+{%- macro rows(group) %}
+<h3 class="truncate" title="{{ group.title }}">{{ group.title }}</h3>
+<ul>
+{%- for row in group.rows %}
+{%- if let Some((link, is_added)) = row.add %}
+<li><a href="{{ link }}" title="{{ row.value }}"{% if *is_added %} aria-current="true"{% endif %}><span class="truncate">{{ row.value }}</span> <span>{{ row.logs }}</span></a></li>
+{%- else %}
+<li><div title="{{ row.value }}"><span class="truncate">{{ row.value }}</span> <span>{{ row.logs }}</span></div></li>
+{%- endif %}
+{%- endfor %}
+</ul>
+{%- if group.others > 0 %}
+<p class="help">{{ group.others }} more</p>
+{%- endif %}
+{%- endmacro -%}
+<aside class="counts" id="counts" aria-labelledby="counts-title">
+<h2 id="counts-title">Counts</h2>
+{%- if let Some(reach) = reach %}
+<p class="help">{{ reach }}</p>
+{%- endif %}
+{%- for group in groups %}
+{%- call rows(group) %}{% endcall %}
+{%- endfor %}
+{%- if self.has_attributes() %}
+<h2>Attributes</h2>
+{%- if let Some(reach) = reach_of_attributes %}
+<p class="help">{{ reach }}</p>
+{%- endif %}
+{%- for group in attributes %}
+{%- call rows(group) %}{% endcall %}
+{%- endfor %}
+{%- if !too_many.is_empty() %}
+<p class="help">Too many different values to count: {{ too_many }}</p>
+{%- endif %}
+{%- endif %}
+</aside>

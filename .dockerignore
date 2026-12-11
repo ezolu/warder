@@ -1,0 +1,9 @@
+*
+!Cargo.toml
+!Cargo.lock
+!assets
+!once
+!src
+!templates
+!examples
+!tests/suite/support/extension.rs

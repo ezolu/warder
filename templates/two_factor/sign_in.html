@@ -1,0 +1,13 @@
+<form class="stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">
+{{ visit.form_token() }}
+<input type="hidden" name="next" value="{{ next }}">
+<input type="hidden" name="with" value="{{ with }}">
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button>Sign in</button>
+</form>
+<p class="help"><a href="{{ other_way }}">{% if with == RECOVERY %}Use the app instead{% else %}Use a recovery code{% endif %}</a></p>
+{%- if with == RECOVERY %}
+<p class="help">No codes left? Ask an Owner or Admin to turn off your 2FA, or the person who runs this server. There, <code>warder recover you@example.com</code> prints a link that turns it off.</p>
+{%- endif %}

@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stands in for the receiver of a webhook Channel: takes one request after the other on port 80, prints it, and answers
+# each with 204.
+while :; do
+    { sleep 1; printf 'HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n'; } | nc -l -p 80
+    echo
+done

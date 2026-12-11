@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Checks the licence of every dependency against deny.toml, and deny.toml against examples.
+
+Uses one exact cargo-deny, downloaded to target/tools and checked against the checksums below.
+"""
+
+import hashlib
+import io
+import json
+import platform
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+VERSION = "0.22.3"
+# The SHA-256 of each release archive. Change them together with VERSION.
+CHECKSUMS = {
+    "aarch64-apple-darwin": "be9bf38764d7b87998a27cd1897e507161bd6ac18fca12609cb292b6853ba4c9",
+    "aarch64-unknown-linux-musl": "7058ed596d0c395c793f8b9da2a5f9c1701bcf80988bead0e3774b30fc15b68d",
+    "x86_64-unknown-linux-musl": "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c",
+}
+
+ALLOWED = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+    "MIT AND ISC",
+    "MIT OR GPL-3.0-only",
+    "LGPL-2.1-or-later OR Apache-2.0",
+]
+REFUSED = [
+    "AGPL-3.0-only",
+    "BUSL-1.1",
+    "Elastic-2.0",
+    "FSL-1.1-ALv2",
+    "FSL-1.1-MIT",  # Allowed for Warder's own crate only.
+    "GPL-2.0-only",
+    "GPL-3.0-or-later",
+    "LGPL-2.1-or-later",
+    "LicenseRef-Commons-Clause",
+    "MPL-2.0",
+    "PolyForm-Noncommercial-1.0.0",
+    "SSPL-1.0",
+    "MIT AND GPL-3.0-only",
+    "GPL-2.0-only WITH Classpath-exception-2.0",
+    "BSL-1.0",  # Permissive, but not on the list.
+    None,  # Says nothing about its licence.
+]
+
+
+def cargo_deny():
+    """The path of the pinned cargo-deny. The archive is checked each time, not only once."""
+    machine = {"arm64": "aarch64", "AMD64": "x86_64"}.get(platform.machine(), platform.machine())
+    system = {"Darwin": "apple-darwin", "Linux": "unknown-linux-musl"}.get(platform.system())
+    target = f"{machine}-{system}"
+    if target not in CHECKSUMS:
+        sys.exit(f"no cargo-deny checksum for {target}: add it to {__file__}")
+    name = f"cargo-deny-{VERSION}-{target}"
+    tools = REPO / "target/tools"
+    archive = tools / f"{name}.tar.gz"
+    if not archive.exists():
+        tools.mkdir(parents=True, exist_ok=True)
+        url = f"https://github.com/EmbarkStudios/cargo-deny/releases/download/{VERSION}/{archive.name}"
+        with urllib.request.urlopen(url, timeout=60) as response:
+            archive.write_bytes(response.read())
+    content = archive.read_bytes()
+    checksum = hashlib.sha256(content).hexdigest()
+    if checksum != CHECKSUMS[target]:
+        archive.unlink()
+        sys.exit(f"{archive.name} has the wrong checksum, {checksum}")
+    binary = tools / name
+    with tarfile.open(fileobj=io.BytesIO(content)) as files:
+        binary.write_bytes(files.extractfile(f"{name}/cargo-deny").read())
+    binary.chmod(0o755)
+    return binary
+
+
+def write_crate(directory, name, licence, dependencies=()):
+    (directory / "src").mkdir(parents=True)
+    (directory / "src/lib.rs").touch()
+    manifest = ["[package]", f'name = "{name}"', 'version = "0.0.0"', 'edition = "2024"']
+    if licence:
+        manifest.append(f'license = "{licence}"')
+    manifest.append("[dependencies]")
+    manifest += [f'{other} = {{ path = "{other}" }}' for other in dependencies]
+    (directory / "Cargo.toml").write_text("\n".join(manifest) + "\n")
+
+
+def check_policy(deny):
+    """Runs the real deny.toml on a crate called warder with one dependency for each example."""
+    examples = {f"allowed-{n}": licence for n, licence in enumerate(ALLOWED)}
+    examples.update({f"refused-{n}": licence for n, licence in enumerate(REFUSED)})
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        write_crate(root, "warder", "FSL-1.1-MIT", examples)
+        for name, licence in examples.items():
+            write_crate(root / name, name, licence)
+        subprocess.run(["cargo", "generate-lockfile", "--offline"], cwd=root, check=True)
+        command = [deny, "--format", "json", "--offline", "--manifest-path", root / "Cargo.toml"]
+        command += ["--config", REPO / "deny.toml", "check", "licenses"]
+        result = subprocess.run(command, cwd=root, stderr=subprocess.PIPE, text=True)
+
+    refused = set()
+    for line in result.stderr.splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            sys.exit(f"cargo-deny failed: {result.stderr}")
+        fields = entry["fields"]
+        if entry["type"] != "diagnostic" or fields["severity"] != "error":
+            continue
+        # Any other error says nothing about the policy, so it must not pass for a refusal.
+        if fields["code"] not in ("rejected", "unlicensed"):
+            sys.exit(f"cargo-deny failed: {line}")
+        refused.update(graph["Krate"]["name"] for graph in fields["graphs"])
+
+    wrong = refused ^ {name for name in examples if name.startswith("refused-")}
+    for name in sorted(wrong):
+        verdict = "refused" if name in refused else "allowed"
+        print(f"deny.toml {verdict} {examples.get(name, name)!r}", file=sys.stderr)
+    if wrong or result.returncode == 0:
+        sys.exit("deny.toml does not do what ADR 0004 says")
+    print(f"deny.toml is right about {len(examples)} example licences", flush=True)
+
+
+def main():
+    deny = cargo_deny()
+    check_policy(deny)
+    command = [deny, "--locked", "check", "licenses", "sources"]
+    sys.exit(subprocess.run(command, cwd=REPO).returncode)
+
+
+if __name__ == "__main__":
+    main()

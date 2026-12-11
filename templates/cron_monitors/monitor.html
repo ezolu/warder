@@ -1,0 +1,177 @@
+{#- `manages_cron_monitors` only hides what the Role cannot do. The routes refuse it. -#}
+{%- import "cron_monitors/marks.html" as marks -%}
+{%- macro start(action) %}
+<form method="post" action="{{ self.manage(action) }}">
+{{ visit.form_token() }}
+{%- if let Some((environment, _)) = open %}
+<input type="hidden" name="environment" value="{{ environment.name }}">
+{%- endif %}
+{%- endmacro -%}
+<p><a href="{{ self.to(PAGE) }}">Back to Cron Monitors</a></p>
+<header class="page-header">
+<div>
+<h1>{{ monitor.name }}</h1>
+<p class="muted">{{ monitor.when() }}</p>
+{%- if let Some((environment, _)) = open %}
+{%- if let Some(next) = environment.next_at %}
+<p class="muted">Next run expected {{ self::date(next) }}</p>
+{%- endif %}
+{%- endif %}
+</div>
+</header>
+{%- if is_locked %}
+<p class="banner" data-variant="warning" role="alert"><b>Your code sets this now</b>, so nothing was changed. The job sent it with its last run. Change it there, or stop sending it.</p>
+{%- endif %}
+{%- if environments.len() > 1 %}
+<nav class="segmented cron-choices" aria-label="Environment">
+{%- for environment in environments %}
+<a href="{{ self.runs_in(environment, "") }}"{% if self.is_open(environment) %} aria-current="true"{% endif %}>{% if environment.has_failures %}<span class="badge" data-variant="destructive">Failures</span>{% endif %}{{ environment.name }}</a>
+{%- endfor %}
+</nav>
+{%- endif %}
+{%- if let Some((environment, _)) = open %}
+{%- if let Some((at, actor)) = environment.stopped %}
+<p class="banner" data-variant="info"><b>Not expecting runs since {{ self::date(at) }}.</b> {{ actor.name }}{% if actor.is_former %} (former Member){% endif %} stopped it. It starts again by itself at the job’s next Check-in{% if environments.len() > 1 %} in {{ environment.name }}{% endif %}.</p>
+{%- else if environment.next_at.is_none() %}
+<p class="banner" data-variant="info"><b>Waiting for the next Check-in.</b> Nothing is reported missed until this job checks in again.</p>
+{%- endif %}
+{%- if let Some((issue, state)) = environment.issue %}
+<p{% if *state == IssueState::Open %} class="banner" data-variant="destructive"{% endif %}>The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a href="{{ self.issue(issue) }}">Open the Issue</a></p>
+{%- endif %}
+{%- else %}
+<p class="banner" data-variant="info"><b>Waiting for the first Check-in.</b> Nothing is reported missed until this job has checked in once.</p>
+{%- endif %}
+<div class="cron-monitor">
+<div class="cron-main">
+{%- if let Some((environment, runs)) = open %}
+{%- if let Some(durations) = durations %}
+<section class="stack" aria-labelledby="durations">
+<h2 id="durations">{{ durations.title() }}</h2>
+<div>
+<div class="durations">
+<svg role="img" aria-label="A bar for each run, from the oldest to the newest. The table of runs has the same ones.">
+{%- for (_, _, place) in durations.lines %}<line class="duration-line" x1="0" x2="100%" y1="{{ place }}" y2="{{ place }}"/>{% endfor -%}
+{%- for (mark, top) in durations.bars %}
+{%- if let Some(top) = top %}<line class="duration" data-kind="{{ mark.kind.name() }}" x1="{{ mark.middle }}%" x2="{{ mark.middle }}%" y1="172" y2="{{ top }}"><title>{{ mark.title }}</title></line>{% endif -%}
+{%- endfor -%}
+<svg y="174" height="48">
+{%- for (mark, _) in durations.bars %}{% call marks::mark(mark) %}{% endcall %}{% endfor -%}
+</svg>
+</svg>
+<svg aria-hidden="true">
+{%- for (name, long, place) in durations.lines %}<text y="{{ place }}">{{ name }}</text><text y="{{ place + 14.0 }}">{{ long }}</text>{% endfor -%}
+</svg>
+</div>
+<p class="help duration-times"><span>Oldest: {{ self::date(durations.first) }}</span> <span>Newest: {{ self::date(durations.last) }}</span></p>
+</div>
+<p>{% for sentence in durations.said %}{{ sentence }}{% if !loop.last %} {% endif %}{% endfor %}</p>
+{% call marks::legend() %}{% endcall %}
+{%- if let Some(timeline) = timeline %}
+{%- let counts = timeline.counts() %}
+<p>In the last 24 hours: {% if counts.all() > 0 %}{{ counts.described() }}{% else %}no runs{% endif %}.
+{%- if let Some((at, place)) = timeline.last_failure %} Last failure <a href="{{ self.runs_in(environment, &place.to_string()) }}">{{ self::date(at) }}</a>{% endif %}</p>
+{%- endif %}
+</section>
+{%- endif %}
+<section class="stack" aria-labelledby="runs">
+<h2 id="runs">Runs in {{ environment.name }}</h2>
+{%- if is_older %}
+<p><a href="{{ self.runs_in(environment, "") }}">Back to the last runs</a></p>
+{%- endif %}
+{%- if runs.runs.is_empty() %}
+<p class="help">No runs are kept from this time.</p>
+{%- else %}
+<table class="runs">
+<thead><tr><th scope="col">Expected</th><th scope="col">Result</th><th scope="col">Started</th><th scope="col">Took</th></tr></thead>
+<tbody>
+{%- for run in runs.runs %}
+<tr><td>{{ run.expected() }}</td><td><span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span>{% if run.is_late %} <span class="badge">Late</span>{% endif %}</td><td>{{ run.started() }}</td><td>{{ run.took(now) }}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{%- if let Some(next) = runs.next %}
+<p><a class="btn" data-variant="secondary" href="{{ self.runs_in(environment, &next.to_string()) }}">Older runs</a></p>
+{%- endif %}
+{%- endif %}
+</section>
+{%- endif %}
+<section class="stack" aria-labelledby="without-sdk">
+<h2 id="without-sdk">Check in without an SDK</h2>
+{%- if let Some(without_sdk) = without_sdk %}
+<p>A job such as a shell script can call this address when it has succeeded.</p>
+<pre class="snippet wrap"><code>{{ without_sdk.address }}</code></pre>
+<p class="help">The <b>status</b> is ok, error or in_progress. You can add an <b>environment</b>, the <b>duration</b> in seconds, and a <b>check_in_id</b>. The address holds the key of this Project’s DSN: whoever has it can send data to this Project, but cannot read any.</p>
+<h3>In a crontab</h3>
+<pre class="snippet wrap"><code>{{ without_sdk.crontab }}</code></pre>
+<p class="help">This reports whether the job succeeded or failed. Put your own command in place of /path/to/job
+{%- match monitor.schedule %}
+{%- when Schedule::Crontab(_) %}. cron goes by the time zone of its server, and Warder by {{ monitor.time_zone }}.
+{%- when Schedule::Interval { .. } %}, and the times at which cron runs it in place of SCHEDULE.
+{%- endmatch %}</p>
+<details class="inline">
+<summary class="btn" data-variant="secondary">Also report a run that takes too long</summary>
+<div>
+<p>In a script, say when the job starts, too.</p>
+<pre class="snippet wrap"><code>{{ without_sdk.script }}</code></pre>
+<p class="help">If runs can overlap, add the same check_in_id to both calls, and a new one for each run, such as from uuidgen.</p>
+</div>
+</details>
+<p class="help">With -f, curl fails if a Check-in is refused, but does not print why. To see that, call the address without it.</p>
+{%- else %}
+<p class="banner" data-variant="warning"><b>No active key.</b> Without one, everything sent to this Project is refused. <a href="{{ self.to("settings") }}">Open the keys</a></p>
+{%- endif %}
+</section>
+</div>
+<div class="stack">
+<section class="panel" aria-labelledby="settings">
+<h2 id="settings">Settings</h2>
+<dl class="cron-settings">
+{%- for setting in self.settings() %}
+<dt>{{ setting.name }}</dt>
+<dd>{{ setting.value }}{% if setting.is_set_by_code %} <span class="badge">Set by your code</span>{% endif %}
+{%- if let Some(form) = setting.form %}
+<details class="inline"{% if form.is_open %} open{% endif %}>
+<summary class="btn" data-variant="secondary" aria-label="Edit {{ form.called }}">Edit</summary>
+{%- call start("settings") %}{% endcall %}
+{%- if form.is_schedule() %}
+{% include "cron_monitors/schedule.html" %}
+{%- else %}
+{%- for input in form.inputs.iter() %}
+{{ fields.draw(**input) }}
+{%- endfor %}
+{%- endif %}
+<div><button>Save {{ form.called }}</button></div>
+</form>
+</details>
+{%- endif %}</dd>
+{%- endfor %}
+</dl>
+</section>
+{%- if member.manages_cron_monitors(project) %}
+<div class="stack">
+{%- if let Some((environment, _)) = open %}
+{%- if environment.next_at.is_some() %}
+<details class="inline">
+<summary class="btn" data-variant="secondary">Stop expecting runs</summary>
+{%- call start("stop") %}{% endcall %}
+<p><b>Nothing is reported missed until the job checks in again.</b> Then Warder expects it on its schedule, without anyone having to start it.</p>
+<p>If its Issue is open, it is resolved.{% if environments.len() > 1 %} Only {{ environment.name }} is changed, and no other Environment.{% endif %}</p>
+<div><button>Stop expecting runs</button></div>
+</form>
+</details>
+{%- endif %}
+{%- endif %}
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Delete</summary>
+{%- call start("delete") %}{% endcall %}
+{%- if self.is_created_by_code() %}
+<p class="banner" data-variant="warning"><b>Your code will create it again.</b> It sends the schedule, so the next run creates a new Cron Monitor. Remove it from your code first.</p>
+{%- endif %}
+<p><b>All its runs{% if environments.len() > 1 %}, in every Environment,{% endif %} are deleted at once.</b> They cannot be restored. Its open Issues are resolved and kept.{% if !self.is_created_by_code() %} Check-ins that the job still sends are ignored.{% endif %}</p>
+<div><button data-variant="destructive">Delete Cron Monitor</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</div>
+</div>

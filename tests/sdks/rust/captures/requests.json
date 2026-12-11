@@ -1,0 +1,90 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "2883",
+      "host": "warder.example.com:63604",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.3274229, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "4227",
+      "host": "warder.example.com:63604",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.3274229, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "299",
+      "host": "warder.example.com:63604",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.3274229, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "305",
+      "host": "warder.example.com:63604",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.3274229, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "651",
+      "host": "warder.example.com:63610",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.6355987, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "15462",
+      "host": "warder.example.com:63610",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.6355987, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "244",
+      "host": "warder.example.com:63610",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.6355987, sentry_client=sentry.rust/0.49.6"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept": "*/*",
+      "content-length": "534",
+      "host": "warder.example.com:63610",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_timestamp=1796740791.6355987, sentry_client=sentry.rust/0.49.6"
+    }
+  }
+]

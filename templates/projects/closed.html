@@ -1,0 +1,18 @@
+{#- What every address of a Project that is pending deletion shows (ADR 0013). Nothing else of it is drawn. -#}
+<section class="empty" aria-labelledby="closed">
+{{ visit.icon("hourglass") }}
+<h1 id="closed">{{ project.name }} is pending deletion</h1>
+{%- if let Some(deleted) = project.deleted %}
+<p>{{ deleted.by }}{% if deleted.by_former %} (former Member){% endif %} deleted it on {{ self::date(deleted.at) }}. Its pages are closed for everyone, and it takes no new data.{% if !is_restorable %} It is being purged now.{% else if let Some(purged_at) = project.purged_at %} It is purged on <b>{{ self::date(purged_at) }}</b>.{% endif %}</p>
+{%- endif %}
+{%- if !is_restorable %}
+{%- else if member.deletes_projects() %}
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("restore")) }}">
+{{ visit.form_token() }}
+<button>{{ visit.icon("rotate-ccw") }}Restore Project</button>
+</form>
+{%- else %}
+<p>An Owner can restore it until then.</p>
+{%- endif %}
+<p><a href="{{ visit.links.in_organisation(member.organisation, "/projects?show=pending") }}">All Projects pending deletion</a></p>
+</section>

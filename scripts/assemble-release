@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Makes a directory with the binaries of `scripts/build-release` into the files of a release:
+
+    scripts/assemble-release DIRECTORY
+
+It adds the installer, THIRD-PARTY-NOTICES.txt and SHA256SUMS, which has the checksum of every other file. The notices
+name each crate in the binaries, as Cargo.lock has it, with its licence and the licence files that it publishes. Where a
+crate offers a choice, Warder takes it under MIT (ADR 0004).
+"""
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+TARGETS = {"amd64": "x86_64-unknown-linux-musl", "arm64": "aarch64-unknown-linux-musl"}
+LICENCE_FILE = re.compile(r"^(licen[cs]e|copying|notice|copyright|unlicense)", re.IGNORECASE)
+# Code in other languages that a crate compiles into the binary, with licences of its own.
+BUNDLED = {
+    "aws-lc-sys": ["aws-lc/LICENSE"],
+    "zstd-sys": ["zstd/LICENSE"],
+}
+BUNDLED_WITHOUT_FILE = {
+    "libsqlite3-sys": "It compiles in SQLite, which is in the public domain: https://sqlite.org/copyright.html",
+}
+# For a crate that publishes no licence file. Its authors, as it names them, take the place of the holder.
+TEMPLATES = {
+    "MIT": """Copyright (c) {holders}
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+""",
+    "BSD-3-Clause": """Copyright (c) {holders}
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the
+following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following
+   disclaimer.
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided with the distribution.
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote
+   products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY,
+WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+""",
+}
+
+
+def metadata(target):
+    command = ["cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", target]
+    return json.loads(subprocess.run(command, cwd=REPO, check=True, stdout=subprocess.PIPE).stdout)
+
+
+def shipped(meta, target):
+    """The packages whose code is in the binary for `target`, as Cargo builds it: what Warder depends on to run, but not
+    what only builds it, such as build scripts and procedural macros."""
+    command = ["cargo", "tree", "--locked", "--edges", "normal,no-proc-macro", "--target", target]
+    command += ["--prefix", "none", "--format", "{p}"]
+    lines = subprocess.run(command, cwd=REPO, check=True, stdout=subprocess.PIPE, text=True).stdout.splitlines()
+    names = {tuple(line.split()[:2]) for line in lines if line}
+    root = meta["resolve"]["root"]
+    return [p for p in meta["packages"] if (p["name"], f"v{p['version']}") in names and p["id"] != root]
+
+
+def offers_mit(licence):
+    """Whether the licence is a choice of which MIT is one."""
+    choices = re.split(r"\s+OR\s+|\s*/\s*", licence)
+    return len(choices) > 1 and "MIT" in choices and not re.search(r"\bAND\b|\(", licence)
+
+
+def texts_of(package):
+    """The licence texts that apply to the package as Warder takes it."""
+    directory = Path(package["manifest_path"]).parent
+    files = sorted(path for path in directory.iterdir() if path.is_file() and LICENCE_FILE.match(path.name))
+    licence = package["license"] or ""
+    if offers_mit(licence):
+        chosen = [path for path in files if "MIT" in path.name.upper()]
+        files = chosen or files
+    files += [directory / name for name in BUNDLED.get(package["name"], [])]
+    texts = []
+    for path in files:
+        text = path.read_text(errors="replace").strip() + "\n"
+        if text not in texts:
+            texts.append(text)
+    if not texts:
+        template = TEMPLATES.get(licence)
+        if template is None:
+            sys.exit(f"{package['name']} publishes no licence file, and there is no text for {licence!r} here")
+        holders = ", ".join(re.sub(r"\s*<[^>]*>", "", author) for author in package["authors"])
+        texts.append(template.format(holders=holders or f"the authors of {package['name']}"))
+    return texts
+
+
+def notices(arches):
+    by_name = {}
+    for arch in arches:
+        meta = metadata(TARGETS[arch])
+        version = next(p["version"] for p in meta["packages"] if p["id"] == meta["resolve"]["root"])
+        for package in shipped(meta, TARGETS[arch]):
+            by_name[(package["name"], package["version"])] = package
+    numbers, texts, rows = {}, [], []
+    for key in sorted(by_name):
+        package = by_name[key]
+        mine = []
+        for text in texts_of(package):
+            if text not in numbers:
+                numbers[text] = len(texts) + 1
+                texts.append((text, []))
+            texts[numbers[text] - 1][1].append(f"{key[0]} {key[1]}")
+            mine.append(numbers[text])
+        licence = package["license"] or "see its licence text"
+        if offers_mit(licence):
+            licence += ", taken under MIT"
+        note = BUNDLED_WITHOUT_FILE.get(package["name"], "")
+        rows.append(f"{key[0]} {key[1]}: {licence}. Text {', '.join(map(str, mine))}. {note}".rstrip() + "\n")
+
+    out = [
+        f"Third-party notices for Warder {version}\n\n",
+        "Warder's own code is under the Functional Source License, Version 1.1, MIT Future License (LICENSE.md in\n",
+        "its repository). Its binaries also hold the following crates, and the code that they compile in, each under\n",
+        "its own licence. Their texts follow the list, each once, with the crates that it is for.\n\n",
+    ]
+    out += rows
+    for number, (text, names) in enumerate(texts, 1):
+        out.append(f"\n{'=' * 80}\nText {number}, for {', '.join(names)}\n{'=' * 80}\n\n{text}")
+    return "".join(out)
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit(f"usage: {sys.argv[0]} DIRECTORY")
+    directory = Path(sys.argv[1])
+    arches = sorted(path.name.removeprefix("warder-linux-") for path in directory.glob("warder-linux-*"))
+    if not arches or any(arch not in TARGETS for arch in arches):
+        sys.exit(f"{directory} needs the binaries of scripts/build-release, and nothing else called warder-linux-*")
+    shutil.copyfile(REPO / "install.sh", directory / "install.sh")
+    (directory / "THIRD-PARTY-NOTICES.txt").write_text(notices(arches))
+    sums = []
+    for path in sorted(directory.iterdir()):
+        if path.name != "SHA256SUMS":
+            sums.append(f"{hashlib.sha256(path.read_bytes()).hexdigest()}  {path.name}\n")
+    (directory / "SHA256SUMS").write_text("".join(sums))
+
+
+if __name__ == "__main__":
+    main()

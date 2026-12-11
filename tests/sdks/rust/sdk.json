@@ -1,0 +1,8 @@
+{
+  "name": "sentry.rust",
+  "version": "0.49.6",
+  "title": "PriceError: order 17 has no price",
+  "logs": true,
+  "check_ins": true,
+  "snippet": "Rust"
+}

@@ -1,0 +1,128 @@
+[
+  {
+    "step": "event",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "1131",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58644",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "logs",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "724",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58644",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "549",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58644",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "check_ins",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "543",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58644",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "690",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58650",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "1314",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58650",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "1206",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58650",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "204",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58650",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  },
+  {
+    "step": "stopped",
+    "method": "POST",
+    "address": "/api/1/envelope/",
+    "headers": {
+      "accept-encoding": "identity",
+      "content-encoding": "br",
+      "content-length": "357",
+      "content-type": "application/x-sentry-envelope",
+      "host": "warder.example.com:58650",
+      "user-agent": "sentry.python/2.76.0",
+      "x-sentry-auth": "Sentry sentry_key=11111111111111111111111111111111, sentry_version=7, sentry_client=sentry.python/2.76.0"
+    }
+  }
+]

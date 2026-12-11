@@ -1,0 +1,330 @@
+//! The pages that an Extension adds (ADR 0019): the core checks each request as it checks its own, puts the frame around
+//! the middle that the Extension renders, and serves its stylesheet and icons.
+
+use std::sync::Arc;
+
+use askama::Template;
+use axum::{
+    body::to_bytes,
+    extract::{FromRequestParts, RawPathParams, Request, State},
+    http::{HeaderValue, Method, StatusCode, header},
+    response::{IntoResponse, Response},
+};
+use sha2::{Digest, Sha256};
+use url::form_urlencoded;
+
+use super::{
+    App, CONTENT_SECURITY_POLICY, FORM_TOKEN,
+    access::{self, Routes},
+    failure::Failure,
+    frames::{self, Section},
+    organisation::Tabs,
+    places::Filling,
+    redirect,
+    visit::{Area, Visit, start_session},
+};
+use crate::{
+    extension::{
+        Core, Extension, Organisations,
+        pages::{self, Frame, Page, Pages, Replying, Sites},
+    },
+    links::{Link, Links},
+    people::{Member, hex},
+};
+
+/// The most that another server may send to one of the Extension's addresses, in bytes.
+const LARGEST_CALL: usize = 1024 * 1024;
+
+/// What the Extension adds of pages, ready to answer.
+pub struct Added {
+    pages: Vec<Page>,
+    stylesheet: Option<Asset>,
+    icons: Option<Asset>,
+    /// The origins of the sites that its forms may lead to.
+    sites: Vec<String>,
+    /// The content security policy of its pages, which lets forms lead there.
+    policy: HeaderValue,
+    /// `None` only where there are no pages.
+    core: Option<Core>,
+    /// What it puts into the places of the core's pages.
+    pub places: Filling,
+    /// Where `/` sends a User who belongs to no Organisation, where there are many.
+    pub without_any: Option<&'static str>,
+}
+
+/// A file that the Extension passed, which is served as the core's are.
+struct Asset {
+    /// The last part of its address, with a hash of its content.
+    name: String,
+    media_type: &'static str,
+    content: &'static str,
+}
+
+impl Asset {
+    fn new(stem: &str, extension: &str, media_type: &'static str, content: &'static str) -> Self {
+        let hash = hex(&Sha256::digest(content)[..8]);
+        Self {
+            name: format!("{stem}.{hash}.{extension}"),
+            media_type,
+            content,
+        }
+    }
+}
+
+impl Added {
+    /// No pages, for the tests of the check.
+    #[cfg(test)]
+    pub fn none() -> Self {
+        Self {
+            pages: Vec::new(),
+            stylesheet: None,
+            icons: None,
+            sites: Vec::new(),
+            policy: HeaderValue::from_static(CONTENT_SECURITY_POLICY),
+            core: None,
+            places: Filling::new(Arc::new(crate::extension::NoExtension), Vec::new(), None),
+            without_any: None,
+        }
+    }
+
+    /// `pages` of `extension`, which lists `sites`, as [`pages::check`] gave them.
+    pub(crate) fn new(
+        pages: Pages,
+        sites: Sites,
+        core: Core,
+        extension: Arc<dyn Extension>,
+        links: &Links,
+    ) -> Self {
+        let form_action = ["form-action 'self'".to_owned()].into_iter();
+        let form_action: Vec<_> = form_action.chain(sites.forms.iter().cloned()).collect();
+        let icons = pages
+            .icons
+            .map(|svg| Asset::new("extension-icons", "svg", "image/svg+xml", svg));
+        let own_icons = icons
+            .as_ref()
+            .map(|icons| links.of_installation(&format!("/assets/{}", icons.name)));
+        let policy = CONTENT_SECURITY_POLICY.replace("form-action 'self'", &form_action.join(" "));
+        let without_any = match extension.organisations() {
+            Organisations::One => None,
+            Organisations::Many { without_any } => Some(without_any),
+        };
+        Self {
+            pages: pages.pages,
+            stylesheet: pages
+                .stylesheet
+                .map(|css| Asset::new("extension", "css", "text/css; charset=utf-8", css)),
+            icons,
+            sites: sites.forms,
+            policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
+            core: Some(core),
+            places: Filling::new(extension, sites.links, own_icons),
+            without_any,
+        }
+    }
+
+    /// The media type and content of the file that is served as `name`, if it is one of the Extension's.
+    pub fn asset(&self, name: &str) -> Option<(&'static str, &'static str)> {
+        let assets = [&self.stylesheet, &self.icons].into_iter().flatten();
+        let mut assets = assets.filter(|asset| asset.name == name);
+        assets.next().map(|asset| (asset.media_type, asset.content))
+    }
+
+    fn link(app: &App, asset: Option<&Asset>) -> Option<Link> {
+        asset.map(|asset| {
+            app.links
+                .of_installation(&format!("/assets/{}", asset.name))
+        })
+    }
+
+    /// Adds the pages to `routes`, each with the core's check in front.
+    pub fn route(self: &Arc<Self>, mut routes: Routes) -> Routes {
+        for (index, page) in self.pages.iter().enumerate() {
+            let added = self.clone();
+            let handler = move |State(app): State<App>, request: Request| async move {
+                added.answer(&app, &added.pages[index], request).await
+            };
+            let access = match page.access {
+                pages::Access::Anyone => access::Access::Anyone,
+                pages::Access::SignedIn => access::Access::SignedIn,
+                pages::Access::Member(role) => access::Access::Member(role),
+                pages::Access::Operator => access::Access::Operator,
+                pages::Access::OutsideCall => access::Access::OutsideCall,
+            };
+            routes = match page.method {
+                pages::Method::Get => routes.get(page.address, access, handler),
+                pages::Method::Post => routes.post(page.address, access, handler),
+            };
+        }
+        routes
+    }
+
+    async fn answer(&self, app: &App, page: &Page, request: Request) -> Response {
+        let (mut parts, body) = request.into_parts();
+        let is_outside = page.access == pages::Access::OutsideCall;
+        let Ok(body) = to_bytes(body, LARGEST_CALL).await else {
+            return match is_outside {
+                true => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+                false => Failure::FormTooLarge.into_response(),
+            };
+        };
+        let parameters = RawPathParams::from_request_parts(&mut parts, app).await;
+        let parameters = parameters.map(|parameters| {
+            let pairs = parameters.iter();
+            pairs
+                .map(|(name, value)| (name.to_owned(), value.to_owned()))
+                .collect()
+        });
+        let query = parts.uri.query().unwrap_or_default();
+        let query = form_urlencoded::parse(query.as_bytes())
+            .into_owned()
+            .collect();
+        let is_form = parts.headers.get(header::CONTENT_TYPE).is_some_and(|it| {
+            it.as_bytes()
+                .starts_with(b"application/x-www-form-urlencoded")
+        });
+        let fields = match is_form && parts.method == Method::POST {
+            true => form_urlencoded::parse(&body).into_owned(),
+            false => form_urlencoded::parse(b"").into_owned(),
+        };
+        let fields = fields.filter(|(name, _)| name != FORM_TOKEN).collect();
+        let visit = match (is_outside, parts.extensions.get::<Visit>()) {
+            (true, _) => Visit::signed_out(app, &parts),
+            (false, Some(visit)) => visit.clone(),
+            (false, None) => match Visit::load(app, &parts).await {
+                Ok(mut visit) => {
+                    visit.fill_places(app, &parts.uri).await;
+                    visit
+                }
+                Err(failure) => return failure.into_response(),
+            },
+        };
+        // Whoever still has to set up 2FA may open nothing else, so to a page for anyone they are signed out.
+        let must_set_up_2fa = visit.member().is_some_and(|it| it.must_set_up_2fa());
+        // Outside any Organisation, where there are many, only an Operator's page has a Member: the one that makes them
+        // an Operator, which the check found.
+        let member = match (visit.area, page.access) {
+            (Area::Outside, pages::Access::Operator) => parts.extensions.get::<Member>().cloned(),
+            _ => visit.member().filter(|_| !must_set_up_2fa).cloned(),
+        };
+        let user = visit.session.as_ref().filter(|_| !must_set_up_2fa);
+        let user = user.map(|session| session.user.clone());
+        let core = self.core.clone().expect("a server with pages has the core");
+        let is_operator = match visit.area {
+            Area::Outside => visit.is_operator,
+            Area::One | Area::Organisation => {
+                member.as_ref().is_some_and(|it| app.people.is_operator(it))
+            }
+        };
+        let tabs = match &member {
+            Some(member) => {
+                let tabs = Tabs {
+                    visit: &visit,
+                    member,
+                    is_operator,
+                    open: None,
+                };
+                match tabs.render() {
+                    Ok(tabs) => Some(tabs),
+                    Err(error) => return Failure::from(error).into_response(),
+                }
+            }
+            None => None,
+        };
+        let asked = pages::Request {
+            method: page.method,
+            parameters: parameters.unwrap_or_default(),
+            query,
+            fields,
+            body: body.to_vec(),
+            headers: parts.headers.clone(),
+            signed_in: visit.session.is_some() && !must_set_up_2fa,
+            is_operator,
+            user: user.clone(),
+            member: member.clone(),
+            links: app.links.clone(),
+            form_token: visit.token.for_forms(),
+            token: visit.token.clone(),
+            icons: visit.asset("icons.svg"),
+            own_icons: Self::link(app, self.icons.as_ref()),
+            tabs,
+            core,
+        };
+        let reply = (page.handler)(asked).await;
+        let mut response = match reply.0 {
+            Replying::Page {
+                frame,
+                title,
+                middle,
+                status,
+            } => {
+                let stylesheet = Self::link(app, self.stylesheet.as_ref());
+                let stylesheet = stylesheet.as_ref();
+                let drawn = match (frame, &member) {
+                    (Frame::SignedIn, Some(member)) => {
+                        // A page that one of the Extension's tabs leads to is in the Organisation's area.
+                        let section = visit
+                            .places()
+                            .has_tab_here(is_operator)
+                            .then_some(Section::Organisation);
+                        frames::signed_in_around(
+                            &visit, member, section, &title, &middle, stylesheet,
+                        )
+                    }
+                    (Frame::SignedIn, None) => match &user {
+                        // Outside any Organisation, where there are many.
+                        Some(user) if visit.area == Area::Outside => {
+                            frames::outside_around(&visit, user, &title, &middle, stylesheet)
+                        }
+                        _ => frames::split_around(&visit, &title, "", &middle, stylesheet),
+                    },
+                    (Frame::Split { intro }, _) => {
+                        frames::split_around(&visit, &title, &intro, &middle, stylesheet)
+                    }
+                };
+                let mut page = match drawn {
+                    Ok(page) => page,
+                    Err(failure) => return failure.into_response(),
+                };
+                *page.status_mut() =
+                    StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                let policy = self.policy.clone();
+                page.headers_mut()
+                    .insert(header::CONTENT_SECURITY_POLICY, policy);
+                page
+            }
+            Replying::Redirect(link) => redirect(&link),
+            Replying::ToSite(address) => self.to_site(&address),
+            Replying::Failure(failure) => failure.into_response(),
+            Replying::Plain {
+                status,
+                content_type,
+                body,
+            } => {
+                let status = StatusCode::from_u16(status);
+                let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                (status, [(header::CONTENT_TYPE, content_type)], body).into_response()
+            }
+        };
+        if let Some(sign_in) = reply.1 {
+            start_session(&app.links, &mut response, &sign_in.0);
+        }
+        response
+    }
+
+    /// Sends the browser on to `address`, if its site is one that the Extension's forms may lead to.
+    fn to_site(&self, address: &str) -> Response {
+        let Some((url, origin)) = pages::origin_of(address) else {
+            tracing::error!("the Extension sent a browser to what is no address of a site");
+            return Failure::Internal.into_response();
+        };
+        if !self.sites.contains(&origin) {
+            tracing::error!(
+                site = origin,
+                "the Extension sent a browser to a site that its forms may not lead to"
+            );
+            return Failure::Internal.into_response();
+        }
+        let location = HeaderValue::try_from(url.as_str()).expect("an address is plain ASCII");
+        (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
+    }
+}

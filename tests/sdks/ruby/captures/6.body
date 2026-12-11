@@ -1,0 +1,3 @@
+{}
+{"type":"sessions"}
+{"attrs":{"release":"shop@1.4.2","environment":"staging"},"aggregates":[{"started":"2026-12-08T14:41:00Z","errored":0,"exited":1}]}

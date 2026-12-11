@@ -1,0 +1,198 @@
+{#- `runs_projects` and `may_change` only hide what the Role cannot do, or nobody can while the Project is archived. The
+    routes refuse it. -#}
+<header class="page-header"><h1>{{ project.name }} settings</h1></header>
+{{ tabs }}
+<div>
+<section class="section-row" aria-labelledby="general">
+<div>
+<h2 id="general">General</h2>
+<p class="help">The name shows on the Projects page and in the Project switcher.</p>
+</div>
+{%- if may_change %}
+<form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("settings")) }}">
+{{ visit.form_token() }}
+{%- for field in fields %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save name</button>
+</form>
+{%- else %}
+<p><b>{{ project.name }}</b></p>
+{%- endif %}
+</section>
+<section class="section-row" aria-labelledby="dsn">
+<div>
+<h2 id="dsn">DSN</h2>
+<p class="help">Connects an application’s Sentry SDK to this Project.</p>
+</div>
+{%- if let Some(dsn) = dsn %}
+<div class="stack">
+<pre class="snippet" tabindex="0"><code>{{ dsn }}</code></pre>
+<p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.{% if project.archived.is_some() %} It is kept while the Project is archived, and whatever is sent to it is refused.{% endif %}</p>
+</div>
+{%- else %}
+<p class="banner" data-variant="warning"><b>No active key.</b> Without one there is no DSN, and everything sent to this Project is refused.{% if !member.runs_projects() %} An Owner or Admin can create one.{% endif %}</p>
+{%- endif %}
+</section>
+{%- if !snippets.is_empty() %}
+<section class="section-row" aria-labelledby="sdk">
+<div>
+<h2 id="sdk">Set up the SDK</h2>
+<p class="help">Run this when the application starts. If it uses a Sentry SDK already, change only the DSN.</p>
+</div>
+<div class="choices" role="group" aria-label="Language">
+{%- for snippet in snippets %}
+<label><input type="radio" name="language"{% if loop.first %} checked{% endif %}>{{ snippet.language }}</label>
+<pre class="snippet" tabindex="0"><code>{{ snippet.code }}</code></pre>
+{%- endfor %}
+</div>
+</section>
+{%- endif %}
+<section class="section-row" aria-labelledby="dropped">
+<div>
+<h2 id="dropped">Dropped by the SDKs</h2>
+<p class="help">What the application’s SDKs say they did not send in the last {{ DAYS_OF_DROPS }} days. Not every SDK reports it. Warder tells them not to send what it does not store.</p>
+</div>
+{%- if dropped.is_empty() %}
+<p>No SDK has reported any.</p>
+{%- else %}
+<dl class="facts">
+{%- for loss in dropped %}
+<dt>{{ loss.amount() }}</dt><dd>{{ loss.reason.words() }}</dd>
+{%- endfor %}
+</dl>
+{%- endif %}
+</section>
+<section class="section-row" aria-labelledby="rate-limit">
+<div>
+<h2 id="rate-limit">Rate limit</h2>
+<p class="help">The most Events this Project may send in a minute. Warder refuses the rest. Logs and Check-ins are still taken.</p>
+</div>
+{%- if may_change %}
+<form class="form-row" method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("rate-limit")) }}">
+{{ visit.form_token() }}
+{%- for field in limit_fields %}
+{{ field }}
+{%- endfor %}
+<button data-variant="secondary">Save limit</button>
+</form>
+{%- else if let Some(limit) = project.rate_limit %}
+<p><b>{{ self::number(**limit) }} Events a minute</b></p>
+{%- else %}
+<p><b>No limit</b></p>
+{%- endif %}
+</section>
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="keys">
+<div>
+<h2 id="keys">Keys</h2>
+<p class="help">The DSN holds the active key. Revoked ones stay listed, so you can tell which one an old deploy used.</p>
+</div>
+<div class="stack">
+{%- if dsn.is_none() && may_change %}
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("keys")) }}">
+{{ visit.form_token() }}
+<button>{{ visit.icon("plus") }}Create key</button>
+</form>
+{%- endif %}
+<ul class="rows">
+{%- for key in keys %}
+<li class="key">
+<p class="key-text"><code>{{ key.public_key }}</code>
+{%- if key.revoked_at.is_some() %}<span class="badge">Revoked</span>{% else %}<span class="badge" data-variant="success">Active</span>{% endif %}</p>
+<p class="help">Created {{ self::date(key.created_at) }}.{% if let Some(revoked_at) = key.revoked_at %} Revoked {{ self::date(revoked_at) }}.{% endif %}</p>
+{%- if key.revoked_at.is_none() && may_change %}
+<div class="key-actions">
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("refresh-cw") }}Rotate</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address(&format!("keys/{}/rotate", key.id))) }}">
+{{ visit.form_token() }}
+<p>A new key takes its place, and <b>this one stops working at once</b>. Applications send nothing until they have the new DSN.</p>
+<div><button data-variant="destructive">Rotate key</button></div>
+</form>
+</details>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("x") }}Revoke</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address(&format!("keys/{}/revoke", key.id))) }}">
+{{ visit.form_token() }}
+<p><b>It stops working at once</b>, and everything sent to this Project is refused until you create another key.</p>
+<div><button data-variant="destructive">Revoke key</button></div>
+</form>
+</details>
+</div>
+{%- endif %}
+</li>
+{%- endfor %}
+</ul>
+</div>
+</section>
+{%- endif %}
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="archive">
+{%- if project.archived.is_some() %}
+<div>
+<h2 id="archive">Unarchive</h2>
+<p class="help">Lets the Project take data again, with the same DSN.</p>
+</div>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("archive") }}Unarchive</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("unarchive")) }}">
+{{ visit.form_token() }}
+<p>Applications resume sending within the hour, with the same DSN. Each Cron Monitor waits for its first Check-in before it expects runs again.</p>
+<div><button>Unarchive Project</button></div>
+</form>
+</details>
+{%- else %}
+<div>
+<h2 id="archive">Archive</h2>
+<p class="help">For an application that is retired. It stops new data and makes the Project read-only. You can unarchive it at any time.</p>
+</div>
+<details class="inline">
+<summary class="btn" data-variant="secondary">{{ visit.icon("archive") }}Archive</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("archive")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>It takes no new Events, Logs or Check-ins, and sends no Notifications. Those that wait are dropped.</li>
+<li>It leaves the Dashboard and every list of all Projects. Everyone can still read it, and nobody can change it.</li>
+<li>Its Cron Monitors stop expecting runs, and their open Issues are resolved.</li>
+<li><b>Its data still expires</b>, as in any Project.</li>
+<li>The DSN is kept. After unarchiving, applications resume within the hour.</li>
+</ul>
+<div><button>Archive Project</button></div>
+</form>
+</details>
+{%- endif %}
+</section>
+{%- endif %}
+{%- if member.runs_projects() %}
+<section class="section-row" aria-labelledby="delete">
+<div>
+<h2 id="delete">Delete</h2>
+<p class="help">Closes it now, and purges it after {{ PENDING_DAYS }} days. An Owner can restore it until then.</p>
+</div>
+{%- if member.deletes_projects() %}
+<details class="inline"{% if is_deleting %} open{% endif %}>
+<summary class="btn" data-variant="secondary">{{ visit.icon("trash") }}Delete</summary>
+<form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("delete")) }}">
+{{ visit.form_token() }}
+<ul>
+<li>Its pages close now for everyone, and it takes no new Events, Logs or Check-ins. Its Cron Monitors stop expecting runs, and what waits to be sent to its Channels is dropped.</li>
+<li>Any Owner can restore it as it was, with the same DSN, until <b>{{ self::date(purged_at) }}</b>. Then it is purged for good.</li>
+<li><b>Disk space is freed only by the Purge.</b> Backups keep it longer: each one made before the Purge holds it until the backup expires.</li>
+{%- if can_email %}
+<li>Every Owner is emailed.</li>
+{%- endif %}
+</ul>
+<p>To confirm, type <b>{{ project.name }}</b> and your password.</p>
+{%- for field in delete_fields %}
+{{ field }}
+{%- endfor %}
+<div><button data-variant="destructive">Delete Project</button></div>
+</form>
+</details>
+{%- else %}
+<p class="muted">Only an Owner can delete a Project.</p>
+{%- endif %}
+</section>
+{%- endif %}
+</div>

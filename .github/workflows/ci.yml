@@ -1,0 +1,86 @@
+# The checks that AGENTS.md lists, on Linux, which releases are built for.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Formatting
+        run: cargo fmt --check
+      - name: Lints
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --locked
+      - name: Contrast of the colours and size of the assets
+        run: scripts/check-assets
+      - name: Licences
+        run: scripts/check-licences
+
+  # Real SDKs in Docker, which send to Warder and must do what it answers.
+  sdks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Live SDKs
+        run: cargo test --locked live::check -- --ignored
+
+  # In Chromium, Firefox and WebKit in Docker: a form on an Extension's page that leads to another site, the keyboard
+  # shortcuts of a list of Issues, and every page on a phone and a computer, light and dark, with the keyboard and
+  # axe-core.
+  browsers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Browsers
+        run: "cargo test --locked browsers:: -- --ignored"
+
+  # Warder's own TLS, with a certificate authority for tests in Docker.
+  certificates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Certificates
+        run: "cargo test --locked certificates:: -- --ignored"
+
+  # The installer and the daily update, with a release built as releases are, on a clean Linux server with systemd in
+  # Docker, and the image for ONCE, built from that release, against ONCE's contract.
+  installing:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Installing
+        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"

@@ -1,0 +1,372 @@
+//! The two frames around a page's own middle: the signed-in one with the side rail, and the split
+//! one of the page to sign in. Both work without JavaScript.
+
+use std::{convert::Infallible, fmt};
+
+use askama::{Template, filters::HtmlSafe};
+use axum::{
+    body::Body,
+    http::{HeaderName, HeaderValue, header},
+    response::{Html, IntoResponse, Response},
+};
+use futures_util::{StreamExt, stream};
+
+use super::{
+    access::FORM_TOKEN,
+    account::PAGE as ACCOUNT,
+    assets, date,
+    failure::Failure,
+    members::PAGE as MEMBERS,
+    projects::OpenProject,
+    self_health::PAGE as SELF_HEALTH,
+    theme::Theme,
+    visit::{Area, Visit},
+};
+use crate::{
+    links::Link,
+    people::{Member, Role, User},
+};
+
+/// The link in the side rail that the page belongs to.
+#[derive(Clone, Copy)]
+pub enum Section<'a> {
+    Dashboard,
+    Projects,
+    /// Those of all Projects.
+    Issues,
+    /// Those of all Projects.
+    Logs,
+    /// Any of its tabs.
+    Organisation,
+    ProjectIssues(&'a OpenProject),
+    ProjectLogs(&'a OpenProject),
+    ProjectCronMonitors(&'a OpenProject),
+    ProjectSettings(&'a OpenProject),
+}
+
+impl<'a> Section<'a> {
+    /// The Project that the page belongs to. The rail shows its links and the switcher.
+    fn project(self) -> Option<&'a OpenProject> {
+        match self {
+            Self::Dashboard | Self::Projects | Self::Issues | Self::Logs | Self::Organisation => {
+                None
+            }
+            Self::ProjectIssues(open)
+            | Self::ProjectLogs(open)
+            | Self::ProjectCronMonitors(open)
+            | Self::ProjectSettings(open) => Some(open),
+        }
+    }
+
+    /// The page of another Project that the switcher leads to.
+    fn same_page(self) -> &'static str {
+        match self {
+            Self::ProjectLogs(_) => "logs",
+            Self::ProjectCronMonitors(_) => "cron-monitors",
+            Self::ProjectSettings(_) => "settings",
+            _ => "issues",
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "frames/signed_in.html")]
+struct SignedIn<'a> {
+    visit: &'a Visit,
+    user: &'a User,
+    /// `None` outside any Organisation, where there are many.
+    member: Option<&'a Member>,
+    section: Option<Section<'a>>,
+    title: &'a str,
+    middle: &'a str,
+    /// The Extension's, on its own pages.
+    stylesheet: Option<&'a Link>,
+}
+
+impl<'a> SignedIn<'a> {
+    fn open(&self) -> Option<&'a OpenProject> {
+        self.section.and_then(Section::project)
+    }
+
+    fn same_page(&self) -> &'static str {
+        self.section.map_or("issues", Section::same_page)
+    }
+
+    fn role(&self) -> Option<Role> {
+        self.member.map(|member| member.role)
+    }
+}
+
+#[derive(Template)]
+#[template(path = "frames/split.html")]
+struct Split<'a> {
+    visit: &'a Visit,
+    title: &'a str,
+    intro: &'a str,
+    middle: &'a str,
+    /// The Extension's, on its own pages.
+    stylesheet: Option<&'a Link>,
+}
+
+#[derive(Template)]
+#[template(path = "frames/card.html")]
+struct Card<'a> {
+    visit: &'a Visit,
+    title: &'a str,
+    middle: &'a str,
+    stylesheet: Option<&'a Link>,
+}
+
+#[derive(Template)]
+#[template(path = "failure.html")]
+struct FailureText<'a> {
+    visit: &'a Visit,
+    /// The title and the explanation, where the frame does not show them.
+    heading: Option<(&'a str, &'a str)>,
+}
+
+/// A page for a Member, with the side rail. `middle` brings its own heading.
+pub fn signed_in(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section<'_>>,
+    title: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    signed_in_around(visit, member, section, title, &middle.render()?, None)
+}
+
+/// The same around a middle that is drawn already, with `stylesheet` after the core's.
+pub fn signed_in_around(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section<'_>>,
+    title: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
+    let page = SignedIn {
+        visit,
+        user: &member.user,
+        member: shown(visit, member),
+        section,
+        title,
+        middle,
+        stylesheet,
+    };
+    finish(visit, &page)
+}
+
+/// The same for a User outside any Organisation, where there are many: the side rail has only its top and the account
+/// menu.
+pub fn outside_around(
+    visit: &Visit,
+    user: &User,
+    title: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
+    let page = SignedIn {
+        visit,
+        user,
+        member: None,
+        section: None,
+        title,
+        middle,
+        stylesheet,
+    };
+    finish(visit, &page)
+}
+
+/// A page about the User alone, such as their Account, in the frame of the Organisation that the request is in, if any:
+/// where there is one, that one, and where there are many, mostly none.
+pub fn of_user(
+    visit: &Visit,
+    user: &User,
+    title: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    let page = SignedIn {
+        visit,
+        user,
+        member: visit.member().filter(|_| visit.area != Area::Outside),
+        section: None,
+        title,
+        middle: &middle.render()?,
+        stylesheet: None,
+    };
+    finish(visit, &page)
+}
+
+/// The Member whose Organisation the frame shows: none outside any Organisation, where there are many.
+fn shown<'a>(visit: &Visit, member: &'a Member) -> Option<&'a Member> {
+    (visit.area != Area::Outside).then_some(member)
+}
+
+/// Tells nginx, and proxies that follow it, to pass on each part of an answer at once.
+pub const UNBUFFERED: (HeaderName, HeaderValue) = (
+    HeaderName::from_static("x-accel-buffering"),
+    HeaderValue::from_static("no"),
+);
+
+/// The same, for a page whose last part can take long. The browser gets and shows everything up to there at once,
+/// also without a script, and `last` once it is there. `middle` may leave elements open that `last` closes.
+///
+/// The check of the request was before, so `last` must ask again whether the Member may see what it has.
+pub fn signed_in_with_last(
+    visit: &Visit,
+    member: &Member,
+    section: Option<Section<'_>>,
+    title: &str,
+    middle: &impl Template,
+    last: impl Future<Output = String> + Send + 'static,
+) -> Result<Response, Failure> {
+    let middle = &middle.render()?;
+    let page = SignedIn {
+        visit,
+        user: &member.user,
+        member: shown(visit, member),
+        section,
+        title,
+        middle,
+        stylesheet: None,
+    };
+    let mut start = page.render()?;
+    // Nothing after it comes from a person or an SDK, and it is escaped in what does.
+    let end = start.rfind("</main>").expect("the frame has it");
+    let end = start.split_off(end);
+    let last = async move { last.await + &end };
+    let parts = stream::iter([start]).chain(stream::once(last));
+    let parts = Body::from_stream(parts.map(Ok::<_, Infallible>));
+    let html = HeaderValue::from_static("text/html; charset=utf-8");
+    let mut response = ([(header::CONTENT_TYPE, html), UNBUFFERED], parts).into_response();
+    visit.keep_token(&mut response);
+    Ok(response)
+}
+
+/// A page outside the Organisation, such as the one to sign in. The frame shows `title` as the
+/// heading and `intro` below it, and `middle` follows.
+pub fn split(
+    visit: &Visit,
+    title: &str,
+    intro: &str,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    split_around(visit, title, intro, &middle.render()?, None)
+}
+
+/// The same around a middle that is drawn already, with `stylesheet` after the core's.
+pub fn split_around(
+    visit: &Visit,
+    title: &str,
+    intro: &str,
+    middle: &str,
+    stylesheet: Option<&Link>,
+) -> Result<Response, Failure> {
+    let page = Split {
+        visit,
+        title,
+        intro,
+        middle,
+        stylesheet,
+    };
+    finish(visit, &page)
+}
+
+/// A page for whoever follows a link in an email and may not use Warder, as the one that stops the emails to an address:
+/// a plain card, with `title` as its heading, and `middle` below it.
+pub fn card(visit: &Visit, title: &str, middle: &impl Template) -> Result<Response, Failure> {
+    let middle = middle.render()?;
+    let page = Card {
+        visit,
+        title,
+        middle: &middle,
+        stylesheet: None,
+    };
+    finish(visit, &page)
+}
+
+/// The page for a failure, in the frame that fits who is signed in.
+pub fn failure(visit: &Visit, failure: Failure) -> Response {
+    let title = failure.title();
+    let explanation = failure.explanation(visit.links.base().origin());
+    // Whoever still has to set up 2FA can open nothing in the rail.
+    let member = visit.member().filter(|member| !member.must_set_up_2fa());
+    let drawn = match member {
+        Some(member) => {
+            let heading = Some((title, explanation.as_str()));
+            let middle = FailureText { visit, heading };
+            signed_in(visit, member, None, title, &middle)
+        }
+        None => {
+            let heading = None;
+            let middle = FailureText { visit, heading };
+            split(visit, title, &explanation, &middle)
+        }
+    };
+    match drawn {
+        Ok(page) => (failure.status(), page).into_response(),
+        Err(_) => (failure.status(), title).into_response(),
+    }
+}
+
+fn finish(visit: &Visit, page: &impl Template) -> Result<Response, Failure> {
+    let mut response = Html(page.render()?).into_response();
+    visit.keep_token(&mut response);
+    Ok(response)
+}
+
+/// HTML that templates put in as it is.
+#[derive(Debug)]
+pub struct Markup(String);
+
+impl Markup {
+    pub fn empty() -> Self {
+        Self(String::new())
+    }
+
+    /// The icon `name` of the file of symbols at `file`. It says nothing to a screen reader, so words go beside it.
+    pub fn icon(file: &crate::links::Link, name: &str) -> Self {
+        Self(format!(
+            r##"<svg class="icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
+        ))
+    }
+}
+
+impl HtmlSafe for Markup {}
+
+impl fmt::Display for Markup {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(&self.0)
+    }
+}
+
+/// What templates use.
+impl Visit {
+    /// One of the icons in `assets/icons.svg`. It says nothing to a screen reader, so words go
+    /// beside it.
+    pub fn icon(&self, name: &str) -> Markup {
+        Markup::icon(&self.asset("icons.svg"), name)
+    }
+
+    /// The hidden field that every form needs. Without it, the form is refused.
+    pub fn form_token(&self) -> Markup {
+        let token = self.token.for_forms();
+        Markup(format!(
+            r#"<input type="hidden" name="{FORM_TOKEN}" value="{token}">"#
+        ))
+    }
+
+    /// The address of a file in `assets/`.
+    pub fn asset(&self, file: &str) -> crate::links::Link {
+        self.links.of_installation(&assets::address(file))
+    }
+
+    fn themes(&self) -> [(Theme, &'static str, &'static str); 3] {
+        [
+            (Theme::System, "monitor", "System theme"),
+            (Theme::Light, "sun", "Light theme"),
+            (Theme::Dark, "moon", "Dark theme"),
+        ]
+    }
+}
