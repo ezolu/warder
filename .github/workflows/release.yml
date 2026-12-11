@@ -2,7 +2,11 @@
 # image against ONCE's contract, passes the binaries through the gate, and publishes both when a version is tagged, such
 # as v1.2.0, which has to be the version in Cargo.toml and have its notes in docs/releases. A pull request that changes
 # how releases are made builds and tests them too, but nothing in it can publish: only the job `publish` can write, and
-# it runs only for a tag, once everything else has passed.
+# it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is published as a
+# pre-release, and its image does not become the latest.
+#
+# The first push of the image makes the package `warder` on GHCR private. After the first release, make it public once,
+# in the package's settings, so that ONCE can pull it without signing in.
 name: release
 
 on:
@@ -187,11 +191,22 @@ jobs:
             docker tag warder-once "$image:$version-$arch"
             docker push "$image:$version-$arch"
           done
-          docker buildx imagetools create --tag "$image:$version" --tag "$image:latest" \
-            "$image:$version-amd64" "$image:$version-arm64"
+          # A pre-release, such as v1.2.0-rc.1, does not become the latest.
+          case "$version" in
+            *-*) docker buildx imagetools create --tag "$image:$version" \
+              "$image:$version-amd64" "$image:$version-arm64" ;;
+            *) docker buildx imagetools create --tag "$image:$version" --tag "$image:latest" \
+              "$image:$version-amd64" "$image:$version-arm64" ;;
+          esac
       - name: Publish it
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
-            --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md"
+          # A pre-release, such as v1.2.0-rc.1, is marked as one, so that GitHub never gives it as the latest, which
+          # installs and updates take.
+          case "$GITHUB_REF_NAME" in
+            *-*) gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease \
+              --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" ;;
+            *) gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --notes-file "docs/releases/${GITHUB_REF_NAME#v}.md" ;;
+          esac
