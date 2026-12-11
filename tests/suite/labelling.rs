@@ -364,6 +364,69 @@ async fn a_label_is_renamed_everywhere_and_deleting_it_takes_it_off_its_issues()
     assert_eq!(shop.browser.open(&filter).await.issues().len(), 0);
 }
 
+/// Nobody can change an Archived Project (ADR 0012), so deleting a Label leaves its Issues as they are, and the Label
+/// with them.
+#[tokio::test]
+async fn deleting_a_label_leaves_the_issues_of_archived_projects() {
+    let server = TestServer::start().await;
+    let (mut browser, _) = set_up(&server).await;
+    for (number, (project, title)) in [("Shop", "One"), ("Till", "Two")].into_iter().enumerate() {
+        let sdk = Sdk::new(&create_project(&mut browser, project).await);
+        sdk.capture(&event_id(number), &event(title, 10)).await;
+        until_processed(&mut browser, &sdk, 100).await;
+        put_on(&mut browser, title, "Checkout").await;
+    }
+    let mut pages = Vec::new();
+    for (project, title) in [(1, "One"), (2, "Two")] {
+        let list = browser.open(&format!("/projects/{project}/issues")).await;
+        let mut issues = list.issues().into_iter();
+        let preview = issues.find(|it| it.title == title).unwrap().link;
+        let issue = preview
+            .split("preview=")
+            .nth(1)
+            .unwrap()
+            .split('#')
+            .next()
+            .unwrap();
+        pages.push(format!("/projects/{project}/issues/{issue}"));
+    }
+    let [shop, till] = &pages[..] else {
+        unreachable!()
+    };
+    let before = history(&browser.open(till).await);
+    let settings = browser.open("/projects/2/settings").await;
+    let archived = browser.submit(&settings, "Archive Project", &[]).await;
+    archived.shows("Archived on");
+
+    let labels = browser.open("/labels").await;
+    assert_eq!(
+        managed(&labels),
+        ["Checkout: 1 Issue, and 1 in an Archived Project"]
+    );
+    labels.shows("It will be taken off 1 Issue.</b> It stays on 1 in an Archived Project");
+    let deleted = browser.submit(&labels, "Delete Label", &[]).await;
+    assert_eq!(
+        managed(&deleted),
+        ["Checkout: 0 Issues, and 1 in an Archived Project"]
+    );
+    assert_eq!(browser.open(shop).await.labels(), [""; 0]);
+    let issue = browser.open(till).await;
+    assert_eq!(issue.labels(), ["Checkout"]);
+    assert_eq!(history(&issue), before);
+
+    // Once it is unarchived, the Label can go.
+    let settings = browser.open("/projects/2/settings").await;
+    let unarchived = browser.submit(&settings, "Unarchive Project", &[]).await;
+    assert_eq!(unarchived.status, 200, "{}", unarchived.html);
+    let labels = browser.open("/labels").await;
+    labels.shows("It will be taken off 1 Issue.");
+    let deleted = browser.submit(&labels, "Delete Label", &[]).await;
+    deleted.shows("No Labels yet");
+    let issue = browser.open(till).await;
+    assert_eq!(issue.labels(), [""; 0]);
+    assert_eq!(history(&issue)[0], "Label “Checkout” deleted by Amira Khan");
+}
+
 #[tokio::test]
 async fn a_label_that_cannot_be_added_changes_nothing_and_the_form_says_why() {
     let mut shop = Shop::open().await;

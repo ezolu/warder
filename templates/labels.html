@@ -15,7 +15,7 @@
 <ul class="rows">
 {%- for row in rows %}
 <li class="managed-label">
-<p class="labels"><a href="{{ self.issues(row.label) }}"><span class="label">{{ row.label.name }}</span></a> <span class="help">{{ row.issues }}</span></p>
+<p class="labels"><a href="{{ self.issues(row.label) }}"><span class="label">{{ row.label.name }}</span></a> <span class="help">{{ row.issues }}{% if let Some(archived) = row.archived %}, and {{ archived }}{% endif %}</span></p>
 {%- if member.works_issues() %}
 <div class="key-actions">
 <details class="inline"{% if row.refused.is_some() %} open{% endif %}>
@@ -32,7 +32,7 @@
 <summary class="btn" data-variant="secondary" aria-label="Delete {{ row.label.name }}">Delete</summary>
 <form method="post" action="{{ self.delete(row.label) }}">
 {{ visit.form_token() }}
-<p>{% if row.is_used %}<b>It will be taken off {{ row.issues }}.</b>{% else %}<b>No Issue has it.</b>{% endif %} Nobody can undo this.</p>
+<p>{% if row.is_used %}<b>It will be taken off {{ row.issues }}.</b>{% else if row.archived.is_none() %}<b>No Issue has it.</b>{% endif %}{% if let Some(archived) = row.archived %} It stays on {{ archived }}, which nobody can change, until that is unarchived.{% endif %} Nobody can undo this.</p>
 <div><button data-variant="destructive">Delete Label</button></div>
 </form>
 </details>

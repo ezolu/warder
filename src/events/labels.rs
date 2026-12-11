@@ -28,6 +28,15 @@ pub struct Label {
     pub name: String,
 }
 
+/// A Label with how many Issues have it.
+pub struct CountedLabel {
+    pub label: Label,
+    /// Issues of Projects that are neither archived nor pending deletion.
+    pub open: i64,
+    /// Issues of Archived Projects, which keep it when it is deleted.
+    pub archived: i64,
+}
+
 impl Issues {
     /// Every Label of `organisation`, by name.
     pub async fn labels(&self, organisation: &Organisation) -> Result<Vec<Label>, storage::Error> {
@@ -42,23 +51,33 @@ impl Issues {
         self.storage.read(find).await
     }
 
-    /// The same, each with how many Issues have it. Those of a Project that is pending deletion do not count, as nobody
-    /// can open them.
+    /// The same, each with how many Issues of open Projects have it, and how many of Archived Projects. Those of a
+    /// Project that is pending deletion do not count, as nobody can open them.
     pub async fn counted_labels(
         &self,
         organisation: &Organisation,
-    ) -> Result<Vec<(Label, i64)>, storage::Error> {
+    ) -> Result<Vec<CountedLabel>, storage::Error> {
         let organisation = organisation.id;
         let find = move |main: &Transaction<'_>| {
             let mut query = main.prepare_cached(
-                "SELECT id, name, (
-                    SELECT count(*) FROM issue_labels
+                "SELECT id, name,
+                    (SELECT count(*) FROM issue_labels
                     JOIN projects ON projects.id = issue_labels.project_id
                     WHERE label_id = labels.id AND projects.deleted_at IS NULL
-                )
+                        AND projects.archived_at IS NULL),
+                    (SELECT count(*) FROM issue_labels
+                    JOIN projects ON projects.id = issue_labels.project_id
+                    WHERE label_id = labels.id AND projects.deleted_at IS NULL
+                        AND projects.archived_at IS NOT NULL)
                 FROM labels WHERE organisation_id = ?1 ORDER BY folded",
             )?;
-            let labels = query.query_map([organisation], |row| Ok((label(row)?, row.get(2)?)))?;
+            let labels = query.query_map([organisation], |row| {
+                Ok(CountedLabel {
+                    label: label(row)?,
+                    open: row.get(2)?,
+                    archived: row.get(3)?,
+                })
+            })?;
             Ok(labels.collect::<Result<_, _>>()?)
         };
         self.storage.read(find).await
@@ -153,22 +172,33 @@ impl Issues {
     }
 
     /// Takes the Label with the id `label` off all its Issues and deletes it, if the Organisation of `member` has it.
+    ///
+    /// Nobody can change an Archived Project (ADR 0012), so its Issues keep the Label, without a word in their history,
+    /// and the Label stays as long as one of them has it.
     pub async fn delete_label(&self, label: i64, member: &Member) -> Result<(), storage::Error> {
         let (member, now) = (member.clone(), self.clock.now());
         let delete = move |main: &Transaction<'_>| {
             let Some(label) = find(main, member.organisation.id, label)? else {
                 return Ok(());
             };
-            let mut query =
-                main.prepare("SELECT issue_id FROM issue_labels WHERE label_id = ?1")?;
+            let mut query = main.prepare(
+                "SELECT issue_id FROM issue_labels
+                JOIN projects ON projects.id = issue_labels.project_id
+                WHERE label_id = ?1 AND projects.archived_at IS NULL",
+            )?;
             let issues = query.query_map([label.id], |row| row.get(0))?;
             let issues: Vec<i64> = issues.collect::<Result<_, _>>()?;
             for issue in issues {
                 let deleted = Happening::LabelDeleted;
                 lifecycle::record_label(main, issue, deleted, &label.name, &member, now)?;
+                let sql = "DELETE FROM issue_labels WHERE issue_id = ?1 AND label_id = ?2";
+                main.execute(sql, (issue, label.id))?;
             }
-            main.execute("DELETE FROM issue_labels WHERE label_id = ?1", [label.id])?;
-            main.execute("DELETE FROM labels WHERE id = ?1", [label.id])?;
+            main.execute(
+                "DELETE FROM labels WHERE id = ?1
+                AND NOT EXISTS (SELECT 1 FROM issue_labels WHERE label_id = ?1)",
+                [label.id],
+            )?;
             Ok::<_, storage::Error>(())
         };
         self.storage.write(delete).await

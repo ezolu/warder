@@ -46,9 +46,11 @@ struct Labels<'a> {
 
 struct Row<'a> {
     label: Label,
-    /// How many Issues have it: "2 Issues".
+    /// How many Issues of open Projects have it: "2 Issues".
     issues: String,
     is_used: bool,
+    /// How many of Archived Projects, which keep it if it is deleted: "1 in an Archived Project".
+    archived: Option<String>,
     /// The id of the field with its name.
     field: String,
     refused: Option<&'a Refused>,
@@ -141,15 +143,20 @@ async fn draw(
     refused: Option<&Refused>,
 ) -> Result<Response, Failure> {
     let labels = app.issues.counted_labels(&member.organisation).await?;
-    let rows = labels.into_iter().map(|(label, issues)| Row {
-        is_used: issues > 0,
-        issues: match issues {
+    let rows = labels.into_iter().map(|counted| Row {
+        is_used: counted.open > 0,
+        issues: match counted.open {
             1 => "1 Issue".to_owned(),
             count => format!("{} Issues", number(count)),
         },
-        field: format!("name-{}", label.id),
-        refused: refused.filter(|it| it.label == label.id),
-        label,
+        archived: match counted.archived {
+            0 => None,
+            1 => Some("1 in an Archived Project".to_owned()),
+            count => Some(format!("{} in Archived Projects", number(count))),
+        },
+        field: format!("name-{}", counted.label.id),
+        refused: refused.filter(|it| it.label == counted.label.id),
+        label: counted.label,
     });
     let middle = Labels {
         visit,
