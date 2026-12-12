@@ -11,7 +11,9 @@ permissions:
 
 jobs:
   check:
-    runs-on: ubuntu-24.04
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -32,7 +34,9 @@ jobs:
 
   # Real SDKs in Docker, which send to Warder and must do what it answers.
   sdks:
-    runs-on: ubuntu-24.04
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +51,9 @@ jobs:
   # shortcuts of a list of Issues, and every page on a phone and a computer, light and dark, with the keyboard and
   # axe-core.
   browsers:
-    runs-on: ubuntu-24.04
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     timeout-minutes: 75
     steps:
       - uses: actions/checkout@v4
@@ -74,7 +80,9 @@ jobs:
   # The installer and the daily update, with a release built as releases are, on a clean Linux server with systemd in
   # Docker, and the image for ONCE, built from that release, against ONCE's contract.
   installing:
-    runs-on: ubuntu-24.04
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
