@@ -12,7 +12,9 @@ check of `.github/workflows/ci.yml`:
 
 `check` is needed by anything but a document that no code reads. The others are needed by what AGENTS.md
 says to run them after. With `--all`, or with no path at all, every check is needed: when it is not known
-what changed, nothing is left out.
+what changed, nothing is left out. With `--check-alone`, the four after `check` are never needed: CI asks so
+for a pull request while only the repository's makers can read it, and `scripts/check-change` runs those four
+on a computer instead.
 
     git diff --name-only main... | scripts/suites
 """
@@ -32,6 +34,7 @@ EVERYTHING = [
     "clippy.toml",
     "deny.toml",
     "rust-toolchain.toml",
+    "scripts/check-change",
     "scripts/suites",
     "src/lib.rs",
     "src/server.rs",
@@ -130,6 +133,8 @@ def needed(paths):
 def main():
     paths = [line.strip() for line in sys.stdin if line.strip()] if sys.argv[1:] != ["--all"] else []
     suites = needed(paths) if paths else {"check", *SUITES}
+    if sys.argv[1:] == ["--check-alone"]:
+        suites &= {"check"}
     for name in ["check", *SUITES]:
         print(f"{name}={'true' if name in suites else 'false'}")
 

@@ -10,6 +10,9 @@
 #
 #   gh workflow run release.yml --ref <branch> -f gate=arm64
 #
+# While only its makers can read this repository, a pull request builds nothing here either: whoever merges runs
+# scripts/check-change on a computer first, which builds a release and tests the installer and the image for ONCE.
+#
 # The first push of the image makes the package `warder` on GHCR private. After the first release, make it public once,
 # in the package's settings, so that ONCE can pull it without signing in.
 name: release
@@ -52,6 +55,8 @@ concurrency:
 jobs:
   # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
   build:
+    # Not for a pull request while only its makers can read the repository: see the top of this file.
+    if: github.event_name != 'pull_request' || github.event.repository.private == false
     strategy:
       matrix:
         # RUNNER_LONG and RUNNER_LONG_ARM are optional variables that name another runner for each processor. Without
