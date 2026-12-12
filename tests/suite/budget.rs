@@ -40,6 +40,10 @@ const EVENTS_A_SECOND: usize = 10;
 const LOGS_A_SECOND: usize = 200;
 /// The most memory of Warder's process, in bytes, with the files that are mapped into it.
 const MEMORY: f64 = 100.0 * 1024.0 * 1024.0;
+/// How often an idle server is looked at, in seconds, to see when anything was written.
+const IDLE_STEP: u64 = 5;
+/// How many times, which makes a minute.
+const IDLE_STEPS: usize = 12;
 /// The longest that anything may wait in the Backlog, in seconds. If that keeps growing, it gets here.
 const LONGEST_WAIT: f64 = 5.0;
 
@@ -188,9 +192,11 @@ async fn gate(binary: Binary) {
     // seconds later or more, and the page of SQLite's index of a database that a read last changed.
     sleep(Duration::from_secs(45)).await;
     observer.ask("sync").await;
-    let idle_from = observer.ask("process").await;
-    sleep(Duration::from_secs(60)).await;
-    let idle_to = observer.ask("process").await;
+    let mut idle = vec![observer.ask("process").await];
+    for _ in 0..IDLE_STEPS {
+        sleep(Duration::from_secs(IDLE_STEP)).await;
+        idle.push(observer.ask("process").await);
+    }
     let stored = observer.ask("stored").await;
 
     let mut report = Report::default();
@@ -198,7 +204,7 @@ async fn gate(binary: Binary) {
     report.backlog(&run);
     report.resources(&run);
     report.alongside(&alongside);
-    report.idle(&idle_from, &idle_to);
+    report.idle(&idle);
     report.stored(&run, &before, &stored, None);
     report.finish(&warder);
 }
@@ -1028,7 +1034,9 @@ impl Report {
         }
     }
 
-    fn idle(&mut self, from: &Sample, to: &Sample) {
+    /// From what was seen of an idle server, first to last.
+    fn idle(&mut self, seen: &[Sample]) {
+        let (from, to) = (&seen[0], &seen[seen.len() - 1]);
         let more = |name| to.get(name) - from.get(name);
         self.line("\n## Idle, after the load\n");
         self.line(format!(
@@ -1056,6 +1064,30 @@ impl Report {
             // A thousandth of a percent.
             more("usage_usec") <= more("at") * 10.0,
         );
+        // What the cgroup's writes to disk were, if the process made none: the system writes what was changed
+        // before, and may count another's writes here.
+        let steps = seen.windows(2).map(|pair| {
+            let more = |name| pair[1].get(name) - pair[0].get(name);
+            let second = pair[1].get("at") - from.get("at");
+            (second, more("disk_bytes"), more("disk_writes"))
+        });
+        let written: Vec<_> = steps
+            .filter(|(_, bytes, _)| *bytes > 0.0)
+            .map(|(second, bytes, writes)| {
+                format!("{bytes} bytes in {writes} writes by second {second:.0}")
+            })
+            .collect();
+        self.line(format!(
+            "\nThe cgroup's writes to disk: {}. Its files had {} bytes still to write before and {} after, with {} and {} being written. The whole system wrote {:.0} KB to disk meanwhile, and had {} pages still to write before and {} after.",
+            if written.is_empty() { "none".to_owned() } else { written.join(", ") },
+            from.get("cgroup_file_dirty"),
+            to.get("cgroup_file_dirty"),
+            from.get("cgroup_file_writeback"),
+            to.get("cgroup_file_writeback"),
+            more("system_pgpgout"),
+            from.get("system_nr_dirty"),
+            to.get("system_nr_dirty"),
+        ));
     }
 
     /// Whether all that the load had taken was stored, leaving out the Events of the Project `besides`.

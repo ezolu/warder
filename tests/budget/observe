@@ -23,7 +23,8 @@ process() {
             sub(":", "", $1); printf "%s=%s ", $1, $2
         }
         FILENAME ~ /cpu.stat$/ && /^(usage_usec|nr_periods|nr_throttled|throttled_usec) / { printf "%s=%s ", $1, $2 }
-        FILENAME ~ /memory.stat$/ && /^(anon|file|kernel) / { printf "cgroup_%s=%s ", $1, $2 }
+        FILENAME ~ /memory.stat$/ && /^(anon|file|kernel|file_dirty|file_writeback) / { printf "cgroup_%s=%s ", $1, $2 }
+        FILENAME == "/proc/vmstat" && /^(nr_dirty|nr_writeback|pgpgout) / { printf "system_%s=%s ", $1, $2 }
         FILENAME ~ /memory.(current|peak|swap.peak|max|swap.max)$/ {
             name = FILENAME; sub(/.*\//, "", name); printf "%s=%s ", name, $1
         }
@@ -48,7 +49,7 @@ process() {
         END { printf "switches=%d disk_bytes=%.0f disk_writes=%.0f disk_read=%.0f ", switches, bytes, writes, read }
     ' /proc/uptime /proc/1/status /proc/1/task/*/status /proc/1/io "$cgroup"/cpu.stat "$cgroup"/cpu.max "$cgroup"/cpuset.cpus.effective \
         "$cgroup"/memory.stat "$cgroup"/memory.current "$cgroup"/memory.peak "$cgroup"/memory.max \
-        "$cgroup"/memory.swap.max "$cgroup"/memory.swap.peak "$cgroup"/memory.events "$cgroup"/io.stat
+        "$cgroup"/memory.swap.max "$cgroup"/memory.swap.peak "$cgroup"/memory.events "$cgroup"/io.stat /proc/vmstat
 }
 
 query() {
