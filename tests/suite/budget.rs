@@ -46,6 +46,11 @@ const MEMORY_FLOODED: f64 = 128.0 * 1024.0 * 1024.0;
 const IDLE_STEP: u64 = 5;
 /// How many times, which makes a minute.
 const IDLE_STEPS: usize = 12;
+/// For how many looks in a row the cgroup's writes to disk must stand still before the idle minute. The system writes
+/// what was changed up to 35 seconds later, so this is 45 seconds.
+const STILL_STEPS: usize = 9;
+/// How many looks that may take, which is 5 minutes.
+const SETTLING_STEPS: usize = 60;
 /// The longest that anything may wait in the Backlog, in seconds. If that keeps growing, it gets here.
 const LONGEST_WAIT: f64 = 5.0;
 
@@ -191,9 +196,11 @@ async fn gate(binary: Binary) {
     let alongside = alongside.end(&receiver).await;
 
     // Until Warder's threads have ended. The system may still hold what Warder wrote before, which it writes up to 45
-    // seconds later or more, and the page of SQLite's index of a database that a read last changed.
+    // seconds later or more, and the page of SQLite's index of a database that a read last changed. It is told to
+    // write all of that, and writes the last of it half a minute later still.
     sleep(Duration::from_secs(45)).await;
     observer.ask("sync").await;
+    let settled = until_nothing_is_written(&mut observer).await;
     let mut idle = vec![observer.ask("process").await];
     for _ in 0..IDLE_STEPS {
         sleep(Duration::from_secs(IDLE_STEP)).await;
@@ -206,7 +213,7 @@ async fn gate(binary: Binary) {
     report.backlog(&run);
     report.resources(&run, MEMORY);
     report.alongside(&alongside);
-    report.idle(&idle);
+    report.idle(settled, &idle);
     report.stored(&run, &before, &stored, None);
     report.finish(&warder);
 }
@@ -344,6 +351,23 @@ async fn fill(processes: &[Process], from: f64, seconds: f64, logs: usize, batch
 }
 
 /// Waits until nothing waits in the Backlog.
+/// Returns once the cgroup's writes to disk have stood still for `STILL_STEPS` looks, with how many seconds before that
+/// the last was counted, or `None` if they never do. Nothing here touches Warder's files.
+async fn until_nothing_is_written(observer: &mut Observer) -> Option<u64> {
+    let mut written = observer.ask("process").await.get("disk_bytes");
+    let mut still = 0;
+    for step in 1..=SETTLING_STEPS {
+        sleep(Duration::from_secs(IDLE_STEP)).await;
+        let now = observer.ask("process").await.get("disk_bytes");
+        still = if now == written { still + 1 } else { 0 };
+        written = now;
+        if still == STILL_STEPS {
+            return Some((step - STILL_STEPS) as u64 * IDLE_STEP);
+        }
+    }
+    None
+}
+
 async fn until_drained(observer: &mut Observer) {
     while observer.ask("sample").await.get("waiting") > 0.0 {
         sleep(Duration::from_secs(1)).await;
@@ -1038,11 +1062,24 @@ impl Report {
         }
     }
 
-    /// From what was seen of an idle server, first to last.
-    fn idle(&mut self, seen: &[Sample]) {
+    /// From what was seen of an idle server, first to last, and how long the system took to write what the load left.
+    fn idle(&mut self, settled: Option<u64>, seen: &[Sample]) {
         let (from, to) = (&seen[0], &seen[seen.len() - 1]);
         let more = |name| to.get(name) - from.get(name);
         self.line("\n## Idle, after the load\n");
+        self.check(
+            &match settled {
+                Some(0) => "the system finishes writing what the load left (all of it when it was told to)".to_owned(),
+                Some(seconds) => format!(
+                    "the system finishes writing what the load left (the last {seconds} s after it was told to)"
+                ),
+                None => format!(
+                    "the system finishes writing what the load left (it still wrote after {} s)",
+                    SETTLING_STEPS as u64 * IDLE_STEP
+                ),
+            },
+            settled.is_some(),
+        );
         self.line(format!(
             "Over {:.0} s, the process had {:.1} MB ({:.1} MB anonymous) and {} threads.\n",
             more("at"),

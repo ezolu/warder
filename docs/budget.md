@@ -44,9 +44,24 @@ To load Warder with something new, add it to `Load` in `tests/suite/budget.rs`, 
 
 **The Backlog does not keep growing** if nothing in it is ever older than 5 seconds, and it is empty after the load.
 
-**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load.
+**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load. Before that minute the system is told to write all that it holds, and the test waits until nothing has been counted as written to disk in Warder's cgroup for 45 seconds, since the system writes the last of what the load left about half a minute later, with no call from Warder. If that takes over 5 minutes, the budget is missed.
 
 **The limits** are checked in the container's cgroup before the load: 512 MB without swap, one processor, and a quota of 1 CPU.
+
+## Results of 2026-12-12: the gate on GitHub's runners
+
+The gate as the release workflow runs it, on GitHub's runner for arm64 with 2 processors (`ubuntu-24.04-arm`), with Rust 1.100.1. MB are 1,048,576 bytes.
+
+| | Warder | With the Extension | Flood |
+| --- | --- | --- | --- |
+| Requests refused | 0 of 15,600 | 0 of 15,600 | 0 of 3,120 |
+| Backlog: the oldest | 0.18 s | 0.21 s | |
+| Process: peak | 44.6 MB | 45.5 MB | 103.4 MB |
+| Idle: CPU, wakes, calls to write | 0, 0, 0 | 0, 0, 0 | |
+| Idle: bytes to disk in the cgroup | 0 | 24,576 | |
+
+- **The flood** is within its 128 MB (ADR 0026). In four earlier runs there, on both processors, it peaked at 104.8 to 106.3 MB, a little over what the computer below measured.
+- **The idle minute was missed with the Extension**, and in three of four earlier runs without it, by 16,384 to 57,344 bytes, each time with no call to write, no bytes changed in files, no CPU and no wake. Looked at every 5 seconds, all 24,576 bytes were counted in 6 writes between 30 and 35 seconds after the system was told to write all it held. That is when the system writes what was changed half a minute before, so they are the last of what the load left and not writes of an idle server. The whole system wrote 116 KB in that minute. The test now waits for those before it watches, as "What runs" says.
 
 ## Results of 2026-12-10: the gate
 
