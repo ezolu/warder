@@ -43,11 +43,13 @@ jobs:
   build:
     strategy:
       matrix:
+        # RUNNER_LONG and RUNNER_LONG_ARM are optional variables that name another runner for each processor. Without
+        # them the job runs on ubuntu-24.04 and ubuntu-24.04-arm.
         include:
           - arch: amd64
-            runner: ubuntu-24.04
+            runner: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
           - arch: arm64
-            runner: ubuntu-24.04-arm
+            runner: ${{ vars.RUNNER_LONG_ARM || 'ubuntu-24.04-arm' }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     permissions:
