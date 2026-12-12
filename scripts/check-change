@@ -1,0 +1,65 @@
+#!/bin/sh
+# Runs, on this computer, the checks that the change on this branch needs.
+#
+# While only its makers can read this repository, CI runs `check` alone for a pull request, and whoever merges
+# runs the others here first. `scripts/suites` says which a change needs, from the files that differ from main,
+# whether they are committed or not. The four after `check` need Docker.
+#
+#   scripts/check-change               the checks that this branch needs
+#   scripts/check-change --all         every check
+#   scripts/check-change upstream/main the same, against another branch than origin/main
+set -eu
+cd "$(dirname "$0")/.."
+
+if [ "${1:-}" = --all ]; then
+    needed=$(scripts/suites --all)
+else
+    from=$(git merge-base "${1:-origin/main}" HEAD)
+    changed=$({ git diff --name-only "$from"; git ls-files --others --exclude-standard; } | sort -u)
+    if [ -z "$changed" ]; then
+        echo "Nothing differs from ${1:-origin/main}."
+        exit 0
+    fi
+    needed=$(printf '%s\n' "$changed" | scripts/suites)
+fi
+
+needs() {
+    printf '%s\n' "$needed" | grep -qx "$1=true"
+}
+
+run() {
+    printf '\n== %s\n' "$*"
+    "$@"
+}
+
+ran=
+if needs check; then
+    run cargo fmt --check
+    run cargo clippy --locked --all-targets -- -D warnings
+    run cargo test --locked
+    run scripts/check-assets
+    run scripts/check-licences
+    ran="$ran check"
+fi
+if needs sdks; then
+    run cargo test --locked live::check -- --ignored
+    ran="$ran sdks"
+fi
+if needs browsers; then
+    run cargo test --locked browsers:: -- --ignored
+    ran="$ran browsers"
+fi
+if needs certificates; then
+    run cargo test --locked certificates:: -- --ignored
+    ran="$ran certificates"
+fi
+if needs installing; then
+    run cargo test --locked --test suite -- --ignored installing:: updating:: once::
+    ran="$ran installing"
+fi
+
+if [ -z "$ran" ]; then
+    echo "This change needs no check: it is of documents that no code reads."
+else
+    printf '\nPassed:%s. Say so in the pull request, under "How it was tested".\n' "$ran"
+fi

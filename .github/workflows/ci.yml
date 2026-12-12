@@ -1,6 +1,9 @@
 # The checks that AGENTS.md lists, on Linux, which releases are built for. A pull request and a push to main run
 # those that the changed files need, as scripts/suites says: the tests for anything but a document, and each of the
 # checks in Docker for what AGENTS.md says to run it after. A version's tag runs them all, as does starting this by hand.
+#
+# While only its makers can read this repository, a pull request and a push to main run `check` alone, and whoever
+# merges runs the checks in Docker on a computer first, with scripts/check-change.
 name: ci
 
 on:
@@ -44,6 +47,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PULL_REQUEST: ${{ github.event.pull_request.number }}
           BEFORE: ${{ github.event.before }}
+          # Whether only its makers can read the repository.
+          CLOSED: ${{ github.event.repository.private }}
         run: |
           files() { jq -r '.[] | .filename, (.previous_filename // empty)'; }
           case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
@@ -54,9 +59,14 @@ jobs:
               # The answer has 300 files at most.
               jq '(.files // []) | if length < 300 then . else [] end' compared | files > changed ;;
             *)
-              : > changed ;;
+              : > changed
+              CLOSED=false ;;
           esac
-          scripts/suites < changed | tee -a "$GITHUB_OUTPUT"
+          if [ "$CLOSED" = true ]; then
+            scripts/suites --check-alone < changed | tee -a "$GITHUB_OUTPUT"
+          else
+            scripts/suites < changed | tee -a "$GITHUB_OUTPUT"
+          fi
 
   check:
     needs: changes
