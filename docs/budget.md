@@ -4,7 +4,7 @@ Every release must fit 1 CPU and 512 MB of memory (`adr/0016-every-release-fits-
 
 ## Measure it
 
-It needs Docker with cgroup v2. It is the gate of every release: the release workflow runs all three tests, one after the other, with the binaries that it built, and publishes nothing if one fails. Each also runs alone:
+It needs Docker with cgroup v2. It is the gate of every release: the release workflow runs all three tests, one after the other, with the binaries that it built, and publishes nothing if one fails. The workflow runs them for a version's tag and not for a pull request; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs them for a branch on one processor, and `-f gate=both` on both. Each also runs alone:
 
 ```sh
 cargo test --locked budget::the_release -- --ignored --nocapture        # about 15 minutes
