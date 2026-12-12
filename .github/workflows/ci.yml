@@ -71,6 +71,11 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as it was compiled before, so that only Warder itself is compiled again. All the
+      # checks share it, and this one keeps it.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
       - name: Formatting
         run: cargo fmt --check
       - name: Lints
@@ -96,6 +101,11 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as `check` compiled it before.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          save-if: false
       - name: Live SDKs
         run: cargo test --locked live::check -- --ignored
 
@@ -115,6 +125,11 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as `check` compiled it before.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          save-if: false
       - name: Browsers
         run: "cargo test --locked browsers:: -- --ignored"
 
@@ -130,6 +145,11 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as it was compiled before. This check runs on a runner of its own kind, which has a
+      # cache of its own, so it keeps what it compiled too.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
       - name: Certificates
         run: "cargo test --locked certificates:: -- --ignored"
 
@@ -148,5 +168,10 @@ jobs:
           persist-credentials: false
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as `check` compiled it before.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: ci
+          save-if: false
       - name: Installing
         run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"
