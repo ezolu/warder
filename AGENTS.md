@@ -13,7 +13,7 @@ cargo build --release             # build target/release/warder
 
 `cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable, and those for email are only the latter. Set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused. Behind a proxy that serves TLS, set `LISTEN_ADDR` too, such as `127.0.0.1:3000`. With an `https` address and no `LISTEN_ADDR`, Warder serves TLS itself on ports 80 and 443, and asks Let's Encrypt for a certificate. To try that out, set `ACME_DIRECTORY` to an authority for tests. Channels reach only public addresses over TLS; to try one with a receiver on your own computer, list it, such as `CHANNEL_HOSTS=localhost:8000=127.0.0.1,::1,unencrypted`.
 
-CI runs these on every pull request. Run them before you commit:
+CI runs these for every pull request that changes more than a document. Run them before you commit:
 
 ```sh
 cargo fmt --check
@@ -23,9 +23,11 @@ scripts/check-assets              # needs Python 3; contrast of the colours and 
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
-After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binaries that it built, and publishes nothing if one fails. CI does not run it on pull requests.
+After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binaries that it built, and publishes nothing if one fails. A pull request does not run it, as it takes most of an hour on each processor; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs it for a branch on one processor, and `-f gate=both` on both.
 
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
+
+CI runs this and the three checks in Docker below only for a change to the files that they are about, which `scripts/suites` lists, and all of them for a version's tag. When one of them comes to depend on another file, add it there.
 
 After a change to a page, its template, `assets/`, the content security policy or where forms lead, also run `cargo test --locked browsers:: -- --ignored`. It needs Docker, and about 6 minutes. In Chromium, Firefox and WebKit, the engine of Safari, it sends a form, goes through a list of Issues with the keyboard shortcuts, and opens every page of `all_pages` as a phone and a computer, light and dark, with the Tab key, and with axe-core in Chromium. CI runs it too. To look at the pages yourself, set `WARDER_SHOTS` to a directory, which gets a picture of each in each browser; `WARDER_ONLY=webkit-phone-light`, or another of the passes in `tests/browsers/pages.mjs`, runs only that one.
 

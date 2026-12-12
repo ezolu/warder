@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Says which of CI's checks a change needs, from the files it changed.
+
+It reads the paths of the changed files, one on a line, and prints `name=true` or `name=false` for each
+check of `.github/workflows/ci.yml`:
+
+    check         formatting, lints, the tests, the assets and the licences
+    sdks          real SDKs in Docker
+    browsers      Chromium, Firefox and WebKit in Docker
+    certificates  Warder's own TLS
+    installing    the installer, the daily update and the image for ONCE
+
+`check` is needed by anything but a document that no code reads. The others are needed by what AGENTS.md
+says to run them after. With `--all`, or with no path at all, every check is needed: when it is not known
+what changed, nothing is left out.
+
+    git diff --name-only main... | scripts/suites
+"""
+
+import fnmatch
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+# What every check is built from, or what says which checks run.
+EVERYTHING = [
+    ".github/workflows/ci.yml",
+    "Cargo.lock",
+    "Cargo.toml",
+    "build.rs",
+    "clippy.toml",
+    "deny.toml",
+    "rust-toolchain.toml",
+    "scripts/suites",
+    "src/lib.rs",
+    "src/server.rs",
+    "tests/suite/main.rs",
+    "tests/suite/support/*",
+]
+
+# The files that AGENTS.md names for each, with its own tests.
+SUITES = {
+    "sdks": [
+        "src/cron_monitors/check_in.rs",
+        "src/ingest/*",
+        "src/losses/*",
+        "src/projects/*",
+        "src/room.rs",
+        "tests/sdks/*",
+        "tests/suite/live.rs",
+    ],
+    "browsers": [
+        "assets/*",
+        "examples/*",
+        "src/extension/*",
+        "src/pages/*",
+        "templates/*",
+        "tests/browsers/*",
+        "tests/suite/browsers.rs",
+    ],
+    "certificates": [
+        "src/listening.rs",
+        "src/tls/*",
+        "tests/suite/certificates.rs",
+    ],
+    "installing": [
+        ".dockerignore",
+        "Dockerfile",
+        "install.sh",
+        "once/*",
+        "scripts/assemble-release",
+        "scripts/build-release",
+        "src/backups/*",
+        "src/cli.rs",
+        "src/commands/*",
+        "src/main.rs",
+        "tests/install/*",
+        "tests/suite/installing.rs",
+        "tests/suite/once.rs",
+        "tests/suite/updating.rs",
+    ],
+}
+
+# What no check here is about, unless code reads it: documents, and the other workflows.
+NOT_CODE = ["*.md", ".github/*", ".gitignore", "docs/*"]
+
+# Where code that reads a document can be.
+READERS = ["Dockerfile", "examples", "install.sh", "scripts", "src", "tests"]
+
+
+def matches(path, patterns):
+    """Whether `path` is one of `patterns`, in which `*` also stands for the folders below."""
+    return any(fnmatch.fnmatchcase(path, pattern) for pattern in patterns)
+
+
+def readers(document):
+    """The files of code that name `document`, which a change to it is a change to."""
+    # As code names a file that it reads: at the end of a string, and one in the root as the whole of it.
+    name = f'{document}"' if "/" in document else f'"{document}"'
+    found = []
+    for start in READERS:
+        start = ROOT / start
+        for file in [start] if start.is_file() else sorted(start.rglob("*")):
+            if not file.is_file() or file == pathlib.Path(__file__).resolve():
+                continue
+            try:
+                text = file.read_text()
+            except (UnicodeDecodeError, OSError):
+                continue
+            if name in text:
+                found.append(file.relative_to(ROOT).as_posix())
+    return found
+
+
+def needed(paths):
+    """The names of the checks that a change to `paths` needs."""
+    changed = set()
+    for path in paths:
+        if matches(path, NOT_CODE) and not matches(path, EVERYTHING):
+            changed.update(readers(path))
+        else:
+            changed.add(path)
+    if any(matches(path, EVERYTHING) for path in changed):
+        return {"check", *SUITES}
+    suites = {name for name, patterns in SUITES.items() if any(matches(path, patterns) for path in changed)}
+    return suites | ({"check"} if changed else set())
+
+
+def main():
+    paths = [line.strip() for line in sys.stdin if line.strip()] if sys.argv[1:] != ["--all"] else []
+    suites = needed(paths) if paths else {"check", *SUITES}
+    for name in ["check", *SUITES]:
+        print(f"{name}={'true' if name in suites else 'false'}")
+
+
+if __name__ == "__main__":
+    main()

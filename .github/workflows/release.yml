@@ -5,6 +5,11 @@
 # it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is published as a
 # pre-release, and its image does not become the latest.
 #
+# The gate takes most of an hour on each processor, so a pull request does not run it. It runs for a tag, and when
+# this is started by hand for a branch, on both processors or on one:
+#
+#   gh workflow run release.yml --ref <branch> -f gate=arm64
+#
 # The first push of the image makes the package `warder` on GHCR private. After the first release, make it public once,
 # in the package's settings, so that ONCE can pull it without signing in.
 name: release
@@ -27,16 +32,22 @@ on:
       - tests/suite/once.rs
       - tests/suite/support/linux.rs
       - tests/suite/support/once.rs
-      - tests/budget/**
-      - tests/suite/budget.rs
       - tests/suite/support/container.rs
       - examples/**
+  workflow_dispatch:
+    inputs:
+      gate:
+        description: The processors to run the gate on
+        type: choice
+        options: [both, amd64, arm64]
+        default: both
 
 permissions: {}
 
+# A new push to a pull request ends the run of the one before it. A tag's run is never ended.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
@@ -99,16 +110,15 @@ jobs:
   # of the tests; and a flood. The budget's tests run one after the other, and take about 40 minutes.
   gate:
     needs: build
+    # Not for a pull request: see the top of this file.
+    if: github.event_name != 'pull_request'
     strategy:
       # Each processor's gate runs to its end, so that one that fails does not hide what the other measured.
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ubuntu-24.04
-          - arch: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
+        # Both, unless it was started by hand for one.
+        arch: ${{ fromJSON(inputs.gate == 'amd64' && '["amd64"]' || inputs.gate == 'arm64' && '["arm64"]' || '["amd64", "arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
     permissions:
       contents: read
