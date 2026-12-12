@@ -100,6 +100,8 @@ jobs:
   gate:
     needs: build
     strategy:
+      # Each processor's gate runs to its end, so that one that fails does not hide what the other measured.
+      fail-fast: false
       matrix:
         include:
           - arch: amd64

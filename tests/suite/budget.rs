@@ -46,11 +46,6 @@ const MEMORY_FLOODED: f64 = 128.0 * 1024.0 * 1024.0;
 const IDLE_STEP: u64 = 5;
 /// How many times, which makes a minute.
 const IDLE_STEPS: usize = 12;
-/// For how many looks in a row the cgroup's writes to disk must stand still before the idle minute. The system writes
-/// what was changed up to 35 seconds later, so this is 45 seconds.
-const STILL_STEPS: usize = 9;
-/// How many looks that may take, which is 5 minutes.
-const SETTLING_STEPS: usize = 60;
 /// The longest that anything may wait in the Backlog, in seconds. If that keeps growing, it gets here.
 const LONGEST_WAIT: f64 = 5.0;
 
@@ -196,11 +191,9 @@ async fn gate(binary: Binary) {
     let alongside = alongside.end(&receiver).await;
 
     // Until Warder's threads have ended. The system may still hold what Warder wrote before, which it writes up to 45
-    // seconds later or more, and the page of SQLite's index of a database that a read last changed. It is told to
-    // write all of that, and writes the last of it half a minute later still.
+    // seconds later or more, and the page of SQLite's index of a database that a read last changed.
     sleep(Duration::from_secs(45)).await;
     observer.ask("sync").await;
-    let settled = until_nothing_is_written(&mut observer).await;
     let mut idle = vec![observer.ask("process").await];
     for _ in 0..IDLE_STEPS {
         sleep(Duration::from_secs(IDLE_STEP)).await;
@@ -213,7 +206,7 @@ async fn gate(binary: Binary) {
     report.backlog(&run);
     report.resources(&run, MEMORY);
     report.alongside(&alongside);
-    report.idle(settled, &idle);
+    report.idle(&idle);
     report.stored(&run, &before, &stored, None);
     report.finish(&warder);
 }
@@ -351,23 +344,6 @@ async fn fill(processes: &[Process], from: f64, seconds: f64, logs: usize, batch
 }
 
 /// Waits until nothing waits in the Backlog.
-/// Returns once the cgroup's writes to disk have stood still for `STILL_STEPS` looks, with how many seconds before that
-/// the last was counted, or `None` if they never do. Nothing here touches Warder's files.
-async fn until_nothing_is_written(observer: &mut Observer) -> Option<u64> {
-    let mut written = observer.ask("process").await.get("disk_bytes");
-    let mut still = 0;
-    for step in 1..=SETTLING_STEPS {
-        sleep(Duration::from_secs(IDLE_STEP)).await;
-        let now = observer.ask("process").await.get("disk_bytes");
-        still = if now == written { still + 1 } else { 0 };
-        written = now;
-        if still == STILL_STEPS {
-            return Some((step - STILL_STEPS) as u64 * IDLE_STEP);
-        }
-    }
-    None
-}
-
 async fn until_drained(observer: &mut Observer) {
     while observer.ask("sample").await.get("waiting") > 0.0 {
         sleep(Duration::from_secs(1)).await;
@@ -1062,24 +1038,19 @@ impl Report {
         }
     }
 
-    /// From what was seen of an idle server, first to last, and how long the system took to write what the load left.
-    fn idle(&mut self, settled: Option<u64>, seen: &[Sample]) {
+    /// From what was seen of an idle server, first to last.
+    fn idle(&mut self, seen: &[Sample]) {
         let (from, to) = (&seen[0], &seen[seen.len() - 1]);
         let more = |name| to.get(name) - from.get(name);
+        // What of the cgroup's files waits to be written or is being written. The system may still write what
+        // was changed before, so this may fall, and an idle server adds nothing to it.
+        let waiting =
+            |seen: &Sample| seen.get("cgroup_file_dirty") + seen.get("cgroup_file_writeback");
+        let rises = seen
+            .windows(2)
+            .map(|pair| waiting(&pair[1]) - waiting(&pair[0]));
+        let rose = rises.fold(0.0, f64::max);
         self.line("\n## Idle, after the load\n");
-        self.check(
-            &match settled {
-                Some(0) => "the system finishes writing what the load left (all of it when it was told to)".to_owned(),
-                Some(seconds) => format!(
-                    "the system finishes writing what the load left (the last {seconds} s after it was told to)"
-                ),
-                None => format!(
-                    "the system finishes writing what the load left (it still wrote after {} s)",
-                    SETTLING_STEPS as u64 * IDLE_STEP
-                ),
-            },
-            settled.is_some(),
-        );
         self.line(format!(
             "Over {:.0} s, the process had {:.1} MB ({:.1} MB anonymous) and {} threads.\n",
             more("at"),
@@ -1089,12 +1060,12 @@ impl Report {
         ));
         self.check(
             &format!(
-                "an idle server writes nothing ({} calls to write, {} bytes changed in files, {} bytes to disk)",
+                "an idle server writes nothing ({} calls to write, {} bytes changed in files, and {} more bytes of its cgroup's files waiting to be written)",
                 more("syscw"),
                 more("write_bytes"),
-                more("disk_bytes")
+                rose
             ),
-            more("syscw") == 0.0 && more("write_bytes") == 0.0 && more("disk_bytes") == 0.0,
+            more("syscw") == 0.0 && more("write_bytes") == 0.0 && rose == 0.0,
         );
         self.check(
             &format!(
@@ -1105,8 +1076,8 @@ impl Report {
             // A thousandth of a percent.
             more("usage_usec") <= more("at") * 10.0,
         );
-        // What the cgroup's writes to disk were, if the process made none: the system writes what was changed
-        // before, and may count another's writes here.
+        // The cgroup's writes to disk are not judged. On a system that others write to as well, some are counted
+        // here while Warder changes nothing and none of its cgroup's files waits to be written.
         let steps = seen.windows(2).map(|pair| {
             let more = |name| pair[1].get(name) - pair[0].get(name);
             let second = pair[1].get("at") - from.get("at");
@@ -1119,7 +1090,7 @@ impl Report {
             })
             .collect();
         self.line(format!(
-            "\nThe cgroup's writes to disk: {}. Its files had {} bytes still to write before and {} after, with {} and {} being written. The whole system wrote {:.0} KB to disk meanwhile, and had {} pages still to write before and {} after.",
+            "\nWrites to disk that the system counted for the cgroup, which are not judged: {}. Its files had {} bytes still to write before and {} after, with {} and {} being written. The whole system wrote {:.0} KB to disk meanwhile, and had {} pages still to write before and {} after.",
             if written.is_empty() { "none".to_owned() } else { written.join(", ") },
             from.get("cgroup_file_dirty"),
             to.get("cgroup_file_dirty"),
