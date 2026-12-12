@@ -23,7 +23,7 @@ scripts/check-assets              # needs Python 3; contrast of the colours and 
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
-After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binaries that it built, and publishes nothing if one fails. CI does not run it on pull requests.
+After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binaries that it built, and publishes nothing if one fails. CI does not run it on pull requests.
 
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
 

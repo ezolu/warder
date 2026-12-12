@@ -38,8 +38,10 @@ use crate::support::{
 
 const EVENTS_A_SECOND: usize = 10;
 const LOGS_A_SECOND: usize = 200;
-/// The most memory of Warder's process, in bytes, with the files that are mapped into it.
+/// The most memory of Warder's process under the budget's load, in bytes, with the files that are mapped into it.
 const MEMORY: f64 = 100.0 * 1024.0 * 1024.0;
+/// The most with a flood on top of that load, which fills ingest's room (ADR 0026).
+const MEMORY_FLOODED: f64 = 128.0 * 1024.0 * 1024.0;
 /// How often an idle server is looked at, in seconds, to see when anything was written.
 const IDLE_STEP: u64 = 5;
 /// How many times, which makes a minute.
@@ -202,7 +204,7 @@ async fn gate(binary: Binary) {
     let mut report = Report::default();
     report.load(&run);
     report.backlog(&run);
-    report.resources(&run);
+    report.resources(&run, MEMORY);
     report.alongside(&alongside);
     report.idle(&idle);
     report.stored(&run, &before, &stored, None);
@@ -211,7 +213,7 @@ async fn gate(binary: Binary) {
 
 /// The same load, while one more Project sends as many Events of nearly 1 MB as it can, 50 at a time. That
 /// is far over the budget, and many are refused. The others lose nothing (ADR 0014), and what was taken of the flood is
-/// stored too.
+/// stored too. The process may take more memory than under the budget's load (ADR 0026).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker, and takes a few minutes"]
 async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
@@ -274,7 +276,7 @@ async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
         "\nOf the flood, {taken} Events were taken and {refused} refused."
     ));
     report.load(&run);
-    report.resources(&run);
+    report.resources(&run, MEMORY_FLOODED);
     report.stored(&run, &before, &stored, Some(noisy_id));
     // Those that were under way as the flood was stopped may have been stored without their answer.
     let flooded = stored.get(&format!("events_of_{noisy_id}"));
@@ -881,15 +883,17 @@ impl Report {
         );
     }
 
-    fn resources(&mut self, run: &Run) {
+    /// With `most` as the limit of the process's memory, in bytes.
+    fn resources(&mut self, run: &Run, most: f64) {
         let (samples, fresh, left) = (&run.samples, &run.fresh, &run.left);
         let peak = left.get("VmHWM");
         self.check(
             &format!(
-                "the process stays under 100 MB (its peak was {:.1} MB)",
+                "the process stays under {:.0} MB (its peak was {:.1} MB)",
+                most / MB,
                 peak / MB
             ),
-            peak < MEMORY,
+            peak < most,
         );
         self.check(
             &format!(
