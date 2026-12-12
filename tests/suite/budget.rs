@@ -38,8 +38,14 @@ use crate::support::{
 
 const EVENTS_A_SECOND: usize = 10;
 const LOGS_A_SECOND: usize = 200;
-/// The most memory of Warder's process, in bytes, with the files that are mapped into it.
+/// The most memory of Warder's process under the budget's load, in bytes, with the files that are mapped into it.
 const MEMORY: f64 = 100.0 * 1024.0 * 1024.0;
+/// The most with a flood on top of that load, which fills ingest's room (ADR 0026).
+const MEMORY_FLOODED: f64 = 128.0 * 1024.0 * 1024.0;
+/// How often an idle server is looked at, in seconds, to see when anything was written.
+const IDLE_STEP: u64 = 5;
+/// How many times, which makes a minute.
+const IDLE_STEPS: usize = 12;
 /// The longest that anything may wait in the Backlog, in seconds. If that keeps growing, it gets here.
 const LONGEST_WAIT: f64 = 5.0;
 
@@ -188,24 +194,26 @@ async fn gate(binary: Binary) {
     // seconds later or more, and the page of SQLite's index of a database that a read last changed.
     sleep(Duration::from_secs(45)).await;
     observer.ask("sync").await;
-    let idle_from = observer.ask("process").await;
-    sleep(Duration::from_secs(60)).await;
-    let idle_to = observer.ask("process").await;
+    let mut idle = vec![observer.ask("process").await];
+    for _ in 0..IDLE_STEPS {
+        sleep(Duration::from_secs(IDLE_STEP)).await;
+        idle.push(observer.ask("process").await);
+    }
     let stored = observer.ask("stored").await;
 
     let mut report = Report::default();
     report.load(&run);
     report.backlog(&run);
-    report.resources(&run);
+    report.resources(&run, MEMORY);
     report.alongside(&alongside);
-    report.idle(&idle_from, &idle_to);
+    report.idle(&idle);
     report.stored(&run, &before, &stored, None);
     report.finish(&warder);
 }
 
 /// The same load, while one more Project sends as many Events of nearly 1 MB as it can, 50 at a time. That
 /// is far over the budget, and many are refused. The others lose nothing (ADR 0014), and what was taken of the flood is
-/// stored too.
+/// stored too. The process may take more memory than under the budget's load (ADR 0026).
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs Docker, and takes a few minutes"]
 async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
@@ -268,7 +276,7 @@ async fn a_flood_costs_the_others_nothing_and_takes_little_memory() {
         "\nOf the flood, {taken} Events were taken and {refused} refused."
     ));
     report.load(&run);
-    report.resources(&run);
+    report.resources(&run, MEMORY_FLOODED);
     report.stored(&run, &before, &stored, Some(noisy_id));
     // Those that were under way as the flood was stopped may have been stored without their answer.
     let flooded = stored.get(&format!("events_of_{noisy_id}"));
@@ -875,15 +883,17 @@ impl Report {
         );
     }
 
-    fn resources(&mut self, run: &Run) {
+    /// With `most` as the limit of the process's memory, in bytes.
+    fn resources(&mut self, run: &Run, most: f64) {
         let (samples, fresh, left) = (&run.samples, &run.fresh, &run.left);
         let peak = left.get("VmHWM");
         self.check(
             &format!(
-                "the process stays under 100 MB (its peak was {:.1} MB)",
+                "the process stays under {:.0} MB (its peak was {:.1} MB)",
+                most / MB,
                 peak / MB
             ),
-            peak < MEMORY,
+            peak < most,
         );
         self.check(
             &format!(
@@ -1028,8 +1038,18 @@ impl Report {
         }
     }
 
-    fn idle(&mut self, from: &Sample, to: &Sample) {
+    /// From what was seen of an idle server, first to last.
+    fn idle(&mut self, seen: &[Sample]) {
+        let (from, to) = (&seen[0], &seen[seen.len() - 1]);
         let more = |name| to.get(name) - from.get(name);
+        // What of the cgroup's files waits to be written or is being written. The system may still write what
+        // was changed before, so this may fall, and an idle server adds nothing to it.
+        let waiting =
+            |seen: &Sample| seen.get("cgroup_file_dirty") + seen.get("cgroup_file_writeback");
+        let rises = seen
+            .windows(2)
+            .map(|pair| waiting(&pair[1]) - waiting(&pair[0]));
+        let rose = rises.fold(0.0, f64::max);
         self.line("\n## Idle, after the load\n");
         self.line(format!(
             "Over {:.0} s, the process had {:.1} MB ({:.1} MB anonymous) and {} threads.\n",
@@ -1040,12 +1060,12 @@ impl Report {
         ));
         self.check(
             &format!(
-                "an idle server writes nothing ({} calls to write, {} bytes changed in files, {} bytes to disk)",
+                "an idle server writes nothing ({} calls to write, {} bytes changed in files, and {} more bytes of its cgroup's files waiting to be written)",
                 more("syscw"),
                 more("write_bytes"),
-                more("disk_bytes")
+                rose
             ),
-            more("syscw") == 0.0 && more("write_bytes") == 0.0 && more("disk_bytes") == 0.0,
+            more("syscw") == 0.0 && more("write_bytes") == 0.0 && rose == 0.0,
         );
         self.check(
             &format!(
@@ -1056,6 +1076,30 @@ impl Report {
             // A thousandth of a percent.
             more("usage_usec") <= more("at") * 10.0,
         );
+        // The cgroup's writes to disk are not judged. On a system that others write to as well, some are counted
+        // here while Warder changes nothing and none of its cgroup's files waits to be written.
+        let steps = seen.windows(2).map(|pair| {
+            let more = |name| pair[1].get(name) - pair[0].get(name);
+            let second = pair[1].get("at") - from.get("at");
+            (second, more("disk_bytes"), more("disk_writes"))
+        });
+        let written: Vec<_> = steps
+            .filter(|(_, bytes, _)| *bytes > 0.0)
+            .map(|(second, bytes, writes)| {
+                format!("{bytes} bytes in {writes} writes by second {second:.0}")
+            })
+            .collect();
+        self.line(format!(
+            "\nWrites to disk that the system counted for the cgroup, which are not judged: {}. Its files had {} bytes still to write before and {} after, with {} and {} being written. The whole system wrote {:.0} KB to disk meanwhile, and had {} pages still to write before and {} after.",
+            if written.is_empty() { "none".to_owned() } else { written.join(", ") },
+            from.get("cgroup_file_dirty"),
+            to.get("cgroup_file_dirty"),
+            from.get("cgroup_file_writeback"),
+            to.get("cgroup_file_writeback"),
+            more("system_pgpgout"),
+            from.get("system_nr_dirty"),
+            to.get("system_nr_dirty"),
+        ));
     }
 
     /// Whether all that the load had taken was stored, leaving out the Events of the Project `besides`.

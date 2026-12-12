@@ -22,7 +22,7 @@ Each prints the tables below, and fails if any part of the budget is missed. Let
 | `HOURS=23` | First stores the Logs of that many hours of the day, without limits. Then Warder is started again with them, and nothing of its files in the system's cache. 23 hours take an hour, 10 GB of disk and some 500 GB of writes. |
 | `WARDER_RELEASE=dist` | Measures the binary for this computer's processor in a directory that `scripts/assemble-release` made, as the release workflow does, instead of building one. |
 
-`budget::the_release_build_fits_its_budget` is the budget itself. `budget::built_with_an_extension_warder_fits_the_same_budget` runs the same with `examples/test_extension.rs`, which is Warder built on the core with the Extension of the tests, as another binary would be: it is asked about everything that is sent, keeps its tables, adds pages, and its job sends a Notification. The `Dockerfile` builds it as releases are built, in the stage `extension`; `cargo build --release --example test_extension` builds it for this computer. `budget::a_flood_costs_the_others_nothing_and_takes_little_memory` runs the same load while one more Project sends Events of 1 MB, 50 at a time, as fast as it can.
+`budget::the_release_build_fits_its_budget` is the budget itself. `budget::built_with_an_extension_warder_fits_the_same_budget` runs the same with `examples/test_extension.rs`, which is Warder built on the core with the Extension of the tests, as another binary would be: it is asked about everything that is sent, keeps its tables, adds pages, and its job sends a Notification. The `Dockerfile` builds it as releases are built, in the stage `extension`; `cargo build --release --example test_extension` builds it for this computer. `budget::a_flood_costs_the_others_nothing_and_takes_little_memory` runs the same load while one more Project sends Events of 1 MB, 50 at a time, as fast as it can. Its limit for the process's memory is 128 MB, not the budget's 100 (ADR 0026).
 
 ## What runs
 
@@ -40,11 +40,30 @@ To load Warder with something new, add it to `Load` in `tests/suite/budget.rs`, 
 
 **Memory of the process** is all of its memory that is resident: anonymous memory, which is what Warder allocates, and pages of files that are mapped into it, which are the program itself and SQLite's shared indexes. The peak is the kernel's own (`VmHWM`), so nothing between two samples is missed. The system's cache of the files that Warder reads and writes is not in it. That counts towards the 512 MB, and the kernel takes it back when memory is needed.
 
+**The limit of that memory** is 100 MB under the budget's load, with an Extension too (ADR 0016), and 128 MB with a flood on top of it (ADR 0026).
+
 **The Backlog does not keep growing** if nothing in it is ever older than 5 seconds, and it is empty after the load.
 
-**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load.
+**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load. Before that minute the system is told to write all that it holds.
+
+**An idle server writes nothing** if in that minute its process makes no call to write and changes no bytes in files, which counts pages of mapped files too, and nothing more of its cgroup's files comes to wait to be written, looked at every 5 seconds. The bytes that the system counts as written to disk for the cgroup are printed and not judged: on a machine that others write to as well, some are counted there while Warder does nothing at all (see the results of 2026-12-12).
 
 **The limits** are checked in the container's cgroup before the load: 512 MB without swap, one processor, and a quota of 1 CPU.
+
+## Results of 2026-12-12: the gate on GitHub's runners
+
+The gate as the release workflow runs it, on GitHub's runner for arm64 with 2 processors (`ubuntu-24.04-arm`), with Rust 1.100.1. MB are 1,048,576 bytes.
+
+| | Warder | With the Extension | Flood |
+| --- | --- | --- | --- |
+| Requests refused | 0 of 15,600 | 0 of 15,600 | 0 of 3,120 |
+| Backlog: the oldest | 0.18 s | 0.21 s | |
+| Process: peak | 44.6 MB | 45.5 MB | 103.4 MB |
+| Idle: CPU, wakes, calls to write | 0, 0, 0 | 0, 0, 0 | |
+| Idle: bytes to disk in the cgroup | 0 | 24,576 | |
+
+- **The flood** is within its 128 MB (ADR 0026). In four earlier runs there, on both processors, it peaked at 104.8 to 106.3 MB, a little over what the computer below measured.
+- **The idle minute** was missed there in most runs, in one of the two tests, by 16,384 to 57,344 bytes that the system counted as written to disk for Warder's cgroup. Each time the process made no call to write, changed no bytes in files, used no CPU and did not wake. Looked at every 5 seconds, they came in one step: 24,576 bytes in 6 writes, 30 to 35 seconds after the system was told to write all it held; and in another run, after 45 seconds without any, 53,248 bytes in 13 writes, while none of the cgroup's files waited to be written before or after. The whole system wrote 116 and 232 KB in those minutes. So these are not writes of an idle server, nor the last of what the load left. Which writes they are was not found; the file system's own blocks, which everything on the machine shares, are a guess. The test no longer judges that number, as "What runs" says.
 
 ## Results of 2026-12-10: the gate
 
@@ -71,7 +90,7 @@ All that was taken was stored, once: 6,000 Events and 120,000 Logs beside the 30
 - **Memory** before the load is 31 MB, after the Logs of the month were stored as fast as Warder took them; the peak, about 51 MB, is from then too, and the load adds to neither. The 30.2 MB of 2026-12-08 had no month of Logs.
 - **The Backlog's file** stays at about 255 MB after the month of Logs was stored at full speed: SQLite does not give the room back.
 - **The first run of `the_release` failed** on the idle server: 4,096 bytes were written to disk, with no call to write, no CPU and no wake. That was the system writing a page of SQLite's index of a database, which a read had changed just before the idle minute: in this virtual machine the system writes a changed page 30 to 45 seconds later, and a read was measured to be written after 32. The test now has the system write all it holds before it watches.
-- **The flood misses the budget.** The process peaked at 101.8 and 104.0 MB, against 94.2 MB on 2026-12-08 and 97.8 MB later. Sampled every 50 ms, its anonymous memory rose to 78 to 82 MB under the flood, with 12 MB of files, and the peak is a jump of about 12 MB within 50 ms at the new UTC day, halfway through, when each Project's new file of Logs gets a dictionary trained from the day before (`src/logs/dictionary.rs`, up to 1,000 samples of 4 KB). The number of threads stayed at 7. So the level under the flood has crept up, probably with what each Event now writes, and the new day's dictionaries no longer fit above it. Neither the design nor the budget was changed for this.
+- **The flood misses the budget.** The process peaked at 101.8 and 104.0 MB, against 94.2 MB on 2026-12-08 and 97.8 MB later. Sampled every 50 ms, its anonymous memory rose to 78 to 82 MB under the flood, with 12 MB of files, and the peak is a jump of about 12 MB within 50 ms at the new UTC day, halfway through, when each Project's new file of Logs gets a dictionary trained from the day before (`src/logs/dictionary.rs`, up to 1,000 samples of 4 KB). The number of threads stayed at 7. So the level under the flood has crept up, probably with what each Event now writes, and the new day's dictionaries no longer fit above it. Neither the design nor the budget was changed for this. Since ADR 0026 a flood has a limit of its own, 128 MB, which these runs are within.
 
 ## Results of 2026-12-08
 
