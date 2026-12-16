@@ -228,27 +228,61 @@ impl Turns {
         closed
     }
 
-    /// Sends `due`, and deletes it once the mail server has taken it, before anything else. Returns until when the next
-    /// that is due waits, if it does.
+    /// Sends `due`, and deletes it once the mail server has taken it, before anything else. One that the mail server
+    /// refuses for good, or that cannot be written, is dropped at once. Returns until when the next that is due waits,
+    /// if it does: only after a failure that may be the mail server's.
     async fn send_due(&self, due: Due) -> Option<Timestamp> {
         if self.is_closed(due.of) {
             self.due.settle(due.id).await;
             return None;
         }
-        let (waiting, id) = (self.due.clone(), due.id);
-        let settle: Then = Box::pin(async move { waiting.settle(id).await });
-        match send(&self.sender, &self.clock, &due.email, Some(settle)).await {
-            Ok(()) => None,
-            Err(smtp::Error::Unwritable(_)) => {
+        let (to, subject) = (&due.email.to, &due.email.subject);
+        let now = self.clock.now();
+        let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
+        tokio::pin!(time_is_up);
+        let sent = tokio::select! {
+            sent = self.sender.send_notification(&due.email, now) => sent.map_err(Some),
+            () = &mut time_is_up => Err(None),
+        };
+        match sent {
+            Ok(mut connection) => {
+                tracing::info!(to, subject, "sent an email");
+                self.due.settle(due.id).await;
+                // Only to be polite, so it does not matter whether the server answers.
+                tokio::select! {
+                    _ = connection.quit() => {}
+                    () = time_is_up => {}
+                }
+                None
+            }
+            Err(Some(failure)) if is_refused_for_good(failure) => {
+                tracing::error!(
+                    to,
+                    subject,
+                    step = ?failure.step,
+                    code = failure.code,
+                    "the mail server refused an email of the Extension for good, which is dropped"
+                );
                 self.due.settle(due.id).await;
                 None
             }
-            Err(_) => {
+            Err(failure) => {
+                let (step, code) = (failure.map(|it| it.step), failure.and_then(|it| it.code));
+                tracing::error!(to, subject, ?step, code, "an email was not sent");
                 self.due.failed(&due).await;
                 Some(self.clock.now() + due::PAUSE)
             }
         }
     }
+}
+
+/// Whether `failure` says that the mail server will never take this email, though it is well: it refused its recipient
+/// or the email itself with a code that does not start with 4, or it cannot be written for that recipient. Sending it
+/// again would only hold up the others.
+fn is_refused_for_good(failure: Failure) -> bool {
+    matches!(failure.step, Step::Recipient | Step::Message)
+        && failure.refused
+        && !matches!(failure.code, Some(400..=499))
 }
 
 async fn send(

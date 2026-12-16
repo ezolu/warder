@@ -113,6 +113,44 @@ async fn ask_for_a_link(server: &TestServer) {
     let mut browser = Browser::new(server);
     let page = browser.open("/password").await;
     let fields = [("email", "amira@example.com")];
+#[tokio::test]
+async fn one_whose_recipient_the_mail_server_refuses_for_good_is_dropped_and_holds_up_no_other() {
+    let mut mail = MailServer::start();
+    mail.reply_to("gone@example.com", Some("550 5.1.1 No such user"));
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    let started = server.clock.now();
+
+    let kept = note(&extension, "two", |change| {
+        assert!(change.send_email(Of::User, email("gone@example.com", "Refused"))?);
+        assert!(change.send_email(Of::User, email("ada@example.com", "Next"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    // The next goes at once: the mail server is well, and only that recipient is refused.
+    assert_eq!(mail.next().await.subject, "Next");
+
+    // And the refused one is never tried again.
+    // Once the mail server's answer to the last is in, and its 10 seconds are no longer counted.
+    let sending = started + 10 * SECOND;
+    soon(async {
+        while server.clock.deadlines().contains(&sending) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    server.clock.advance(2 * 60 * 60 * SECOND);
+    let later = note(&extension, "later", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Later"))?);
+        Ok(())
+    });
+    later.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Later");
+    assert_eq!(mail.told_recipient("gone@example.com"), 1);
+    drop(server);
+    assert!(mail.is_empty());
+}
+
     let page = browser.submit(&page, "Email me a link", &fields).await;
     page.shows("Check your email");
 }
