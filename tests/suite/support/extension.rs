@@ -96,6 +96,8 @@ pub struct TestExtension {
     organisations: Organisations,
     log_disk_cap: bool,
     operators_use_2fa: bool,
+    /// Whom it emails, in the Purge's transaction, that a Project is purged.
+    emails_when_purged: Option<&'static str>,
 }
 
 impl TestExtension {
@@ -118,6 +120,7 @@ impl TestExtension {
             organisations: Organisations::One,
             log_disk_cap: true,
             operators_use_2fa: false,
+            emails_when_purged: None,
         })
     }
 
@@ -125,6 +128,13 @@ impl TestExtension {
     pub fn without_log_disk_cap() -> Arc<Self> {
         let mut extension = Arc::into_inner(Self::new()).unwrap();
         extension.log_disk_cap = false;
+        Arc::new(extension)
+    }
+
+    /// One that emails `to` in the Purge's transaction that a Project is purged.
+    pub fn emailing_when_purged(to: &'static str) -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.emails_when_purged = Some(to);
         Arc::new(extension)
     }
 
@@ -344,6 +354,14 @@ impl Extension for TestExtension {
             [project],
         )?;
         change.execute("DELETE FROM test_notes WHERE project_id = ?1", [project])?;
+        if let Some(to) = self.emails_when_purged {
+            let email = Email {
+                to: to.to_owned(),
+                subject: format!("Project {project} is purged"),
+                text: "Nothing is left of it.\n".to_owned(),
+            };
+            assert!(change.send_email(Of::User, email)?, "no mail server");
+        }
         Ok(())
     }
 }

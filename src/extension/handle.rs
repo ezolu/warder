@@ -306,7 +306,6 @@ impl Core {
         project: i64,
         now: Timestamp,
     ) -> Result<AfterCommit, Error> {
-        // No email is kept as a Project is purged.
         let change = Change {
             transaction,
             now,
@@ -314,7 +313,7 @@ impl Core {
             projects: &self.0.projects,
             cron_monitors: &self.0.cron_monitors,
             holds_many: self.0.extension.organisations().are_many(),
-            can_email: false,
+            can_email: self.can_email(),
             after: AfterCommit::default(),
         };
         let _enforced = Enforced::start(Some(self.0.rules));

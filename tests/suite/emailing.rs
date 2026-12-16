@@ -9,8 +9,13 @@ use warder::{
 };
 
 use crate::support::{
-    browser::Browser, extension::TestExtension, mail::MailServer, people::set_up,
-    server::TestServer, soon,
+    browser::Browser,
+    extension::TestExtension,
+    mail::MailServer,
+    people::{PASSWORD, set_up},
+    sdk::create_project,
+    server::TestServer,
+    soon,
 };
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -108,11 +113,6 @@ async fn an_email_that_the_mail_server_did_not_take_is_tried_again_also_after_a_
     assert_eq!(mail.told_recipient("ada@example.com"), 3);
 }
 
-/// Asks for a link to set a new password for the Owner, Amira, which is one of the core's own emails.
-async fn ask_for_a_link(server: &TestServer) {
-    let mut browser = Browser::new(server);
-    let page = browser.open("/password").await;
-    let fields = [("email", "amira@example.com")];
 #[tokio::test]
 async fn one_whose_recipient_the_mail_server_refuses_for_good_is_dropped_and_holds_up_no_other() {
     let mut mail = MailServer::start();
@@ -151,6 +151,11 @@ async fn one_whose_recipient_the_mail_server_refuses_for_good_is_dropped_and_hol
     assert!(mail.is_empty());
 }
 
+/// Asks for a link to set a new password for the Owner, Amira, which is one of the core's own emails.
+async fn ask_for_a_link(server: &TestServer) {
+    let mut browser = Browser::new(server);
+    let page = browser.open("/password").await;
+    let fields = [("email", "amira@example.com")];
     let page = browser.submit(&page, "Email me a link", &fields).await;
     page.shows("Check your email");
 }
@@ -216,6 +221,25 @@ async fn one_of_an_organisation_that_is_closed_at_its_turn_is_dropped() {
     assert_eq!(mail.next().await.subject, "Open");
     drop(server);
     assert!(mail.is_empty());
+}
+
+#[tokio::test]
+async fn one_kept_as_a_project_is_purged_is_sent() {
+    let mut mail = MailServer::start();
+    let extension = TestExtension::emailing_when_purged("ada@example.com");
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    let (mut browser, _) = set_up(&server).await;
+    create_project(&mut browser, "Shop").await;
+
+    let settings = browser.open("/projects/1/settings").await;
+    let typed = [("name", "Shop"), ("password", PASSWORD)];
+    browser.submit(&settings, "Delete Project", &typed).await;
+    let pending = browser.open("/projects?show=pending").await;
+    browser.submit(&pending, "Delete permanently", &typed).await;
+
+    // The Owners are told of the deletion first.
+    assert_eq!(mail.next().await.recipient, "amira@example.com");
+    assert_eq!(mail.next().await.subject, "Project 1 is purged");
 }
 
 #[tokio::test]

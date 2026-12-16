@@ -170,7 +170,8 @@ pub trait Extension: Send + Sync + 'static {
 
     /// Deletes what it keeps about the Project with the id `project`, which is being purged (ADR 0013), in the
     /// transaction that deletes the Project's own row: it is gone from then on, and its id is never used again. What it
-    /// keeps after that is its own choice, such as what was counted for a bill. By default it deletes nothing.
+    /// keeps after that is its own choice, such as what was counted for a bill. It may keep an email to send once the transaction
+    /// commits, with [`Change::send_email`]. By default it deletes nothing.
     fn purge_project(
         &self,
         change: &Change<'_>,
