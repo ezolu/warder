@@ -217,6 +217,28 @@ pub(crate) fn check(pages: &Pages, core: &[String]) -> Result<Sites, PagesError>
     Ok(Sites { forms, links })
 }
 
+/// Whether one of the forms in `pages` is sent to `address`, without its query, such as `/billing/pay` to the form at
+/// `/billing/{action}`.
+pub(crate) fn takes_form_at(pages: &[Page], address: &str) -> bool {
+    let path = address.split(['?', '#']).next().unwrap_or_default();
+    let Some(asked) = path.strip_prefix('/') else {
+        return false;
+    };
+    let asked: Vec<&str> = asked.split('/').collect();
+    let forms = pages.iter().filter(|page| page.method == Method::Post);
+    forms.filter_map(|page| parts(page.address)).any(|parts| {
+        for (at, part) in parts.iter().enumerate() {
+            match (part, asked.get(at)) {
+                (Part::Rest, _) => return true,
+                (Part::Plain(plain), Some(asked)) if plain == asked => {}
+                (Part::Named(_), Some(asked)) if !asked.is_empty() => {}
+                _ => return false,
+            }
+        }
+        parts.len() == asked.len()
+    })
+}
+
 /// One part of an address, between two slashes.
 #[derive(PartialEq, Eq)]
 enum Part<'a> {

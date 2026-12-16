@@ -91,15 +91,23 @@ pub struct Filling {
     extension: Arc<dyn Extension>,
     /// The origins of the sites that links may lead to.
     sites: Vec<String>,
+    /// Its pages, whose forms its buttons may send.
+    pages: Vec<pages::Page>,
     /// The file of its own icons, if it has one.
     own_icons: Option<Link>,
 }
 
 impl Filling {
-    pub fn new(extension: Arc<dyn Extension>, sites: Vec<String>, own_icons: Option<Link>) -> Self {
+    pub fn new(
+        extension: Arc<dyn Extension>,
+        sites: Vec<String>,
+        pages: Vec<pages::Page>,
+        own_icons: Option<Link>,
+    ) -> Self {
         Self {
             extension,
             sites,
+            pages,
             own_icons,
         }
     }
@@ -244,14 +252,25 @@ impl Checking<'_> {
         drawn.collect()
     }
 
-    /// `item`, or `None` if it may not be drawn: a button only where the place `takes_buttons`. It sends a form, which
-    /// the core's pages let go only to Warder.
+    /// `item`, or `None` if it may not be drawn: a button only where the place `takes_buttons`, and only to one of the
+    /// Extension's own forms. It sends a form, which the core's pages let go only to Warder.
     fn item(&self, item: Item, place: &'static str, takes_buttons: bool) -> Option<Drawn> {
         let is_button = item.is_button;
         if is_button && (!takes_buttons || matches!(item.to, To::Site(_))) {
             tracing::error!(
                 place,
                 "the Extension gave a button that may not be drawn there, which was left out"
+            );
+            return None;
+        }
+        let takes_form = |address: &str| pages::takes_form_at(&self.filling.pages, address);
+        if let (true, To::InOrganisation(address) | To::OfInstallation(address)) =
+            (is_button, &item.to)
+            && !takes_form(address)
+        {
+            tracing::error!(
+                place,
+                "the Extension gave a button to an address where it takes no form, which was left out"
             );
             return None;
         }

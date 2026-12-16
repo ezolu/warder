@@ -323,6 +323,9 @@ async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_ac
                     .with_icon(Icon::Core("users".to_owned())),
                 // A form of the core's pages goes only to Warder.
                 Item::button("Pay elsewhere", To::Site(format!("{PAY_SITE}/checkout"))),
+                // And only to a form of the Extension's own.
+                Item::button("Leave", To::InOrganisation("/members".to_owned())),
+                Item::button("Welcome", To::OfInstallation("/welcome".to_owned())),
             ],
         }),
         account_links: vec![Item::button("Pay now", to_pay())],
@@ -333,7 +336,9 @@ async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_ac
 
     let (mut amira, _) = sign_in(&server, "amira@example.com").await;
     let message = "the Extension gave a button that may not be drawn there, which was left out";
-    let before = logged.times(message);
+    let elsewhere =
+        "the Extension gave a button to an address where it takes no form, which was left out";
+    let before = (logged.times(message), logged.times(elsewhere));
     let dashboard = amira.open(&of(&acme, "/")).await;
     dashboard.shows("<h1>Dashboard</h1>");
     let rail = rail(&dashboard);
@@ -348,7 +353,10 @@ async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_ac
     assert_eq!(action, of(&acme, "/billing/pay"));
     assert!(!dashboard.html.contains("Pay elsewhere"));
     assert!(!dashboard.html.contains("Pay in a tab"));
-    assert_eq!(logged.times(message), before + 2);
+    assert!(!dashboard.html.contains("Leave"));
+    assert!(!dashboard.html.contains(">Welcome</button>"));
+    assert_eq!(logged.times(message), before.0 + 2);
+    assert_eq!(logged.times(elsewhere), before.1 + 2);
 
     // One click joins.
     let joined = amira.submit(&dashboard, "Join Globex", &[]).await;

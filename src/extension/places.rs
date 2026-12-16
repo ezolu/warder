@@ -122,7 +122,7 @@ impl Item {
     /// A button that sends a form with nothing in it but the form token, as the core's own forms do, to `to`, which is
     /// one of the Extension's [`super::Pages::post`]: one click does what that does, such as accepting an Invitation.
     /// It works without scripts, and by keyboard. Only the menu and the account menu draw it, and only to an address
-    /// within Warder; anywhere else it is left out, and that is logged.
+    /// within Warder that one of the Extension's own forms answers; anywhere else it is left out, and that is logged.
     pub fn button(label: &str, to: To) -> Self {
         Self {
             is_button: true,

@@ -83,7 +83,12 @@ impl Added {
             sites: Vec::new(),
             policy: HeaderValue::from_static(CONTENT_SECURITY_POLICY),
             core: None,
-            places: Filling::new(Arc::new(crate::extension::NoExtension), Vec::new(), None),
+            places: Filling::new(
+                Arc::new(crate::extension::NoExtension),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
             without_any: None,
         }
     }
@@ -109,6 +114,7 @@ impl Added {
             Organisations::One => None,
             Organisations::Many { without_any } => Some(without_any),
         };
+        let places = Filling::new(extension, sites.links, pages.pages.clone(), own_icons);
         Self {
             pages: pages.pages,
             stylesheet: pages
@@ -118,7 +124,7 @@ impl Added {
             sites: sites.forms,
             policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
             core: Some(core),
-            places: Filling::new(extension, sites.links, own_icons),
+            places,
             without_any,
         }
     }
