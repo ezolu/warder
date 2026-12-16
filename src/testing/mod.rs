@@ -12,9 +12,6 @@
 //!
 //! It may change in any release, as the Extension may.
 
-// Tests wait on real time, as an SDK or a browser would.
-#![allow(clippy::disallowed_methods)]
-
 pub mod browser;
 pub mod internet;
 pub mod mail;
@@ -28,6 +25,10 @@ use std::time::Duration;
 pub const PATIENCE: Duration = Duration::from_secs(20);
 
 /// Waits for something that should happen at once, and fails the test if it does not.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "a test waits in real time for what happens at once"
+)]
 pub async fn soon<T>(future: impl Future<Output = T>) -> T {
     tokio::time::timeout(PATIENCE, future)
         .await

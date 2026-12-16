@@ -120,6 +120,10 @@ impl WarderProcess {
 
     /// Waits until it has logged `message` `times` times in all.
     pub fn until_logged_times(&mut self, message: &str, times: usize) {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a process runs on the system's clock"
+        )]
         let started = Instant::now();
         while self
             .log
@@ -183,6 +187,10 @@ impl WarderProcess {
 
     /// Waits until the process has exited by itself or from a signal already sent.
     pub fn wait(mut self) -> Exited {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a process runs on the system's clock"
+        )]
         let started = Instant::now();
         // Its output ends when it exits.
         loop {

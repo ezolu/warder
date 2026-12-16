@@ -41,6 +41,7 @@ pub async fn open_until_it_shows_within(
     text: &str,
     within: Duration,
 ) -> Page {
+    #[expect(clippy::disallowed_methods, reason = "it measures real time")]
     let started = Instant::now();
     loop {
         let page = browser.open(address).await;
@@ -48,6 +49,7 @@ pub async fn open_until_it_shows_within(
             return page;
         }
         assert!(started.elapsed() < within, "no {text:?} in {}", page.html);
+        #[expect(clippy::disallowed_methods, reason = "it looks again in real time")]
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 }
