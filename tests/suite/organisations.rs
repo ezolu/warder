@@ -4,7 +4,10 @@
 use std::time::Duration;
 
 use serde_json::json;
-use warder::extension::{Created, Message, Owner};
+use warder::{
+    extension::{Created, Message, Owner, organisation_name},
+    storage::Error,
+};
 
 use crate::support::{
     authenticator::set_up_2fa,
@@ -37,6 +40,58 @@ async fn two_organisations() -> (TestServer, Created, Created) {
     let owner = new_owner("Bo Lind", "bo@example.com");
     let globex = core.create_organisation("Globex", owner).await.unwrap();
     (server, acme, globex)
+}
+
+#[tokio::test]
+async fn an_extension_checks_the_name_of_an_organisation_by_the_rule_that_creating_one_follows() {
+    let extension = TestExtension::of_many();
+    let _server = TestServer::start_with_extension(extension.clone()).await;
+    let core = extension.core();
+    let owner = new_owner("Amira Khan", "amira@example.com");
+    let acme = core.create_organisation("Acme", owner).await.unwrap();
+
+    let refused = [
+        (
+            "",
+            "the name of the Organisation cannot be used: Enter a name.",
+        ),
+        (
+            "   ",
+            "the name of the Organisation cannot be used: Enter a name.",
+        ),
+        (
+            &"x".repeat(101),
+            "the name of the Organisation cannot be used: Use at most 100 characters.",
+        ),
+        (
+            "Acme\nSons",
+            "the name of the Organisation cannot be used: Use only ordinary characters.",
+        ),
+    ];
+    for (name, problem) in refused {
+        let checked = organisation_name(name).unwrap_err();
+        assert_eq!(checked.to_string(), problem, "{name:?}");
+        let created = core
+            .create_organisation(name, Owner::User(acme.user_id))
+            .await;
+        assert_eq!(created.unwrap_err().to_string(), problem, "{name:?}");
+    }
+
+    // A name that another Organisation has is no problem, and it is stored as checked.
+    let names = [("  Acme  ", "Acme"), (&"é".repeat(100), &"é".repeat(100))];
+    for (name, stored) in names {
+        assert_eq!(organisation_name(name).unwrap(), stored);
+        let created = core
+            .create_organisation(name, Owner::User(acme.user_id))
+            .await
+            .unwrap();
+        let id = created.organisation_id;
+        let found = core
+            .read(move |reading| Ok::<_, Error>(reading.organisation(id)?.unwrap().name))
+            .await
+            .unwrap();
+        assert_eq!(found, stored);
+    }
 }
 
 #[tokio::test]

@@ -123,7 +123,7 @@ impl People {
     }
 }
 
-/// `name`, trimmed, if it can be the name of an Organisation.
+/// `name`, trimmed, if it can be the name of an Organisation: the one rule that creating one follows for its name.
 pub(crate) fn checked_name(name: &str) -> Result<String, CreateError> {
     let name = name.trim().to_owned();
     problem("name of the Organisation", name_problem(&name))?;

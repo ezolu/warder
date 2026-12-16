@@ -33,6 +33,14 @@ pub use crate::{
     people::{CreateError, Created, NewUser, Owner},
 };
 
+/// The name with which an Organisation called `name` would be created, by [`Core::create_organisation`] or
+/// [`Change::create_organisation`], or the error that either would give for that name. It is the rule that both follow,
+/// and nothing else of the installation is read: the name is trimmed, and then has 1 to 100 characters, none of them a
+/// control character. Another Organisation may have the same name.
+pub fn organisation_name(name: &str) -> Result<String, CreateError> {
+    crate::people::checked_name(name)
+}
+
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
