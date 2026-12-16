@@ -140,13 +140,20 @@ impl Keeping {
         data_dir: PathBuf,
         extension: Arc<dyn Extension>,
     ) -> Result<Self, storage::Error> {
-        let read = |main: &Transaction<'_>| {
+        let starting = Settings {
+            log_disk_cap: match extension.starts_with_log_disk_cap() {
+                true => Settings::default().log_disk_cap,
+                false => None,
+            },
+            ..Settings::default()
+        };
+        let read = move |main: &Transaction<'_>| {
             let reached = main
                 .query_row("SELECT reached_at FROM log_disk_cap_reached", [], |row| {
                     storage::timestamp(0, row.get(0)?)
                 })
                 .optional()?;
-            Ok::<_, storage::Error>((read_settings(main)?, reached))
+            Ok::<_, storage::Error>((read_settings(main, starting)?, reached))
         };
         let (settings, cap_reached_at) = storage.read(read).await?;
         let now = clock.now();
@@ -306,7 +313,8 @@ fn expires(day: Day, days: u32) -> Timestamp {
     day.before(-(i64::from(days) + 1)).starts_at()
 }
 
-fn read_settings(main: &Transaction<'_>) -> rusqlite::Result<Settings> {
+/// The settings that an Operator saved, or `starting` if none were ever saved.
+fn read_settings(main: &Transaction<'_>, starting: Settings) -> rusqlite::Result<Settings> {
     let sql = "SELECT event_days, log_days, free_space_floor, log_disk_cap FROM keeping";
     let found = main
         .query_row(sql, [], |row| {
@@ -318,7 +326,7 @@ fn read_settings(main: &Transaction<'_>) -> rusqlite::Result<Settings> {
             })
         })
         .optional()?;
-    Ok(found.unwrap_or_default())
+    Ok(found.unwrap_or(starting))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

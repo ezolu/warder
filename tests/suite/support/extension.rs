@@ -94,6 +94,7 @@ pub struct TestExtension {
     /// What it was asked to fill the places for, in order.
     viewed: Arc<watch::Sender<Vec<Viewing>>>,
     organisations: Organisations,
+    log_disk_cap: bool,
 }
 
 impl TestExtension {
@@ -114,7 +115,15 @@ impl TestExtension {
             places: Mutex::new(PlacesRule::AreNow(Places::default())),
             viewed: Arc::default(),
             organisations: Organisations::One,
+            log_disk_cap: true,
         })
+    }
+
+    /// One whose installation starts without the Log disk cap.
+    pub fn without_log_disk_cap() -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.log_disk_cap = false;
+        Arc::new(extension)
     }
 
     /// One that holds many Organisations, and sends a User who belongs to none to its page `/welcome`.
@@ -221,6 +230,10 @@ impl TestExtension {
 impl Extension for TestExtension {
     fn organisations(&self) -> Organisations {
         self.organisations
+    }
+
+    fn starts_with_log_disk_cap(&self) -> bool {
+        self.log_disk_cap
     }
 
     fn ready(&self) -> Ready {

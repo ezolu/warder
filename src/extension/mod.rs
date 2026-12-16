@@ -47,6 +47,13 @@ pub trait Extension: Send + Sync + 'static {
         Organisations::One
     }
 
+    /// Whether the installation starts with the Log disk cap (ADRs 0008 and 0018), which an Operator can turn off, set or turn on
+    /// again on the Settings page. It is asked as the server starts, and holds until an Operator first saves the limits
+    /// that protect the disk; from then on what they saved holds. By default it does.
+    fn starts_with_log_disk_cap(&self) -> bool {
+        true
+    }
+
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
     /// to it waits; the pages are open. By default it is ready at once.
     fn ready(&self) -> Ready {
