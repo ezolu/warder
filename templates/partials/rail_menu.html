@@ -6,7 +6,7 @@
 <summary><span class="truncate">{{ menu.label }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
 <div class="menu-panel">
 {%- for item in menu.items %}
-<a href="{{ item.href }}"{% if item.is_here %} aria-current="page"{% endif %}>{{ item.icon }}{{ item.label }}</a>
+{%- include "partials/place_item.html" %}
 {%- endfor %}
 </div>
 </details>

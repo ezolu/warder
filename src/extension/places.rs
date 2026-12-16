@@ -46,7 +46,7 @@ pub struct Places {
     /// Tabs after the core's in the Operator area, which only Operators see. With one Organisation, they are among the
     /// Organisation's tabs.
     pub operator_tabs: Vec<Item>,
-    /// Links in the account menu, after the link to the Account.
+    /// Links in the account menu, after the link to the Account. Buttons too, such as [`Item::button`] makes.
     pub account_links: Vec<Item>,
     /// Links under the form to sign in.
     pub sign_in_links: Vec<Item>,
@@ -63,7 +63,7 @@ pub struct ClosedOrganisation {
     pub link: Option<Item>,
 }
 
-/// A menu with a label, which opens its items.
+/// A menu with a label, which opens its items: links, and buttons, such as [`Item::button`] makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Menu {
     pub label: String,
@@ -99,12 +99,14 @@ impl Tone {
 }
 
 /// A link: its words, where it leads, and perhaps an icon in front, where the place shows icons (the menu and the
-/// account menu).
+/// account menu). In those two, it can be a button instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Item {
     pub label: String,
     pub to: To,
     pub icon: Option<Icon>,
+    /// Whether it is a button, which sends a form, as [`Item::button`] makes.
+    pub is_button: bool,
 }
 
 impl Item {
@@ -113,6 +115,18 @@ impl Item {
             label: label.to_owned(),
             to,
             icon: None,
+            is_button: false,
+        }
+    }
+
+    /// A button that sends a form with nothing in it but the form token, as the core's own forms do, to `to`, which is
+    /// one of the Extension's [`super::Pages::post`]: one click does what that does, such as accepting an Invitation.
+    /// It works without scripts, and by keyboard. Only the menu and the account menu draw it, and only to an address
+    /// within Warder; anywhere else it is left out, and that is logged.
+    pub fn button(label: &str, to: To) -> Self {
+        Self {
+            is_button: true,
+            ..Self::new(label, to)
         }
     }
 

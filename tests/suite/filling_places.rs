@@ -1,15 +1,18 @@
 //! The five places in the core's own pages that an Extension fills (ADR 0019): a menu at the top of the side rail, a
 //! banner, tabs and links. It answers with data, and the core draws it.
 
-use warder::extension::{Item, PLACES_WAIT, Places, Role, To};
+use warder::extension::{Icon, Item, Menu, PLACES_WAIT, Places, Reading, Role, To};
 
-use crate::support::{
-    browser::{Browser, Page},
-    extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
-    logged::Logged,
-    people::{join, set_up},
-    server::TestServer,
-    soon,
+use crate::{
+    apart::{create_acme_and_globex, of},
+    support::{
+        browser::{Browser, Page},
+        extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
+        logged::Logged,
+        people::{join, set_up, sign_in},
+        server::TestServer,
+        soon,
+    },
 };
 
 /// The rail at the side, which the drawer repeats.
@@ -294,4 +297,63 @@ async fn an_extensions_page_that_a_tab_leads_to_is_in_the_organisations_area() {
         billing.html
     );
     assert!(billing.html.contains(">Members</a>"), "{}", billing.html);
+}
+
+#[tokio::test]
+async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_accepts_an_invitation()
+ {
+    let logged = Logged::start();
+    let extension = TestExtension::of_many();
+    let server = TestServer::start_with_extension(extension.clone()).await;
+    let (acme, globex) = create_acme_and_globex(&extension).await;
+    let (mut bo, _) = sign_in(&server, "bo@example.com").await;
+    let members = bo.open(&of(&globex, "/members")).await;
+    let fields = [("email", "amira@example.com"), ("role", "contributor")];
+    bo.submit(&members, "Create Invitation", &fields).await;
+    let amira_id = acme.user_id;
+    let read = move |reading: &Reading<'_>| reading.invitations_to(amira_id);
+    let invitations = extension.core().read(read).await.unwrap();
+    let to_join = format!("/welcome/invitations/{}", invitations[0].id);
+    let to_pay = || To::InOrganisation("/billing/pay".to_owned());
+    extension.fill(PlacesRule::Are(Places {
+        menu: Some(Menu {
+            label: "Acme".to_owned(),
+            items: vec![
+                Item::button("Join Globex", To::OfInstallation(to_join.clone()))
+                    .with_icon(Icon::Core("users".to_owned())),
+                // A form of the core's pages goes only to Warder.
+                Item::button("Pay elsewhere", To::Site(format!("{PAY_SITE}/checkout"))),
+            ],
+        }),
+        account_links: vec![Item::button("Pay now", to_pay())],
+        // Only the menus take buttons.
+        organisation_tabs: vec![Item::button("Pay in a tab", to_pay())],
+        ..Places::default()
+    }));
+
+    let (mut amira, _) = sign_in(&server, "amira@example.com").await;
+    let message = "the Extension gave a button that may not be drawn there, which was left out";
+    let before = logged.times(message);
+    let dashboard = amira.open(&of(&acme, "/")).await;
+    dashboard.shows("<h1>Dashboard</h1>");
+    let rail = rail(&dashboard);
+    assert!(
+        rail.contains("#users\"/></svg>Join Globex</button>"),
+        "{rail}"
+    );
+    let (action, fields) = dashboard.form("Join Globex");
+    assert_eq!(action, to_join);
+    assert!(fields.contains_key("form_token"), "{fields:?}");
+    let (action, _) = dashboard.form("Pay now");
+    assert_eq!(action, of(&acme, "/billing/pay"));
+    assert!(!dashboard.html.contains("Pay elsewhere"));
+    assert!(!dashboard.html.contains("Pay in a tab"));
+    assert_eq!(logged.times(message), before + 2);
+
+    // One click joins.
+    let joined = amira.submit(&dashboard, "Join Globex", &[]).await;
+    assert_eq!(joined.address, of(&globex, "/"));
+    bo.open(&of(&globex, "/members"))
+        .await
+        .shows("amira@example.com");
 }

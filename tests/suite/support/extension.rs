@@ -352,6 +352,8 @@ pub fn every_place() -> Places {
                 Item::new("Plans", To::OfInstallation("/plans".to_owned()))
                     .with_icon(Icon::Core("folder".to_owned())),
                 Item::new("Billing", to_billing()).with_icon(Icon::Own("receipt".to_owned())),
+                Item::button("Pay now", To::InOrganisation("/billing/pay".to_owned()))
+                    .with_icon(Icon::Own("receipt".to_owned())),
             ],
         }),
         banner: Some(Banner {
