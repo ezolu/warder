@@ -254,8 +254,8 @@ pub struct Limits {
     /// Until when this answer holds, if it is known to change then, such as to shorter Retention periods. Expiry asks
     /// again at that time, also on an installation that is idle, so that what is then older than the new answer's
     /// periods goes at once rather than at the next run that the old answer set. A time that has passed is no reason to
-    /// ask again, and one sooner than a minute after a run counts as a minute after it, so that expiry runs at most once
-    /// a minute for it.
+    /// ask again. Expiry runs for these at most once a minute: one that comes sooner after the last run for one counts
+    /// as a minute after it.
     pub valid_until: Option<jiff::Timestamp>,
 }
 

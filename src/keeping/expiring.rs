@@ -40,8 +40,8 @@ const RETRY: Duration = Duration::from_secs(60);
 /// For how many Organisations an Extension is asked for limits at once.
 const ASKED_AT_ONCE: usize = 16;
 
-/// The least time between two runs that an answer's `valid_until` asks for, however soon it says.
-pub(super) const LEAST_BETWEEN_ASKING: Duration = Duration::from_secs(60);
+/// The least time between two runs that answers' `valid_until` ask for, however soon they say.
+const LEAST_BETWEEN_ASKING: Duration = Duration::from_secs(60);
 
 /// A Project, as expiry sees it.
 #[derive(Clone, Copy)]
@@ -279,13 +279,17 @@ impl Keeping {
             .values()
             .flatten()
             .filter_map(|limits| limits.valid_until);
-        let changes = changes.filter(|at| *at > now);
-        let changes = changes.map(|at| at.max(now + LEAST_BETWEEN_ASKING));
-        let next = of_events
-            .chain(of_logs)
-            .chain(of_taken)
-            .chain(changes)
-            .min();
+        let change = changes.filter(|at| *at > now).min();
+        // A minute after the last run for a `valid_until`, if that has come: an answer that holds only a moment each
+        // time cannot have expiry run again and again.
+        let mut asked_again_at = lock(&self.0.asked_again_at);
+        let change = match *asked_again_at {
+            Some(last) if last <= now => change.map(|at| at.max(last + LEAST_BETWEEN_ASKING)),
+            _ => change,
+        };
+        *asked_again_at = change;
+        drop(asked_again_at);
+        let next = of_events.chain(of_logs).chain(of_taken).chain(change).min();
         // Those that were skipped, as soon as it is tried again.
         let is_skipped = limits.values().any(Option::is_none);
         Ok(match is_skipped {

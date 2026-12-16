@@ -51,6 +51,8 @@ pub enum LimitsRule {
     Unreadable,
     /// Nothing, ever.
     Hang,
+    /// These, valid for this long from the moment they are asked.
+    HoldFor(Limits, SignedDuration),
 }
 
 /// What it answers when it is asked what to put into the places of a page.
@@ -287,6 +289,7 @@ impl Extension for TestExtension {
     fn limits(&self, organisation_id: i64) -> LimitsAnswer {
         let rule = *lock(&self.limits);
         let asked = self.limits_asked.clone();
+        let now = lock(&self.core).as_ref().map(|core| core.clock().now());
         // Counted once the core waits for the answer.
         LimitsAnswer::when(async move {
             asked.send_modify(|asked| asked.push(organisation_id));
@@ -297,6 +300,10 @@ impl Extension for TestExtension {
                 }
                 LimitsRule::Unreadable => Err(Unreadable),
                 LimitsRule::Hang => std::future::pending().await,
+                LimitsRule::HoldFor(limits, held) => Ok(Limits {
+                    valid_until: now.map(|now| now + held),
+                    ..limits
+                }),
             }
         })
     }

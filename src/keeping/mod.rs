@@ -129,6 +129,8 @@ struct Inner {
     /// What the Extension last said of the limits of each Organisation that it was asked about, or `None` if they could
     /// not be read. Expiry asks again each time it runs; this only says when it is due.
     limits: Mutex<HashMap<i64, Option<Limits>>>,
+    /// When expiry last ran, or is to run, to ask again at an answer's `valid_until`.
+    asked_again_at: Mutex<Option<Timestamp>>,
 }
 
 impl Keeping {
@@ -171,6 +173,7 @@ impl Keeping {
             sooner: Notify::new(),
             extension,
             limits: Mutex::default(),
+            asked_again_at: Mutex::default(),
         })))
     }
 
@@ -294,7 +297,7 @@ impl Keeping {
         // Asked again when they change.
         let changes = limits.and_then(|limits| limits.valid_until);
         if let Some(changes) = changes.filter(|at| *at > now) {
-            self.due_by(changes.max(now + expiring::LEAST_BETWEEN_ASKING));
+            self.due_by(changes);
         }
         lock(&self.0.limits).insert(organisation, limits);
         limits
