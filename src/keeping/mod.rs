@@ -283,13 +283,19 @@ impl Keeping {
         if let Some(limits) = lock(&self.0.limits).get(&organisation) {
             return *limits;
         }
+        let now = self.0.clock.now();
         let limits = match self.0.extension.limits(organisation).at_once() {
             Ok(limits) => limits.ok(),
             Err(_later) => {
-                self.due_by(self.0.clock.now());
+                self.due_by(now);
                 None
             }
         };
+        // Asked again when they change.
+        let changes = limits.and_then(|limits| limits.valid_until);
+        if let Some(changes) = changes.filter(|at| *at > now) {
+            self.due_by(changes);
+        }
         lock(&self.0.limits).insert(organisation, limits);
         limits
     }

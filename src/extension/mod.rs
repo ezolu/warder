@@ -102,7 +102,8 @@ pub trait Extension: Send + Sync + 'static {
     }
 
     /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
-    /// runs, for each Organisation, and at each Invitation and each new link for one. It never asks while it holds the
+    /// runs, for each Organisation, and at each Invitation and each new link for one. Expiry runs when what is stored
+    /// expires by the last answers, and at the [`Limits::valid_until`] of each. It never asks while it holds the
     /// writer, so the answer may read the Extension's own tables.
     ///
     /// This call itself returns at once; any work goes into the future of [`LimitsAnswer::when`]. An answer that has not
@@ -249,6 +250,11 @@ pub struct Limits {
     pub invitations_a_day: Option<u32>,
     /// How many addresses its email Channels may send to (ADR 0023).
     pub email_recipients: Option<u32>,
+    /// Until when this answer holds, if it is known to change then, such as to shorter Retention periods. Expiry asks
+    /// again at that time, also on an installation that is idle, so that what is then older than the new answer's
+    /// periods goes at once rather than at the next run that the old answer set. A time that has passed is no reason to
+    /// ask again.
+    pub valid_until: Option<jiff::Timestamp>,
 }
 
 /// The limits, or what goes into the places of a page, cannot be read now. Say why in the Extension's own log; the core

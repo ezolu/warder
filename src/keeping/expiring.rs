@@ -1,8 +1,8 @@
 //! Deletes what is older than its Retention period, and the oldest days of Logs while they are over the Log disk cap.
 //!
 //! One task, [`Expiring`], does it. It sleeps until the first thing that is stored expires, at the start of a UTC day,
-//! and is woken when something is stored that expires sooner, or the settings change. With nothing stored, it has no
-//! timer. Rows go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of
+//! or until an answer of the Extension about limits no longer holds, and is woken when something is stored that expires
+//! sooner, or the settings change. With neither, it has no timer. Rows go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of
 //! Events go before their payloads, which a page can do without; a file of Logs goes before its counts, as
 //! [`hourly::forget`] says. Each step can be done again, so after a crash the next start carries on.
 //!
@@ -270,7 +270,17 @@ impl Keeping {
         let of_logs = log_days
             .filter_map(|file| Some(expires(file.day, periods_of(file.project_id)?.log_days)));
         let of_taken = taken.map(|day| expires(day, usage::DAYS_OF_HOURS));
-        let next = of_events.chain(of_logs).chain(of_taken).min();
+        // When an answer of the Extension changes, it is asked again.
+        let changes = limits
+            .values()
+            .flatten()
+            .filter_map(|limits| limits.valid_until);
+        let changes = changes.filter(|at| *at > now);
+        let next = of_events
+            .chain(of_logs)
+            .chain(of_taken)
+            .chain(changes)
+            .min();
         // Those that were skipped, as soon as it is tried again.
         let is_skipped = limits.values().any(Option::is_none);
         Ok(match is_skipped {
