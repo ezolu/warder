@@ -170,10 +170,12 @@ impl Core {
         let (rules, now) = (self.0.rules, self.0.clock.now());
         let holds_many = self.0.extension.organisations().are_many();
         let can_email = self.can_email();
+        let extension = self.0.extension.clone();
         let in_transaction = move |transaction: &Transaction<'_>| {
             let change = Change {
                 transaction,
                 now,
+                extension: extension.as_ref(),
                 holds_many,
                 can_email,
                 after: AfterCommit::default(),
@@ -292,6 +294,7 @@ impl Core {
         let change = Change {
             transaction,
             now,
+            extension: self.0.extension.as_ref(),
             holds_many: self.0.extension.organisations().are_many(),
             can_email: false,
             after: AfterCommit::default(),
@@ -330,6 +333,7 @@ macro_rules! own_sql {
 pub struct Change<'a> {
     transaction: &'a Transaction<'a>,
     now: Timestamp,
+    extension: &'a dyn Extension,
     holds_many: bool,
     /// Whether the installation has a mail server.
     can_email: bool,
@@ -465,10 +469,32 @@ impl Change<'_> {
         Ok(membership)
     }
 
+    /// The User with the id `user` as an Operator, if they are one now, as they would be at a request of theirs: as
+    /// [`Extension::is_operator`] says of one of their Organisations, and with 2FA if
+    /// [`Extension::operators_use_two_factor`] says so. `None` for anyone else, and for a User who is gone.
+    ///
+    /// It is for a job, which has no request, and may run after a restart: keep [`Operator::user_id`] with what the
+    /// Operator asked, and find them here again when it is to be done, so that it is done only if they are an Operator
+    /// still.
+    pub fn operator(&self, user: i64) -> Result<Option<Operator>, Error> {
+        let memberships = people::told(|| people::organisations_of(self.transaction, user))?;
+        let two_factor = people::told(|| people::two_factor_of(self.transaction, user))?;
+        let is_one = memberships.iter().any(|membership| {
+            let member = super::Member {
+                user_id: user,
+                organisation_id: membership.organisation.id,
+                role: membership.role,
+            };
+            core_people::is_operator(self.extension, &member, two_factor.is_some())
+        });
+        Ok(is_one.then_some(Operator { user_id: user }))
+    }
+
     /// Turns off the 2FA of the User with the id `user`, who may have lost their device, as the Operator `by` asked for,
     /// and ends their recovery codes. Returns whether they used it.
     ///
-    /// Only an Operator can, who runs the installation (ADR 0018), as `warder recover` can (ADR 0011): an Owner or Admin
+    /// Only an Operator can, who runs the installation (ADR 0018), as `warder recover` can (ADR 0011), whom a page request
+    /// gives with [`super::Request::operator`] and a job with [`Change::operator`]: an Owner or Admin
     /// of one Organisation turns off only the 2FA of a User who belongs to no other, on the core's page of Members
     /// (ADR 0017). Nothing else changes: the User still signs in with their password, as before, and their sessions
     /// stay.
