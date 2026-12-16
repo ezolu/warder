@@ -17,7 +17,7 @@ use crate::support::{
     PATIENCE,
     browser::{Browser, Page},
     people::{set_up, set_up_in},
-    process::{WarderProcess, command},
+    process::{WARDER, command},
     sdk::{Sdk, create_project, envelope, event_id, log, logs_envelope, open_until_it_shows},
     server::TestServer,
     soon,
@@ -398,7 +398,7 @@ async fn all_that_was_answered_before_a_backup_is_restored_once_and_ingest_goes_
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     // Slow, so that SDKs send while it is taken: the databases alone take a few seconds.
-    let warder = WarderProcess::start_with(&data_dir, &[("BACKUP_SPEED", "0.2")]);
+    let warder = WARDER.start_with(&data_dir, &[("BACKUP_SPEED", "0.2")]);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
@@ -436,7 +436,7 @@ async fn all_that_was_answered_before_a_backup_is_restored_once_and_ingest_goes_
 
     let restored = directory.path().join("restored");
     printed(&restore(&backup, &restored).await);
-    let warder = WarderProcess::start(&restored);
+    let warder = WARDER.start(&restored);
     let cookies = browser.cookies.clone();
     let mut browser = Browser::at(warder.url(""), warder.url(""));
     browser.cookies = cookies;
@@ -487,7 +487,7 @@ async fn a_backup_under_way_when_the_server_stops_leaves_nothing_behind() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
     // 10 KB a second.
-    let warder = WarderProcess::start_with(&data_dir, &[("BACKUP_SPEED", "0.01")]);
+    let warder = WARDER.start_with(&data_dir, &[("BACKUP_SPEED", "0.01")]);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     create_project(&mut browser, "Checkout").await;

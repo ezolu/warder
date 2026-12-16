@@ -9,7 +9,7 @@ use crate::support::{
     get,
     internet::{Internet, Received, Step, in_url},
     people::{AMIRA, set_up},
-    process::WarderProcess,
+    process::WARDER,
     sdk::{create_project, open_until_it_shows},
     server::TestServer,
     soon,
@@ -878,7 +878,7 @@ async fn the_binary_takes_the_operators_settings_and_logs_nothing_secret() {
         ),
     ] {
         let settings = [&common[..], settings].concat();
-        let warder = WarderProcess::start_with(&data_dir, &settings);
+        let warder = WARDER.start_with(&data_dir, &settings);
         let origin = warder.url("");
         let mut amira = Browser::at(origin.clone(), origin);
         match cookies.take() {
@@ -924,7 +924,7 @@ async fn settings_for_channels_that_make_no_sense_are_refused_at_the_start() {
         ("ONLY_CHANNEL_HOSTS", "false"),
     ];
     for setting in fine {
-        let warder = WarderProcess::start_with(directory.path(), &[setting]);
+        let warder = WARDER.start_with(directory.path(), &[setting]);
         assert_eq!(get(warder.url("/up")).await.status(), 200);
         warder.stop();
     }
@@ -940,7 +940,7 @@ async fn settings_for_channels_that_make_no_sense_are_refused_at_the_start() {
         ("CHANNEL_HOSTS", "*:443"),
         ("ONLY_CHANNEL_HOSTS", "perhaps"),
     ] {
-        let refused = WarderProcess::start_refused(directory.path(), &[setting]);
+        let refused = WARDER.start_refused(directory.path(), &[setting]);
         assert_eq!(refused.status.code(), Some(2), "{setting:?}");
     }
 }

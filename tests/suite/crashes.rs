@@ -19,7 +19,7 @@ use crate::support::{
     internet::{Internet, Received},
     leftovers::{dangling, left_of},
     people::{PASSWORD, set_up_in},
-    process::WarderProcess,
+    process::{WARDER, WarderProcess},
     sdk::{
         Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
         open_until_it_shows, open_until_it_shows_within,
@@ -424,7 +424,7 @@ fn issue(round: usize, sender: usize) -> String {
 
 /// Starts the server again, for the same people and SDKs.
 async fn start(data_dir: &Path, before: &Browser) -> (WarderProcess, Browser, Vec<Sdk>) {
-    let warder = WarderProcess::start(data_dir);
+    let warder = WARDER.start(data_dir);
     let mut browser = Browser::at(warder.url(""), warder.url(""));
     browser.cookies = before.cookies.clone();
     let mut sdks = Vec::new();
@@ -439,7 +439,7 @@ async fn start(data_dir: &Path, before: &Browser) -> (WarderProcess, Browser, Ve
 async fn everything_that_was_answered_is_there_once_whenever_the_server_is_killed() {
     let data_dir = tempfile::tempdir().unwrap();
     let data_dir = data_dir.path();
-    let warder = WarderProcess::start(data_dir);
+    let warder = WARDER.start(data_dir);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     for _ in 0..PROJECTS {
@@ -770,7 +770,7 @@ async fn all_logs(browser: &mut Browser, address: &str) -> BTreeSet<String> {
 async fn what_was_answered_is_counted_once_for_an_extension_whenever_the_server_is_killed() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().to_owned();
-    let warder = WarderProcess::start(&data_dir);
+    let warder = WARDER.start(&data_dir);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     for _ in 0..PROJECTS {
@@ -897,7 +897,7 @@ async fn a_notification_is_never_lost_and_comes_again_unchanged_whenever_the_ser
         ("CHANNEL_HOSTS", hosts.as_str()),
     ];
     let start = async |cookies: Option<&Browser>| {
-        let warder = WarderProcess::start_with(&data_dir, &settings);
+        let warder = WARDER.start_with(&data_dir, &settings);
         let mut browser = Browser::at(warder.url(""), warder.url(""));
         if let Some(before) = cookies {
             browser.cookies = before.cookies.clone();
@@ -1115,7 +1115,7 @@ fn has_logged(log: &[Value], message: &str) -> bool {
 async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
     let data_dir = tempfile::tempdir().unwrap();
     let data_dir = data_dir.path();
-    let warder = WarderProcess::start(data_dir);
+    let warder = WARDER.start(data_dir);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     let checkout = Sdk::new(&create_project(&mut browser, "Checkout").await);
@@ -1222,7 +1222,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
             // It ended just before it was killed.
             None if is_purged() => break,
             None => {
-                let mut running = WarderProcess::start(data_dir);
+                let mut running = WARDER.start(data_dir);
                 // What it writes as it starts is no part of the Purge.
                 running.until_logged("purging a Project");
                 let rows = (state(&rows), rows);
@@ -1268,7 +1268,7 @@ async fn a_purge_that_is_killed_at_any_moment_carries_on_after_a_restart() {
         "{left:?}"
     );
 
-    let warder = WarderProcess::start(data_dir);
+    let warder = WARDER.start(data_dir);
     let mut after = Browser::at(warder.url(""), warder.url(""));
     after.cookies = browser.cookies.clone();
     let gone = async {

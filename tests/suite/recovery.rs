@@ -8,7 +8,7 @@ use std::{fs, os::unix::fs::PermissionsExt, path::Path, time::Duration};
 use crate::support::{
     browser::{Browser, Page},
     people::{PASSWORD, join, set_up, set_up_in},
-    process::{Exited, WarderProcess, command, link_in, recover, recovery_link},
+    process::{Exited, WARDER, WarderProcess, command, link_in, recover, recovery_link},
     server::TestServer,
 };
 
@@ -191,7 +191,7 @@ async fn only_the_user_warder_runs_as_can_open_the_socket() {
     // Others may look into a directory that was there before.
     let data_dir = tempfile::tempdir().unwrap();
     fs::set_permissions(data_dir.path(), fs::Permissions::from_mode(0o755)).unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let socket = data_dir.path().join("socket");
     let mode = fs::metadata(&socket).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o600, "{mode:o}");
@@ -201,7 +201,7 @@ async fn only_the_user_warder_runs_as_can_open_the_socket() {
 
 /// Sets Warder up as a process.
 async fn set_up_process(data_dir: &Path) -> WarderProcess {
-    let warder = WarderProcess::start(data_dir);
+    let warder = WARDER.start(data_dir);
     set_up_in(Browser::at(warder.url(""), warder.url("")), "").await;
     warder
 }
@@ -257,7 +257,7 @@ async fn without_a_server_the_command_makes_the_link_itself() {
         assert!(printed.contains("No server is running"), "{printed}");
         assert_eq!(output.stderr, b"");
 
-        let warder = WarderProcess::start(&data_dir);
+        let warder = WARDER.start(&data_dir);
         // The new server has a socket of its own.
         let refused = recover(&data_dir, "nobody@example.com").await;
         assert!(error(&refused).contains("no User has"));

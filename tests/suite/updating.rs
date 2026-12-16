@@ -17,7 +17,7 @@ use crate::support::{
     browser::Browser,
     linux::{LinuxServer, Ran, arch, release},
     people::set_up_in,
-    process::{WarderProcess, command},
+    process::{WARDER, command},
     sdk::{Sdk, create_project, event_id, logs_envelope, open_until_it_shows},
 };
 
@@ -58,7 +58,7 @@ async fn send(sdk: &Sdk, browser: &mut Browser, number: usize, message: &str) {
 async fn what_both_versions_took_during_an_update_is_kept_when_it_goes_back_to_the_backup() {
     let directory = tempfile::tempdir().unwrap();
     let data_dir = directory.path().join("data");
-    let warder = WarderProcess::start(&data_dir);
+    let warder = WARDER.start(&data_dir);
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     let sdk = Sdk::new(&create_project(&mut browser, "Checkout").await);
@@ -71,7 +71,7 @@ async fn what_both_versions_took_during_an_update_is_kept_when_it_goes_back_to_t
     assert!(warder.stop().status.success());
 
     // The new version, which takes and processes data, and then fails.
-    let warder = WarderProcess::start(&data_dir);
+    let warder = WARDER.start(&data_dir);
     let cookies = browser.cookies.clone();
     let mut browser = Browser::at(warder.url(""), warder.url(""));
     browser.cookies = cookies;
@@ -93,7 +93,7 @@ async fn what_both_versions_took_during_an_update_is_kept_when_it_goes_back_to_t
     assert!(!printed.contains("muted"), "{printed}");
     fs::remove_file(data_dir.join(UPDATING)).unwrap();
 
-    let warder = WarderProcess::start(&data_dir);
+    let warder = WARDER.start(&data_dir);
     let cookies = browser.cookies.clone();
     let mut browser = Browser::at(warder.url(""), warder.url(""));
     browser.cookies = cookies;

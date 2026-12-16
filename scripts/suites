@@ -38,6 +38,7 @@ EVERYTHING = [
     "scripts/suites",
     "src/lib.rs",
     "src/server.rs",
+    "src/testing/*",
     "tests/suite/main.rs",
     "tests/suite/support/*",
 ]

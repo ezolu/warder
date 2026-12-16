@@ -10,7 +10,7 @@ use crate::support::{
     browser::Browser,
     jobs::{DAILY, Job, LIST, check_in, crontab, runs},
     people::{set_up, set_up_in},
-    process::WarderProcess,
+    process::WARDER,
     sdk::{Answer, Sdk, answer, create_project, open_until_it_shows},
     server::TestServer,
     soon,
@@ -420,7 +420,7 @@ async fn the_page_has_no_address_while_the_project_has_no_key() {
 #[tokio::test]
 async fn nothing_of_the_address_is_in_the_log() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let browser = Browser::at(warder.url(""), warder.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     let sdk = Sdk::new(&create_project(&mut browser, "Shop").await);

@@ -25,6 +25,8 @@ mod projects;
 mod room;
 mod server;
 pub mod storage;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod tls;
 mod usage;
 
