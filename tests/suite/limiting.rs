@@ -412,3 +412,23 @@ async fn an_extension_whose_limits_change_at_a_moment_it_could_not_foresee_says_
     soon(logs_gone).await;
     assert_eq!(server.clock.now(), changes_at);
 }
+
+#[tokio::test]
+async fn an_extension_whose_limits_hold_only_a_moment_has_expiry_ask_again_at_most_once_a_minute() {
+    let extension = TestExtension::new();
+    // An answer that holds for a second at a time would wake expiry again and again.
+    extension.limit(LimitsRule::Are(Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        valid_until: Some("2030-01-01T00:01:01Z".parse().unwrap()),
+        ..Limits::default()
+    }));
+    let (server, _) = shop(&extension).await;
+    // Expiry runs once the Log disk cap was checked, a minute after the Log came.
+    server.clock.advance(Duration::from_secs(60));
+    assert_eq!(
+        server.clock.now(),
+        midnight("2030-01-01") + Duration::from_secs(60)
+    );
+    until_expiry_is_due(&server, midnight("2030-01-01") + Duration::from_secs(120)).await;
+}

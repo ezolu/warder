@@ -40,6 +40,9 @@ const RETRY: Duration = Duration::from_secs(60);
 /// For how many Organisations an Extension is asked for limits at once.
 const ASKED_AT_ONCE: usize = 16;
 
+/// The least time between two runs that an answer's `valid_until` asks for, however soon it says.
+pub(super) const LEAST_BETWEEN_ASKING: Duration = Duration::from_secs(60);
+
 /// A Project, as expiry sees it.
 #[derive(Clone, Copy)]
 struct Project {
@@ -277,6 +280,7 @@ impl Keeping {
             .flatten()
             .filter_map(|limits| limits.valid_until);
         let changes = changes.filter(|at| *at > now);
+        let changes = changes.map(|at| at.max(now + LEAST_BETWEEN_ASKING));
         let next = of_events
             .chain(of_logs)
             .chain(of_taken)

@@ -294,7 +294,7 @@ impl Keeping {
         // Asked again when they change.
         let changes = limits.and_then(|limits| limits.valid_until);
         if let Some(changes) = changes.filter(|at| *at > now) {
-            self.due_by(changes);
+            self.due_by(changes.max(now + expiring::LEAST_BETWEEN_ASKING));
         }
         lock(&self.0.limits).insert(organisation, limits);
         limits
