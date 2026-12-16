@@ -11,7 +11,8 @@ use std::{
 };
 
 use crate::{
-    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, StartError, Tls, Usage,
+    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, StartError, Tls,
+    TrustedProxies, Usage,
     extension::{Extension, NoExtension},
     storage::{Error, Storage},
 };
@@ -303,6 +304,8 @@ impl TestServer {
             },
             extension: extension.clone(),
         };
+            // Tests stand for clients behind a proxy on this computer by what they send in `X-Forwarded-For`.
+            trusted_proxies: TrustedProxies::loopback(),
         let server = Server::start(config, clock.clock()).await?;
         let origin = match base_url {
             Some(url) => url.splitn(4, '/').take(3).collect::<Vec<_>>().join("/"),

@@ -96,6 +96,7 @@ Each is an environment variable. On an installed server they are in `/etc/warder
 | `DATA_DIR` | The directory that holds everything Warder stores, which is all that you need to protect. The installer sets it to `/var/lib/warder`. |
 | `BASE_URL` | The address people open, such as `https://errors.example.com`, or `https://example.com/warder` with a path. Forms sent from any other address are refused. If it begins with `https` and `LISTEN_ADDR` is not set, Warder serves TLS itself. |
 | `LISTEN_ADDR` | Where to take plain HTTP, such as `127.0.0.1:3000` behind a proxy. Without it, that is `127.0.0.1:3000`, unless Warder serves TLS itself. |
+| `TRUSTED_PROXIES` | The proxies in front whose `X-Forwarded-For` says whom a request is from, as addresses or networks with spaces in between, such as `127.0.0.1` or `10.0.0.0/8`. None by default, so that the client is the address that connected. See [Behind a proxy](#behind-a-proxy). |
 | `TLS_LISTEN_ADDR` | Where to take TLS when Warder serves it itself. Default `[::]:443`. |
 | `REDIRECT_LISTEN_ADDR` | Where to take plain HTTP then, which is sent on to `https`. Port 80 of the server must lead here, as the certificate authority asks there. Default `[::]:80`. |
 | `ACME_DIRECTORY` | The certificate authority, whose terms you agree to. Default Let's Encrypt, `https://acme-v02.api.letsencrypt.org/directory`. Warder renews its certificate when the authority advises, or after two thirds of its lifetime. |
@@ -112,9 +113,9 @@ Each is an environment variable. On an installed server they are in `/etc/warder
 
 ### Behind a proxy
 
-To have your own proxy serve TLS, set `LISTEN_ADDR=127.0.0.1:3000` and `BASE_URL` to the address of the proxy, with a path if Warder is to be under one. The proxy should pass requests to that address as they are, with the path, and:
+To have your own proxy serve TLS, set `LISTEN_ADDR=127.0.0.1:3000` and `BASE_URL` to the address of the proxy, with a path if Warder is to be under one. Set `TRUSTED_PROXIES` to the address the proxy connects from, such as `127.0.0.1`, or to its network, such as `10.0.0.0/8`, with spaces between several. The proxy should pass requests to that address as they are, with the path, and:
 
-- add the address it was called from at the end of `X-Forwarded-For`, as nginx's `$proxy_add_x_forwarded_for` and Caddy do: Warder reads the last address there for a request from a proxy on the same computer or network;
+- add the address it was called from at the end of `X-Forwarded-For`, as nginx's `$proxy_add_x_forwarded_for` and Caddy do. For a request from a trusted proxy, Warder takes the last address there that is not one of `TRUSTED_PROXIES`; from any other address, the header counts for nothing, so that nobody else on the same computer or network can name a client. Without `TRUSTED_PROXIES`, the client is always the address that connected. Behind a CDN in front of your proxy, that last address is the CDN's, unless your proxy first puts the address that the CDN names in its own header at the end of `X-Forwarded-For`;
 - take bodies of up to 20 MB, which SDKs may send;
 - not hold back what Warder sends, and keep a connection open for an hour, for the live Stream view of Logs;
 - **never limit the rate of requests to Warder itself, or answer `429` on its behalf.** A `429` without Sentry's `X-Sentry-Rate-Limits` header makes every SDK stop sending everything for a while: every category, Check-ins too, so that Cron Monitors report missed runs. Warder answers its own `429`s with that header, naming only what it refuses.

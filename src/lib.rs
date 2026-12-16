@@ -32,6 +32,7 @@ mod tls;
 mod usage;
 
 pub use backups::Settings as BackupSettings;
+pub use client::{InvalidTrustedProxies, TrustedProxies};
 pub use clock::{Clock, ManualClock};
 pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};

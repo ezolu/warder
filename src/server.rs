@@ -26,7 +26,7 @@ use tokio::{
 use crate::{
     BaseUrl, Clock,
     backups::{self, Backups, Daily},
-    client,
+    client::{self, Proxies, TrustedProxies},
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
@@ -68,6 +68,8 @@ pub struct Config {
     pub smtp: Option<Smtp>,
     /// Where Channels may lead.
     pub outbound: Outbound,
+    /// The proxies in front whose `X-Forwarded-For` names the client, where requests are plain HTTP.
+    pub trusted_proxies: TrustedProxies,
     /// What says how much room is left on the disk of the data directory.
     pub disk: Arc<dyn Disk>,
     /// Whether the server takes a backup every day, and how fast backups may write.
@@ -150,6 +152,7 @@ impl Server {
     /// Starts the server. Once this returns, it takes requests.
     pub async fn start(config: Config, clock: Clock) -> Result<Self, StartError> {
         let added = config.extension.pages();
+        let trusted_proxies = config.trusted_proxies.clone();
         let sites = extension::pages::check(&added, &pages::addresses_of_the_core())?;
         let with_tls = config.tls.is_some();
         let listen_error = |address, source| {
@@ -342,7 +345,7 @@ impl Server {
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
             None => (
-                serve(listener, router, &clock, true, stopping),
+                serve(listener, router, &clock, Proxies(trusted_proxies), stopping),
                 None,
                 None,
                 None,
@@ -350,12 +353,12 @@ impl Server {
             Some((tls, host, (plain, redirects_from))) => {
                 let (serving, challenge) = (Serving::default(), Challenge::default());
                 let redirects = challenge.clone().or_redirect(&base_url);
-                let redirects = serve(plain, redirects, &clock, false, stopping.clone());
+                let redirects = serve(plain, redirects, &clock, Proxies::none(), stopping.clone());
                 let (storage, clock) = (storage.clone(), clock.clone());
                 let listener = TlsListener::new(listener, serving.clone(), clock.clone());
                 let renewal =
                     Renewal::start(tls, host, serving, challenge, storage, clock.clone()).await?;
-                let http = serve(listener, router, &clock, false, stopping);
+                let http = serve(listener, router, &clock, Proxies::none(), stopping);
                 (http, Some(redirects), Some(redirects_from), Some(renewal))
             }
         };
@@ -504,13 +507,13 @@ async fn bind(address: SocketAddr) -> io::Result<(TcpListener, SocketAddr)> {
     Ok((listener, address))
 }
 
-/// Answers requests from `listener` until told to stop, and then those under way. `proxied` says whether a proxy may
-/// stand in front, which it may only where Warder takes plain HTTP.
+/// Answers requests from `listener` until told to stop, and then those under way. `proxies` are those that may stand
+/// in front, which they may only where Warder takes plain HTTP.
 fn serve<L>(
     listener: L,
     router: Router,
     clock: &Clock,
-    proxied: bool,
+    proxies: Proxies,
     mut stopping: watch::Receiver<()>,
 ) -> JoinHandle<io::Result<()>>
 where
@@ -519,10 +522,7 @@ where
 {
     let router = router
         .layer(middleware::from_fn_with_state(clock.clone(), date))
-        .layer(middleware::from_fn_with_state(
-            client::MayBeProxied(proxied),
-            client::add,
-        ));
+        .layer(middleware::from_fn_with_state(proxies, client::add));
     let router = router.into_make_service_with_connect_info::<client::Connection>();
     let serving = axum::serve(listener, router).with_graceful_shutdown(async move {
         let _ = stopping.changed().await;
