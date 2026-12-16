@@ -4,6 +4,7 @@
 //! The trait and what goes with it may change in any release.
 
 mod handle;
+pub(crate) use self::handle::AfterCommit;
 mod jobs;
 pub(crate) mod pages;
 mod people;

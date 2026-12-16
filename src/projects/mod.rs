@@ -24,7 +24,7 @@ use self::{
 };
 pub use self::{
     closed::{Closed, ClosedOrganisations},
-    closing::Closing,
+    closing::Turned,
     deleting::{DeleteError, Deletion},
     purging::Purging,
     rate_limits::OverLimit,

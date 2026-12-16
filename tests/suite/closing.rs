@@ -569,3 +569,114 @@ async fn with_one_organisation_its_pages_close_and_its_data_expires_by_age_meanw
     page.shows("<h1>It broke</h1>");
     page.shows("Its Events have expired.");
 }
+
+/// An error on purpose, which has [`warder::extension::Core::write`] roll back what was done.
+#[derive(Debug)]
+struct OnPurpose;
+
+impl From<warder::storage::Error> for OnPurpose {
+    fn from(error: warder::storage::Error) -> Self {
+        panic!("the database failed: {error}")
+    }
+}
+
+/// The notes that the Extension kept.
+async fn notes(extension: &TestExtension) -> Vec<String> {
+    let read = |reading: &warder::extension::Reading<'_>| {
+        let mut query = reading.prepare("SELECT note FROM test_notes ORDER BY rowid")?;
+        let notes = query.query_map([], |row| row.get(0))?;
+        Ok::<_, warder::storage::Error>(notes.collect::<Result<Vec<String>, _>>()?)
+    };
+    extension.core().read(read).await.unwrap()
+}
+
+#[tokio::test]
+async fn an_extension_closes_and_opens_an_organisation_in_its_own_transaction_with_what_it_keeps_of_why()
+ {
+    let extension = TestExtension::of_many();
+    let (server, acme, _) = acme_and_globex(&extension).await;
+    let (mut amira, _) = sign_in(&server, "amira@example.com").await;
+    let shop = sdk_in(&mut amira, &acme, "Storefront").await;
+    let id = acme.organisation_id;
+    let core = extension.core();
+
+    // Closed in a transaction that rolls back: nothing of it stays.
+    let undone = core
+        .write(move |change| {
+            change.execute(
+                "INSERT INTO test_notes (project_id, note) VALUES (1, 'closed: its Owner asked')",
+                [],
+            )?;
+            assert!(change.close_organisation(id)?);
+            assert!(change.organisation(id)?.unwrap().is_closed);
+            Err::<(), _>(OnPurpose)
+        })
+        .await;
+    assert!(matches!(undone, Err(OnPurpose)), "{undone:?}");
+    assert!(notes(&extension).await.is_empty());
+    let found = core.read(move |reading| reading.organisation(id)).await;
+    assert!(!found.unwrap().unwrap().is_closed);
+    shop.capture(&event_id(1), &json!({ "message": "It broke" }))
+        .await;
+    let issues = of(&acme, "/projects/1/issues");
+    open_until_it_shows(&mut amira, &issues, "It broke").await;
+    let page = amira.open(&of(&acme, "/projects")).await;
+    assert_eq!(page.status, 200, "{}", page.html);
+
+    // Closed in one that commits, with the note: wholly closed.
+    let closed = core
+        .write(move |change| {
+            change.execute(
+                "INSERT INTO test_notes (project_id, note) VALUES (1, 'closed: its Owner asked')",
+                [],
+            )?;
+            let closed = change.close_organisation(id)?;
+            // Closing it again in the same transaction changes nothing.
+            assert!(!change.close_organisation(id)?);
+            Ok::<_, warder::storage::Error>(closed)
+        })
+        .await;
+    assert!(closed.unwrap());
+    assert_eq!(notes(&extension).await, ["closed: its Owner asked"]);
+    const CLOSED: (&str, &str) = ("organization", "organization_closed");
+    let event = envelope(&event_id(2), &json!({ "message": "It broke again" }));
+    is_refused_for_an_hour(&shop.send(&event).await, CLOSED.0, CLOSED.1);
+    let check_in = json!({ "monitor_slug": "backup", "status": "ok" });
+    let answered = shop.send(check_in_envelope(&check_in)).await;
+    is_refused_for_an_hour(&answered, CLOSED.0, CLOSED.1);
+    let message = Message {
+        title: "Over the quota".to_owned(),
+        text: "Choose a plan with more room.".to_owned(),
+    };
+    let notified = core.write(move |change| change.notify(1, &message)).await;
+    assert_eq!(notified.unwrap(), 0);
+    let page = amira.open(&of(&acme, "/projects")).await;
+    is_closed(&page, &of(&acme, ""), None, "closed in a transaction");
+    assert!(!core.close_organisation(id).await.unwrap());
+
+    // Opened in one that rolls back, it stays closed.
+    let undone = core
+        .write(move |change| {
+            assert!(change.open_organisation(id)?);
+            Err::<(), _>(OnPurpose)
+        })
+        .await;
+    assert!(matches!(undone, Err(OnPurpose)), "{undone:?}");
+    is_refused_for_an_hour(&shop.send(&event).await, CLOSED.0, CLOSED.1);
+
+    // Opened in one that commits, with the note: the same DSNs take data.
+    let opened = core
+        .write(move |change| {
+            change.execute("DELETE FROM test_notes", [])?;
+            let opened = change.open_organisation(id)?;
+            assert!(!change.open_organisation(id)?);
+            Ok::<_, warder::storage::Error>(opened)
+        })
+        .await;
+    assert!(opened.unwrap());
+    assert!(notes(&extension).await.is_empty());
+    shop.capture(&event_id(3), &json!({ "message": "It broke once open" }))
+        .await;
+    open_until_it_shows(&mut amira, &issues, "It broke once open").await;
+    assert!(!core.open_organisation(id).await.unwrap());
+}

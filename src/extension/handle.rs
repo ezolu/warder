@@ -1,7 +1,12 @@
 //! What the core hands an Extension to work with (ADR 0017): its tables in the main database, the core's functions that
 //! take part in the same transaction, the counts of what was taken, and its jobs.
 
-use std::{cell::Cell, collections::HashMap, future::Future, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    future::Future,
+    sync::Arc,
+};
 
 use jiff::Timestamp;
 use rusqlite::{Params, Row, Statement, Transaction};
@@ -22,7 +27,7 @@ use crate::{
     mailer::{Email, Mailer, Of},
     notifications::Channels,
     people::{self as core_people, CreateError, Created, JoinError, NewUser, Owner, People},
-    projects::{Closing, Projects},
+    projects::{Projects, Turned},
     storage::{Error, Storage},
 };
 
@@ -99,8 +104,8 @@ impl Core {
             .await
     }
 
-    /// Closes the Organisation with the id `organisation_id`, in a transaction of its own, without losing its data (ADR
-    /// 0018). While it is closed, ingest refuses all that its DSNs are sent, Check-ins too, for an hour at a time, with
+    /// Closes the Organisation with the id `organisation_id`, in a transaction of its own, as [`Change::close_organisation`]
+    /// does in the Extension's, without losing its data (ADR 0018). While it is closed, ingest refuses all that its DSNs are sent, Check-ins too, for an hour at a time, with
     /// the scope `organization` and the reason `organization_closed`. Nothing about it is sent: no Notification, also
     /// none of [`Change::notify`], no Invitation and no request to confirm an address, and no email to its Owners; what
     /// waits for its Channels is dropped. Its pages are shut to every Member, who see only that it is closed, with what
@@ -109,25 +114,18 @@ impl Core {
     ///
     /// Returns whether it was open until now. It stays closed until [`Core::open_organisation`], also over a restart.
     pub async fn close_organisation(&self, organisation_id: i64) -> Result<bool, Error> {
-        let closing = Closing {
-            cron_monitors: &self.0.cron_monitors,
-            channels: &self.0.channels,
-            people: &self.0.people,
-        };
-        let projects = &self.0.projects;
-        projects.close_organisation(organisation_id, closing).await
+        self.write(move |change| change.close_organisation(organisation_id))
+            .await
     }
 
-    /// Opens the Organisation with the id `organisation_id` again, in a transaction of its own. The same DSNs take data at
+    /// Opens the Organisation with the id `organisation_id` again, in a transaction of its own, as
+    /// [`Change::open_organisation`] does in the Extension's. The same DSNs take data at
     /// once, though SDKs that were refused wait for up to an hour first. Its Projects are as they were: an Archived
     /// Project is still archived, and one pending deletion still is, with its time counted on. Each Cron Monitor waits for
     /// its next Check-in before it expects runs again. Nothing that happened while it was closed is sent. Returns whether
     /// it was closed until now.
     pub async fn open_organisation(&self, organisation_id: i64) -> Result<bool, Error> {
-        let people = &self.0.people;
-        self.0
-            .projects
-            .open_organisation(organisation_id, people)
+        self.write(move |change| change.open_organisation(organisation_id))
             .await
     }
 
@@ -171,11 +169,14 @@ impl Core {
         let holds_many = self.0.extension.organisations().are_many();
         let can_email = self.can_email();
         let extension = self.0.extension.clone();
+        let (projects, cron_monitors) = (self.0.projects.clone(), self.0.cron_monitors.clone());
         let in_transaction = move |transaction: &Transaction<'_>| {
             let change = Change {
                 transaction,
                 now,
                 extension: extension.as_ref(),
+                projects: &projects,
+                cron_monitors: &cron_monitors,
                 holds_many,
                 can_email,
                 after: AfterCommit::default(),
@@ -186,21 +187,29 @@ impl Core {
             };
             Ok::<_, E>((value, change.after))
         };
-        let (channels, people) = (self.0.channels.clone(), self.0.people.clone());
-        let mailer = self.0.mailer.clone();
-        let nudge = move |(_, after): &(T, AfterCommit)| {
-            if after.notified.get() {
-                channels.nudge();
-            }
-            if after.people_changed.get() {
-                people.may_have_changed();
-            }
-            if let Some(mailer) = mailer.as_ref().filter(|_| after.emailed.get()) {
-                mailer.kept();
-            }
-        };
-        let (value, ..) = self.0.storage.write_then(in_transaction, nudge).await?;
+        let core = self.clone();
+        let follow = move |(_, after): &(T, AfterCommit)| core.follow(after);
+        let (value, ..) = self.0.storage.write_then(in_transaction, follow).await?;
         Ok(value)
+    }
+
+    /// Tells those in memory what a [`Change`] did, once it has committed.
+    pub(crate) fn follow(&self, after: &AfterCommit) {
+        for turned in after.turned.borrow().iter() {
+            let inner = &self.0;
+            inner
+                .projects
+                .follow_turn(turned, &inner.cron_monitors, &inner.channels);
+        }
+        if after.notified.get() {
+            self.0.channels.nudge();
+        }
+        if after.people_changed.get() {
+            self.0.people.may_have_changed();
+        }
+        if let Some(mailer) = self.0.mailer.as_ref().filter(|_| after.emailed.get()) {
+            mailer.kept();
+        }
     }
 
     /// Runs `work` on a read-only connection to the main database. All its queries see the database as it was at the
@@ -284,23 +293,27 @@ impl Core {
     }
 
     /// Lets the Extension delete what it keeps about the Project with the id `project`, in the transaction that purges it.
+    /// Returns what to [`Core::follow`] once that commits.
     pub(crate) fn purge(
         &self,
         transaction: &Transaction<'_>,
         project: i64,
         now: Timestamp,
-    ) -> Result<(), Error> {
+    ) -> Result<AfterCommit, Error> {
         // No email is kept as a Project is purged.
         let change = Change {
             transaction,
             now,
             extension: self.0.extension.as_ref(),
+            projects: &self.0.projects,
+            cron_monitors: &self.0.cron_monitors,
             holds_many: self.0.extension.organisations().are_many(),
             can_email: false,
             after: AfterCommit::default(),
         };
         let _enforced = Enforced::start(Some(self.0.rules));
-        self.0.extension.purge_project(&change, project)
+        self.0.extension.purge_project(&change, project)?;
+        Ok(change.after)
     }
 }
 
@@ -334,6 +347,8 @@ pub struct Change<'a> {
     transaction: &'a Transaction<'a>,
     now: Timestamp,
     extension: &'a dyn Extension,
+    projects: &'a Projects,
+    cron_monitors: &'a CronMonitors,
     holds_many: bool,
     /// Whether the installation has a mail server.
     can_email: bool,
@@ -342,7 +357,9 @@ pub struct Change<'a> {
 
 /// What a [`Change`] did that others have to be told of once it commits.
 #[derive(Default)]
-struct AfterCommit {
+pub(crate) struct AfterCommit {
+    /// The Organisations that were closed or opened, in that order.
+    turned: RefCell<Vec<Turned>>,
     /// Whether a Notification was put into the queue.
     notified: Cell<bool>,
     /// Whether a Member, a session or someone's 2FA may have changed, for [`People::changes`].
@@ -392,6 +409,38 @@ impl Change<'_> {
         as_the_core(|| crate::mailer::keep(self.transaction, of, &email, self.now))?;
         self.after.emailed.set(true);
         Ok(true)
+    }
+
+    /// Closes the Organisation with the id `organisation`, in this transaction, without losing its data (ADR 0018), as
+    /// [`Core::close_organisation`] says. What the Extension writes of why in the same transaction is kept with it: if the
+    /// transaction rolls back, the Organisation stays open, and nothing of the closing happens. Once it commits, ingest
+    /// refuses its data, and the tests of its Channels and whatever its Members have open end.
+    ///
+    /// Returns whether it was open until now, in this transaction.
+    pub fn close_organisation(&self, organisation: i64) -> Result<bool, Error> {
+        let turned = as_the_core(|| {
+            let projects = self.projects;
+            projects.close_organisation_in(self.transaction, organisation, self.cron_monitors)
+        })?;
+        Ok(self.turned(turned))
+    }
+
+    /// Opens the Organisation with the id `organisation` again, in this transaction, as [`Core::open_organisation`] says.
+    /// If the transaction rolls back, it stays closed. Returns whether it was closed until now, in this transaction.
+    pub fn open_organisation(&self, organisation: i64) -> Result<bool, Error> {
+        let turned =
+            as_the_core(|| Projects::open_organisation_in(self.transaction, organisation))?;
+        Ok(self.turned(turned))
+    }
+
+    /// Keeps `turned`, if anything was, to follow once this transaction commits. Returns whether anything was.
+    fn turned(&self, turned: Option<Turned>) -> bool {
+        let Some(turned) = turned else {
+            return false;
+        };
+        self.after.turned.borrow_mut().push(turned);
+        self.after.people_changed.set(true);
+        true
     }
 
     /// Creates the User `new`, made with [`Core::new_user`], unless a User has that email address already. The core takes
