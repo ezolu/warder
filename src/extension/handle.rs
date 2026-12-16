@@ -23,6 +23,7 @@ use super::{
 use crate::{
     Clock, Usage,
     cron_monitors::CronMonitors,
+    keeping::Keeping,
     links::Links,
     mailer::{Email, Mailer, Of},
     notifications::Channels,
@@ -44,6 +45,7 @@ struct Inner {
     people: People,
     projects: Projects,
     cron_monitors: CronMonitors,
+    keeping: Keeping,
     links: Links,
     /// `None` without a mail server.
     mailer: Option<Mailer>,
@@ -58,7 +60,7 @@ impl Core {
         storage: Storage,
         clock: Clock,
         people: People,
-        (projects, cron_monitors): (Projects, CronMonitors),
+        (projects, cron_monitors, keeping): (Projects, CronMonitors, Keeping),
         (channels, links, mailer): (Channels, Links, Option<Mailer>),
         extension: Arc<dyn Extension>,
         jobs: &[Arc<dyn super::Job>],
@@ -81,6 +83,7 @@ impl Core {
             people,
             projects,
             cron_monitors,
+            keeping,
             links,
             mailer,
             rules,
@@ -209,6 +212,9 @@ impl Core {
         }
         if let Some(mailer) = self.0.mailer.as_ref().filter(|_| after.emailed.get()) {
             mailer.kept();
+        }
+        for organisation in after.limits_changed.borrow().iter() {
+            self.0.keeping.limits_changed(*organisation);
         }
     }
 
@@ -366,6 +372,8 @@ pub(crate) struct AfterCommit {
     people_changed: Cell<bool>,
     /// Whether an email was kept to be sent.
     emailed: Cell<bool>,
+    /// The Organisations whose limits the Extension now answers otherwise.
+    limits_changed: RefCell<Vec<i64>>,
 }
 
 impl Change<'_> {
@@ -431,6 +439,16 @@ impl Change<'_> {
         let turned =
             as_the_core(|| Projects::open_organisation_in(self.transaction, organisation))?;
         Ok(self.turned(turned))
+    }
+
+    /// Says that [`Extension::limits`] now answers otherwise for the Organisation with the id `organisation`, because of
+    /// what this transaction changes, at a moment that no [`Limits::valid_until`](super::Limits::valid_until) of the last
+    /// answer could say, such as when someone changes what it keeps. Once this transaction commits, and only then, expiry
+    /// forgets the last answer and runs at once: it asks the Extension again, deletes what is older than the new
+    /// periods, and runs again at the `valid_until` of the new answer, also on an installation that is idle. Invitations
+    /// and the recipients of email Channels ask at each one anyway, so they need nothing.
+    pub fn limits_changed(&self, organisation: i64) {
+        self.after.limits_changed.borrow_mut().push(organisation);
     }
 
     /// Keeps `turned`, if anything was, to follow once this transaction commits. Returns whether anything was.

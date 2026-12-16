@@ -2,9 +2,10 @@
 //!
 //! One task, [`Expiring`], does it. It sleeps until the first thing that is stored expires, at the start of a UTC day,
 //! or until an answer of the Extension about limits no longer holds, and is woken when something is stored that expires
-//! sooner, or the settings change. With neither, it has no timer. Rows go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of
-//! Events go before their payloads, which a page can do without; a file of Logs goes before its counts, as
-//! [`hourly::forget`] says. Each step can be done again, so after a crash the next start carries on.
+//! sooner, the settings change, or the Extension says that its limits changed. With none of these, it has no timer. Rows
+//! go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of Events go
+//! before their payloads, which a page can do without; a file of Logs goes before its counts, as [`hourly::forget`] says.
+//! Each step can be done again, so after a crash the next start carries on.
 //!
 //! What a Project owns either expires with Events or Logs, or stays: a new table with what a Project owns needs a place
 //! in [`EXPIRES`] or [`STAYS`], and a test reads the schema to see that it has one.

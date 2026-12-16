@@ -350,3 +350,65 @@ async fn an_extension_whose_limits_hold_until_a_time_has_expiry_ask_again_then_a
     soon(logs_gone).await;
     assert_eq!(server.clock.now(), changes_at);
 }
+
+#[tokio::test]
+async fn an_extension_whose_limits_change_at_a_moment_it_could_not_foresee_says_so_and_expiry_asks_again_at_once()
+ {
+    let extension = TestExtension::new();
+    let longer = Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(longer));
+    let (server, _) = shop(&extension).await;
+    // Once the Log disk cap was checked, expiry sleeps until the Event and the Log expire, with nothing else to do.
+    server.clock.advance(Duration::from_secs(60));
+    until_expiry_is_due(&server, midnight("2030-02-01")).await;
+
+    // At a moment that nothing foretold, someone changes what the Organisation keeps: 30 days until 15:00 today, and a
+    // day from then on.
+    server
+        .clock
+        .advance(2 * DAY + 9 * HOUR + Duration::from_secs(17 * 60));
+    let changes_at: Timestamp = "2030-01-03T15:00:00Z".parse().unwrap();
+    extension.limit(LimitsRule::Are(Limits {
+        valid_until: Some(changes_at),
+        ..longer
+    }));
+    let asked = extension.limits_asked().len();
+    let core = extension.core();
+    let said = core.write(|change| {
+        change.limits_changed(1);
+        Ok::<_, warder::storage::Error>(())
+    });
+    said.await.unwrap();
+    soon(extension.until_limits_asked(asked + 1)).await;
+    until_expiry_is_due(&server, changes_at).await;
+    let shorter = Limits {
+        event_days: Some(1),
+        log_days: Some(1),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(shorter));
+
+    // Nothing goes a moment early.
+    let early = changes_at - Duration::from_secs(1);
+    server
+        .clock
+        .advance(Duration::try_from(server.clock.now().duration_until(early)).unwrap());
+    let mut amira = sign_in(&server, "amira@example.com").await.0;
+    assert_eq!(amira.open(&the_event()).await.status, 200);
+    assert_eq!(log_files(server.data_dir()), ["p1-d2030-01-01.sqlite3"]);
+
+    // At the time, what is now older goes.
+    server.clock.advance(Duration::from_secs(1));
+    until_status(&mut amira, &the_event(), 404).await;
+    let logs_gone = async {
+        while !log_files(server.data_dir()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(logs_gone).await;
+    assert_eq!(server.clock.now(), changes_at);
+}

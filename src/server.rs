@@ -274,7 +274,7 @@ impl Server {
             storage.clone(),
             clock.clone(),
             people.clone(),
-            (projects.clone(), cron_monitors.clone()),
+            (projects.clone(), cron_monitors.clone(), keeping.clone()),
             (channels.clone(), links.clone(), mailer.clone()),
             config.extension.clone(),
             &jobs,

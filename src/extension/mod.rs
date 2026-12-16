@@ -103,8 +103,8 @@ pub trait Extension: Send + Sync + 'static {
 
     /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
     /// runs, for each Organisation, and at each Invitation and each new link for one. Expiry runs when what is stored
-    /// expires by the last answers, and at the [`Limits::valid_until`] of each. It never asks while it holds the
-    /// writer, so the answer may read the Extension's own tables.
+    /// expires by the last answers, at the [`Limits::valid_until`] of each, and at once after [`Change::limits_changed`].
+    /// It never asks while it holds the writer, so the answer may read the Extension's own tables.
     ///
     /// This call itself returns at once; any work goes into the future of [`LimitsAnswer::when`]. An answer that has not
     /// come within [`LIMITS_WAIT`], or is [`Unreadable`], means that the limits cannot be read: the Organisation's expiry

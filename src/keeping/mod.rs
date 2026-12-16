@@ -300,6 +300,13 @@ impl Keeping {
         limits
     }
 
+    /// The Extension now answers otherwise of the limits of `organisation`: what it said last is forgotten, and expiry is
+    /// due now, to ask again, delete what is older than the new answer's periods and run again at its `valid_until`.
+    pub fn limits_changed(&self, organisation: i64) {
+        lock(&self.0.limits).remove(&organisation);
+        self.due_by(self.0.clock.now());
+    }
+
     /// The next expiry is due by `time` at the latest.
     fn due_by(&self, time: Timestamp) {
         let mut due = lock(&self.0.due);
