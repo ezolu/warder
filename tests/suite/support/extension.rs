@@ -95,6 +95,7 @@ pub struct TestExtension {
     viewed: Arc<watch::Sender<Vec<Viewing>>>,
     organisations: Organisations,
     log_disk_cap: bool,
+    operators_use_2fa: bool,
 }
 
 impl TestExtension {
@@ -116,6 +117,7 @@ impl TestExtension {
             viewed: Arc::default(),
             organisations: Organisations::One,
             log_disk_cap: true,
+            operators_use_2fa: false,
         })
     }
 
@@ -123,6 +125,13 @@ impl TestExtension {
     pub fn without_log_disk_cap() -> Arc<Self> {
         let mut extension = Arc::into_inner(Self::new()).unwrap();
         extension.log_disk_cap = false;
+        Arc::new(extension)
+    }
+
+    /// One that holds many Organisations, whose Operators have to use 2FA.
+    pub fn of_many_whose_operators_use_2fa() -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::of_many()).unwrap();
+        extension.operators_use_2fa = true;
         Arc::new(extension)
     }
 
@@ -234,6 +243,10 @@ impl Extension for TestExtension {
 
     fn starts_with_log_disk_cap(&self) -> bool {
         self.log_disk_cap
+    }
+
+    fn operators_use_two_factor(&self) -> bool {
+        self.operators_use_2fa
     }
 
     fn ready(&self) -> Ready {

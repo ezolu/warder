@@ -274,8 +274,12 @@ impl People {
     }
 
     /// Whether `member` is an Operator, who runs the installation (ADR 0018). Everything that is the Operator's asks this,
-    /// and nothing else, so that an Extension can answer it. In Warder's own binary, every Owner is one.
+    /// and nothing else, so that an Extension can answer it. In Warder's own binary, every Owner is one. Where the
+    /// Extension says that Operators use 2FA, one who does not, as the request found them, is none.
     pub fn is_operator(&self, member: &Member) -> bool {
+        if self.extension.operators_use_two_factor() && !member.user.uses_2fa {
+            return false;
+        }
         self.extension.is_operator(&extension::Member {
             user_id: member.user.id,
             organisation_id: member.organisation.id,

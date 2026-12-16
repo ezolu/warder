@@ -85,6 +85,13 @@ pub trait Extension: Send + Sync + 'static {
         self.organisations() == Organisations::One && member.role == Role::Owner
     }
 
+    /// Whether an Operator has to use 2FA. If so, a User who does not is none, whatever [`Extension::is_operator`]
+    /// answers: the core looks at their 2FA as it is at each request, wherever it asks who is an Operator, so turning 2FA
+    /// on or off counts at once. It is an ordinary call: answer from memory. By default they need not.
+    fn operators_use_two_factor(&self) -> bool {
+        false
+    }
+
     /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
     /// runs, for each Organisation, and at each Invitation and each new link for one. It never asks while it holds the
     /// writer, so the answer may read the Extension's own tables.

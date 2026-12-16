@@ -7,6 +7,7 @@ use serde_json::json;
 use warder::extension::{Created, Message, Owner};
 
 use crate::support::{
+    authenticator::set_up_2fa,
     browser::Browser,
     extension::TestExtension,
     get,
@@ -402,4 +403,45 @@ async fn check_links(
         }
     }
     email
+}
+
+#[tokio::test]
+async fn an_extension_can_have_only_those_who_use_2fa_be_operators_as_they_are_at_each_request() {
+    let extension = TestExtension::of_many_whose_operators_use_2fa();
+    let server = TestServer::start_with_extension(extension.clone()).await;
+    let core = extension.core();
+    let owner = new_owner("Amira Khan", "amira@example.com");
+    let acme = core.create_organisation("Acme", owner).await.unwrap();
+    let amira_id = acme.user_id;
+    extension.name_operators(move |member| member.user_id == amira_id);
+    let (mut amira, _) = sign_in(&server, "amira@example.com").await;
+    let account = "/account";
+    let is_operator = async |amira: &mut Browser| {
+        let pages = [
+            "/organisation/self-health",
+            "/organisation/settings",
+            "/installation/people",
+        ];
+        let mut statuses = Vec::new();
+        for page in pages {
+            statuses.push(amira.open(page).await.status);
+        }
+        let opens = statuses.iter().all(|it| *it == 200);
+        assert!(
+            opens || statuses.iter().all(|it| *it == 403),
+            "{statuses:?}"
+        );
+        let link = amira.open(account).await.link_in_rail("Operator area");
+        assert_eq!(link.is_some(), opens);
+        opens
+    };
+    assert!(!is_operator(&mut amira).await);
+
+    let (app, _) = set_up_2fa(&mut amira, &server).await;
+    assert!(is_operator(&mut amira).await);
+
+    let page = amira.open(account).await;
+    let fields = [("password", PASSWORD), ("code", &*app.next_code(&server))];
+    amira.submit(&page, "Turn off 2FA", &fields).await;
+    assert!(!is_operator(&mut amira).await);
 }
