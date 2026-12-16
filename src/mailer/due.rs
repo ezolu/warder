@@ -4,7 +4,8 @@
 //! that the mail server took in the moment before a crash.
 //!
 //! They have their turn only when none of the core's own waits, one at a time, so that however many there are, they
-//! hold up a password reset or an Invitation by one email at most.
+//! hold up a password reset or an Invitation by one email at most. One that the mail server refuses for good is dropped
+//! at once. While the server runs without a mail server, those it kept wait, and go out once one is set again.
 
 use std::{sync::Arc, time::Duration};
 

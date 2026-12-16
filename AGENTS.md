@@ -145,7 +145,7 @@ An Extension's commands are not in `Command`: it lists them in `Extension::comma
 2. Give `Mailer::send` a future that returns the `Email`. It returns at once, and the future runs when it is the email's turn. Do there whatever must not show in how long the page takes, such as whether a User exists. `write_reset` in `src/pages/password.rs` shows how. Say whom it is about: `Of::Organisation` for anything of an Organisation, which is not sent while it is closed, and `Of::User` for what is a User's alone, such as a new password.
 3. If someone has to know whether it was sent, use `Mailer::send_then`. What it is given runs once the mail server has taken the email, and is dropped if that does not happen.
 4. Build the links with `Links`, as on a page, and then `Links::with_origin`. The text is plain, with each link on a line of its own.
-5. An Extension's email that must neither be lost nor sent twice, or one of many, goes through `Change::send_email`, which keeps it with the Extension's change and sends it behind the core's own. It is stored as it is, so it never holds a link that lets someone in.
+5. An Extension's email that must neither be lost nor sent twice, or one of many, goes through `Change::send_email`, which keeps it with the Extension's change and sends it behind the core's own (ADR 0028). It is stored as it is, so it never holds a link that lets someone in.
 6. Test it with `MailServer` in `src/testing/mail.rs` and `TestServer::start_with_mail`. `next()` waits for an email, `hang` and `reply` make the server fail at a step, and `start_with` gives one with TLS, for which Warder has to be a process. `tests/suite/resetting.rs` shows how. No test sends to any other mail server.
 
 ## Tests

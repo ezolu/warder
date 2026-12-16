@@ -397,6 +397,11 @@ impl Change<'_> {
     }
 
     /// Sends `email`, `of` someone, through the installation's mail server once this transaction commits, and only then.
+    ///
+    /// **Never put in it a link that lets someone in**, such as one to sign up or to set a password: it is stored on
+    /// disk as it is, and in every backup taken while it waits. Send those with [`Core::send_email`], whose emails wait
+    /// only in memory.
+    ///
     /// It is kept on disk with the rest of this transaction until the mail server has taken it, so it is sent once, also
     /// over a restart or a crash, unless the crash came in the moment after the mail server took it.
     ///
@@ -405,10 +410,11 @@ impl Change<'_> {
     /// one email at most. Each has 10 seconds. One that the mail server does not take is tried again later, each time
     /// after twice as long, from a minute to an hour, and dropped after 30 tries, which take more than a day; after each
     /// such try, the next one waits a minute, so that a mail server that is down is not asked again and again. One `of`
-    /// an Organisation that is closed when it is its turn is dropped unsent.
+    /// an Organisation that is closed when it is its turn is dropped unsent, and so is one whose recipient, or the email
+    /// itself, the mail server refuses for good, without holding up the next.
     ///
-    /// It is stored as it is, so never put in it a link that lets someone in, such as one to sign up: send those with
-    /// [`Core::send_email`], whose emails wait only in memory. Returns `false`, and keeps nothing, without a mail server.
+    /// Returns `false`, and keeps nothing, without a mail server. Those kept before the server last started without one,
+    /// such as when the Operator removed its settings, wait on disk, and go out once one is set again, however old.
     pub fn send_email(&self, of: Of, email: Email) -> Result<bool, Error> {
         if !self.can_email {
             return Ok(false);
