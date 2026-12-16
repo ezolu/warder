@@ -1,0 +1,192 @@
+//! Emails that an Extension sends through [`Change::send_email`]: each is kept in the transaction of the Extension's own
+//! change, sent once, also over a restart or a crash, and waits behind the core's own.
+
+use std::time::Duration;
+
+use warder::{
+    extension::{Change, Email, Of},
+    storage::Error,
+};
+
+use crate::support::{
+    browser::Browser, extension::TestExtension, mail::MailServer, people::set_up,
+    server::TestServer, soon,
+};
+
+const SECOND: Duration = Duration::from_secs(1);
+
+fn email(to: &str, subject: &str) -> Email {
+    Email {
+        to: to.to_owned(),
+        subject: subject.to_owned(),
+        text: "Your plan renews tomorrow.\n".to_owned(),
+    }
+}
+
+/// Keeps a note in the Extension's own table, and whatever else `also` does, in one transaction.
+async fn note(
+    extension: &TestExtension,
+    note: &'static str,
+    also: impl FnOnce(&Change<'_>) -> Result<(), Error> + Send + 'static,
+) -> Result<(), Error> {
+    let keep = move |change: &Change<'_>| {
+        let sql = "INSERT INTO test_notes (project_id, note) VALUES (1, ?1)";
+        change.execute(sql, [note])?;
+        also(change)
+    };
+    extension.core().write(keep).await
+}
+
+#[tokio::test]
+async fn an_email_is_sent_only_if_its_transaction_commits_and_once_over_a_restart() {
+    let mut mail = MailServer::start();
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+
+    let failed = note(&extension, "first", |change| {
+        assert!(change.send_email(Of::User, email("lost@example.com", "Not sent"))?);
+        change.execute("INSERT INTO test_notes (project_id) VALUES (1)", [])?;
+        Ok(())
+    });
+    assert!(failed.await.unwrap_err().to_string().contains("NOT NULL"));
+    let kept = note(&extension, "second", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Renewal"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+
+    let sent = mail.next().await;
+    assert_eq!(
+        (sent.recipient.as_str(), sent.subject.as_str()),
+        ("ada@example.com", "Renewal")
+    );
+    assert_eq!(sent.text.trim(), "Your plan renews tomorrow.");
+
+    // After a restart, the next email is the next one, and not the first again.
+    let server = server.stop().await.start().await;
+    let next = note(&extension, "third", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Receipt"))?);
+        Ok(())
+    });
+    next.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Receipt");
+    drop(server);
+    assert!(mail.is_empty());
+}
+
+#[tokio::test]
+async fn an_email_that_the_mail_server_did_not_take_is_tried_again_also_after_a_crash() {
+    let mut mail = MailServer::start();
+    mail.reply("RCPT", "451 4.3.0 Try again later");
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    let started = server.clock.now();
+
+    let kept = note(&extension, "renewal", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Renewal"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    // It waits a minute before it is tried again.
+    soon(server.clock.until_sleeping_until(started + 60 * SECOND)).await;
+    assert_eq!(mail.told_recipient("ada@example.com"), 1);
+
+    let stopped = server.crash().await;
+    mail.recover();
+    let server = stopped.start().await;
+    soon(server.clock.until_sleeping_until(started + 60 * SECOND)).await;
+    assert!(mail.is_empty());
+    server.clock.advance(60 * SECOND);
+    assert_eq!(mail.next().await.subject, "Renewal");
+
+    let next = note(&extension, "receipt", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Receipt"))?);
+        Ok(())
+    });
+    next.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Receipt");
+    assert_eq!(mail.told_recipient("ada@example.com"), 3);
+}
+
+/// Asks for a link to set a new password for the Owner, Amira, which is one of the core's own emails.
+async fn ask_for_a_link(server: &TestServer) {
+    let mut browser = Browser::new(server);
+    let page = browser.open("/password").await;
+    let fields = [("email", "amira@example.com")];
+    let page = browser.submit(&page, "Email me a link", &fields).await;
+    page.shows("Check your email");
+}
+
+#[tokio::test]
+async fn many_emails_wait_behind_the_cores_own_and_none_is_dropped() {
+    const MANY: usize = 150;
+    let mut mail = MailServer::start();
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    set_up(&server).await;
+    let started = server.clock.now();
+
+    // A link of the core's hangs as it is handed over, and meanwhile many more than wait in memory become due.
+    mail.hang(".");
+    ask_for_a_link(&server).await;
+    soon(server.clock.until_sleeping_until(started + 10 * SECOND)).await;
+    let kept = note(&extension, "announcement", |change| {
+        for owner in 0..MANY {
+            let to = format!("owner-{owner}@example.com");
+            assert!(change.send_email(Of::User, email(&to, &format!("News {owner}")))?);
+        }
+        Ok(())
+    });
+    kept.await.unwrap();
+    ask_for_a_link(&server).await;
+    mail.recover();
+
+    // Once the first has had its 10 seconds, the second link goes before them, and then all of them in order.
+    server.clock.advance(10 * SECOND);
+    assert_eq!(mail.next().await.recipient, "amira@example.com");
+    for owner in 0..MANY {
+        assert_eq!(mail.next().await.subject, format!("News {owner}"));
+    }
+    ask_for_a_link(&server).await;
+    assert_eq!(mail.next().await.recipient, "amira@example.com");
+    assert!(mail.is_empty());
+}
+
+#[tokio::test]
+async fn one_of_an_organisation_that_is_closed_at_its_turn_is_dropped() {
+    let mut mail = MailServer::start();
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    set_up(&server).await;
+    let core = extension.core();
+
+    assert!(core.close_organisation(1).await.unwrap());
+    let kept = note(&extension, "closed", |change| {
+        assert!(change.send_email(Of::Organisation(1), email("ada@example.com", "Dropped"))?);
+        assert!(change.send_email(Of::User, email("ada@example.com", "Sent"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Sent");
+
+    assert!(core.open_organisation(1).await.unwrap());
+    let kept = note(&extension, "open", |change| {
+        assert!(change.send_email(Of::Organisation(1), email("ada@example.com", "Open"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Open");
+    drop(server);
+    assert!(mail.is_empty());
+}
+
+#[tokio::test]
+async fn without_a_mail_server_nothing_is_kept() {
+    let extension = TestExtension::new();
+    let _server = TestServer::start_with_extension(extension.clone()).await;
+    let kept = note(&extension, "no mail", |change| {
+        assert!(!change.send_email(Of::User, email("ada@example.com", "Nowhere"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+}

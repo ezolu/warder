@@ -55,6 +55,7 @@ mod cron_monitors;
 mod cron_settings;
 mod dashboard;
 mod deleting;
+mod emailing;
 mod emails;
 mod events;
 mod expiring;

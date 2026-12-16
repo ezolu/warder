@@ -169,27 +169,32 @@ impl Core {
     {
         let (rules, now) = (self.0.rules, self.0.clock.now());
         let holds_many = self.0.extension.organisations().are_many();
+        let can_email = self.can_email();
         let in_transaction = move |transaction: &Transaction<'_>| {
             let change = Change {
                 transaction,
                 now,
                 holds_many,
-                notified: Cell::new(false),
-                people_changed: Cell::new(false),
+                can_email,
+                after: AfterCommit::default(),
             };
             let value = {
                 let _enforced = Enforced::start(Some(rules));
                 work(&change)?
             };
-            Ok::<_, E>((value, change.notified.get(), change.people_changed.get()))
+            Ok::<_, E>((value, change.after))
         };
         let (channels, people) = (self.0.channels.clone(), self.0.people.clone());
-        let nudge = move |(_, notified, people_changed): &(T, bool, bool)| {
-            if *notified {
+        let mailer = self.0.mailer.clone();
+        let nudge = move |(_, after): &(T, AfterCommit)| {
+            if after.notified.get() {
                 channels.nudge();
             }
-            if *people_changed {
+            if after.people_changed.get() {
                 people.may_have_changed();
+            }
+            if let Some(mailer) = mailer.as_ref().filter(|_| after.emailed.get()) {
+                mailer.kept();
             }
         };
         let (value, ..) = self.0.storage.write_then(in_transaction, nudge).await?;
@@ -283,12 +288,13 @@ impl Core {
         project: i64,
         now: Timestamp,
     ) -> Result<(), Error> {
+        // No email is kept as a Project is purged.
         let change = Change {
             transaction,
             now,
             holds_many: self.0.extension.organisations().are_many(),
-            notified: Cell::new(false),
-            people_changed: Cell::new(false),
+            can_email: false,
+            after: AfterCommit::default(),
         };
         let _enforced = Enforced::start(Some(self.0.rules));
         self.0.extension.purge_project(&change, project)
@@ -325,10 +331,20 @@ pub struct Change<'a> {
     transaction: &'a Transaction<'a>,
     now: Timestamp,
     holds_many: bool,
+    /// Whether the installation has a mail server.
+    can_email: bool,
+    after: AfterCommit,
+}
+
+/// What a [`Change`] did that others have to be told of once it commits.
+#[derive(Default)]
+struct AfterCommit {
     /// Whether a Notification was put into the queue.
     notified: Cell<bool>,
     /// Whether a Member, a session or someone's 2FA may have changed, for [`People::changes`].
     people_changed: Cell<bool>,
+    /// Whether an email was kept to be sent.
+    emailed: Cell<bool>,
 }
 
 impl Change<'_> {
@@ -347,9 +363,31 @@ impl Change<'_> {
             crate::notifications::queue_message(self.transaction, project, message, self.now)
         })?;
         if queued > 0 {
-            self.notified.set(true);
+            self.after.notified.set(true);
         }
         Ok(queued)
+    }
+
+    /// Sends `email`, `of` someone, through the installation's mail server once this transaction commits, and only then.
+    /// It is kept on disk with the rest of this transaction until the mail server has taken it, so it is sent once, also
+    /// over a restart or a crash, unless the crash came in the moment after the mail server took it.
+    ///
+    /// They go out one at a time, in the order in which they were kept, and each waits its turn behind every email of the
+    /// core's own, such as a link to set a new password, so that however many an Extension sends, they hold those up by
+    /// one email at most. Each has 10 seconds. One that the mail server does not take is tried again later, each time
+    /// after twice as long, from a minute to an hour, and dropped after 30 tries, which take more than a day; after each
+    /// such try, the next one waits a minute, so that a mail server that is down is not asked again and again. One `of`
+    /// an Organisation that is closed when it is its turn is dropped unsent.
+    ///
+    /// It is stored as it is, so never put in it a link that lets someone in, such as one to sign up: send those with
+    /// [`Core::send_email`], whose emails wait only in memory. Returns `false`, and keeps nothing, without a mail server.
+    pub fn send_email(&self, of: Of, email: Email) -> Result<bool, Error> {
+        if !self.can_email {
+            return Ok(false);
+        }
+        as_the_core(|| crate::mailer::keep(self.transaction, of, &email, self.now))?;
+        self.after.emailed.set(true);
+        Ok(true)
     }
 
     /// Creates the User `new`, made with [`Core::new_user`], unless a User has that email address already. The core takes
@@ -378,7 +416,7 @@ impl Change<'_> {
                 self.holds_many,
             )
         })?;
-        self.people_changed.set(true);
+        self.after.people_changed.set(true);
         tracing::info!(
             organisation = created.organisation_id,
             "the Extension created an Organisation"
@@ -393,7 +431,7 @@ impl Change<'_> {
             let token = core_people::start_session(self.transaction, user.id, &browser.0, self.now);
             Ok::<_, Error>(SignIn(token?))
         })?;
-        self.people_changed.set(true);
+        self.after.people_changed.set(true);
         Ok(sign_in)
     }
 
@@ -423,7 +461,7 @@ impl Change<'_> {
                 role: offer.role,
             })
         })?;
-        self.people_changed.set(true);
+        self.after.people_changed.set(true);
         Ok(membership)
     }
 
@@ -438,7 +476,7 @@ impl Change<'_> {
         let turned_off =
             people::told(|| Ok::<_, Error>(core_people::turn_off(self.transaction, user)?))?;
         if turned_off {
-            self.people_changed.set(true);
+            self.after.people_changed.set(true);
             let found = people::told(|| people::user_with_id(self.transaction, user))?;
             let email = found.map(|it| it.email);
             tracing::info!(

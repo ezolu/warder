@@ -631,6 +631,8 @@ const OF_THE_INSTALLATION: &[&str] = &[
     // Receivers, which Channels of any Organisation can share.
     "destinations",
     "downtimes",
+    // An Extension's, each of an Organisation or of a User alone.
+    "emails_due",
     "extension_migrations",
     "keeping",
     "listening",

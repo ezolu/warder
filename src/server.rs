@@ -248,8 +248,9 @@ impl Server {
         let closed = projects.closed_organisations().clone();
         let (mailer, sending) = match config.smtp {
             Some(smtp) => {
-                let started =
-                    Mailer::start(smtp, links.base(), clock.clone(), closed.clone()).await?;
+                let (clock, storage) = (clock.clone(), storage.clone());
+                let started = Mailer::start(smtp, links.base(), (clock, storage), closed.clone());
+                let started = started.await?;
                 (Some(started.0), Some(started.1))
             }
             None => (None, None),
