@@ -9,11 +9,12 @@ use std::{
 
 use axum::{
     Router,
+    extract::connect_info::Connected,
     extract::{Request, State},
     http::{HeaderValue, header},
     middleware::{self, Next},
     response::Response,
-    serve::Listener,
+    serve::{IncomingStream, Listener},
 };
 use jiff::fmt::rfc2822;
 use tokio::{
@@ -25,6 +26,7 @@ use tokio::{
 use crate::{
     BaseUrl, Clock,
     backups::{self, Backups, Daily},
+    client,
     commands::{self, Socket},
     cron_monitors::{CronMonitors, Judging},
     events::{EndingMutes, Issues},
@@ -338,16 +340,21 @@ impl Server {
         let (router, routes) = pages::router(app);
         let (stop, stopping) = watch::channel(());
         let (http, redirects, redirects_from, renewal) = match tls {
-            None => (serve(listener, router, &clock, stopping), None, None, None),
+            None => (
+                serve(listener, router, &clock, true, stopping),
+                None,
+                None,
+                None,
+            ),
             Some((tls, host, (plain, redirects_from))) => {
                 let (serving, challenge) = (Serving::default(), Challenge::default());
                 let redirects = challenge.clone().or_redirect(&base_url);
-                let redirects = serve(plain, redirects, &clock, stopping.clone());
+                let redirects = serve(plain, redirects, &clock, false, stopping.clone());
                 let (storage, clock) = (storage.clone(), clock.clone());
                 let listener = TlsListener::new(listener, serving.clone(), clock.clone());
                 let renewal =
                     Renewal::start(tls, host, serving, challenge, storage, clock.clone()).await?;
-                let http = serve(listener, router, &clock, stopping);
+                let http = serve(listener, router, &clock, false, stopping);
                 (http, Some(redirects), Some(redirects_from), Some(renewal))
             }
         };
@@ -496,18 +503,26 @@ async fn bind(address: SocketAddr) -> io::Result<(TcpListener, SocketAddr)> {
     Ok((listener, address))
 }
 
-/// Answers requests from `listener` until told to stop, and then those under way.
+/// Answers requests from `listener` until told to stop, and then those under way. `proxied` says whether a proxy may
+/// stand in front, which it may only where Warder takes plain HTTP.
 fn serve<L>(
     listener: L,
     router: Router,
     clock: &Clock,
+    proxied: bool,
     mut stopping: watch::Receiver<()>,
 ) -> JoinHandle<io::Result<()>>
 where
-    L: Listener,
-    L::Addr: Debug,
+    L: Listener<Addr = SocketAddr>,
+    for<'a> client::Connection: Connected<IncomingStream<'a, L>>,
 {
-    let router = router.layer(middleware::from_fn_with_state(clock.clone(), date));
+    let router = router
+        .layer(middleware::from_fn_with_state(clock.clone(), date))
+        .layer(middleware::from_fn_with_state(
+            client::MayBeProxied(proxied),
+            client::add,
+        ));
+    let router = router.into_make_service_with_connect_info::<client::Connection>();
     let serving = axum::serve(listener, router).with_graceful_shutdown(async move {
         let _ = stopping.changed().await;
     });

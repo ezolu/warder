@@ -3,6 +3,7 @@
 
 mod backups;
 pub mod cli;
+mod client;
 mod clock;
 mod commands;
 mod cron_monitors;

@@ -114,6 +114,7 @@ Each is an environment variable. On an installed server they are in `/etc/warder
 
 To have your own proxy serve TLS, set `LISTEN_ADDR=127.0.0.1:3000` and `BASE_URL` to the address of the proxy, with a path if Warder is to be under one. The proxy should pass requests to that address as they are, with the path, and:
 
+- add the address it was called from at the end of `X-Forwarded-For`, as nginx's `$proxy_add_x_forwarded_for` and Caddy do: Warder reads the last address there for a request from a proxy on the same computer or network;
 - take bodies of up to 20 MB, which SDKs may send;
 - not hold back what Warder sends, and keep a connection open for an hour, for the live Stream view of Logs;
 - **never limit the rate of requests to Warder itself, or answer `429` on its behalf.** A `429` without Sentry's `X-Sentry-Rate-Limits` header makes every SDK stop sending everything for a while: every category, Check-ins too, so that Cron Monitors report missed runs. Warder answers its own `429`s with that header, naming only what it refuses.
@@ -124,6 +125,7 @@ With nginx, for example:
 location /warder/ {
     proxy_pass http://127.0.0.1:3000;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_http_version 1.1;
     proxy_buffering off;
     proxy_read_timeout 1h;

@@ -238,6 +238,8 @@ const EXTENSION_FORMS: [(&str, Who, &str); 2] = [
     ("POST /billing/pay", BILLING, "Pay"),
 ];
 const EXTENSION_CALL: &str = "POST /hooks/paid";
+/// What answers anyone with the address they are seen at, whatever their Role.
+const EXTENSION_CLIENT: [&str; 2] = ["GET /client", "POST /hooks/client"];
 /// What the Extension's page for a User in no Organisation, or any, sends: for any User, of themselves.
 const EXTENSION_OWN: [&str; 2] = [
     "POST /welcome/organisations",
@@ -384,6 +386,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
             (EXTENSION_OPERATOR, RUN_INSTALLATION),
         ])
         .chain(EXTENSION_OWN.map(|route| (route, Who::EveryMember)))
+        .chain(EXTENSION_CLIENT.map(|route| (route, Who::Anyone)))
         .chain(ADDRESS.map(|route| (route, Who::EveryMember)))
         .chain(TWO_FACTOR)
         .chain(CRON_MONITORS.map(|(route, ..)| (route, MANAGE_CRON_MONITORS)))

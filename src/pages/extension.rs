@@ -24,6 +24,7 @@ use super::{
     visit::{Area, Visit, start_session},
 };
 use crate::{
+    client::Client,
     extension::{
         Core, Extension, Organisations,
         pages::{self, Frame, Page, Pages, Replying, Sites},
@@ -209,6 +210,10 @@ impl Added {
         let user = visit.session.as_ref().filter(|_| !must_set_up_2fa);
         let user = user.map(|session| session.user.clone());
         let core = self.core.clone().expect("a server with pages has the core");
+        let Some(&Client(client)) = parts.extensions.get::<Client>() else {
+            tracing::error!("a request without the address of its client");
+            return Failure::Internal.into_response();
+        };
         let is_operator = match visit.area {
             Area::Outside => visit.is_operator,
             Area::One | Area::Organisation => {
@@ -237,6 +242,7 @@ impl Added {
             fields,
             body: body.to_vec(),
             headers: parts.headers.clone(),
+            client,
             signed_in: visit.session.is_some() && !must_set_up_2fa,
             is_operator,
             user: user.clone(),

@@ -1,7 +1,7 @@
 //! The pages that an Extension adds (ADR 0019). It renders the middle of each, and the core does the rest: it checks who
 //! may open it, puts the frame around it and builds its links.
 
-use std::{fmt, future::Future, pin::Pin, sync::Arc};
+use std::{fmt, future::Future, net::IpAddr, pin::Pin, sync::Arc};
 
 use askama::filters::HtmlSafe;
 use axum::http::HeaderMap;
@@ -317,6 +317,7 @@ pub struct Request {
     pub(crate) fields: Vec<(String, String)>,
     pub(crate) body: Vec<u8>,
     pub(crate) headers: HeaderMap,
+    pub(crate) client: IpAddr,
     pub(crate) signed_in: bool,
     pub(crate) user: Option<people::User>,
     pub(crate) member: Option<people::Member>,
@@ -373,6 +374,14 @@ impl Request {
     /// The first value of the header `name`, if it is text.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name)?.to_str().ok()
+    }
+
+    /// The IP address of the client that sent the request. Where Warder serves TLS itself, it is the address that
+    /// connected. Where it takes plain HTTP and the request comes from an address that is not public, as from a proxy on
+    /// the same computer or network, it is the last address in the proxy's `X-Forwarded-For`, if that is one: the
+    /// address the proxy was called from. Anything else in that header is never read, as anyone could have sent it.
+    pub fn client_address(&self) -> IpAddr {
+        self.client
     }
 
     /// Whether a User is signed in. On a page for [`Access::Anyone`], one who still has to set up the 2FA that their

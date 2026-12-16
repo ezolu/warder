@@ -516,6 +516,16 @@ fn pages(pay_site: &str, calls: Arc<Mutex<Vec<(bool, String)>>>) -> Pages {
                 Reply::signed_in("Plans of the installation", middle.render().unwrap())
             },
         )
+        .get("/client", Access::Anyone, async |request: Request| {
+            Reply::plain(200, "text/plain", request.client_address().to_string())
+        })
+        .post(
+            "/hooks/client",
+            Access::OutsideCall,
+            async |request: Request| {
+                Reply::plain(200, "text/plain", request.client_address().to_string())
+            },
+        )
         .post(
             "/hooks/paid",
             Access::OutsideCall,

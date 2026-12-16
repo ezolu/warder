@@ -38,6 +38,7 @@ use tokio_rustls::{
 };
 use url::{Host, Url};
 
+pub(crate) use self::addresses::is_public;
 pub use self::hosts::{ChannelHosts, InvalidChannelHosts};
 use crate::Clock;
 
