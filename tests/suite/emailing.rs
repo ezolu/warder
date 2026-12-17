@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use rusqlite::Connection;
+
 use warder::{
     extension::{Change, Email, Of},
     storage::Error,
@@ -111,6 +113,45 @@ async fn an_email_that_the_mail_server_did_not_take_is_tried_again_also_after_a_
     next.await.unwrap();
     assert_eq!(mail.next().await.subject, "Receipt");
     assert_eq!(mail.told_recipient("ada@example.com"), 3);
+}
+
+#[tokio::test]
+async fn one_that_was_sent_is_not_sent_again_while_it_cannot_be_deleted() {
+    let mut mail = MailServer::start();
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+    let started = server.clock.now();
+
+    // The disk refuses to delete it once it was sent, as a full one or one with a fault would.
+    let main = Connection::open(server.data_dir().join("warder.sqlite3")).unwrap();
+    let refuse = "CREATE TRIGGER refuse BEFORE DELETE ON emails_due
+        BEGIN SELECT raise(ABORT, 'refused by the test'); END";
+    main.execute_batch(refuse).unwrap();
+    let kept = note(&extension, "receipt", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Receipt"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Receipt");
+
+    // The lane waits a minute before it tries to delete it again, and sends nothing meanwhile.
+    soon(server.clock.until_sleeping_until(started + 60 * SECOND)).await;
+    server.clock.advance(60 * SECOND);
+    soon(server.clock.until_sleeping_until(started + 120 * SECOND)).await;
+    assert!(mail.is_empty());
+
+    // Once it is deleted, the next goes, and the first never again.
+    main.execute_batch("DROP TRIGGER refuse").unwrap();
+    server.clock.advance(60 * SECOND);
+    let next = note(&extension, "next", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Next"))?);
+        Ok(())
+    });
+    next.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Next");
+    drop(server);
+    assert!(mail.is_empty());
+    assert_eq!(mail.told_recipient("ada@example.com"), 2);
 }
 
 #[tokio::test]

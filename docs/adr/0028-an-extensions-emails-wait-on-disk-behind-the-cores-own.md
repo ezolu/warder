@@ -6,7 +6,7 @@ The core's emails that are not Notifications wait in memory, one sending place f
 
 **Behind the core's own.** The one sending place takes one from disk only when no email of the core's waits, one at a time, oldest first. However many there are, a password reset waits for one at most.
 
-**Once.** A row is deleted as soon as the mail server has taken the email. A restart or a crash before that sends it again; only a crash between the mail server taking it and the delete can send it twice.
+**Once.** A row is deleted as soon as the mail server has taken the email. A restart or a crash before that sends it again; only a crash between the mail server taking it and the delete can send it twice. If the delete fails, as on a full disk, the lane keeps the id in memory and reads no other row until the delete succeeds, which it tries again each minute, so that a running server never sends it twice.
 
 **Failures.** An email that the mail server does not take, for a reason that may pass, such as a code that starts with 4, a timeout or a connection that fails, is tried again after a minute, then twice as long each time up to an hour, and dropped after 30 tries, more than a day. After each such failure the whole lane waits a minute, so that a mail server that is down is not asked again and again. One that the mail server refuses for good, its recipient or the email itself with a code that starts with 5, or that cannot be written, is dropped at once, and the next goes without waiting. One of an Organisation that is closed when it is its turn is dropped, as the core's are (ADR 0018).
 

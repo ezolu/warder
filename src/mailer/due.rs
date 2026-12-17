@@ -2,6 +2,8 @@
 //! kept in the transaction of the Extension's own change, so that one is due exactly when that change was made, and
 //! each is deleted as soon as the mail server has taken it: a restart neither sends one again nor loses it, but for one
 //! that the mail server took in the moment before a crash.
+//! One whose delete fails waits in memory to be deleted before any other is read, so that the running server does not
+//! send it again.
 //!
 //! They have their turn only when none of the core's own waits, one at a time, so that however many there are, they
 //! hold up a password reset or an Invitation by one email at most. One that the mail server refuses for good is dropped
@@ -59,71 +61,85 @@ pub(super) struct Due {
     pub failures: i64,
 }
 
-/// Finds the emails that are due, in turn.
-#[derive(Clone)]
-pub(crate) struct Waiting {
-    storage: Storage,
-    clock: Clock,
-    /// Woken when one may have been added.
-    added: Arc<Notify>,
+/// Wakes the lane when an email may have been kept. Cloning it is cheap.
+#[derive(Clone, Default)]
+pub(crate) struct Added(Arc<Notify>);
+
+impl Added {
+    /// Tells it that an email may have been kept.
+    pub(crate) fn added(&self) {
+        self.0.notify_one();
+    }
 }
 
-impl Waiting {
-    pub(super) fn new(storage: Storage, clock: Clock) -> Self {
+/// Finds the emails that are due, in turn, and settles each.
+pub(super) struct Lane {
+    storage: Storage,
+    clock: Clock,
+    added: Added,
+    /// The emails that were sent, or are not to be, but could not be deleted. Until they are, none is read, so that
+    /// none of them is sent again while the server runs.
+    unsettled: Vec<i64>,
+}
+
+impl Lane {
+    pub(super) fn new(storage: Storage, clock: Clock, added: Added) -> Self {
         Self {
             storage,
             clock,
-            added: Arc::default(),
+            added,
+            unsettled: Vec::new(),
         }
     }
 
-    /// Tells it that an email may have been kept.
-    pub(crate) fn added(&self) {
-        self.added.notify_one();
-    }
-
-    /// Returns the next email that is due, once there is one and it is not before `paused_until`. Dropping it loses
-    /// nothing.
-    pub(super) async fn next(&self, paused_until: Option<Timestamp>) -> Due {
+    /// Returns the next email that is due, once there is one and it is not before `paused_until`. Those that could not
+    /// be deleted are deleted first, tried again after [`PAUSE`] each time that fails. Dropping it loses nothing.
+    pub(super) async fn next(&mut self, paused_until: Option<Timestamp>) -> Due {
         if let Some(until) = paused_until {
             self.clock.sleep_until(until).await;
         }
         loop {
+            if !self.unsettled.is_empty() {
+                if let Err(error) = self.storage.write(delete(self.unsettled.clone())).await {
+                    tracing::error!(%error, "emails that are settled could still not be deleted");
+                    self.clock.sleep_until(self.clock.now() + PAUSE).await;
+                    continue;
+                }
+                self.unsettled.clear();
+            }
             let first = self.storage.read(first).await;
             match first {
                 Ok(Some((due, not_before))) if not_before <= self.clock.now() => return due,
                 Ok(Some((_, not_before))) => {
                     tokio::select! {
                         () = self.clock.sleep_until(not_before) => {}
-                        () = self.added.notified() => {}
+                        () = self.added.0.notified() => {}
                     }
                 }
-                Ok(None) => self.added.notified().await,
+                Ok(None) => self.added.0.notified().await,
                 Err(error) => {
                     tracing::error!(%error, "the emails that are due could not be read");
                     let later = self.clock.now() + PAUSE;
                     tokio::select! {
                         () = self.clock.sleep_until(later) => {}
-                        () = self.added.notified() => {}
+                        () = self.added.0.notified() => {}
                     }
                 }
             }
         }
     }
 
-    /// Deletes the email with the id `id`, which was sent or is not to be.
-    pub(super) async fn settle(&self, id: i64) {
-        let delete = move |transaction: &Transaction<'_>| {
-            transaction.execute("DELETE FROM emails_due WHERE id = ?1", [id])?;
-            Ok::<_, Error>(())
-        };
-        if let Err(error) = self.storage.write(delete).await {
-            tracing::error!(%error, "an email that is settled could not be deleted, and may be sent again");
+    /// Deletes the email with the id `id`, which was sent or is not to be. If that fails, it is kept in memory and
+    /// deleted before the next is read, so that it is not sent again.
+    pub(super) async fn settle(&mut self, id: i64) {
+        if let Err(error) = self.storage.write(delete(vec![id])).await {
+            tracing::error!(%error, "an email that is settled could not be deleted, and is tried again first");
+            self.unsettled.push(id);
         }
     }
 
     /// Has `due`, which the mail server did not take, wait for its next try, or drops it after [`MOST_FAILURES`].
-    pub(super) async fn failed(&self, due: &Due) {
+    pub(super) async fn failed(&mut self, due: &Due) {
         let failures = due.failures + 1;
         if failures >= MOST_FAILURES {
             tracing::error!(
@@ -142,9 +158,21 @@ impl Waiting {
             transaction.execute(sql, (id, failures, not_before.as_millisecond()))?;
             Ok::<_, Error>(())
         };
+        // If this fails, it is only tried again after the pause, as it was not sent.
         if let Err(error) = self.storage.write(wait).await {
             tracing::error!(%error, "an email that was not sent could not wait for its next try");
         }
+    }
+}
+
+/// Deletes the emails with the ids `ids`.
+fn delete(ids: Vec<i64>) -> impl FnOnce(&Transaction<'_>) -> Result<(), Error> + Send + 'static {
+    move |transaction| {
+        let mut delete = transaction.prepare_cached("DELETE FROM emails_due WHERE id = ?1")?;
+        for id in ids {
+            delete.execute([id])?;
+        }
+        Ok(())
     }
 }
 

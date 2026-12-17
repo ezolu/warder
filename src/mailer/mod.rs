@@ -63,7 +63,7 @@ type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub struct Mailer {
     waiting: mpsc::Sender<Waiting>,
     sender: Arc<Sender>,
-    due: due::Waiting,
+    due: due::Added,
 }
 
 /// An email that waits for its turn.
@@ -91,12 +91,12 @@ impl Mailer {
         let sender = Arc::new(Sender::new(smtp, base_url).await?);
         let (mailer, waiting) = mpsc::channel(MOST_WAITING);
         let (stop, stopping) = oneshot::channel();
-        let due = due::Waiting::new(storage, clock.clone());
+        let due = due::Added::default();
         let sending = Turns {
             sender: sender.clone(),
+            due: due::Lane::new(storage, clock.clone(), due.clone()),
             clock,
             closed,
-            due: due.clone(),
         };
         let task = tokio::spawn(sending.send_until_stopped(waiting, stopping));
         let stop = Some(stop);
@@ -176,12 +176,12 @@ struct Turns {
     sender: Arc<Sender>,
     clock: Clock,
     closed: ClosedOrganisations,
-    due: due::Waiting,
+    due: due::Lane,
 }
 
 impl Turns {
     async fn send_until_stopped(
-        self,
+        mut self,
         mut waiting: mpsc::Receiver<Waiting>,
         mut stopping: oneshot::Receiver<()>,
     ) {
@@ -231,7 +231,7 @@ impl Turns {
     /// Sends `due`, and deletes it once the mail server has taken it, before anything else. One that the mail server
     /// refuses for good, or that cannot be written, is dropped at once. Returns until when the next that is due waits,
     /// if it does: only after a failure that may be the mail server's.
-    async fn send_due(&self, due: Due) -> Option<Timestamp> {
+    async fn send_due(&mut self, due: Due) -> Option<Timestamp> {
         if self.is_closed(due.of) {
             self.due.settle(due.id).await;
             return None;
