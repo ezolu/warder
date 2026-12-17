@@ -9,7 +9,11 @@
 //!
 //! Notifications are sent in places of their own, each through a connection of its own, with
 //! [`Mailer::send_notification`], so that they never make the others wait.
+//!
+//! An Extension's emails that it keeps with its own change (`due.rs`) wait on disk instead, and take the sending place
+//! only when none of the others waits.
 
+mod due;
 mod smtp;
 
 use std::{pin::Pin, sync::Arc, time::Duration};
@@ -21,9 +25,10 @@ use tokio::{
 
 use jiff::Timestamp;
 
-use self::smtp::Sender;
+pub(crate) use self::due::keep;
 pub use self::smtp::{Failure, InvalidSmtp, Smtp, Step, hand_over, message};
-use crate::{BaseUrl, Clock, projects::ClosedOrganisations};
+use self::{due::Due, smtp::Sender};
+use crate::{BaseUrl, Clock, projects::ClosedOrganisations, storage::Storage};
 
 /// How long sending one email may take.
 const TIME_TO_SEND: Duration = Duration::from_secs(10);
@@ -58,6 +63,7 @@ type Then = Pin<Box<dyn Future<Output = ()> + Send>>;
 pub struct Mailer {
     waiting: mpsc::Sender<Waiting>,
     sender: Arc<Sender>,
+    due: due::Added,
 }
 
 /// An email that waits for its turn.
@@ -74,19 +80,21 @@ pub struct Sending {
 }
 
 impl Mailer {
-    /// Starts to send through `smtp`, as the server that people open at `base_url`.
-    /// `closed` says which Organisations are closed.
+    /// Starts to send through `smtp`, as the server that people open at `base_url`, also the emails that wait in
+    /// `storage`. `closed` says which Organisations are closed.
     pub async fn start(
         smtp: Smtp,
         base_url: &BaseUrl,
-        clock: Clock,
+        (clock, storage): (Clock, Storage),
         closed: ClosedOrganisations,
     ) -> Result<(Self, Sending), InvalidSmtp> {
         let sender = Arc::new(Sender::new(smtp, base_url).await?);
         let (mailer, waiting) = mpsc::channel(MOST_WAITING);
         let (stop, stopping) = oneshot::channel();
+        let due = due::Added::default();
         let sending = Turns {
             sender: sender.clone(),
+            due: due::Lane::new(storage, clock.clone(), due.clone()),
             clock,
             closed,
         };
@@ -95,6 +103,7 @@ impl Mailer {
         let mailer = Self {
             waiting: mailer,
             sender,
+            due,
         };
         Ok((mailer, Sending { stop, task }))
     }
@@ -121,6 +130,11 @@ impl Mailer {
         then: impl Future<Output = ()> + Send + 'static,
     ) {
         self.queue(of, Box::pin(writing), Some(Box::pin(then)));
+    }
+
+    /// Tells it that a transaction that committed may have kept emails with [`keep`], which are due now.
+    pub(crate) fn kept(&self) {
+        self.due.added();
     }
 
     fn queue(&self, of: Of, writing: Writing, then: Option<Then>) {
@@ -162,14 +176,17 @@ struct Turns {
     sender: Arc<Sender>,
     clock: Clock,
     closed: ClosedOrganisations,
+    due: due::Lane,
 }
 
 impl Turns {
     async fn send_until_stopped(
-        self,
+        mut self,
         mut waiting: mpsc::Receiver<Waiting>,
         mut stopping: oneshot::Receiver<()>,
     ) {
+        // Once an email that was due was not taken, those that are due wait until then.
+        let mut paused_until = None;
         loop {
             let next = tokio::select! {
                 biased;
@@ -178,27 +195,102 @@ impl Turns {
                     continue;
                 }
                 next = waiting.recv() => next,
+                // Only when none of the others waits, and never once it stops: they wait on disk until the next start.
+                due = self.due.next(paused_until), if !waiting.is_closed() => {
+                    paused_until = self.send_due(due).await;
+                    continue;
+                }
             };
             let Some(Waiting { of, writing, then }) = next else {
                 return;
             };
-            if let Of::Organisation(organisation) = of
-                && self.closed.is_closed(organisation)
-            {
-                tracing::info!(
-                    organisation,
-                    "an email of a closed Organisation was not sent"
-                );
+            if self.is_closed(of) {
                 continue;
             }
             if let Some(email) = writing.await {
-                send(&self.sender, &self.clock, &email, then).await;
+                let _ = send(&self.sender, &self.clock, &email, then).await;
+            }
+        }
+    }
+
+    /// Whether an email `of` someone is not to be sent, because its Organisation is closed.
+    fn is_closed(&self, of: Of) -> bool {
+        let Of::Organisation(organisation) = of else {
+            return false;
+        };
+        let closed = self.closed.is_closed(organisation);
+        if closed {
+            tracing::info!(
+                organisation,
+                "an email of a closed Organisation was not sent"
+            );
+        }
+        closed
+    }
+
+    /// Sends `due`, and deletes it once the mail server has taken it, before anything else. One that the mail server
+    /// refuses for good, or that cannot be written, is dropped at once. Returns until when the next that is due waits,
+    /// if it does: only after a failure that may be the mail server's.
+    async fn send_due(&mut self, due: Due) -> Option<Timestamp> {
+        if self.is_closed(due.of) {
+            self.due.settle(due.id).await;
+            return None;
+        }
+        let (to, subject) = (&due.email.to, &due.email.subject);
+        let now = self.clock.now();
+        let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
+        tokio::pin!(time_is_up);
+        let sent = tokio::select! {
+            sent = self.sender.send_notification(&due.email, now) => sent.map_err(Some),
+            () = &mut time_is_up => Err(None),
+        };
+        match sent {
+            Ok(mut connection) => {
+                tracing::info!(to, subject, "sent an email");
+                self.due.settle(due.id).await;
+                // Only to be polite, so it does not matter whether the server answers.
+                tokio::select! {
+                    _ = connection.quit() => {}
+                    () = time_is_up => {}
+                }
+                None
+            }
+            Err(Some(failure)) if is_refused_for_good(failure) => {
+                tracing::error!(
+                    to,
+                    subject,
+                    step = ?failure.step,
+                    code = failure.code,
+                    "the mail server refused an email of the Extension for good, which is dropped"
+                );
+                self.due.settle(due.id).await;
+                None
+            }
+            Err(failure) => {
+                let (step, code) = (failure.map(|it| it.step), failure.and_then(|it| it.code));
+                tracing::error!(to, subject, ?step, code, "an email was not sent");
+                self.due.failed(&due).await;
+                Some(self.clock.now() + due::PAUSE)
             }
         }
     }
 }
 
-async fn send(sender: &Sender, clock: &Clock, email: &Email, then: Option<Then>) {
+/// Whether `failure` says that the mail server will never take this email, though it is well: it refused its recipient
+/// or the email itself with a code that does not start with 4, or it cannot be written for that recipient. Sending it
+/// again would only hold up the others.
+fn is_refused_for_good(failure: Failure) -> bool {
+    matches!(failure.step, Step::Recipient | Step::Message)
+        && failure.refused
+        && !matches!(failure.code, Some(400..=499))
+}
+
+async fn send(
+    sender: &Sender,
+    clock: &Clock,
+    email: &Email,
+    then: Option<Then>,
+) -> Result<(), smtp::Error> {
     let now = clock.now();
     let time_is_up = clock.sleep_until(now + TIME_TO_SEND);
     tokio::pin!(time_is_up);
@@ -218,7 +310,11 @@ async fn send(sender: &Sender, clock: &Clock, email: &Email, then: Option<Then>)
                 _ = connection.quit() => {}
                 () = time_is_up => {}
             }
+            Ok(())
         }
-        Err(error) => tracing::error!(to, subject, %error, "an email was not sent"),
+        Err(error) => {
+            tracing::error!(to, subject, %error, "an email was not sent");
+            Err(error)
+        }
     }
 }

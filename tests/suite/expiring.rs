@@ -9,6 +9,7 @@ use crate::{
     self_health::{open_self_health, section, until_it_says},
     support::{
         browser::{Browser, Page},
+        extension::TestExtension,
         leftovers::{dangling, left_of},
         people::{set_up, sign_in},
         sdk::{
@@ -490,6 +491,33 @@ async fn over_the_log_disk_cap_the_oldest_whole_days_go_first_unless_an_operator
     server.clock.advance(Duration::from_secs(60));
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(log_files(server.data_dir()).len(), 3);
+}
+
+#[tokio::test]
+async fn an_extension_can_start_an_installation_without_the_log_disk_cap_and_an_operator_can_set_one()
+ {
+    let server = TestServer::start_with_extension(TestExtension::without_log_disk_cap()).await;
+    let (mut browser, _) = set_up(&server).await;
+    let settings = browser.open(SETTINGS).await;
+    let (_, shown) = settings.form("Save disk limits");
+    assert_eq!(
+        (&shown["free_space_floor"][..], &shown["log_disk_cap"][..]),
+        ("0.5", "")
+    );
+    let health = open_self_health(&mut browser).await;
+    let disk = section(&health, "Disk");
+    assert!(
+        disk.ends_with("Log disk cap Off. Only age removes Logs."),
+        "{disk}"
+    );
+
+    // What the Operator saves holds, also after a restart.
+    let fields = [("free_space_floor", "0.5"), ("log_disk_cap", "2")];
+    browser.submit(&settings, "Save disk limits", &fields).await;
+    let server = server.stop().await.start().await;
+    let mut browser = browser.on(&server);
+    let (_, shown) = browser.open(SETTINGS).await.form("Save disk limits");
+    assert_eq!(shown["log_disk_cap"], "2");
 }
 
 #[tokio::test]

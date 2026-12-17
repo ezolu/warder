@@ -363,6 +363,55 @@ async fn an_operator_sees_who_uses_2fa_and_turns_it_off_and_the_password_is_stil
     assert_eq!(bo.post(&action, &sent_by_bo).await.status, 403);
 }
 
+/// Has the User with the id `operator` turn off the 2FA of Bo, as a job of the Extension does with no request: if the core
+/// finds them an Operator now. Returns whether it did.
+async fn turn_off_for(extension: &TestExtension, asker: i64) -> Option<bool> {
+    let turn_off = move |change: &Change<'_>| {
+        let bo = change.user_with_email("bo@example.com")?.unwrap().id;
+        let Some(operator) = change.operator(asker)? else {
+            return Ok(None);
+        };
+        assert_eq!(operator.user_id(), asker);
+        Ok::<_, Error>(Some(change.turn_off_two_factor(bo, &operator)?))
+    };
+    extension.core().write(turn_off).await.unwrap()
+}
+
+#[tokio::test]
+async fn a_job_turns_off_2fa_for_an_operator_whom_it_kept_and_who_is_one_still_also_after_a_restart()
+ {
+    let extension = TestExtension::of_many_whose_operators_use_2fa();
+    let server = TestServer::start_with_extension(extension.clone()).await;
+    let (acme, _) = create_acme_and_globex(&extension).await;
+    let amira = acme.user_id;
+    extension.name_operators(move |member| member.user_id == amira);
+    let (mut bo, _) = sign_in(&server, "bo@example.com").await;
+    set_up_2fa(&mut bo, &server).await;
+    let bo_id = {
+        let find =
+            |reading: &warder::extension::Reading<'_>| reading.user_with_email("bo@example.com");
+        extension.core().read(find).await.unwrap().unwrap().id
+    };
+
+    // Only those who are Operators now, as at a request: Amira has no 2FA, and Bo is none.
+    assert_eq!(turn_off_for(&extension, amira).await, None);
+    assert_eq!(turn_off_for(&extension, bo_id).await, None);
+    let (mut amira_browser, _) = sign_in(&server, "amira@example.com").await;
+    set_up_2fa(&mut amira_browser, &server).await;
+
+    let server = server.stop().await.start().await;
+    assert_eq!(turn_off_for(&extension, amira).await, Some(true));
+    assert_eq!(turn_off_for(&extension, amira).await, Some(false));
+    // Bo still signs in with his password, and needs no code.
+    sign_in(&server, "bo@example.com")
+        .await
+        .1
+        .shows("<h1>Dashboard</h1>");
+    // Once Amira is no Operator, nothing can act for her.
+    extension.name_operators(|_| false);
+    assert_eq!(turn_off_for(&extension, amira).await, None);
+}
+
 #[tokio::test]
 async fn a_mail_server_that_hangs_holds_up_none_of_its_pages() {
     let mut mail = MailServer::start();

@@ -206,6 +206,32 @@ async fn another_server_calls_an_extension_without_a_session_or_a_form_token() {
 }
 
 #[tokio::test]
+async fn an_extension_is_told_the_address_of_the_client_and_behind_a_proxy_the_one_it_names() {
+    let server = TestServer::start_with_extension(TestExtension::new()).await;
+    let client = reqwest::Client::new();
+    let ask = |forwarded: Option<&'static str>| {
+        let mut page = client.get(server.url("/client"));
+        let mut call = client.post(server.url("/hooks/client"));
+        if let Some(forwarded) = forwarded {
+            page = page.header("x-forwarded-for", forwarded);
+            call = call.header("x-forwarded-for", forwarded);
+        }
+        async move {
+            let page = page.send().await.unwrap().text().await.unwrap();
+            let call = call.send().await.unwrap().text().await.unwrap();
+            assert_eq!(page, call, "{forwarded:?}");
+            page
+        }
+    };
+    // The test connects from this computer, as a proxy in front would.
+    assert_eq!(ask(None).await, "127.0.0.1");
+    // The proxy adds the address it was called from at the end; what comes before, anyone could have sent.
+    assert_eq!(ask(Some("198.51.100.1, 203.0.113.7")).await, "203.0.113.7");
+    assert_eq!(ask(Some("2001:db8::7")).await, "2001:db8::7");
+    assert_eq!(ask(Some("203.0.113.7, not an address")).await, "127.0.0.1");
+}
+
+#[tokio::test]
 async fn forms_on_an_extensions_pages_lead_to_the_sites_that_it_lists() {
     let server = TestServer::start_with_extension(TestExtension::new()).await;
     let (mut amira, dashboard) = set_up(&server).await;

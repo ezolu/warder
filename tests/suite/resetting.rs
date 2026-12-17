@@ -7,7 +7,7 @@ use crate::support::{
     get,
     mail::{self, Email, Encryption, MailServer, SIGNS_IN},
     people::{PASSWORD, accept, set_up, set_up_in},
-    process::{Exited, WarderProcess, command},
+    process::{Exited, WARDER, WarderProcess, command},
     sdk::{Sdk, event_id, open_until_it_shows},
     server::TestServer,
     soon,
@@ -335,7 +335,7 @@ async fn set_up_process(data_dir: &std::path::Path, mail: &MailServer) -> Warder
         .map(|(name, value)| (*name, value.as_str()))
         .collect();
     settings.push(("SSL_CERT_FILE", certificate.to_str().unwrap()));
-    let warder = WarderProcess::start_with(data_dir, &settings);
+    let warder = WARDER.start_with(data_dir, &settings);
     set_up_in(Browser::at(warder.url(""), warder.url("")), "").await;
     warder
 }
@@ -440,10 +440,10 @@ async fn settings_for_email_that_cannot_work_are_refused_at_the_start() {
         ("MAILER_FROM_ADDRESS", "Warder <warder@example.com>"),
     ];
     let directory = tempfile::tempdir().unwrap();
-    WarderProcess::start_with(directory.path(), &right).stop();
+    WARDER.start_with(directory.path(), &right).stop();
     // As ONCE passes those that nobody filled in.
     let empty = right.map(|(name, _)| (name, ""));
-    let warder = WarderProcess::start_with(directory.path(), &empty);
+    let warder = WARDER.start_with(directory.path(), &empty);
     assert_eq!(get(warder.url("/up")).await.status(), 200);
     warder.stop();
 
@@ -472,7 +472,7 @@ async fn settings_for_email_that_cannot_work_are_refused_at_the_start() {
         ),
     ] {
         let settings = [&right[..], &[(name, value)]].concat();
-        let exited = WarderProcess::start_refused(directory.path(), &settings);
+        let exited = WARDER.start_refused(directory.path(), &settings);
         assert!(!exited.status.success(), "{name}={value}");
         let error = exited.log.last().unwrap()["fields"]["error"].to_string();
         assert!(error.contains(said), "{name}={value}: {error}");

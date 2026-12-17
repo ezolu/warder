@@ -2496,6 +2496,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "warder",
  "x509-parser",
  "zstd",
 ]

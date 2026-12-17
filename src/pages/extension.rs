@@ -24,6 +24,7 @@ use super::{
     visit::{Area, Visit, start_session},
 };
 use crate::{
+    client::Client,
     extension::{
         Core, Extension, Organisations,
         pages::{self, Frame, Page, Pages, Replying, Sites},
@@ -82,7 +83,12 @@ impl Added {
             sites: Vec::new(),
             policy: HeaderValue::from_static(CONTENT_SECURITY_POLICY),
             core: None,
-            places: Filling::new(Arc::new(crate::extension::NoExtension), Vec::new(), None),
+            places: Filling::new(
+                Arc::new(crate::extension::NoExtension),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
             without_any: None,
         }
     }
@@ -108,6 +114,7 @@ impl Added {
             Organisations::One => None,
             Organisations::Many { without_any } => Some(without_any),
         };
+        let places = Filling::new(extension, sites.links, pages.pages.clone(), own_icons);
         Self {
             pages: pages.pages,
             stylesheet: pages
@@ -117,7 +124,7 @@ impl Added {
             sites: sites.forms,
             policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
             core: Some(core),
-            places: Filling::new(extension, sites.links, own_icons),
+            places,
             without_any,
         }
     }
@@ -209,6 +216,10 @@ impl Added {
         let user = visit.session.as_ref().filter(|_| !must_set_up_2fa);
         let user = user.map(|session| session.user.clone());
         let core = self.core.clone().expect("a server with pages has the core");
+        let Some(&Client(client)) = parts.extensions.get::<Client>() else {
+            tracing::error!("a request without the address of its client");
+            return Failure::Internal.into_response();
+        };
         let is_operator = match visit.area {
             Area::Outside => visit.is_operator,
             Area::One | Area::Organisation => {
@@ -237,6 +248,7 @@ impl Added {
             fields,
             body: body.to_vec(),
             headers: parts.headers.clone(),
+            client,
             signed_in: visit.session.is_some() && !must_set_up_2fa,
             is_operator,
             user: user.clone(),

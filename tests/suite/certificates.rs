@@ -22,7 +22,7 @@ use crate::support::{
     browser::Browser,
     get,
     people::set_up_in,
-    process::WarderProcess,
+    process::{WARDER, WarderProcess},
     sdk::{Sdk, create_project, dsn, event_id, open_until_it_shows},
     server::TestServer,
     soon,
@@ -115,7 +115,7 @@ async fn warder_stops_cleanly_while_it_has_no_certificate() {
         ("REDIRECT_LISTEN_ADDR", "127.0.0.1:0"),
         ("ACME_DIRECTORY", "https://127.0.0.1:1/directory"),
     ];
-    let warder = WarderProcess::start_with(data_dir.path(), &settings);
+    let warder = WARDER.start_with(data_dir.path(), &settings);
     let answer = get(format!("http://{}/up", warder.plain_address())).await;
     assert_eq!(
         answer.headers()["location"],
@@ -144,7 +144,7 @@ async fn what_keeps_warder_from_serving_tls_stops_the_start_and_says_what_to_do(
             ("REDIRECT_LISTEN_ADDR", redirect),
             ("ACME_DIRECTORY", "https://127.0.0.1:1/directory"),
         ];
-        let refused = WarderProcess::start_refused(data_dir.path(), &settings);
+        let refused = WARDER.start_refused(data_dir.path(), &settings);
         assert_eq!(refused.status.code(), Some(1), "{settings:?}");
         let error = refused.log.last().unwrap()["fields"]["error"].to_string();
         assert!(error.contains("LISTEN_ADDR"), "{error}");
@@ -162,7 +162,7 @@ fn start(data_dir: &Path, authority: &Authority) -> WarderProcess {
         ("ACME_DIRECTORY", &authority.directory()),
         ("SSL_CERT_FILE", trusted.to_str().unwrap()),
     ];
-    let warder = WarderProcess::start_with(data_dir, &settings);
+    let warder = WARDER.start_with(data_dir, &settings);
     authority.lead_to(warder.plain_address().parse().unwrap());
     warder
 }

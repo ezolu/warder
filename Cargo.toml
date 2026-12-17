@@ -25,6 +25,11 @@ miniz_oxide = { opt-level = 3 }
 # And Logs, which are compressed one by one.
 zstd-sys = { opt-level = 3 }
 
+[features]
+# What tests need to run the real server, for the core's own tests and for those of a binary built on it
+# (`src/testing/`). A normal build has none of it.
+testing = ["dep:mail-parser", "dep:reqwest", "dep:tempfile", "rustix/process", "tokio/process"]
+
 [dependencies]
 argon2 = "0.6.0"
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"] }
@@ -60,8 +65,14 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 url = "2.5.9"
 x509-parser = { version = "0.18.1", default-features = false }
 zstd = { version = "0.13.6", default-features = false, features = ["zdict_builder"] }
+# Only for the feature `testing`.
+mail-parser = { version = "1.0.4", default-features = false, optional = true }
+reqwest = { version = "0.13.5", default-features = false, optional = true }
+tempfile = { version = "3.27.0", optional = true }
 
 [dev-dependencies]
+# The core's own tests use what it exports for tests.
+warder = { path = ".", features = ["testing"] }
 mail-parser = { version = "1.0.4", default-features = false }
 pem = "4.0.0"
 reqwest = { version = "0.13.5", default-features = false }

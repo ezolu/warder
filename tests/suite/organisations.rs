@@ -4,9 +4,13 @@
 use std::time::Duration;
 
 use serde_json::json;
-use warder::extension::{Created, Message, Owner};
+use warder::{
+    extension::{Created, Message, Owner, organisation_name},
+    storage::Error,
+};
 
 use crate::support::{
+    authenticator::set_up_2fa,
     browser::Browser,
     extension::TestExtension,
     get,
@@ -36,6 +40,58 @@ async fn two_organisations() -> (TestServer, Created, Created) {
     let owner = new_owner("Bo Lind", "bo@example.com");
     let globex = core.create_organisation("Globex", owner).await.unwrap();
     (server, acme, globex)
+}
+
+#[tokio::test]
+async fn an_extension_checks_the_name_of_an_organisation_by_the_rule_that_creating_one_follows() {
+    let extension = TestExtension::of_many();
+    let _server = TestServer::start_with_extension(extension.clone()).await;
+    let core = extension.core();
+    let owner = new_owner("Amira Khan", "amira@example.com");
+    let acme = core.create_organisation("Acme", owner).await.unwrap();
+
+    let refused = [
+        (
+            "",
+            "the name of the Organisation cannot be used: Enter a name.",
+        ),
+        (
+            "   ",
+            "the name of the Organisation cannot be used: Enter a name.",
+        ),
+        (
+            &"x".repeat(101),
+            "the name of the Organisation cannot be used: Use at most 100 characters.",
+        ),
+        (
+            "Acme\nSons",
+            "the name of the Organisation cannot be used: Use only ordinary characters.",
+        ),
+    ];
+    for (name, problem) in refused {
+        let checked = organisation_name(name).unwrap_err();
+        assert_eq!(checked.to_string(), problem, "{name:?}");
+        let created = core
+            .create_organisation(name, Owner::User(acme.user_id))
+            .await;
+        assert_eq!(created.unwrap_err().to_string(), problem, "{name:?}");
+    }
+
+    // A name that another Organisation has is no problem, and it is stored as checked.
+    let names = [("  Acme  ", "Acme"), (&"é".repeat(100), &"é".repeat(100))];
+    for (name, stored) in names {
+        assert_eq!(organisation_name(name).unwrap(), stored);
+        let created = core
+            .create_organisation(name, Owner::User(acme.user_id))
+            .await
+            .unwrap();
+        let id = created.organisation_id;
+        let found = core
+            .read(move |reading| Ok::<_, Error>(reading.organisation(id)?.unwrap().name))
+            .await
+            .unwrap();
+        assert_eq!(found, stored);
+    }
 }
 
 #[tokio::test]
@@ -402,4 +458,45 @@ async fn check_links(
         }
     }
     email
+}
+
+#[tokio::test]
+async fn an_extension_can_have_only_those_who_use_2fa_be_operators_as_they_are_at_each_request() {
+    let extension = TestExtension::of_many_whose_operators_use_2fa();
+    let server = TestServer::start_with_extension(extension.clone()).await;
+    let core = extension.core();
+    let owner = new_owner("Amira Khan", "amira@example.com");
+    let acme = core.create_organisation("Acme", owner).await.unwrap();
+    let amira_id = acme.user_id;
+    extension.name_operators(move |member| member.user_id == amira_id);
+    let (mut amira, _) = sign_in(&server, "amira@example.com").await;
+    let account = "/account";
+    let is_operator = async |amira: &mut Browser| {
+        let pages = [
+            "/organisation/self-health",
+            "/organisation/settings",
+            "/installation/people",
+        ];
+        let mut statuses = Vec::new();
+        for page in pages {
+            statuses.push(amira.open(page).await.status);
+        }
+        let opens = statuses.iter().all(|it| *it == 200);
+        assert!(
+            opens || statuses.iter().all(|it| *it == 403),
+            "{statuses:?}"
+        );
+        let link = amira.open(account).await.link_in_rail("Operator area");
+        assert_eq!(link.is_some(), opens);
+        opens
+    };
+    assert!(!is_operator(&mut amira).await);
+
+    let (app, _) = set_up_2fa(&mut amira, &server).await;
+    assert!(is_operator(&mut amira).await);
+
+    let page = amira.open(account).await;
+    let fields = [("password", PASSWORD), ("code", &*app.next_code(&server))];
+    amira.submit(&page, "Turn off 2FA", &fields).await;
+    assert!(!is_operator(&mut amira).await);
 }

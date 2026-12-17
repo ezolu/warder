@@ -68,6 +68,8 @@ pub struct Drawn {
     pub is_here: bool,
     /// Empty where there is none.
     pub icon: Markup,
+    /// Whether it is a button, which sends a form to `href`.
+    pub is_button: bool,
 }
 
 impl Filled {
@@ -89,15 +91,23 @@ pub struct Filling {
     extension: Arc<dyn Extension>,
     /// The origins of the sites that links may lead to.
     sites: Vec<String>,
+    /// Its pages, whose forms its buttons may send.
+    pages: Vec<pages::Page>,
     /// The file of its own icons, if it has one.
     own_icons: Option<Link>,
 }
 
 impl Filling {
-    pub fn new(extension: Arc<dyn Extension>, sites: Vec<String>, own_icons: Option<Link>) -> Self {
+    pub fn new(
+        extension: Arc<dyn Extension>,
+        sites: Vec<String>,
+        pages: Vec<pages::Page>,
+        own_icons: Option<Link>,
+    ) -> Self {
         Self {
             extension,
             sites,
+            pages,
             own_icons,
         }
     }
@@ -191,13 +201,13 @@ impl Checking<'_> {
     fn check(&self, places: Places) -> Filled {
         let menu = places.menu.and_then(|menu| {
             let label = self.label(menu.label, "menu")?;
-            let items = self.items(menu.items, "menu");
+            let items = self.items_or_buttons(menu.items, "menu");
             Some(FilledMenu { label, items })
         });
         let banner = places.banner.and_then(|banner| {
             let text = self.label(banner.text, "banner")?;
             let link = match banner.link {
-                Some(link) => Some(self.item(link, "banner")?),
+                Some(link) => Some(self.item(link, "banner", false)?),
                 None => None,
             };
             Some(FilledBanner {
@@ -210,7 +220,7 @@ impl Checking<'_> {
             let place = "page of a Closed Organisation";
             let text = self.label(closed.text, place)?;
             let link = match closed.link {
-                Some(link) => Some(self.item(link, place)?),
+                Some(link) => Some(self.item(link, place, false)?),
                 None => None,
             };
             Some(FilledText { text, link })
@@ -221,20 +231,49 @@ impl Checking<'_> {
             closed_organisation,
             organisation_tabs: self.items(places.organisation_tabs, "tabs"),
             operator_tabs: self.items(places.operator_tabs, "tabs"),
-            account_links: self.items(places.account_links, "account menu"),
+            account_links: self.items_or_buttons(places.account_links, "account menu"),
             sign_in_links: self.items(places.sign_in_links, "sign-in page"),
         }
     }
 
+    /// The links of a place that has no buttons.
     fn items(&self, items: Vec<Item>, place: &'static str) -> Vec<Drawn> {
-        items
+        let drawn = items
             .into_iter()
-            .filter_map(|it| self.item(it, place))
-            .collect()
+            .filter_map(|it| self.item(it, place, false));
+        drawn.collect()
     }
 
-    /// `item`, or `None` if it may not be drawn.
-    fn item(&self, item: Item, place: &'static str) -> Option<Drawn> {
+    /// The links and buttons of a menu.
+    fn items_or_buttons(&self, items: Vec<Item>, place: &'static str) -> Vec<Drawn> {
+        let drawn = items
+            .into_iter()
+            .filter_map(|it| self.item(it, place, true));
+        drawn.collect()
+    }
+
+    /// `item`, or `None` if it may not be drawn: a button only where the place `takes_buttons`, and only to one of the
+    /// Extension's own forms. It sends a form, which the core's pages let go only to Warder.
+    fn item(&self, item: Item, place: &'static str, takes_buttons: bool) -> Option<Drawn> {
+        let is_button = item.is_button;
+        if is_button && (!takes_buttons || matches!(item.to, To::Site(_))) {
+            tracing::error!(
+                place,
+                "the Extension gave a button that may not be drawn there, which was left out"
+            );
+            return None;
+        }
+        let takes_form = |address: &str| pages::takes_form_at(&self.filling.pages, address);
+        if let (true, To::InOrganisation(address) | To::OfInstallation(address)) =
+            (is_button, &item.to)
+            && !takes_form(address)
+        {
+            tracing::error!(
+                place,
+                "the Extension gave a button to an address where it takes no form, which was left out"
+            );
+            return None;
+        }
         let label = self.label(item.label, place)?;
         let (href, is_here) = match item.to {
             To::InOrganisation(address) | To::OfInstallation(address)
@@ -253,11 +292,17 @@ impl Checking<'_> {
                     None if self.links.holds_many() => return None,
                     None => self.links.of_installation(&address),
                 };
-                (link.to_string(), path_of(&address) == self.here)
+                (
+                    link.to_string(),
+                    !is_button && path_of(&address) == self.here,
+                )
             }
             To::OfInstallation(address) => {
                 let link = self.links.of_installation(&address);
-                (link.to_string(), path_of(&address) == self.here)
+                (
+                    link.to_string(),
+                    !is_button && path_of(&address) == self.here,
+                )
             }
             To::Site(address) => match pages::origin_of(&address) {
                 Some((url, origin)) if self.filling.sites.contains(&origin) => {
@@ -292,6 +337,7 @@ impl Checking<'_> {
             href,
             is_here,
             icon,
+            is_button,
         })
     }
 

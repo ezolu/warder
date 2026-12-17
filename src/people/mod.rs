@@ -274,13 +274,15 @@ impl People {
     }
 
     /// Whether `member` is an Operator, who runs the installation (ADR 0018). Everything that is the Operator's asks this,
-    /// and nothing else, so that an Extension can answer it. In Warder's own binary, every Owner is one.
+    /// and nothing else, so that an Extension can answer it. In Warder's own binary, every Owner is one. Where the
+    /// Extension says that Operators use 2FA, one who does not, as the request found them, is none.
     pub fn is_operator(&self, member: &Member) -> bool {
-        self.extension.is_operator(&extension::Member {
+        let asked = extension::Member {
             user_id: member.user.id,
             organisation_id: member.organisation.id,
             role: member.role,
-        })
+        };
+        is_operator(self.extension.as_ref(), &asked, member.user.uses_2fa)
     }
 
     /// Whether the installation holds many Organisations (ADR 0017).
@@ -602,4 +604,17 @@ fn password_problem(password: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// Whether `member`, who uses 2FA if `uses_2fa`, is an Operator, as `extension` says. [`People::is_operator`] asks it, and
+/// so does an Extension's job, which has no request, for one it kept.
+pub(crate) fn is_operator(
+    extension: &dyn Extension,
+    member: &extension::Member,
+    uses_2fa: bool,
+) -> bool {
+    if extension.operators_use_two_factor() && !uses_2fa {
+        return false;
+    }
+    extension.is_operator(member)
 }

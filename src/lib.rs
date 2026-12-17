@@ -3,6 +3,7 @@
 
 mod backups;
 pub mod cli;
+mod client;
 mod clock;
 mod commands;
 mod cron_monitors;
@@ -25,10 +26,13 @@ mod projects;
 mod room;
 mod server;
 pub mod storage;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod tls;
 mod usage;
 
 pub use backups::Settings as BackupSettings;
+pub use client::{InvalidTrustedProxies, TrustedProxies};
 pub use clock::{Clock, ManualClock};
 pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};

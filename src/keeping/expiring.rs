@@ -1,10 +1,11 @@
 //! Deletes what is older than its Retention period, and the oldest days of Logs while they are over the Log disk cap.
 //!
 //! One task, [`Expiring`], does it. It sleeps until the first thing that is stored expires, at the start of a UTC day,
-//! and is woken when something is stored that expires sooner, or the settings change. With nothing stored, it has no
-//! timer. Rows go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of
-//! Events go before their payloads, which a page can do without; a file of Logs goes before its counts, as
-//! [`hourly::forget`] says. Each step can be done again, so after a crash the next start carries on.
+//! or until an answer of the Extension about limits no longer holds, and is woken when something is stored that expires
+//! sooner, the settings change, or the Extension says that its limits changed. With none of these, it has no timer. Rows
+//! go in transactions of at most [`BATCH`], between which the writer saves what ingest accepts. The rows of Events go
+//! before their payloads, which a page can do without; a file of Logs goes before its counts, as [`hourly::forget`] says.
+//! Each step can be done again, so after a crash the next start carries on.
 //!
 //! What a Project owns either expires with Events or Logs, or stays: a new table with what a Project owns needs a place
 //! in [`EXPIRES`] or [`STAYS`], and a test reads the schema to see that it has one.
@@ -38,6 +39,9 @@ const RETRY: Duration = Duration::from_secs(60);
 
 /// For how many Organisations an Extension is asked for limits at once.
 const ASKED_AT_ONCE: usize = 16;
+
+/// The least time between two runs that answers' `valid_until` ask for, however soon they say.
+const LEAST_BETWEEN_ASKING: Duration = Duration::from_secs(60);
 
 /// A Project, as expiry sees it.
 #[derive(Clone, Copy)]
@@ -270,7 +274,22 @@ impl Keeping {
         let of_logs = log_days
             .filter_map(|file| Some(expires(file.day, periods_of(file.project_id)?.log_days)));
         let of_taken = taken.map(|day| expires(day, usage::DAYS_OF_HOURS));
-        let next = of_events.chain(of_logs).chain(of_taken).min();
+        // When an answer of the Extension changes, it is asked again.
+        let changes = limits
+            .values()
+            .flatten()
+            .filter_map(|limits| limits.valid_until);
+        let change = changes.filter(|at| *at > now).min();
+        // A minute after the last run for a `valid_until`, if that has come: an answer that holds only a moment each
+        // time cannot have expiry run again and again.
+        let mut asked_again_at = lock(&self.0.asked_again_at);
+        let change = match *asked_again_at {
+            Some(last) if last <= now => change.map(|at| at.max(last + LEAST_BETWEEN_ASKING)),
+            _ => change,
+        };
+        *asked_again_at = change;
+        drop(asked_again_at);
+        let next = of_events.chain(of_logs).chain(of_taken).chain(change).min();
         // Those that were skipped, as soon as it is tried again.
         let is_skipped = limits.values().any(Option::is_none);
         Ok(match is_skipped {

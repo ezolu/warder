@@ -6,7 +6,7 @@ use reqwest::Client;
 use crate::support::{
     browser::Browser,
     people::set_up_in,
-    process::WarderProcess,
+    process::WARDER,
     sdk::{create_project, open_until_it_shows},
 };
 
@@ -20,14 +20,14 @@ async fn answers(url: String) -> bool {
 #[tokio::test]
 async fn the_running_server_hands_over_and_takes_it_back_if_the_new_one_stops_first() {
     let data_dir = tempfile::tempdir().unwrap();
-    let mut old = WarderProcess::start_with(data_dir.path(), &TAKE_OVER);
+    let mut old = WARDER.start_with(data_dir.path(), &TAKE_OVER);
     let browser = Browser::at(old.url(""), old.url(""));
     let (mut browser, _) = set_up_in(browser, "").await;
     create_project(&mut browser, "Checkout").await;
     let was_at = old.url("/up");
 
     // It starts only once the old one has handed over, which then takes no requests.
-    let new = WarderProcess::start_with(data_dir.path(), &TAKE_OVER);
+    let new = WARDER.start_with(data_dir.path(), &TAKE_OVER);
     old.until_logged("handed over");
     assert!(!answers(was_at).await);
     let mut on_new = browser.moved_to(new.url(""), new.url(""));
@@ -48,8 +48,8 @@ async fn the_running_server_hands_over_and_takes_it_back_if_the_new_one_stops_fi
 #[tokio::test]
 async fn a_server_that_handed_over_stops_when_asked_while_it_waits() {
     let data_dir = tempfile::tempdir().unwrap();
-    let mut old = WarderProcess::start_with(data_dir.path(), &TAKE_OVER);
-    let new = WarderProcess::start_with(data_dir.path(), &TAKE_OVER);
+    let mut old = WARDER.start_with(data_dir.path(), &TAKE_OVER);
+    let new = WARDER.start_with(data_dir.path(), &TAKE_OVER);
     old.until_logged("handed over");
 
     let exited = old.stop();

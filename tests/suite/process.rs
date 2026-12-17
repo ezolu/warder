@@ -19,7 +19,7 @@ use crate::support::{
     generated::{Random, shop_log},
     get,
     people::set_up_in,
-    process::WarderProcess,
+    process::{WARDER, WarderProcess},
     sdk::{Sdk, create_project, envelope, event_id, log, open_until_it_shows},
     soon,
 };
@@ -37,7 +37,7 @@ async fn the_server_starts_on_an_empty_directory_answers_up_and_stops_cleanly() 
     let parent = tempfile::tempdir().unwrap();
     let data_dir = parent.path().join("not/there/yet");
 
-    let warder = WarderProcess::start(&data_dir);
+    let warder = WARDER.start(&data_dir);
     assert_eq!(get(warder.url("/up")).await.status(), 200);
 
     let exited = warder.stop();
@@ -49,10 +49,10 @@ async fn the_server_starts_on_an_empty_directory_answers_up_and_stops_cleanly() 
 async fn the_server_starts_again_on_the_same_directory_and_migrates_it_once() {
     let data_dir = tempfile::tempdir().unwrap();
 
-    let first = WarderProcess::start(data_dir.path()).stop();
+    let first = WARDER.start(data_dir.path()).stop();
     assert!(first.logged("migrated") > 0, "{:#?}", first.log);
 
-    let again = WarderProcess::start(data_dir.path());
+    let again = WARDER.start(data_dir.path());
     assert_eq!(get(again.url("/up")).await.status(), 200);
     let again = again.stop();
     assert!(again.status.success(), "{}", again.status);
@@ -63,11 +63,11 @@ async fn the_server_starts_again_on_the_same_directory_and_migrates_it_once() {
 async fn the_server_starts_again_after_it_was_killed() {
     let data_dir = tempfile::tempdir().unwrap();
 
-    let killed = WarderProcess::start(data_dir.path()).kill();
+    let killed = WARDER.start(data_dir.path()).kill();
     assert!(!killed.status.success());
     assert_eq!(killed.logged("stopped"), 0);
 
-    let again = WarderProcess::start(data_dir.path());
+    let again = WARDER.start(data_dir.path());
     assert_eq!(get(again.url("/up")).await.status(), 200);
     assert_eq!(again.stop().logged("migrated"), 0);
 }
@@ -75,7 +75,7 @@ async fn the_server_starts_again_after_it_was_killed() {
 #[tokio::test]
 async fn events_that_were_answered_are_there_once_after_it_was_killed() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (browser, sdk) = set_up(&warder).await;
     for number in 0..20 {
         let event = json!({ "message": format!("It broke {number} times") });
@@ -83,7 +83,7 @@ async fn events_that_were_answered_are_there_once_after_it_was_killed() {
     }
     warder.kill();
 
-    let again = WarderProcess::start(data_dir.path());
+    let again = WARDER.start(data_dir.path());
     let cookies = browser.cookies;
     let mut browser = Browser::at(again.url(""), again.url(""));
     browser.cookies = cookies;
@@ -95,7 +95,7 @@ async fn events_that_were_answered_are_there_once_after_it_was_killed() {
 #[tokio::test]
 async fn logs_that_were_answered_are_there_once_after_it_was_killed() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (mut browser, sdk) = set_up(&warder).await;
     let batch = |number: usize| [log(0.0, &format!("Paid {number}"))];
     // Some were processed by then, some not, and one of them perhaps half.
@@ -105,7 +105,7 @@ async fn logs_that_were_answered_are_there_once_after_it_was_killed() {
     open_until_it_shows(&mut browser, "/logs", "Paid").await;
     warder.kill();
 
-    let again = WarderProcess::start(data_dir.path());
+    let again = WARDER.start(data_dir.path());
     let cookies = browser.cookies;
     let mut browser = Browser::at(again.url(""), again.url(""));
     browser.cookies = cookies;
@@ -122,7 +122,7 @@ async fn logs_that_were_answered_are_there_once_after_it_was_killed() {
 #[tokio::test]
 async fn logs_of_many_projects_and_days_take_little_memory_and_few_open_files() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (mut browser, first) = set_up(&warder).await;
     let mut sdks = vec![first];
     for number in 2..=40 {
@@ -182,9 +182,9 @@ async fn logs_of_many_projects_and_days_take_little_memory_and_few_open_files() 
 #[tokio::test]
 async fn a_second_server_refuses_a_directory_in_use() {
     let data_dir = tempfile::tempdir().unwrap();
-    let first = WarderProcess::start(data_dir.path());
+    let first = WARDER.start(data_dir.path());
 
-    let second = WarderProcess::start_refused(data_dir.path(), &[]);
+    let second = WARDER.start_refused(data_dir.path(), &[]);
     assert_eq!(second.status.code(), Some(1));
     let error = second.log.last().unwrap()["fields"]["error"].as_str();
     assert!(error.unwrap().contains("in use"), "{error:?}");
@@ -196,7 +196,7 @@ async fn a_second_server_refuses_a_directory_in_use() {
 async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
     let data_dir = tempfile::tempdir().unwrap();
     let base_url = [("BASE_URL", "https://example.com/warder/")];
-    let warder = WarderProcess::start_with(data_dir.path(), &base_url);
+    let warder = WARDER.start_with(data_dir.path(), &base_url);
     let dashboard = get(warder.url("/warder/")).await;
     assert_eq!(dashboard.headers()["location"], "/warder/sign-in");
     warder.stop();
@@ -208,7 +208,7 @@ async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
         "https://example.com/?a=b",
         "https://example.com//warder",
     ] {
-        let refused = WarderProcess::start_refused(data_dir.path(), &[("BASE_URL", wrong)]);
+        let refused = WARDER.start_refused(data_dir.path(), &[("BASE_URL", wrong)]);
         assert_eq!(refused.status.code(), Some(2), "{wrong}");
     }
 }
@@ -217,7 +217,7 @@ async fn the_base_url_is_a_setting_and_a_wrong_one_is_refused() {
 #[tokio::test]
 async fn what_is_not_stored_takes_no_memory_however_much_arrives_at_once() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (mut browser, sdk) = set_up(&warder).await;
     let key = sdk.dsn.username();
     let attachment = "a".repeat(18 * 1024 * 1024);
@@ -273,7 +273,7 @@ async fn what_is_not_stored_takes_no_memory_however_much_arrives_at_once() {
 #[tokio::test]
 async fn a_project_that_floods_warder_costs_the_others_nothing() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (mut browser, noisy) = set_up(&warder).await;
     let mut quiet = Vec::new();
     for _ in 0..3 {
@@ -334,7 +334,7 @@ async fn a_project_that_floods_warder_costs_the_others_nothing() {
 #[tokio::test]
 async fn an_idle_server_with_cron_monitors_and_channels_does_not_wake_and_writes_nothing() {
     let data_dir = tempfile::tempdir().unwrap();
-    let warder = WarderProcess::start(data_dir.path());
+    let warder = WARDER.start(data_dir.path());
     let (mut browser, sdk) = set_up(&warder).await;
     let event = json!({ "message": "It broke" });
     sdk.capture(&event_id(1), &event).await;

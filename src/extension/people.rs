@@ -100,10 +100,18 @@ pub struct Browser(pub(crate) Token);
 /// nothing.
 pub struct SignIn(pub(crate) Token);
 
-/// That an Operator asked (ADR 0018), as only [`super::Request::operator`] tells it.
+/// That an Operator asked (ADR 0018), as only [`super::Request::operator`] tells it at a request, and
+/// [`super::Change::operator`] later, of a User who is one still.
 #[derive(Clone, Copy, Debug)]
 pub struct Operator {
     pub(crate) user_id: i64,
+}
+
+impl Operator {
+    /// The id of their User, to keep with what they asked, so that [`super::Change::operator`] can find them again.
+    pub fn user_id(&self) -> i64 {
+        self.user_id
+    }
 }
 
 /// Why an Invitation was not accepted.

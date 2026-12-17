@@ -51,6 +51,8 @@ pub enum LimitsRule {
     Unreadable,
     /// Nothing, ever.
     Hang,
+    /// These, valid for this long from the moment they are asked.
+    HoldFor(Limits, SignedDuration),
 }
 
 /// What it answers when it is asked what to put into the places of a page.
@@ -94,6 +96,10 @@ pub struct TestExtension {
     /// What it was asked to fill the places for, in order.
     viewed: Arc<watch::Sender<Vec<Viewing>>>,
     organisations: Organisations,
+    log_disk_cap: bool,
+    operators_use_2fa: bool,
+    /// Whom it emails, in the Purge's transaction, that a Project is purged.
+    emails_when_purged: Option<&'static str>,
 }
 
 impl TestExtension {
@@ -114,7 +120,31 @@ impl TestExtension {
             places: Mutex::new(PlacesRule::AreNow(Places::default())),
             viewed: Arc::default(),
             organisations: Organisations::One,
+            log_disk_cap: true,
+            operators_use_2fa: false,
+            emails_when_purged: None,
         })
+    }
+
+    /// One whose installation starts without the Log disk cap.
+    pub fn without_log_disk_cap() -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.log_disk_cap = false;
+        Arc::new(extension)
+    }
+
+    /// One that emails `to` in the Purge's transaction that a Project is purged.
+    pub fn emailing_when_purged(to: &'static str) -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::new()).unwrap();
+        extension.emails_when_purged = Some(to);
+        Arc::new(extension)
+    }
+
+    /// One that holds many Organisations, whose Operators have to use 2FA.
+    pub fn of_many_whose_operators_use_2fa() -> Arc<Self> {
+        let mut extension = Arc::into_inner(Self::of_many()).unwrap();
+        extension.operators_use_2fa = true;
+        Arc::new(extension)
     }
 
     /// One that holds many Organisations, and sends a User who belongs to none to its page `/welcome`.
@@ -223,6 +253,14 @@ impl Extension for TestExtension {
         self.organisations
     }
 
+    fn starts_with_log_disk_cap(&self) -> bool {
+        self.log_disk_cap
+    }
+
+    fn operators_use_two_factor(&self) -> bool {
+        self.operators_use_2fa
+    }
+
     fn ready(&self) -> Ready {
         match lock(&self.ready).take() {
             Some(is_ready) => Ready::when(async {
@@ -251,6 +289,7 @@ impl Extension for TestExtension {
     fn limits(&self, organisation_id: i64) -> LimitsAnswer {
         let rule = *lock(&self.limits);
         let asked = self.limits_asked.clone();
+        let now = lock(&self.core).as_ref().map(|core| core.clock().now());
         // Counted once the core waits for the answer.
         LimitsAnswer::when(async move {
             asked.send_modify(|asked| asked.push(organisation_id));
@@ -261,6 +300,10 @@ impl Extension for TestExtension {
                 }
                 LimitsRule::Unreadable => Err(Unreadable),
                 LimitsRule::Hang => std::future::pending().await,
+                LimitsRule::HoldFor(limits, held) => Ok(Limits {
+                    valid_until: now.map(|now| now + held),
+                    ..limits
+                }),
             }
         })
     }
@@ -318,6 +361,14 @@ impl Extension for TestExtension {
             [project],
         )?;
         change.execute("DELETE FROM test_notes WHERE project_id = ?1", [project])?;
+        if let Some(to) = self.emails_when_purged {
+            let email = Email {
+                to: to.to_owned(),
+                subject: format!("Project {project} is purged"),
+                text: "Nothing is left of it.\n".to_owned(),
+            };
+            assert!(change.send_email(Of::User, email)?, "no mail server");
+        }
         Ok(())
     }
 }
@@ -339,6 +390,8 @@ pub fn every_place() -> Places {
                 Item::new("Plans", To::OfInstallation("/plans".to_owned()))
                     .with_icon(Icon::Core("folder".to_owned())),
                 Item::new("Billing", to_billing()).with_icon(Icon::Own("receipt".to_owned())),
+                Item::button("Pay now", To::InOrganisation("/billing/pay".to_owned()))
+                    .with_icon(Icon::Own("receipt".to_owned())),
             ],
         }),
         banner: Some(Banner {
@@ -501,6 +554,16 @@ fn pages(pay_site: &str, calls: Arc<Mutex<Vec<(bool, String)>>>) -> Pages {
                     text: "Two plans.",
                 };
                 Reply::signed_in("Plans of the installation", middle.render().unwrap())
+            },
+        )
+        .get("/client", Access::Anyone, async |request: Request| {
+            Reply::plain(200, "text/plain", request.client_address().to_string())
+        })
+        .post(
+            "/hooks/client",
+            Access::OutsideCall,
+            async |request: Request| {
+                Reply::plain(200, "text/plain", request.client_address().to_string())
             },
         )
         .post(

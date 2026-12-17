@@ -41,8 +41,8 @@
 {%- if visit.area != Area::One && visit.is_operator %}
 <a href="{{ visit.links.of_installation(SELF_HEALTH) }}">{{ visit.icon("settings") }}Operator area</a>
 {%- endif %}
-{%- for link in visit.places().account_links %}
-<a href="{{ link.href }}"{% if link.is_here %} aria-current="page"{% endif %}>{{ link.icon }}{{ link.label }}</a>
+{%- for item in visit.places().account_links %}
+{%- include "partials/place_item.html" %}
 {%- endfor %}
 <form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}

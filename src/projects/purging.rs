@@ -22,7 +22,11 @@ use rusqlite::{OptionalExtension, Transaction};
 use tokio::{sync::oneshot, task::JoinHandle};
 
 use super::Projects;
-use crate::{extension::Core, room::Sender, storage};
+use crate::{
+    extension::{AfterCommit, Core},
+    room::Sender,
+    storage,
+};
 
 /// How long to wait after a Purge failed before it is tried again.
 const RETRY: Duration = Duration::from_secs(10);
@@ -329,16 +333,17 @@ impl Projects {
                 self.rate_limits.clone(),
                 self.closed.clone(),
             );
-            let forget = move |is_purged: &bool| {
-                if *is_purged {
+            let (core, of_step) = (core.clone(), core.clone());
+            let forget = move |purged: &Option<AfterCommit>| {
+                if let Some(after) = purged {
                     active_keys.set(id, None);
                     rate_limits.set(id, None);
                     closed.forget(id);
+                    core.follow(after);
                 }
             };
-            let core = core.clone();
-            let step = move |main: &Transaction<'_>| step(main, id, now, &core);
-            if self.storage.write_then(step, forget).await? {
+            let step = move |main: &Transaction<'_>| step(main, id, now, &of_step);
+            if self.storage.write_then(step, forget).await?.is_some() {
                 break;
             }
         }
@@ -348,18 +353,19 @@ impl Projects {
 }
 
 /// Deletes up to [`BATCH`] rows of `project`, in order. If fewer were left, it also has the Extension delete what it keeps
-/// about it, deletes the Project itself, keeps the row that says that it was purged, and returns `true`.
+/// about it, deletes the Project itself, keeps the row that says that it was purged, and returns what the Extension did that
+/// is to be followed once that commits.
 fn step(
     main: &Transaction<'_>,
     project: i64,
     now: Timestamp,
     core: &Core,
-) -> Result<bool, storage::Error> {
+) -> Result<Option<AfterCommit>, storage::Error> {
     let mut left = BATCH;
     left -= events(main, project, left)?;
     for (_, sql) in PARTS {
         if left == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         left -= main.prepare_cached(sql)?.execute((project, left as i64))?;
     }
@@ -375,7 +381,7 @@ fn step(
         for (_, sql) in OF_ISSUES {
             left -= main.prepare_cached(sql)?.execute((&issues, left as i64))?;
             if left == 0 {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let sql = "DELETE FROM issues WHERE id IN (SELECT value FROM json_each(?1))";
@@ -383,9 +389,9 @@ fn step(
         left = left.saturating_sub(deleted);
     }
     if left == 0 {
-        return Ok(false);
+        return Ok(None);
     }
-    core.purge(main, project, now)?;
+    let after = core.purge(main, project, now)?;
     main.execute("DELETE FROM project_keys WHERE project_id = ?1", [project])?;
     main.execute(
         "INSERT INTO purged_projects (id, organisation_id, deleted_at, deleted_by, deleted_by_name, purged_at)
@@ -393,7 +399,7 @@ fn step(
         (project, now.as_millisecond()),
     )?;
     main.execute("DELETE FROM projects WHERE id = ?1", [project])?;
-    Ok(true)
+    Ok(Some(after))
 }
 
 /// Deletes Events of `project` with their Tags, about `most` rows. Their rows in the index go with their Issues. Returns how

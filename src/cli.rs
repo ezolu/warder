@@ -19,7 +19,7 @@ use tokio::{
 
 use crate::{
     AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, InvalidSmtp, Outbound,
-    Server, Smtp, StartError, SystemDisk, Tls,
+    Server, Smtp, StartError, SystemDisk, Tls, TrustedProxies,
     commands::{self, Command},
     extension::{Extension, NoExtension},
     storage::{self, Turn},
@@ -104,6 +104,18 @@ struct Arguments {
         global = true
     )]
     channel_hosts: ChannelHosts,
+
+    /// The addresses of the proxies in front, or their networks, such as 127.0.0.1 or 10.0.0.0/8, with spaces in
+    /// between. A request over plain HTTP from one of them is from the last address in its X-Forwarded-For that is
+    /// not one of them. From any other address, the header counts for nothing.
+    #[arg(
+        long,
+        env = "TRUSTED_PROXIES",
+        default_value = "",
+        hide_default_value = true,
+        global = true
+    )]
+    trusted_proxies: TrustedProxies,
 
     /// Let Channels reach nothing but the hosts and ports in --channel-hosts.
     #[arg(
@@ -271,6 +283,7 @@ fn config(arguments: &Arguments, data_dir: &Path, extension: &Arc<dyn Extension>
             only_listed: arguments.only_channel_hosts,
             ..Outbound::default()
         },
+        trusted_proxies: arguments.trusted_proxies.clone(),
         disk: Arc::new(SystemDisk),
         backups: BackupSettings {
             daily: arguments.daily_backups,

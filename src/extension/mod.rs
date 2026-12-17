@@ -4,6 +4,7 @@
 //! The trait and what goes with it may change in any release.
 
 mod handle;
+pub(crate) use self::handle::AfterCommit;
 mod jobs;
 pub(crate) mod pages;
 mod people;
@@ -32,6 +33,14 @@ pub use crate::{
     people::{CreateError, Created, NewUser, Owner},
 };
 
+/// The name with which an Organisation called `name` would be created, by [`Core::create_organisation`] or
+/// [`Change::create_organisation`], or the error that either would give for that name. It is the rule that both follow,
+/// and nothing else of the installation is read: the name is trimmed, and then has 1 to 100 characters, none of them a
+/// control character. Another Organisation may have the same name.
+pub fn organisation_name(name: &str) -> Result<String, CreateError> {
+    crate::people::checked_name(name)
+}
+
 /// Answers the core's questions. Each has a default, which is what Warder itself does.
 ///
 /// It is one trait for all of them (ADR 0017), and what it adds goes here as well: its tables, jobs and commands are
@@ -45,6 +54,13 @@ pub trait Extension: Send + Sync + 'static {
     /// their room among Organisations first. By default there is one.
     fn organisations(&self) -> Organisations {
         Organisations::One
+    }
+
+    /// Whether the installation starts with the Log disk cap (ADRs 0008 and 0018), which an Operator can turn off, set or turn on
+    /// again on the Settings page. It is asked as the server starts, and holds until an Operator first saves the limits
+    /// that protect the disk; from then on what they saved holds. By default it does.
+    fn starts_with_log_disk_cap(&self) -> bool {
+        true
     }
 
     /// Resolves once the Extension can answer [`Extension::take`]. Until then, ingest takes nothing, and every request
@@ -78,9 +94,17 @@ pub trait Extension: Send + Sync + 'static {
         self.organisations() == Organisations::One && member.role == Role::Owner
     }
 
+    /// Whether an Operator has to use 2FA. If so, a User who does not is none, whatever [`Extension::is_operator`]
+    /// answers: the core looks at their 2FA as it is at each request, wherever it asks who is an Operator, so turning 2FA
+    /// on or off counts at once. It is an ordinary call: answer from memory. By default they need not.
+    fn operators_use_two_factor(&self) -> bool {
+        false
+    }
+
     /// What the limits of the Organisation with the id `organisation_id` are (ADR 0017). The core asks each time expiry
-    /// runs, for each Organisation, and at each Invitation and each new link for one. It never asks while it holds the
-    /// writer, so the answer may read the Extension's own tables.
+    /// runs, for each Organisation, and at each Invitation and each new link for one. Expiry runs when what is stored
+    /// expires by the last answers, at the [`Limits::valid_until`] of each, and at once after [`Change::limits_changed`].
+    /// It never asks while it holds the writer, so the answer may read the Extension's own tables.
     ///
     /// This call itself returns at once; any work goes into the future of [`LimitsAnswer::when`]. An answer that has not
     /// come within [`LIMITS_WAIT`], or is [`Unreadable`], means that the limits cannot be read: the Organisation's expiry
@@ -146,7 +170,8 @@ pub trait Extension: Send + Sync + 'static {
 
     /// Deletes what it keeps about the Project with the id `project`, which is being purged (ADR 0013), in the
     /// transaction that deletes the Project's own row: it is gone from then on, and its id is never used again. What it
-    /// keeps after that is its own choice, such as what was counted for a bill. By default it deletes nothing.
+    /// keeps after that is its own choice, such as what was counted for a bill. It may keep an email to send once the transaction
+    /// commits, with [`Change::send_email`]. By default it deletes nothing.
     fn purge_project(
         &self,
         change: &Change<'_>,
@@ -226,6 +251,12 @@ pub struct Limits {
     pub invitations_a_day: Option<u32>,
     /// How many addresses its email Channels may send to (ADR 0023).
     pub email_recipients: Option<u32>,
+    /// Until when this answer holds, if it is known to change then, such as to shorter Retention periods. Expiry asks
+    /// again at that time, also on an installation that is idle, so that what is then older than the new answer's
+    /// periods goes at once rather than at the next run that the old answer set. A time that has passed is no reason to
+    /// ask again. Expiry runs for these at most once a minute: one that comes sooner after the last run for one counts
+    /// as a minute after it.
+    pub valid_until: Option<jiff::Timestamp>,
 }
 
 /// The limits, or what goes into the places of a page, cannot be read now. Say why in the Extension's own log; the core

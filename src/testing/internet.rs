@@ -9,6 +9,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use crate::{Network, Outbound};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use tokio::{
@@ -20,7 +21,6 @@ use tokio_rustls::{
     TlsAcceptor,
     rustls::{ServerConfig, crypto::aws_lc_rs, pki_types::PrivatePkcs8KeyDer},
 };
-use warder::{Network, Outbound};
 
 use super::soon;
 
@@ -55,6 +55,12 @@ pub enum Step {
     LookUp,
     Connect,
     Encrypt,
+}
+
+impl Default for Internet {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl Internet {

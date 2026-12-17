@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use serde_json::json;
 use warder::extension::{LIMITS_WAIT, Limits};
 
@@ -301,4 +301,177 @@ async fn expiry_is_skipped_while_the_limits_cannot_be_read_and_never_runs_with_t
     assert_eq!(extension.limits_asked().len(), asked + 3);
     assert_eq!(amira.open(&the_event()).await.status, 200);
     assert_eq!(log_files(server.data_dir()), ["p1-d2030-01-01.sqlite3"]);
+}
+
+#[tokio::test]
+async fn an_extension_whose_limits_hold_until_a_time_has_expiry_ask_again_then_also_on_an_idle_installation()
+ {
+    let extension = TestExtension::new();
+    // Until 14:00 on 2030-01-03, Events and Logs are kept for 30 days, and from then on for a day.
+    let changes_at: Timestamp = "2030-01-03T14:00:00Z".parse().unwrap();
+    let longer = Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        valid_until: Some(changes_at),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(longer));
+    let (server, _) = shop(&extension).await;
+    // Once the Log disk cap was checked, a minute after the Log came, expiry sleeps until then.
+    server.clock.advance(Duration::from_secs(60));
+    until_expiry_is_due(&server, changes_at).await;
+    let asked = extension.limits_asked().len();
+    let shorter = Limits {
+        event_days: Some(1),
+        log_days: Some(1),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(shorter));
+
+    // Nothing is sent or stored meanwhile, and nothing goes a moment early.
+    let early = changes_at - Duration::from_secs(1);
+    server
+        .clock
+        .advance(Duration::try_from(server.clock.now().duration_until(early)).unwrap());
+    let mut amira = sign_in(&server, "amira@example.com").await.0;
+    assert_eq!(amira.open(&the_event()).await.status, 200);
+    assert_eq!(log_files(server.data_dir()), ["p1-d2030-01-01.sqlite3"]);
+    assert_eq!(extension.limits_asked().len(), asked);
+
+    // At the time, not at the next midnight, expiry asks again and what is now older goes.
+    server.clock.advance(Duration::from_secs(1));
+    soon(extension.until_limits_asked(asked + 1)).await;
+    until_status(&mut amira, &the_event(), 404).await;
+    let logs_gone = async {
+        while !log_files(server.data_dir()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(logs_gone).await;
+    assert_eq!(server.clock.now(), changes_at);
+}
+
+#[tokio::test]
+async fn an_extension_whose_limits_change_at_a_moment_it_could_not_foresee_says_so_and_expiry_asks_again_at_once()
+ {
+    let extension = TestExtension::new();
+    let longer = Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(longer));
+    let (server, _) = shop(&extension).await;
+    // Once the Log disk cap was checked, expiry sleeps until the Event and the Log expire, with nothing else to do.
+    server.clock.advance(Duration::from_secs(60));
+    until_expiry_is_due(&server, midnight("2030-02-01")).await;
+
+    // At a moment that nothing foretold, someone changes what the Organisation keeps: 30 days until 15:00 today, and a
+    // day from then on.
+    server
+        .clock
+        .advance(2 * DAY + 9 * HOUR + Duration::from_secs(17 * 60));
+    let changes_at: Timestamp = "2030-01-03T15:00:00Z".parse().unwrap();
+    extension.limit(LimitsRule::Are(Limits {
+        valid_until: Some(changes_at),
+        ..longer
+    }));
+    let asked = extension.limits_asked().len();
+    let core = extension.core();
+    let said = core.write(|change| {
+        change.limits_changed(1);
+        Ok::<_, warder::storage::Error>(())
+    });
+    said.await.unwrap();
+    soon(extension.until_limits_asked(asked + 1)).await;
+    until_expiry_is_due(&server, changes_at).await;
+    let shorter = Limits {
+        event_days: Some(1),
+        log_days: Some(1),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::Are(shorter));
+
+    // Nothing goes a moment early.
+    let early = changes_at - Duration::from_secs(1);
+    server
+        .clock
+        .advance(Duration::try_from(server.clock.now().duration_until(early)).unwrap());
+    let mut amira = sign_in(&server, "amira@example.com").await.0;
+    assert_eq!(amira.open(&the_event()).await.status, 200);
+    assert_eq!(log_files(server.data_dir()), ["p1-d2030-01-01.sqlite3"]);
+
+    // At the time, what is now older goes.
+    server.clock.advance(Duration::from_secs(1));
+    until_status(&mut amira, &the_event(), 404).await;
+    let logs_gone = async {
+        while !log_files(server.data_dir()).is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    soon(logs_gone).await;
+    assert_eq!(server.clock.now(), changes_at);
+}
+
+#[tokio::test]
+async fn an_extension_whose_limits_hold_only_a_moment_has_expiry_ask_again_at_most_once_a_minute() {
+    let extension = TestExtension::new();
+    // Each answer holds for a second from when it is given, which would wake expiry again and again.
+    let held = Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        ..Limits::default()
+    };
+    extension.limit(LimitsRule::HoldFor(held, SignedDuration::from_secs(1)));
+    let (server, _) = shop(&extension).await;
+    server.clock.advance(Duration::from_secs(60));
+    let now = server.clock.now();
+    let first = soon(async {
+        loop {
+            match server.clock.upkeep_deadlines().first() {
+                Some(due) if *due > now => return *due,
+                _ => tokio::task::yield_now().await,
+            }
+        }
+    })
+    .await;
+    assert_eq!(first, now + Duration::from_secs(1));
+
+    // Once it has run for that, the next run for an answer is a minute after it, not a second.
+    let asked = extension.limits_asked().len();
+    server
+        .clock
+        .advance(Duration::try_from(server.clock.now().duration_until(first)).unwrap());
+    soon(extension.until_limits_asked(asked + 1)).await;
+    until_expiry_is_due(&server, first + Duration::from_secs(60)).await;
+}
+
+#[tokio::test]
+async fn a_run_a_moment_before_an_answers_valid_until_leaves_it_where_it_is() {
+    let extension = TestExtension::new();
+    let changes_at: Timestamp = "2030-01-01T00:05:00Z".parse().unwrap();
+    extension.limit(LimitsRule::Are(Limits {
+        event_days: Some(30),
+        log_days: Some(30),
+        valid_until: Some(changes_at),
+        ..Limits::default()
+    }));
+    let (server, _) = shop(&extension).await;
+    server.clock.advance(Duration::from_secs(60));
+    until_expiry_is_due(&server, changes_at).await;
+
+    // A second before, something else has expiry run: the answer is asked again, and holds until 00:05 still.
+    let early = changes_at - Duration::from_secs(1);
+    server
+        .clock
+        .advance(Duration::try_from(server.clock.now().duration_until(early)).unwrap());
+    let asked = extension.limits_asked().len();
+    let core = extension.core();
+    let said = core.write(|change| {
+        change.limits_changed(1);
+        Ok::<_, warder::storage::Error>(())
+    });
+    said.await.unwrap();
+    soon(extension.until_limits_asked(asked + 1)).await;
+    until_expiry_is_due(&server, changes_at).await;
 }

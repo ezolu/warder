@@ -129,6 +129,8 @@ struct Inner {
     /// What the Extension last said of the limits of each Organisation that it was asked about, or `None` if they could
     /// not be read. Expiry asks again each time it runs; this only says when it is due.
     limits: Mutex<HashMap<i64, Option<Limits>>>,
+    /// When expiry last ran, or is to run, to ask again at an answer's `valid_until`.
+    asked_again_at: Mutex<Option<Timestamp>>,
 }
 
 impl Keeping {
@@ -140,13 +142,20 @@ impl Keeping {
         data_dir: PathBuf,
         extension: Arc<dyn Extension>,
     ) -> Result<Self, storage::Error> {
-        let read = |main: &Transaction<'_>| {
+        let starting = Settings {
+            log_disk_cap: match extension.starts_with_log_disk_cap() {
+                true => Settings::default().log_disk_cap,
+                false => None,
+            },
+            ..Settings::default()
+        };
+        let read = move |main: &Transaction<'_>| {
             let reached = main
                 .query_row("SELECT reached_at FROM log_disk_cap_reached", [], |row| {
                     storage::timestamp(0, row.get(0)?)
                 })
                 .optional()?;
-            Ok::<_, storage::Error>((read_settings(main)?, reached))
+            Ok::<_, storage::Error>((read_settings(main, starting)?, reached))
         };
         let (settings, cap_reached_at) = storage.read(read).await?;
         let now = clock.now();
@@ -164,6 +173,7 @@ impl Keeping {
             sooner: Notify::new(),
             extension,
             limits: Mutex::default(),
+            asked_again_at: Mutex::default(),
         })))
     }
 
@@ -276,15 +286,28 @@ impl Keeping {
         if let Some(limits) = lock(&self.0.limits).get(&organisation) {
             return *limits;
         }
+        let now = self.0.clock.now();
         let limits = match self.0.extension.limits(organisation).at_once() {
             Ok(limits) => limits.ok(),
             Err(_later) => {
-                self.due_by(self.0.clock.now());
+                self.due_by(now);
                 None
             }
         };
+        // Asked again when they change.
+        let changes = limits.and_then(|limits| limits.valid_until);
+        if let Some(changes) = changes.filter(|at| *at > now) {
+            self.due_by(changes);
+        }
         lock(&self.0.limits).insert(organisation, limits);
         limits
+    }
+
+    /// The Extension now answers otherwise of the limits of `organisation`: what it said last is forgotten, and expiry is
+    /// due now, to ask again, delete what is older than the new answer's periods and run again at its `valid_until`.
+    pub fn limits_changed(&self, organisation: i64) {
+        lock(&self.0.limits).remove(&organisation);
+        self.due_by(self.0.clock.now());
     }
 
     /// The next expiry is due by `time` at the latest.
@@ -306,7 +329,8 @@ fn expires(day: Day, days: u32) -> Timestamp {
     day.before(-(i64::from(days) + 1)).starts_at()
 }
 
-fn read_settings(main: &Transaction<'_>) -> rusqlite::Result<Settings> {
+/// The settings that an Operator saved, or `starting` if none were ever saved.
+fn read_settings(main: &Transaction<'_>, starting: Settings) -> rusqlite::Result<Settings> {
     let sql = "SELECT event_days, log_days, free_space_floor, log_disk_cap FROM keeping";
     let found = main
         .query_row(sql, [], |row| {
@@ -318,7 +342,7 @@ fn read_settings(main: &Transaction<'_>) -> rusqlite::Result<Settings> {
             })
         })
         .optional()?;
-    Ok(found.unwrap_or_default())
+    Ok(found.unwrap_or(starting))
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

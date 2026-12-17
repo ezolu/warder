@@ -10,12 +10,13 @@ use std::{
     },
 };
 
-use tempfile::TempDir;
-use warder::{
-    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, StartError, Tls, Usage,
+use crate::{
+    BackupSettings, Config, Disk, ManualClock, Outbound, Server, Smtp, StartError, Tls,
+    TrustedProxies, Usage,
     extension::{Extension, NoExtension},
     storage::{Error, Storage},
 };
+use tempfile::TempDir;
 
 use super::{internet::Internet, mail::MailServer, soon};
 
@@ -119,6 +120,10 @@ impl TestServer {
 
     /// The same, on `data_dir`, which may hold what another left, with a clock that starts at the time that it really is.
     pub async fn start_in_with_extension(data_dir: TempDir, extension: Arc<dyn Extension>) -> Self {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "it starts at the time that it really is"
+        )]
         let clock = ManualClock::new(jiff::Timestamp::now());
         let host = Host {
             extension,
@@ -158,6 +163,10 @@ impl TestServer {
     /// The same, at the time that it really is, and with TLS that the server serves itself.
     pub async fn start_with_tls(base_url: &'static str, tls: Tls) -> Self {
         let data_dir = tempfile::tempdir().unwrap();
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "it starts at the time that it really is"
+        )]
         let clock = ManualClock::new(jiff::Timestamp::now());
         let (base_url, tls) = (Some(base_url), Some(tls));
         Self::start_on(
@@ -295,6 +304,8 @@ impl TestServer {
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
             outbound: outbound.clone(),
+            // Tests stand for clients behind a proxy on this computer by what they send in `X-Forwarded-For`.
+            trusted_proxies: TrustedProxies::loopback(),
             disk: disk.clone(),
             // Time stands still, so a backup may write as fast as it can.
             backups: BackupSettings {
@@ -363,6 +374,10 @@ impl TestServer {
     pub async fn until_waiting_for(&self, time: jiff::Timestamp) {
         let waits = async {
             while !self.clock.deadlines().contains(&time) {
+                #[expect(
+                    clippy::disallowed_methods,
+                    reason = "the test looks again in real time"
+                )]
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
             }
         };
