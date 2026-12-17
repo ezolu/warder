@@ -23,6 +23,8 @@ scripts/check-assets              # needs Python 3; contrast of the colours and 
 scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
 
+While you work, run only the file of `tests/suite/` you are in: `cargo test --locked --test suite <file>::`, such as `emailing::`, takes a few seconds, where the whole of `cargo test --locked` takes about three minutes.
+
 After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binaries that it built, and publishes nothing if one fails. A pull request does not run it, as it takes most of an hour on each processor; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs it for a branch on one processor, and `-f gate=both` on both.
 
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
