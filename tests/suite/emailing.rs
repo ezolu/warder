@@ -116,6 +116,68 @@ async fn an_email_that_the_mail_server_did_not_take_is_tried_again_also_after_a_
 }
 
 #[tokio::test]
+async fn one_that_the_mail_server_never_takes_waits_twice_as_long_each_time_up_to_an_hour_and_is_dropped_after_30_tries()
+ {
+    let mut mail = MailServer::start();
+    mail.reply("RCPT", "451 4.3.0 Try again later");
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_mail_and_extension(&mail, extension.clone()).await;
+
+    let kept = note(&extension, "renewal", |change| {
+        assert!(change.send_email(Of::User, email("ada@example.com", "Renewal"))?);
+        Ok(())
+    });
+    kept.await.unwrap();
+    // It waits twice as long after each failure, from a minute up to an hour.
+    let hour = 60 * 60;
+    let mut waits = vec![60, 120, 240, 480, 960, 1920];
+    waits.resize(29, hour);
+    for (tries, wait) in (1..).zip(waits.into_iter().map(Some).chain([None])) {
+        // After each failure, the whole lane waits a minute.
+        let tried = server.clock.now();
+        soon(server.clock.until_sleeping_until(tried + 60 * SECOND)).await;
+        assert_eq!(mail.told_recipient("ada@example.com"), tries);
+        let Some(wait) = wait else {
+            break;
+        };
+        server.clock.advance(60 * SECOND);
+        if wait > 60 {
+            // Then the email until its next try.
+            let next = tried + Duration::from_secs(wait);
+            soon(server.clock.until_sleeping_until(next)).await;
+            assert_eq!(mail.told_recipient("ada@example.com"), tries);
+            server.clock.advance(Duration::from_secs(wait - 60));
+        }
+    }
+
+    // After the 30th, it is dropped, and the next goes once the minute has passed.
+    mail.recover();
+    let next = note(&extension, "receipt", |change| {
+        assert!(change.send_email(Of::User, email("bo@example.com", "Receipt"))?);
+        Ok(())
+    });
+    next.await.unwrap();
+    server.clock.advance(60 * SECOND);
+    assert_eq!(mail.next().await.subject, "Receipt");
+    // Once the mail server's answer is in, and its 10 seconds are no longer counted.
+    let sending = server.clock.now() + 10 * SECOND;
+    soon(async {
+        while server.clock.deadlines().contains(&sending) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    server.clock.advance(2 * 60 * 60 * SECOND);
+    let last = note(&extension, "last", |change| {
+        assert!(change.send_email(Of::User, email("bo@example.com", "Last"))?);
+        Ok(())
+    });
+    last.await.unwrap();
+    assert_eq!(mail.next().await.subject, "Last");
+    assert_eq!(mail.told_recipient("ada@example.com"), 30);
+}
+
+#[tokio::test]
 async fn one_that_was_sent_is_not_sent_again_while_it_cannot_be_deleted() {
     let mut mail = MailServer::start();
     let extension = TestExtension::new();
