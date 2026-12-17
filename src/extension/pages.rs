@@ -398,10 +398,11 @@ impl Request {
         self.headers.get(name)?.to_str().ok()
     }
 
-    /// The IP address of the client that sent the request. Where Warder serves TLS itself, it is the address that
-    /// connected. Where it takes plain HTTP and the request comes from an address that is not public, as from a proxy on
-    /// the same computer or network, it is the last address in the proxy's `X-Forwarded-For`, if that is one: the
-    /// address the proxy was called from. Anything else in that header is never read, as anyone could have sent it.
+    /// The IP address of the client that sent the request (ADR 0027). Where Warder serves TLS itself, it is the address
+    /// that connected. Where it takes plain HTTP and the address that connected is one of the proxies that
+    /// `TRUSTED_PROXIES` lists, it is the last address in their `X-Forwarded-For` that is not one of them: the address
+    /// the proxy was called from. Anything before that in the header is never read, as anyone could have sent it. No
+    /// proxy is trusted by default, and then it is always the address that connected.
     pub fn client_address(&self) -> IpAddr {
         self.client
     }
