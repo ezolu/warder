@@ -218,13 +218,20 @@ pub(crate) fn check(pages: &Pages, core: &[String]) -> Result<Sites, PagesError>
 }
 
 /// Whether one of the forms in `pages` is sent to `address`, without its query, such as `/billing/pay` to the form at
-/// `/billing/{action}`.
+/// `/billing/{action}`. A part that a browser could take for another address, such as `..`, `.`, or one with `%` or
+/// `\`, is sent to none: the browser would send the form elsewhere, perhaps to one of the core's.
 pub(crate) fn takes_form_at(pages: &[Page], address: &str) -> bool {
     let path = address.split(['?', '#']).next().unwrap_or_default();
     let Some(asked) = path.strip_prefix('/') else {
         return false;
     };
     let asked: Vec<&str> = asked.split('/').collect();
+    if asked
+        .iter()
+        .any(|part| matches!(*part, "." | "..") || !is_plain(part))
+    {
+        return false;
+    }
     let forms = pages.iter().filter(|page| page.method == Method::Post);
     forms.filter_map(|page| parts(page.address)).any(|parts| {
         for (at, part) in parts.iter().enumerate() {
@@ -261,10 +268,7 @@ fn parts(address: &str) -> Option<Vec<Part<'_>>> {
                     .all(|it| it.is_ascii_lowercase() || it.is_ascii_digit() || it == b'_');
             return is_name.then_some(Part::Named(name));
         }
-        let is_plain = part
-            .bytes()
-            .all(|it| it.is_ascii_graphic() && !b"{}?#%\\".contains(&it));
-        is_plain.then_some(Part::Plain(part))
+        is_plain(part).then_some(Part::Plain(part))
     });
     let parts: Option<Vec<_>> = parts.collect();
     // Only the last part may be empty, as in `/` or `/billing/`.
@@ -272,6 +276,12 @@ fn parts(address: &str) -> Option<Vec<Part<'_>>> {
         let before_last = &parts[..parts.len() - 1];
         !before_last.contains(&Part::Plain(""))
     })
+}
+
+/// Whether `part` of an address is plain text, which a browser sends as it is.
+fn is_plain(part: &str) -> bool {
+    part.bytes()
+        .all(|it| it.is_ascii_graphic() && !b"{}?#%\\".contains(&it))
 }
 
 /// Whether some address that a browser asks for is answered by both: then one of them would take the other's requests.

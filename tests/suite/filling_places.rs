@@ -326,6 +326,14 @@ async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_ac
                 // And only to a form of the Extension's own.
                 Item::button("Leave", To::InOrganisation("/members".to_owned())),
                 Item::button("Welcome", To::OfInstallation("/welcome".to_owned())),
+                // Nor to one that a browser would take for another, such as the core's.
+                Item::button("Dots", To::OfInstallation("/sign-up/..".to_owned())),
+                Item::button("Dot", To::OfInstallation("/sign-up/.".to_owned())),
+                Item::button("Escaped", To::OfInstallation("/sign-up/%2e%2e".to_owned())),
+                Item::button(
+                    "Backslash",
+                    To::OfInstallation("/sign-up/..\\sign-out".to_owned()),
+                ),
             ],
         }),
         account_links: vec![Item::button("Pay now", to_pay())],
@@ -355,8 +363,12 @@ async fn an_item_of_a_menu_can_be_a_button_that_sends_a_form_such_as_one_that_ac
     assert!(!dashboard.html.contains("Pay in a tab"));
     assert!(!dashboard.html.contains("Leave"));
     assert!(!dashboard.html.contains(">Welcome</button>"));
+    for left_out in ["Dots", "Dot", "Escaped", "Backslash"] {
+        let button = format!(">{left_out}</button>");
+        assert!(!dashboard.html.contains(&button), "{left_out}");
+    }
     assert_eq!(logged.times(message), before.0 + 2);
-    assert_eq!(logged.times(elsewhere), before.1 + 2);
+    assert_eq!(logged.times(elsewhere), before.1 + 6);
 
     // One click joins.
     let joined = amira.submit(&dashboard, "Join Globex", &[]).await;
