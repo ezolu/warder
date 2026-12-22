@@ -44,7 +44,7 @@ To load Warder with something new, add it to `Load` in `tests/suite/budget.rs`, 
 
 **The Backlog does not keep growing** if nothing in it is ever older than 5 seconds, and it is empty after the load.
 
-**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 45 seconds after the load. Before that minute the system is told to write all that it holds.
+**No measurable CPU** is less than 10 µs a second. An idle server, with its Projects, Cron Monitors and Channels, is watched for 60 seconds, from 75 seconds after the load: up to a minute after the last Logs were stored, Warder checks the Log disk cap once more. Before that minute the system is told to write all that it holds.
 
 **An idle server writes nothing** if in that minute its process makes no call to write and changes no bytes in files, which counts pages of mapped files too, and nothing more of its cgroup's files comes to wait to be written, looked at every 5 seconds. The bytes that the system counts as written to disk for the cgroup are printed and not judged: on a machine that others write to as well, some are counted there while Warder does nothing at all (see the results of 2026-12-12).
 
