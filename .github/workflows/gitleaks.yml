@@ -13,9 +13,11 @@ permissions:
 env:
   GITLEAKS_VERSION: 8.30.1
 
+# RUNNER_SHORT is an optional variable that names another runner for the jobs
+# below. Without it they run on GitHub's runner.
 jobs:
   gitleaks:
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
     steps:
       - uses: actions/checkout@v4
         with:

@@ -52,6 +52,8 @@ concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# RUNNER_SHORT is an optional variable that names another runner for the jobs
+# below. Without it they run on GitHub's runner.
 jobs:
   # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
   build:
@@ -123,6 +125,7 @@ jobs:
       matrix:
         # Both, unless it was started by hand for one.
         arch: ${{ fromJSON(inputs.gate == 'amd64' && '["amd64"]' || inputs.gate == 'arm64' && '["arm64"]' || '["amd64", "arm64"]') }}
+    # Always GitHub's runner: a faster processor would make the budget easier to pass.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
     permissions:
@@ -147,7 +150,7 @@ jobs:
   # The binaries that were tested, with the installer, the notices and the checksums of all.
   assemble:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -178,7 +181,7 @@ jobs:
   publish:
     needs: [assemble, gate]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
     timeout-minutes: 10
     permissions:
       contents: write

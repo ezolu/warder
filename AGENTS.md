@@ -230,6 +230,7 @@ What the tests need to run the server is in the library, in `src/testing/`, behi
 
 - Never commit secrets or the files that usually hold them: `.env` (except `.env.example`), `*.pem`, `*.key`, `master.key`. CI scans every push with gitleaks.
 - Never commit customer data or screenshots of real accounts.
+- A CI job's `runs-on` is `${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}`, or `RUNNER_LONG` in its place for a job of five minutes or more. The variable is optional: without it the job runs on GitHub's runner. A job that needs GitHub's runner names it, with a comment that says why.
 - Sign off every commit (`git commit -s`) and keep the contributor grant in each pull request (`CONTRIBUTING.md`).
 - A security issue is reported privately (`SECURITY.md`), never in an issue or pull request.
 - Use the terms of `GLOSSARY.md`. A decision that is hard to reverse is written as an ADR in `docs/adr/`.

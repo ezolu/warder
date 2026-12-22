@@ -21,10 +21,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# RUNNER_SHORT is an optional variable that names another runner for the jobs
+# below. Without it they run on GitHub's runner.
 jobs:
   # Which of the checks below this change needs.
   changes:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -147,7 +149,7 @@ jobs:
   certificates:
     needs: changes
     if: needs.changes.outputs.certificates == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
