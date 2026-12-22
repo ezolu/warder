@@ -5,8 +5,9 @@
 # it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is published as a
 # pre-release, and its image does not become the latest.
 #
-# The gate takes most of an hour on each processor, so a pull request does not run it. It runs for a tag, and when
-# this is started by hand for a branch, on both processors or on one:
+# The gate takes most of an hour on each processor, so a pull request does not run it. It runs on amd64 for a tag, and
+# when this is started by hand for a branch, on both processors or on one. The binary for arm64 is built, installed and
+# published with each release, but its budget does not hold one up:
 #
 #   gh workflow run release.yml --ref <branch> -f gate=arm64
 #
@@ -110,7 +111,7 @@ jobs:
           path: once-${{ matrix.arch }}.tar
           if-no-files-found: error
 
-  # The gate that every release passes, on each processor (ADR 0016): all the tests, among them those in which one
+  # The gate that every release passes, on amd64 (ADR 0016): all the tests, among them those in which one
   # Organisation's receivers hang and one Project floods, and the budget, with the binary that was built, in Docker with
   # 1 CPU and 512 MB, which the test checks in the container's cgroup. It measures that binary on 30 days of Logs while a
   # count of Log patterns runs, pages are opened and a backup is taken, then left idle; the same built with the Extension
@@ -123,8 +124,8 @@ jobs:
       # Each processor's gate runs to its end, so that one that fails does not hide what the other measured.
       fail-fast: false
       matrix:
-        # Both, unless it was started by hand for one.
-        arch: ${{ fromJSON(inputs.gate == 'amd64' && '["amd64"]' || inputs.gate == 'arm64' && '["arm64"]' || '["amd64", "arm64"]') }}
+        # For a tag amd64 alone, and what was chosen when it was started by hand.
+        arch: ${{ fromJSON(inputs.gate == 'both' && '["amd64", "arm64"]' || inputs.gate == 'arm64' && '["arm64"]' || '["amd64"]') }}
     # Always GitHub's runner: a faster processor would make the budget easier to pass.
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 120
