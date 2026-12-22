@@ -14,4 +14,5 @@ A small server is the reason to choose Warder over trackers that need many servi
 ## Consequences
 
 - A feature that does not fit the budget is made smaller, made optional or left out.
+- A release is held to the budget on amd64. On arm64 it is measured by hand, and does not hold a release up.
 - The budget is a floor that every release must pass, not the most Warder can take on a larger machine.

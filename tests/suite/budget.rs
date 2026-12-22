@@ -42,6 +42,8 @@ const LOGS_A_SECOND: usize = 200;
 const MEMORY: f64 = 100.0 * 1024.0 * 1024.0;
 /// The most with a flood on top of that load, which fills ingest's room (ADR 0026).
 const MEMORY_FLOODED: f64 = 128.0 * 1024.0 * 1024.0;
+/// How long after the load a server is idle: a minute for its last check of the Log disk cap, and some to spare.
+const UNTIL_IDLE: Duration = Duration::from_secs(75);
 /// How often an idle server is looked at, in seconds, to see when anything was written.
 const IDLE_STEP: u64 = 5;
 /// How many times, which makes a minute.
@@ -190,9 +192,10 @@ async fn gate(binary: Binary) {
     let run = run(&mut observer, processes, seconds, shift).await;
     let alongside = alongside.end(&receiver).await;
 
-    // Until Warder's threads have ended. The system may still hold what Warder wrote before, which it writes up to 45
-    // seconds later or more, and the page of SQLite's index of a database that a read last changed.
-    sleep(Duration::from_secs(45)).await;
+    // Until Warder has checked the Log disk cap for the last Logs, which it does up to a minute after they were stored,
+    // and its threads have ended. The system may still hold what Warder wrote before, which it writes up to 45 seconds
+    // later or more, and the page of SQLite's index of a database that a read last changed.
+    sleep(UNTIL_IDLE).await;
     observer.ask("sync").await;
     let mut idle = vec![observer.ask("process").await];
     for _ in 0..IDLE_STEPS {
