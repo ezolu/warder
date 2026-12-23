@@ -25,6 +25,8 @@ scripts/check-licences            # needs Python 3; downloads a pinned cargo-den
 
 While you work, run only the file of `tests/suite/` you are in: `cargo test --locked --test suite <file>::`, such as `emailing::`, takes a few seconds, where the whole of `cargo test --locked` takes about three minutes.
 
+To keep `target/` small, a `dev` build has only the files and lines of Warder's own code, which a backtrace shows, and nothing of its dependencies. A debugger then shows no variables. To see them, build with `CARGO_PROFILE_DEV_DEBUG=full`.
+
 After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binary for amd64 that it built, and publishes nothing if one fails. A pull request does not run it, as it takes most of an hour on each processor; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs it for a branch on one processor, and `-f gate=both` on both.
 
 After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
