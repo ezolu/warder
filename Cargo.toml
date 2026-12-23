@@ -14,8 +14,14 @@ unsafe_code = "forbid"
 [profile.release]
 strip = "symbols"
 
-# Argon2 is slow by design, and without this it is many times slower still.
+# File and line for backtraces, and nothing else for a debugger: full debug information is a large part of target/.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package]
+# What Warder is built on has none at all.
+"*" = { debug = false }
+# Argon2 is slow by design, and without this it is many times slower still.
 argon2 = { opt-level = 3 }
 blake2 = { opt-level = 3 }
 # So are the bodies that tests compress to see how far they may expand.
