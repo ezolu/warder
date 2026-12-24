@@ -34,7 +34,8 @@ jobs:
     runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     timeout-minutes: 75
     steps:
-      # If main has not moved and the last nightly failed, this fails too, so that the failure stays in sight.
+      # If main has not moved and the last nightly failed, this fails too, so that the failure stays in sight
+      # until a run by hand or a new commit passes.
       - name: Whether main moved since the last nightly
         id: main
         shell: bash

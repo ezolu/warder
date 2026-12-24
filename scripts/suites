@@ -43,7 +43,7 @@ EVERYTHING = [
     "tests/suite/support/*",
 ]
 
-# What `check` alone is about, though it is with the documents below.
+# What `check` alone is about.
 CHECK = [".github/workflows/ci.yml"]
 
 # The files that AGENTS.md names for each, with its own tests.
@@ -74,6 +74,7 @@ SUITES = {
     ],
     "installing": [
         ".dockerignore",
+        ".github/workflows/release.yml",
         "Dockerfile",
         "install.sh",
         "once/*",
@@ -90,8 +91,9 @@ SUITES = {
     ],
 }
 
-# What no check here is about, unless code reads it: documents, and the other workflows.
+# What no check here is about, unless code reads it or it is named above: documents, and what else is on GitHub.
 NOT_CODE = ["*.md", ".github/*", ".gitignore", "docs/*"]
+NAMED = EVERYTHING + CHECK + [pattern for patterns in SUITES.values() for pattern in patterns]
 
 # Where code that reads a document can be.
 READERS = ["Dockerfile", "examples", "install.sh", "scripts", "src", "tests"]
@@ -125,7 +127,7 @@ def needed(paths):
     """The names of the checks that a change to `paths` needs."""
     changed = set()
     for path in paths:
-        if matches(path, NOT_CODE) and not matches(path, EVERYTHING + CHECK):
+        if matches(path, NOT_CODE) and not matches(path, NAMED):
             changed.update(readers(path))
         else:
             changed.add(path)

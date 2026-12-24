@@ -2,7 +2,7 @@
 # lints, the tests and the assets. Anyone can run the same, as AGENTS.md says. What takes too long for it, or needs
 # Docker, runs in nightly.yml, and whoever merges runs what the change needs of that first, with scripts/check-change.
 #
-# It does not run again on main, nor for a version's tag: the commit has passed it by then.
+# It does not run again on main, nor for a version's tag: the pull request has passed it by then.
 name: ci
 
 on:
