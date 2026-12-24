@@ -12,7 +12,7 @@ Open an issue before a large change, so we can agree on it first.
 ## How to send a change
 
 1. Fork `ezolu/warder` and make a branch.
-2. Keep each pull request to one change, with tests.
+2. Keep each pull request to one change, with the tests that `AGENTS.md` asks for ("Which tests are written").
 3. Sign off every commit with the Developer Certificate of Origin (https://developercertificate.org), by committing with `git commit -s`. The sign-off says you wrote the change, or otherwise have the right to submit it.
 4. Open a pull request and keep the "Contributor grant" paragraph of the template in its description.
 

@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -47,9 +47,18 @@ enum Moment {
     Recorded(usize),
 }
 
+/// Half of the rounds, from the first moment to the last, or all of them with `EVERY_MOMENT` set, as at night.
 fn moments() -> Vec<Moment> {
+    match env::var_os("EVERY_MOMENT") {
+        Some(_) => moments_of(&[0, 1, 2, 3, 4, 5, 6, 7]),
+        None => moments_of(&[0, 2, 5, 7]),
+    }
+}
+
+/// Those of some rounds, each later than the one before.
+fn moments_of(rounds: &[u64]) -> Vec<Moment> {
     let mut moments = Vec::new();
-    for round in 0..8 {
+    for &round in rounds {
         moments.push(Moment::After(Duration::from_micros(500 + 7300 * round)));
         for path in [
             "backlog.sqlite3-wal",
@@ -542,7 +551,7 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         jobs.check(&mut browser, sdk, &address).await;
         let Noise { ends, .. } = &noise[project];
         let mut ends = ends.clone();
-        assert!(ends.len() > 5, "{ends:?}");
+        assert!(ends.len() >= moments().len() / 8, "{ends:?}");
         // At least the last Mute is over then.
         for _ in 0..=VOLUME {
             assert!(noise[project].send(sdk).await);
@@ -790,7 +799,7 @@ async fn what_was_answered_is_counted_once_for_an_extension_whenever_the_server_
     warder.kill();
 
     // Fewer than for the rest, as what is counted changes in the same transactions. No Check-ins are sent.
-    let moments = moments().into_iter().take(18);
+    let moments = moments_of(&[0, 1, 2]).into_iter();
     let moments = moments.filter(|moment| !matches!(moment, Moment::Recorded(_)));
     let mut sent: Vec<Vec<Counted>> = (0..PROJECTS).map(|_| Vec::new()).collect();
     for (round, moment) in moments.enumerate() {

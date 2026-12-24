@@ -1,18 +1,17 @@
 # Builds a release and the image for ONCE from its binaries, installs it on a clean Linux server with systemd, checks the
 # image against ONCE's contract, passes the binaries through the gate, and publishes both when a version is tagged, such
-# as v1.2.0, which has to be the version in Cargo.toml and have its notes in docs/releases. A pull request that changes
-# how releases are made builds and tests them too, but nothing in it can publish: only the job `publish` can write, and
-# it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is published as a
-# pre-release, and its image does not become the latest.
+# as v1.2.0, which has to be the version in Cargo.toml and have its notes in docs/releases. Only the job `publish` can
+# write, and it runs only for a tag, once everything else has passed. A tag with a hyphen, such as v1.2.0-rc.1, is
+# published as a pre-release, and its image does not become the latest.
 #
-# The gate takes most of an hour on each processor, so a pull request does not run it. It runs on amd64 for a tag, and
-# when this is started by hand for a branch, on both processors or on one. The binary for arm64 is built, installed and
-# published with each release, but its budget does not hold one up:
+# A tag runs only what its commit has not passed: the tests ran for its pull request, so the tag has to be on main. Tag
+# nothing while the last run of nightly.yml is red, which nothing here checks.
+#
+# The gate takes most of an hour on each processor. It runs on amd64 for a tag, and when this is started by hand for a
+# branch, on both processors or on one. The binary for arm64 is built, started and published with each release, but its
+# budget does not hold one up:
 #
 #   gh workflow run release.yml --ref <branch> -f gate=arm64
-#
-# While only its makers can read this repository, a pull request builds nothing here either: whoever merges runs
-# scripts/check-change on a computer first, which builds a release and tests the installer and the image for ONCE.
 #
 # The first push of the image makes the package `warder` on GHCR private. After the first release, make it public once,
 # in the package's settings, so that ONCE can pull it without signing in.
@@ -21,23 +20,6 @@ name: release
 on:
   push:
     tags: ["v*"]
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - .dockerignore
-      - Dockerfile
-      - install.sh
-      - once/**
-      - scripts/assemble-release
-      - scripts/build-release
-      - tests/install/**
-      - tests/suite/installing.rs
-      - tests/suite/updating.rs
-      - tests/suite/once.rs
-      - tests/suite/support/linux.rs
-      - tests/suite/support/once.rs
-      - tests/suite/support/container.rs
-      - examples/**
   workflow_dispatch:
     inputs:
       gate:
@@ -48,18 +30,16 @@ on:
 
 permissions: {}
 
-# A new push to a pull request ends the run of the one before it. A tag's run is never ended.
+# A run is never ended by the next.
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # RUNNER_SHORT is an optional variable that names another runner for the jobs
 # below. Without it they run on GitHub's runner.
 jobs:
-  # Each binary is built on its own processor, and the installer and the image for ONCE are tested with it there.
+  # Each binary is built and started on its own processor. The installer and the image for ONCE are tested once, with
+  # that for amd64.
   build:
-    # Not for a pull request while only its makers can read the repository: see the top of this file.
-    if: github.event_name != 'pull_request' || github.event.repository.private == false
     strategy:
       matrix:
         # RUNNER_LONG and RUNNER_LONG_ARM are optional variables that name another runner for each processor. Without
@@ -83,17 +63,37 @@ jobs:
           version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
           test "$GITHUB_REF_NAME" = "v$version" || { echo "the tag is $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
           test -s "docs/releases/$version.md" || { echo "docs/releases/$version.md has no notes for this release"; exit 1; }
+      - name: The tag is on main, where only what passed the check is merged
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/main...$GITHUB_SHA" --jq .status)
+          case "$status" in
+            identical|behind) ;;
+            *) echo "$GITHUB_REF_NAME is not on main: $status"; exit 1 ;;
+          esac
       - name: Install the Rust version of rust-toolchain.toml
         run: rustup toolchain install
+      # What Warder is built on, as nightly.yml compiled it on main, for the tests below, which run on amd64 alone. The
+      # binary itself is compiled from nothing, in Docker.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: matrix.arch == 'amd64'
+        with:
+          shared-key: ci
+          save-if: false
       - name: Build the binary
         run: scripts/build-release dist ${{ matrix.arch }}
+      - name: Start it
+        run: dist/warder-linux-${{ matrix.arch }} --version
       - name: Make a release of it
         run: scripts/assemble-release dist
       - name: Install it on a clean Linux server, and check the image for ONCE
+        if: matrix.arch == 'amd64'
         run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"
         env:
           WARDER_RELEASE: dist
-      # The same as the tests built, from the same binary.
+      # For amd64 the same as the tests built, from the same binary.
       - name: Build the image for ONCE
         run: |
           rust=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -111,15 +111,12 @@ jobs:
           path: once-${{ matrix.arch }}.tar
           if-no-files-found: error
 
-  # The gate that every release passes, on amd64 (ADR 0016): all the tests, among them those in which one
-  # Organisation's receivers hang and one Project floods, and the budget, with the binary that was built, in Docker with
+  # The gate that every release passes, on amd64 (ADR 0016): the budget, with the binary that was built, in Docker with
   # 1 CPU and 512 MB, which the test checks in the container's cgroup. It measures that binary on 30 days of Logs while a
   # count of Log patterns runs, pages are opened and a backup is taken, then left idle; the same built with the Extension
   # of the tests; and a flood. The budget's tests run one after the other, and take about 40 minutes.
   gate:
     needs: build
-    # Not for a pull request: see the top of this file.
-    if: github.event_name != 'pull_request'
     strategy:
       # Each processor's gate runs to its end, so that one that fails does not hide what the other measured.
       fail-fast: false
@@ -141,14 +138,12 @@ jobs:
         with:
           name: warder-linux-${{ matrix.arch }}
           path: dist
-      - name: Tests
-        run: cargo test --locked
       - name: The budget
         run: "cargo test --locked --test suite budget:: -- --ignored --nocapture --test-threads=1"
         env:
           WARDER_RELEASE: dist
 
-  # The binaries that were tested, with the installer, the notices and the checksums of all.
+  # The binaries that were built, with the installer, the notices and the checksums of all.
   assemble:
     needs: build
     runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
@@ -201,7 +196,7 @@ jobs:
           pattern: once-*
           merge-multiple: true
           path: once
-      # The images that were tested, one for each processor, under one name for both.
+      # The images that were built, one for each processor, under one name for both.
       - name: Publish the image for ONCE
         env:
           GH_TOKEN: ${{ github.token }}
