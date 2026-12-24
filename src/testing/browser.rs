@@ -565,7 +565,7 @@ impl Page {
     pub fn member(&self, email: &str) -> Option<Page> {
         let mut rows = elements(&self.html, "<li").into_iter();
         let row = rows.find(|row| {
-            let addresses = elements(row, "<p class=\"help\"");
+            let addresses = elements(row, "<p class=\"ink-list-item-description\"");
             addresses.into_iter().any(|it| flat(it) == email)
         });
         row.map(|row| self.part(row))
@@ -761,7 +761,7 @@ impl Page {
     pub fn attention(&self) -> Option<String> {
         let banners = elements(&self.html, BANNER).into_iter();
         // On its own page it is no banner of the frame.
-        let banners = banners.chain(elements(&self.html, "<p class=\"banner\""));
+        let banners = banners.chain(elements(&self.html, "<div class=\"ink-alert\""));
         let mut texts = banners.map(|it| Self::text_of(it.split("<a ").next().unwrap()));
         texts.find_map(|text| {
             let why = text.strip_prefix("Self-health needs attention.");
@@ -1119,11 +1119,11 @@ impl Page {
 
     /// The Labels on the page where they are managed, each with how many Issues have it.
     pub fn managed_labels(&self) -> Vec<(String, String)> {
-        let rows = elements(&self.html, "<li class=\"managed-label\"").into_iter();
+        let rows = elements(&self.html, "<li class=\"ink-list-item managed-label\"").into_iter();
         rows.map(|row| {
-            let used = first(row, "<span class=\"help\"").unwrap();
+            let used = first(row, "<p class=\"ink-list-item-description\"").unwrap();
             (
-                flat(first(row, "<span class=\"label\"").unwrap()),
+                flat(first(row, "<span class=\"ink-chip\"").unwrap()),
                 flat(used),
             )
         })

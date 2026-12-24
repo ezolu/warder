@@ -18,7 +18,7 @@ use super::{
     App,
     account::{self, PAGE as ACCOUNT},
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, comfortable, focus_on_problem},
     frames, redirect, sign_in,
     visit::Visit,
 };
@@ -184,7 +184,7 @@ fn draw(
         next,
         key: key.text(),
         qr: Qr::new(&key.address(&user.email)),
-        fields: focus_on_problem([password, code]),
+        fields: comfortable(focus_on_problem([password, code])),
     };
     let intro =
         "Scan this with an authenticator app, then enter your password and the code it shows.";
