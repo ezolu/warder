@@ -24,7 +24,7 @@
 {%- if !mark.letters.is_empty() %}<text class="run-timing" x="{{ mark.middle }}%" y="45">{{ mark.letters }}</text>{% endif -%}
 {%- endmacro -%}
 {%- macro legend() -%}
-<ul class="run-legend" aria-label="What the shapes mean">
+<ul class="run-legend ink-text ink-stack" data-direction="row" data-size="small" data-tone="muted" role="list" aria-label="What the shapes mean">
 {%- for (kind, name) in KINDS %}
 <li><svg aria-hidden="true">{% call shape(kind, "0", "50", "100") %}{% endcall %}{% call end(kind) %}{% endcall %}</svg>{{ name }}</li>
 {%- endfor %}

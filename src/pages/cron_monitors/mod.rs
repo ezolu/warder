@@ -409,15 +409,13 @@ impl Run {
         }
     }
 
-    /// The colours of its badge.
-    fn variant(&self) -> &'static str {
+    /// Which of InkFrame's meanings the colour of its badge has.
+    fn status(&self) -> &'static str {
         match self.state {
-            RunState::InProgress => "info",
+            RunState::InProgress => "information",
             RunState::NoResult => "warning",
             RunState::Ended(Outcome::Succeeded) => "success",
-            RunState::Missed | RunState::TooLong | RunState::Ended(Outcome::Failed) => {
-                "destructive"
-            }
+            RunState::Missed | RunState::TooLong | RunState::Ended(Outcome::Failed) => "error",
         }
     }
 
