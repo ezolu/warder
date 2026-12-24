@@ -186,6 +186,15 @@ impl Members<'_> {
         Role::ALL.iter().filter(move |role| own.may_manage(**role))
     }
 
+    /// What to say once `changed` has another Role: "Ben is now an Admin."
+    fn new_role_of(&self, changed: &Member) -> String {
+        let role = changed.role.with_article();
+        match self.is_own(changed) {
+            true => format!("You are now {role}."),
+            false => format!("{} is now {role}.", changed.user.name),
+        }
+    }
+
     /// The Member who just got another Role, if they are still there.
     fn changed(&self) -> Option<&Member> {
         let mut members = self.members.iter();
