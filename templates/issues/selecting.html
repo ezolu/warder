@@ -1,32 +1,32 @@
-{#- What to do with the Issues that are selected in a list. It is within the form around that list. The names of the
-    buttons are not those in the preview, which can stand beside it. -#}
+{#- What to do with the Issues that are selected in a list. It is within the form around that list, and only shows once
+    one is selected, or if something is wrong. The names of the buttons are not those in the preview, which can stand
+    beside it. -#}
 {%- import "issues/mute.html" as mutes -%}
-{%- if let Some(problem) = problem %}
-<p class="banner" data-variant="destructive" role="alert">{{ problem }}</p>
-{%- endif %}
+{%- import "partials/parts.html" as parts -%}
 {%- let [until, events] = self.mute_fields() %}
-<div class="key-actions" role="group" aria-label="Selected Issues">
-<button name="action" value="{{ RESOLVE }}">Resolve selected</button>
-<button name="action" value="{{ RESOLVE_IN_NEXT }}" data-variant="secondary">Resolve selected in next Release</button>
-<button name="action" value="{{ OPEN }}" data-variant="secondary">Open selected</button>
+<div class="selected-bar" role="group" aria-label="Selected Issues">
+{%- if let Some(problem) = problem %}
+{% call parts::note("error") %}{{ problem }}{% endcall %}
+{%- endif %}
+{% call parts::buttons() %}
+<button class="ink-button" data-size="compact" name="action" value="{{ RESOLVE }}">Resolve selected</button>
+<button class="ink-button" data-variant="quiet" data-size="compact" name="action" value="{{ RESOLVE_IN_NEXT }}">Resolve selected in next Release</button>
+<button class="ink-button" data-variant="quiet" data-size="compact" name="action" value="{{ OPEN }}">Open selected</button>
 <details class="inline"{% if mute.are_open %} open{% endif %}>
-<summary class="btn" data-variant="secondary">Mute selected</summary>
+<summary class="ink-button" data-variant="quiet" data-size="compact">Mute selected</summary>
 <div>
-<p class="help">A muted Issue still takes Events and counts them. It opens when the Mute ends.</p>
-<div><button name="action" value="{{ MUTE }}">Mute selected forever</button></div>
-<div>
+<p class="ink-text" data-size="small" data-tone="muted">A muted Issue still takes Events and counts them. It opens when the Mute ends.</p>
+<button class="ink-button" data-size="compact" name="action" value="{{ MUTE }}">Mute selected forever</button>
 <div class="mute-fields">
 {{ until }}
 </div>
-<button name="action" value="{{ MUTE_UNTIL }}">Mute selected until then</button>
-</div>
-<div>
+<button class="ink-button" data-size="compact" name="action" value="{{ MUTE_UNTIL }}">Mute selected until then</button>
 <div class="mute-fields">
 {{ events }}
 {%- call mutes::within("selected-within", mute.seconds) %}{% endcall %}
 </div>
-<button name="action" value="{{ MUTE_UNTIL_VOLUME }}">Mute selected until that many arrive</button>
-</div>
+<button class="ink-button" data-size="compact" name="action" value="{{ MUTE_UNTIL_VOLUME }}">Mute selected until that many arrive</button>
 </div>
 </details>
+{% endcall %}
 </div>

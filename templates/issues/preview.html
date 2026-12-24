@@ -1,22 +1,25 @@
 {%- import "issues/frame.html" as frames -%}
+{%- import "partials/parts.html" as parts -%}
 {#- `assets/preview.js` puts this beside the list, and follows the link that closes it. -#}
-<aside class="preview" aria-labelledby="preview-title">
+<aside class="preview ink-card" aria-labelledby="preview-title">
 <div class="stack-header">
-<a class="btn" data-variant="secondary" href="{{ close }}" data-preview>Close preview</a>
-<a class="btn" href="{{ page }}">Open Issue</a>
+<a class="ink-button" data-variant="quiet" data-size="compact" href="{{ close }}" data-preview>Close preview</a>
+<a class="ink-button" data-size="compact" href="{{ page }}">Open Issue</a>
 </div>
-<div>
-<h2 id="preview-title">{{ issue.title }}</h2>
-<p class="muted"><b>{{ issue.events() }}</b> · {{ project }} · {{ issue.status.state().shown() }}</p>
-<p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
+<div class="ink-stack" data-gap="1">
+<h2 id="preview-title" class="ink-heading">{{ issue.title }}</h2>
+<p class="ink-text" data-tone="muted"><b>{{ issue.events() }}</b> · {{ project }} · {{ issue.status.state().shown() }}</p>
+<p class="ink-text" data-size="small" data-tone="muted">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
+{%- if !actions.is_empty() %}
 {{ actions }}
+{%- endif %}
 {%- if let Some(about) = about %}
 {{ about }}
 {%- endif %}
 {%- if let Some(event) = event %}
-<section class="stack" aria-labelledby="latest">
-<h3 id="latest">Latest Event</h3>
+<section class="ink-stack" data-gap="2" aria-labelledby="latest">
+<h3 class="ink-heading" data-size="part" id="latest">Latest Event</h3>
 <dl class="facts">
 <dt>Happened</dt><dd>{{ self::date(event.happened_at) }}</dd>
 {%- if let Some(release) = event.release %}
@@ -29,23 +32,18 @@
 </section>
 {%- if let Some(carried) = carried %}
 {%- if let Some(message) = carried.message %}
-<section class="stack" aria-labelledby="message">
-<h3 id="message">Message</h3>
+<section class="ink-stack" data-gap="2" aria-labelledby="message">
+<h3 class="ink-heading" data-size="part" id="message">Message</h3>
 <p class="value">{{ message }}</p>
 </section>
 {%- endif %}
 {%- if let Some(exception) = carried.stacks.exceptions.first() %}
-<section class="stack" aria-labelledby="stack">
-<h3 id="stack">Stack trace</h3>
+<section class="ink-stack" data-gap="2" aria-labelledby="stack">
+<h3 class="ink-heading" data-size="part" id="stack">Stack trace</h3>
 <div class="exception">
-{%- if let Some(kind) = exception.kind %}
-<h4>{{ kind }}{% if exception.is_unhandled %} <span class="badge" data-variant="destructive">Unhandled</span>{% endif %}</h4>
-{%- endif %}
-{%- if let Some(value) = exception.value %}
-<p class="value">{{ value }}</p>
-{%- endif %}
+{%- call frames::thrown(exception) %}{% endcall %}
 {%- if !exception.frames.is_empty() %}
-<ol class="frames">
+<ol class="frames" role="list">
 {%- for frame in exception.newest_frames() %}
 <li>
 <div class="frame">{% call frames::head(frame) %}{% endcall %}</div>
@@ -58,13 +56,13 @@
 {%- endif %}
 {%- let older = exception.older_frames() %}
 {%- if older > 0 %}
-<p class="help">{{ older }} more {% if older == 1 %}frame is{% else %}frames are{% endif %} on the page of the Issue.</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ older }} more {% if older == 1 %}frame is{% else %}frames are{% endif %} on the page of the Issue.</p>
 {%- endif %}
 </div>
 </section>
 {%- endif %}
 {%- else %}
-<p class="banner" data-variant="warning">The file with the rest of this Event cannot be read. The server’s log says why.</p>
+{% call parts::note("warning") %}The file with the rest of this Event cannot be read. The server’s log says why.{% endcall %}
 {%- endif %}
 {%- endif %}
 </aside>

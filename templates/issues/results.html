@@ -1,13 +1,14 @@
 {#- What came of the Issues that someone has just acted on together. -#}
-<section class="banner results" role="status" aria-label="What was done">
+<div class="results ink-alert" data-status="information" role="status" aria-label="What was done">{{ visit.icon("info") }}
+<div class="ink-alert-body">
 {%- for group in groups %}
-<details{% if group.is_open %} open{% endif %}>
+<details class="fold"{% if group.is_open %} open{% endif %}>
 <summary>{{ visit.icon("chevron-right") }}{{ group.summary }}</summary>
-<ul>
+<ul class="points">
 {%- for (title, link) in group.issues %}
-<li>{% if let Some(link) = link %}<a href="{{ link }}">{{ title }}</a>{% else %}{{ title }}{% endif %}</li>
+<li>{% if let Some(link) = link %}<a class="ink-link" href="{{ link }}">{{ title }}</a>{% else %}{{ title }}{% endif %}</li>
 {%- endfor %}
 </ul>
 </details>
 {%- endfor %}
-</section>
+</div></div>

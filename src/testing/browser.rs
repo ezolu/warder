@@ -1023,7 +1023,7 @@ impl Page {
 
     /// The preview of an Issue beside a list, as a page of its own.
     pub fn preview(&self) -> Option<Page> {
-        first(&self.html, "<aside class=\"preview\"").map(|it| self.part(it))
+        first(&self.html, "<aside class=\"preview ink-card\"").map(|it| self.part(it))
     }
 
     /// The title of the Issue in the preview.
@@ -1095,7 +1095,7 @@ impl Page {
 
     /// What came of the Issues that someone acted on together, each with the titles: "2 Issues were resolved".
     pub fn results(&self) -> Vec<(String, Vec<String>)> {
-        let results = first(&self.html, "<section class=\"banner results\"");
+        let results = first(&self.html, "<div class=\"results ink-alert\"");
         let groups = elements(results.unwrap_or(""), "<details").into_iter();
         groups
             .map(|group| {
@@ -1107,11 +1107,11 @@ impl Page {
 
     /// The Issues that are selected but not in the list on this page, each with its title.
     pub fn selected_elsewhere(&self) -> Vec<(String, SelectBox)> {
-        let elsewhere = first(&self.html, "<fieldset class=\"elsewhere\"");
-        let boxes = elements(elsewhere.unwrap_or(""), "<label").into_iter();
+        let elsewhere = first(&self.html, "<fieldset class=\"elsewhere ink-field\"");
+        let boxes = elements(elsewhere.unwrap_or(""), "<div class=\"ink-choice\"").into_iter();
         boxes
             .map(|label| {
-                let input = &tags(label)[1];
+                let input = &tags(label)[2];
                 let select = SelectBox {
                     value: input.attributes["value"].clone(),
                     is_checked: input.attributes.contains_key("checked"),
@@ -1184,7 +1184,7 @@ impl Page {
             })
         };
         let all = first(&self.html, "<div class=\"figures\"").unwrap_or("");
-        let projects = first(&self.html, "<table class=\"projects\"").unwrap_or("");
+        let projects = first(&self.html, "<table class=\"ink-table projects\"").unwrap_or("");
         let projects = table_rows(projects).into_iter().flat_map(|row| {
             let name = first(row, "<a").map(flat);
             read(Some(name.unwrap()), row)
@@ -1362,9 +1362,9 @@ impl Page {
 
     /// The Issues in a list, from the top.
     pub fn issues(&self) -> Vec<ListedIssue> {
-        let list = self.html.split_once("<ul class=\"rows issues\">");
+        let list = self.html.split_once("<ul class=\"ink-list issues\"");
         let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
-        let rows = list.split("<li>").skip(1);
+        let rows = list.split("<li ").skip(1);
         rows.map(|row| {
             let after = |start: &str| {
                 let (_, rest) = row.split_once(start).unwrap();

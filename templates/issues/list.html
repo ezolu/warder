@@ -1,9 +1,11 @@
+{%- import "issues/chart.html" as charts -%}
+{%- import "partials/parts.html" as parts -%}
 <header class="page-header">
 <div>
 <h1 class="ink-heading">{{ title }}</h1>
 <p class="ink-text" data-tone="muted">The one that was seen last comes first. Times are in UTC.</p>
 </div>
-<a class="btn" data-variant="secondary" href="{{ self.to(PAGE) }}">Labels</a>
+<a class="ink-button" data-variant="quiet" href="{{ self.to(PAGE) }}">Labels</a>
 </header>
 <form class="issue-search" method="post" action="{{ self.to(page) }}" role="search">
 {{ visit.form_token() }}
@@ -16,9 +18,9 @@
 {%- for field in fields %}
 {{ field }}
 {%- endfor %}
-<div class="field">
-<label for="label">Label</label>
-<select id="label" name="label" autocomplete="off">
+<div class="ink-field">
+<label class="ink-field-label" for="label">Label</label>
+<select class="ink-select" id="label" name="label" autocomplete="off">
 <option value="">Any</option>
 {%- if self.is_label_gone() %}
 <option value="{{ asked.label }}" selected>Deleted Label</option>
@@ -28,10 +30,11 @@
 {%- endfor %}
 </select>
 </div>
-<button>Search</button>
+<button class="ink-button">Search</button>
 </form>
-<details>
-<summary>How to search</summary>
+<div class="helps">
+<details class="fold">
+<summary>{{ visit.icon("chevron-right") }}How to search</summary>
 <dl class="facts">
 <dt><code>timeout</code></dt><dd>Issues with this word in what an Event says, in the type of an exception, or in where it happened. Only whole words are found.</dd>
 <dt><code>"card declined"</code></dt><dd>These words, one after the other.</dd>
@@ -42,8 +45,8 @@
 </details>
 {%- if listed.is_some() %}
 {#- They need `assets/keys.js`, which shows this. -#}
-<details data-keys hidden>
-<summary>Keyboard shortcuts</summary>
+<details class="fold" data-keys hidden>
+<summary>{{ visit.icon("chevron-right") }}Keyboard shortcuts</summary>
 <dl class="facts">
 <dt><kbd>j</kbd> <kbd>k</kbd></dt><dd>Go to the next or the previous Issue.</dd>
 <dt><kbd>Enter</kbd></dt><dd>Open it: beside the list on a wide screen, and in its place on a small one.</dd>
@@ -51,18 +54,25 @@
 <dt><kbd>x</kbd></dt><dd>Select it, or not.</dd>
 {%- endif %}
 </dl>
-<p class="help">Not while typing in a field.</p>
+<p class="ink-text" data-size="small" data-tone="muted">Not while typing in a field.</p>
 </details>
 {%- endif %}
-<nav class="segmented" aria-label="State">
+</div>
+<div class="stack-header">
+{% call parts::segments("State") %}
 {%- for (shown, link, is_this) in self.states() %}
 <a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
 {%- endfor %}
-</nav>
-{%- if let Some(had) = had %}
-<p>{{ had }}. <a href="{{ self.any_time() }}">Show any time</a></p>
+{% endcall %}
+{%- if let Some(listed) = listed %}
+{%- if selecting.is_some() && !listed.issues.is_empty() %}
+<p class="ink-text" id="select"><a class="ink-link" data-standalone href="{{ self.select() }}">{% if asked.select.is_empty() %}Select all on this page{% else %}Select none{% endif %}</a></p>
 {%- endif %}
-{%- import "issues/chart.html" as charts -%}
+{%- endif %}
+</div>
+{%- if let Some(had) = had %}
+<p class="ink-text">{{ had }}. <a class="ink-link" href="{{ self.any_time() }}">Show any time</a></p>
+{%- endif %}
 {%- if let Some(listed) = listed %}
 {#- On a small screen, a preview is there instead of the list. -#}
 <div class="issue-results" data-address="{{ self.to(&asked.address(page)) }}">
@@ -72,69 +82,62 @@
 <form method="post" action="{{ selecting.to }}" novalidate>
 {#- Enter in a field or on a box presses the first button, which must not act on anything. Browsers pass over one that is
     disabled or not drawn. -#}
-<button class="on-enter" name="action" value="{{ ASK }}" tabindex="-1" aria-hidden="true">Choose what to do</button>
+<button class="unseen" name="action" value="{{ ASK }}" tabindex="-1" aria-hidden="true">Choose what to do</button>
 {{ visit.form_token() }}
 {%- for (name, value) in selecting.fields %}
 <input type="hidden" name="{{ name }}" value="{{ value }}">
 {%- endfor %}
 {%- if !selecting.elsewhere.is_empty() %}
-<fieldset class="elsewhere">
-<legend>Selected, but not on this page any more</legend>
+<fieldset class="elsewhere ink-field">
+<legend class="ink-field-label">Selected, but not on this page any more</legend>
 {%- for (selected, title) in selecting.elsewhere %}
-<label><input type="checkbox" name="issue" value="{{ selected }}" autocomplete="off" checked> {{ title }}</label>
+<div class="ink-choice"><label class="ink-field-label" for="elsewhere-{{ loop.index }}">{{ title }}</label><input class="ink-checkbox" type="checkbox" id="elsewhere-{{ loop.index }}" name="issue" value="{{ selected }}" autocomplete="off" checked></div>
 {%- endfor %}
 </fieldset>
 {%- endif %}
-{%- if !listed.issues.is_empty() %}
-<p id="select"><a href="{{ self.select() }}">{% if asked.select.is_empty() %}Select all on this page{% else %}Select none{% endif %}</a></p>
-{%- endif %}
 {%- endif %}
 {%- if !listed.issues.is_empty() %}
-<ul class="rows issues">
+<ul class="ink-list issues" data-density="compact" role="list">
 {%- for issue in listed.issues %}
-<li>
+<li class="ink-list-item">
 {%- if let Some(selecting) = selecting %}
-<label class="select"><input type="checkbox" name="issue" value="{{ selecting.value(issue) }}" aria-labelledby="{{ self::row_of(issue) }}" autocomplete="off"{% if selecting.is_selected(issue) %} checked{% endif %}></label>
+<label class="select"><input class="ink-checkbox" type="checkbox" name="issue" value="{{ selecting.value(issue) }}" aria-labelledby="{{ self::row_of(issue) }}" autocomplete="off"{% if selecting.is_selected(issue) %} checked{% endif %}></label>
 {%- endif %}
-<div>
-<a id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
-<p class="help"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.status.state().shown() }}{% endif %}{% if issue.awaits_release() %} · Awaits the next Release{% endif %}</p>
-<p class="help">First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
-{%- if !issue.labels.is_empty() %}
-<p class="labels">
-{%- for label in issue.labels %}<span class="label">{{ label.name }}</span> {% endfor -%}
-</p>
-{%- endif %}
+<div class="ink-list-item-body">
+<p class="ink-list-item-title issue-title"><a class="ink-link" id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
+{%- if !issue.labels.is_empty() %} <span class="labels">
+{%- for label in issue.labels %}<span class="ink-chip">{{ label.name }}</span> {% endfor -%}
+</span>{% endif %}</p>
+<p class="ink-list-item-description"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.status.state().shown() }}{% endif %}{% if issue.awaits_release() %} · Awaits the next Release{% endif %} · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
 {% call charts::small(self::bars(&issue.hours.counts()), 24, issue.hours_described(), issue.job.is_some()) %}{% endcall %}
 </li>
 {%- endfor %}
 </ul>
 {%- else %}
-<section class="empty" aria-labelledby="empty">
 {%- if !asked.after.is_empty() %}
-<h2 id="empty">No more Issues</h2>
+{% call parts::nothing("empty", "empty", "No more Issues") %}{% endcall %}
 {%- else if !listed.has_any %}
-<h2 id="empty">No Issues yet</h2>
+{% call parts::nothing("empty", "empty", "No Issues yet") %}
 {%- if let Some(project) = project %}
-<p>Put this Project’s DSN into the application’s Sentry SDK. Its first error will show here.</p>
-<a class="btn" data-variant="secondary" href="{{ self.to(&project.address("settings")) }}">Open the DSN</a>
+<p class="ink-text">Put this Project’s DSN into the application’s Sentry SDK. Its first error will show here.</p>
+<div class="ink-empty-state-actions"><a class="ink-button" href="{{ self.to(&project.address("settings")) }}">Open the DSN</a></div>
 {%- else %}
-<p>Put the DSN of a Project into the application’s Sentry SDK. Its first error will show here.</p>
-<a class="btn" data-variant="secondary" href="{{ self.to("/projects") }}">Open the Projects</a>
+<p class="ink-text">Put the DSN of a Project into the application’s Sentry SDK. Its first error will show here.</p>
+<div class="ink-empty-state-actions"><a class="ink-button" href="{{ self.to("/projects") }}">Open the Projects</a></div>
 {%- endif %}
+{% endcall %}
 {%- else if self.is_label_gone() %}
-<h2 id="empty">This Label does not exist any more</h2>
-<p>Choose another one, or any.</p>
+{% call parts::nothing("no-results", "empty", "This Label does not exist any more") %}<p class="ink-text">Choose another one, or any.</p>{% endcall %}
 {%- else if asked.is_search() %}
-<h2 id="empty">No Issues match</h2>
-<p>Search with fewer conditions, or in another state. The words, Tags, Environment and Release have to be true of the same Event, and Events are not kept forever.</p>
+{% call parts::nothing("no-results", "empty", "No Issues match") %}<p class="ink-text">Search with fewer conditions, or in another state. The words, Tags, Environment and Release have to be true of the same Event, and Events are not kept forever.</p>{% endcall %}
 {%- else if had.is_some() %}
-<h2 id="empty">No such Issues in this time</h2>
+{% call parts::nothing("no-results", "empty", "No such Issues in this time") %}{% endcall %}
+{%- else if label.is_some() %}
+{% call parts::nothing("no-results", "empty", "No Issues with this Label in this state") %}{% endcall %}
 {%- else %}
-<h2 id="empty">No Issues {% if label.is_some() %}with this Label {% endif %}in this state</h2>
+{% call parts::nothing("no-results", "empty", "No Issues in this state") %}{% endcall %}
 {%- endif %}
-</section>
 {%- endif %}
 {%- if let Some(selecting) = selecting %}
 <div class="selecting">
@@ -148,12 +151,12 @@
 {{ results }}
 {%- endif %}
 {%- if !asked.after.is_empty() || listed.rest.is_some() %}
-<nav class="key-actions" aria-label="Pages">
+<nav class="ink-stack" data-direction="row" data-gap="3" aria-label="Pages">
 {%- if !asked.after.is_empty() %}
-<a class="btn" data-variant="secondary" href="{{ self.to(&asked.first().address(page)) }}">Latest Issues</a>
+<a class="ink-button" data-variant="quiet" href="{{ self.to(&asked.first().address(page)) }}">Latest Issues</a>
 {%- endif %}
 {%- if let Some(rest) = listed.rest %}
-<a class="btn" data-variant="secondary" href="{{ self.to(&asked.next(rest).address(page)) }}">Older Issues</a>
+<a class="ink-button" data-variant="quiet" href="{{ self.to(&asked.next(rest).address(page)) }}">Older Issues</a>
 {%- endif %}
 </nav>
 {%- endif %}

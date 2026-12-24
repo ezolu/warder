@@ -567,7 +567,7 @@ pub async fn draw(
             };
             let to = selecting::address(&page);
             let to = visit.links.in_organisation(&member.organisation, &to);
-            Selecting::new(app, &projects, asked, to, ids, again).await?
+            Selecting::new(app, visit, &projects, asked, to, ids, again).await?
         }
         false => None,
     };
@@ -669,6 +669,6 @@ async fn preview(
     let page = to(&project.address(&format!("issues/{id}")));
     let about = About::new("h3", visit, member, project, issue);
     let project = project.name.clone();
-    let preview = Preview::new(found, project, (actions, about), page, close);
+    let preview = Preview::new(visit, found, project, (actions, about), page, close);
     Ok(preview)
 }
