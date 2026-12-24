@@ -320,6 +320,16 @@
   flex: none;
 }
 
+/* In the bar of a phone, a long name of a Project gives way, and Warder's stays whole. */
+.ink-top-bar > .ink-app-name {
+  flex: none;
+}
+
+.ink-top-bar .menu > summary {
+  gap: var(--ink-space-1-5);
+  padding-inline: var(--ink-space-2);
+}
+
 .ink-top-bar .logo-and-menu .menu-panel {
   inset-inline-end: auto;
   width: 240px;
