@@ -18,7 +18,7 @@
 </form>
 {%- endif %}
 {%- if let Some(stop) = self.stop() %}
-<p class="ink-text" data-tone="muted">Not expecting this? <a class="ink-link" href="{{ stop }}">Stop all emails from {{ reader.organisation }}</a></p>
+<p class="ink-text" data-tone="muted">Not expecting this? <a class="ink-link" data-standalone href="{{ stop }}">Stop all emails from {{ reader.organisation }}</a></p>
 {%- endif %}
 {%- when View::Confirmed %}
 <p class="ink-text">The Notifications of {{ reader.organisation }} now go to <b>{{ reader.address }}</b>.</p>

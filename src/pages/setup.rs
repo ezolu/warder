@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::{
     App,
     failure::Failure,
-    field::{Field, comfortable, focus_on_problem},
+    field::{Field, of_sign_in},
     frames, redirect,
     visit::{Visit, start_session},
 };
@@ -75,7 +75,7 @@ pub async fn submit(
 }
 
 fn draw(visit: &Visit, typed: &Fields, problems: SetupProblems) -> Result<Response, Failure> {
-    let fields = focus_on_problem(comfortable([
+    let fields = of_sign_in([
         Field::new("Organisation name", "organisation", "text", "organization")
             .value(&typed.organisation)
             .longest(LONGEST_NAME)
@@ -92,7 +92,7 @@ fn draw(visit: &Visit, typed: &Fields, problems: SetupProblems) -> Result<Respon
             .shortest(SHORTEST_PASSWORD)
             .help("At least 12 characters.")
             .problem(problems.password),
-    ]));
+    ]);
     let form = SetupForm { visit, fields };
     let intro = "Name your Organisation and create its first Owner.";
     frames::split(visit, "Set up Warder", intro, &form)

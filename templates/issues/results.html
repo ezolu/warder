@@ -6,7 +6,7 @@
 <summary>{{ visit.icon("chevron-right") }}{{ group.summary }}</summary>
 <ul class="points ink-stack" data-gap="1">
 {%- for (title, link) in group.issues %}
-<li>{% if let Some(link) = link %}<a class="ink-link" href="{{ link }}">{{ title }}</a>{% else %}{{ title }}{% endif %}</li>
+<li{% if link.is_some() %} class="opens"{% endif %}>{% if let Some(link) = link %}<a class="ink-link" href="{{ link }}">{{ title }}</a>{% else %}{{ title }}{% endif %}</li>
 {%- endfor %}
 </ul>
 </details>

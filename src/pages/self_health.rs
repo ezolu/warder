@@ -15,7 +15,6 @@ use super::{
     visit::{Area, Visit},
 };
 use crate::{
-    extension::Tone,
     health::{Attention, Report, State as Processing},
     links::Link,
     people::Member,
@@ -249,7 +248,7 @@ pub async fn warning(
     let attention = app.health.attention().await?;
     let link = app.links.of_installation(PAGE);
     Ok((!attention.is_empty()).then_some(Warning {
-        icon: visit.icon(Tone::Warning.icon()),
+        icon: visit.icon_of_status("warning"),
         attention,
         link,
     }))

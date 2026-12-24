@@ -54,7 +54,7 @@
 <p class="ink-text"><a class="ink-link" data-standalone href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}">{{ project.name }} Issues</a></p>
 <h1 class="ink-heading">{{ issue.title }}</h1>
 <p class="ink-text" data-tone="muted"><b>{{ issue.events() }}</b> · <span class="issue-state">{{ issue.status.state().shown() }}</span> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
-<p class="issue-parts ink-text ink-stack" data-direction="row" data-gap="2">{% if breakdown.is_some() %}<a class="ink-link" href="#breakdown">Tags of all Events</a> {% endif %}<a class="ink-link" href="#history">History</a>{% if self.has_trace() %} <a class="ink-link" href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
+<p class="link-row ink-text ink-stack" data-direction="row">{% if breakdown.is_some() %}<a class="ink-link" data-standalone href="#breakdown">Tags of all Events</a> {% endif %}<a class="ink-link" data-standalone href="#history">History</a>{% if self.has_trace() %} <a class="ink-link" data-standalone href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
 </div>
 </header>
 {%- if let Some(open) = open %}
@@ -78,7 +78,7 @@
 {#- What to do with the Issue stands beside what led to the error, with what it happened to and the Logs below that. In
     a narrow window all are below each other, in this order. The Logs come last in the page, as they can take a second:
     the browser shows everything else before it has them. -#}
-<div class="issue-page">
+<div class="issue-page ink-stack" data-gap="6">
 {%- if !actions.is_empty() %}
 <div class="acting ink-card">
 {{ actions }}
@@ -198,11 +198,8 @@
 {%- endfor %}
 {%- endif %}
 </dl>
-{%- if is_latest %}
-<p class="ink-text"><a class="ink-link" data-standalone href="{{ self.event_link(event.id) }}">Link to this Event</a></p>
-{%- endif %}
-{%- if carried.is_some() %}
-<p class="ink-text"><a class="ink-link" data-standalone href="{{ self.payload_link(event.id) }}">Payload as JSON</a></p>
+{%- if is_latest || carried.is_some() %}
+<p class="link-row ink-text ink-stack" data-direction="row">{% if is_latest %}<a class="ink-link" data-standalone href="{{ self.event_link(event.id) }}">Link to this Event</a> {% endif %}{% if carried.is_some() %}<a class="ink-link" data-standalone href="{{ self.payload_link(event.id) }}">Payload as JSON</a>{% endif %}</p>
 {%- endif %}
 </section>
 {%- if let Some(carried) = carried %}
@@ -229,7 +226,7 @@
 <h2 class="ink-heading" id="history-title">History</h2>
 <ol class="ink-list" role="list">
 {%- for entry in history.entries %}
-<li class="ink-list-item"><div class="ink-list-item-body">
+<li class="ink-list-item"><div class="ink-list-item-body{% if entry.event.is_some() %} opens{% endif %}">
 <p class="ink-list-item-title"><b>{{ entry.what(issue) }}</b>{% if entry.is_by_warder() %} by Warder{% endif %}{% if let Some(member) = entry.member %} by {{ member.name }}{% if member.is_former %} (former Member){% endif %}{% endif %}</p>
 <p class="ink-list-item-description">{{ self::date(entry.happened_at) }}{% if let Some(end) = entry.about_end(issue) %} · {{ end }}{% endif %}{% if let Some(job) = entry.about_job() %} · {{ job }}{% endif %}{% if let Some(run) = entry.about_run() %} · {{ run }}{% endif %}{% if let Some(release) = entry.about_release() %} · {{ release }}{% endif %}{% if let Some(event) = entry.event %} · <a class="ink-link" href="{{ self.event_link(event) }}">Its Event</a>{% endif %}</p>
 </div></li>

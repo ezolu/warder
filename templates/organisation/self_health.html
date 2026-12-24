@@ -61,7 +61,7 @@
 </div>
 </section>
 <section aria-labelledby="disk">
-{% call settings::about("disk", "Disk") %}Nothing is deleted early to make room. <a class="ink-link" href="{{ visit.links.of_installation(SETTINGS) }}">The limits are in Settings.</a>{% endcall %}
+{% call settings::about("disk", "Disk") %}Nothing is deleted early to make room. <a class="ink-link" data-standalone href="{{ visit.links.of_installation(SETTINGS) }}">The limits are in Settings.</a>{% endcall %}
 <dl class="facts">
 <dt>Free space</dt>
 <dd>{{ self.free_space() }}</dd>

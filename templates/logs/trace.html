@@ -1,7 +1,10 @@
 {%- macro help(text) %}
 <p class="ink-text" data-size="small" data-tone="muted">{{ text }}</p>
 {%- endmacro -%}
-{%- if let Some(around) = around %}
+{%- match around %}
+{%- when None %}
+{%- call help("Open this page again to see them.") %}{% endcall %}
+{%- when Some(Ok(around)) %}
 {%- if !around.before.is_empty() || !around.after.is_empty() %}
 <ul class="logs" role="list">
 {{- self.rows(around.after) }}
@@ -20,6 +23,6 @@
 {%- if !around.before.is_empty() || !around.after.is_empty() || around.is_time_up %}
 <p class="ink-text"><a class="ink-link" data-standalone href="{{ self.all() }}">All Logs of this trace</a></p>
 {%- endif %}
-{%- else %}
+{%- when Some(Err(_)) %}
 {%- call help("The Logs cannot be read. The server’s log says why.") %}{% endcall %}
-{%- endif %}
+{%- endmatch %}

@@ -1,6 +1,6 @@
 //! What an Extension puts into five places of the core's own pages (ADR 0019): a menu at the top of the
-//! navigation, a banner, tabs, links, and the text on the page of a Closed Organisation (ADR 0018). It answers with data, never HTML:
-//! the core draws it, escapes its text and builds its links.
+//! navigation, a banner, tabs, links, and the text on the page of a Closed Organisation (ADR 0018). It answers with
+//! data, never HTML: the core draws it, escapes its text and builds its links.
 
 use std::{future::Future, pin::Pin, time::Duration};
 
@@ -94,16 +94,6 @@ impl Tone {
             Self::Success => "success",
             Self::Warning => "warning",
             Self::Error => "error",
-        }
-    }
-
-    /// The icon of a banner of this tone, in the core's file.
-    pub(crate) fn icon(self) -> &'static str {
-        match self {
-            Self::Information => "info",
-            Self::Success => "circle-check",
-            Self::Warning => "triangle-alert",
-            Self::Error => "circle-x",
         }
     }
 }

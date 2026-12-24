@@ -3,7 +3,7 @@
 <dl class="facts">
 {%- for fact in facts %}
 <dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
-{%- if let Some(add) = fact.add %}<dd><a class="ink-link" href="{{ add }}" aria-label="Add to search: {{ fact.name }}">Add to search</a></dd>
+{%- if let Some(add) = fact.add %}<dd class="opens"><a class="ink-link" href="{{ add }}" aria-label="Add to search: {{ fact.name }}">Add to search</a></dd>
 {%- else %}<dd>Too long to search for</dd>
 {%- endif %}
 {%- endfor %}
@@ -16,7 +16,7 @@
 <p class="ink-text" data-tone="muted"><span class="ink-badge"{% if let Some(status) = log.severity.status() %} data-status="{{ status }}"{% endif %}>{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
 </div>
 </header>
-<div class="one-log">
+<div class="one-log ink-stack" data-gap="6">
 <div class="event-main ink-stack" data-gap="6">
 <section class="ink-stack" data-gap="3" aria-labelledby="message">
 <h2 class="ink-heading" data-size="part" id="message">Message</h2>

@@ -71,7 +71,7 @@
 {%- endif %}
 </div>
 {%- if let Some(had) = had %}
-<p class="ink-text">{{ had }}. <a class="ink-link" href="{{ self.any_time() }}">Show any time</a></p>
+<p class="ink-text">{{ had }}. <a class="ink-link" data-standalone href="{{ self.any_time() }}">Show any time</a></p>
 {%- endif %}
 {%- if let Some(listed) = listed %}
 {#- On a small screen, a preview is there instead of the list. -#}
@@ -103,7 +103,7 @@
 {%- if let Some(selecting) = selecting %}
 <label class="select"><input class="ink-checkbox" type="checkbox" name="issue" value="{{ selecting.value(issue) }}" aria-labelledby="{{ self::row_of(issue) }}" autocomplete="off"{% if selecting.is_selected(issue) %} checked{% endif %}></label>
 {%- endif %}
-<div class="ink-list-item-body">
+<div class="ink-list-item-body opens">
 <p class="ink-list-item-title issue-title"><a class="ink-link" id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
 {%- if !issue.labels.is_empty() %} <span class="labels ink-chip-list">
 {%- for label in issue.labels %}<span class="ink-chip">{{ label.name }}</span> {% endfor -%}

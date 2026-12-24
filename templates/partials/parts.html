@@ -3,11 +3,7 @@
 
 {#- Only for the two below. -#}
 {%- macro start_of_alert(status) -%}
-<div class="ink-alert" role="{% if status == "success" || status == "information" %}status{% else %}alert{% endif %}" data-status="{{ status }}">
-{%- if status == "success" %}{{ visit.icon("circle-check") }}
-{%- else if status == "warning" %}{{ visit.icon("triangle-alert") }}
-{%- else if status == "error" %}{{ visit.icon("circle-x") }}
-{%- else %}{{ visit.icon("info") }}{% endif -%}
+<div class="ink-alert" role="{% if status == "success" || status == "information" %}status{% else %}alert{% endif %}" data-status="{{ status }}">{{ visit.icon_of_status(status) }}
 {%- endmacro -%}
 
 {#- A message about one part of the page, beside it. `status` is "success", "information", "warning" or "error".

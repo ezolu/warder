@@ -88,7 +88,7 @@
 {#- Drawn as rows of a grid, so that the form to leave has a line of its own. The roles keep it a table for a screen
     reader, although it is not drawn as one. #}
 <table class="places" role="table" aria-labelledby="organisations">
-<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Organisation</th><th role="columnheader" scope="col">Role</th><th role="columnheader" scope="col">Email me its Notifications</th><th role="columnheader" scope="col"><span class="unseen">Leave</span></th></tr></thead>
+<thead class="unseen" role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Organisation</th><th role="columnheader" scope="col">Role</th><th role="columnheader" scope="col">Email me its Notifications</th><th role="columnheader" scope="col"><span class="unseen">Leave</span></th></tr></thead>
 <tbody role="rowgroup">
 {%- for place in places %}
 <tr role="row">

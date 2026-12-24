@@ -1095,9 +1095,9 @@ fn billing(request: &Request, chosen: Option<&str>, status: u16) -> Reply {
 #[template(
     ext = "html",
     source = r#"<p class="ink-text">{% if let Some(user) = request.user() %}Signed in as {{ user.name }}.{% else %}Not signed in.{% endif %}</p>
-<ul class="ink-list" role="list"><li class="ink-list-item">Small</li><li class="ink-list-item">Large</li></ul>
+<ul class="ink-list" role="list"><li class="ink-list-item plan">Small</li><li class="ink-list-item plan">Large</li></ul>
 {%- if may_bill %}
-<a class="ink-link" href="{{ request.in_organisation("/billing") }}">Billing</a>
+<a class="ink-link" data-standalone href="{{ request.in_organisation("/billing") }}">Billing</a>
 {%- endif %}"#
 )]
 struct Plans<'a> {
@@ -1144,7 +1144,7 @@ struct Heading<'a> {
 {{ request.form_token() }}
 <button class="ink-button" type="submit">{{ request.icon("chevron-right") }}Pay</button>
 </form>
-<p class="ink-text"><a class="ink-link" href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a></p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a></p>
 </div>"#
 )]
 struct Billing<'a> {

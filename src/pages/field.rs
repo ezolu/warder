@@ -110,12 +110,13 @@ impl<'a> Field<'a> {
     }
 }
 
-/// Makes the fields as tall as the buttons of the pages to sign in, where the form is all there is.
-pub fn comfortable<'a, F: AsMut<[Field<'a>]>>(mut fields: F) -> F {
+/// The fields of a page to sign in, where the form is all there is: as tall as its buttons, with the cursor in the first
+/// that has a problem.
+pub fn of_sign_in<'a, F: AsMut<[Field<'a>]>>(mut fields: F) -> F {
     for field in fields.as_mut() {
         field.is_comfortable = true;
     }
-    fields
+    focus_on_problem(fields)
 }
 
 /// Puts the cursor into the first field that has a problem.

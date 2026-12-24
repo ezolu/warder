@@ -1,4 +1,7 @@
 //! A browser without JavaScript: it keeps cookies, follows redirects and sends forms.
+//!
+//! Some parts of a page are found by an older name of a class, too, such as `badge` beside `ink-badge`: a page of a
+//! binary built on the core may not have moved to InkFrame yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -894,6 +897,7 @@ impl Page {
         let problems = self.field_errors().into_iter();
         problems.map(Self::text_of).collect()
     }
+
     fn field_errors(&self) -> Vec<&str> {
         let texts = elements(&self.html, "<p").into_iter();
         let starts = ["<p class=\"ink-field-error\"", "<p class=\"field-error\""];

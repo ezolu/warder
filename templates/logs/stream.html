@@ -7,7 +7,7 @@
 <p role="status" data-status>{% if live.is_some() %}Reload the page to see newer Logs.{% else %}These dates are over, so no new Logs show here.{% endif %}</p>
 </div>
 <div data-note hidden>
-{% call parts::note("warning") %}<span></span> <a class="ink-link" href="{{ list }}">Open the list</a>{% endcall %}
+{% call parts::note("warning") %}<span></span> <a class="ink-link" data-standalone href="{{ list }}">Open the list</a>{% endcall %}
 </div>
 <div data-empty{% if !is_empty %} hidden{% endif %}>
 {% call parts::nothing(self.kind(), "empty", self.nothing()) %}{% endcall %}

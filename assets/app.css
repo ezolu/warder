@@ -1,5 +1,4 @@
-/* What Warder's pages need and InkFrame lacks (ADR 0029). There is no build: this is served as it is, after
-   InkFrame's stylesheets and the theme.
+/* What Warder's pages need and InkFrame lacks (ADR 0029), served as it is, after InkFrame's stylesheets and the theme.
 
    Look in InkFrame first: inkframe/catalogue.json has each component, with its classes, its states and examples to
    copy, and every token. Only what is not there is drawn here, with InkFrame's tokens: var(--ink-color-...),
@@ -7,14 +6,14 @@
    scripts/check-assets refuses one, as it does a token that does not exist and a file that grows too large.
 
    Style classes of our own, and never a plain element such as button, input or a: InkFrame's rules are in cascade
-   layers, so every rule here wins over them, however weak its selector.
+   layers, so every rule here wins over them, however weak its selector. Its own classes are styled by themselves only
+   to mend them on every page: .ink-icon, .ink-input, and a long name in .ink-alert, .ink-banner and .ink-empty-state.
 
    For text, use a pair of colours that InkFrame lists in inkframe/generated/pairs.js. For any other, work out the
    contrast and write it beside the rule: text needs 4.5:1 with what is behind it, and a line that carries meaning 3:1.
 
-   What many parts share is in the section "Fonts, and what the whole page needs": lines, the ring of what has the
-   focus, what a pointer is on, and the height of what a finger presses. Each part has its section below. Keep them in
-   this order. */
+   What many parts share, as lines, the ring of the focus and the height of what a finger presses, is in the section
+   "Fonts, and what the whole page needs". Each part has its section below. Keep them in this order. */
 
 /* ==== For an Extension too: names with values, rows of settings, sections that open, figures ====
    The pages of an Extension may use the classes of this section, and of no other (ADR 0030). This section is the list:
@@ -67,10 +66,10 @@
   color: var(--ink-color-card-foreground);
 }
 .inline > :not(summary) > * { margin-block: 0; }
-.inline > :not(summary) > .ink-field, .fields > .ink-field { width: min(100%, 360px); }
+.inline > :not(summary) > .ink-field { width: min(100%, 360px); }
 .inline > :not(summary) > .ink-button { justify-self: start; }
-/* In a row of buttons, or beside the page's heading, what is open takes a line of its own. */
-.ink-stack[data-direction="row"] > .inline[open], .page-header > .inline[open] { flex-basis: 100%; }
+/* In a row of buttons, what is open takes a line of its own. */
+.ink-stack[data-direction="row"] > .inline[open] { flex-basis: 100%; }
 
 /* More to read, which opens under its own words: <details class="fold">. Its <summary> starts with the icon
    chevron-right. */
@@ -109,8 +108,7 @@
 /* ==== Fonts, and what the whole page needs ==== */
 
 :root {
-  /* InkFrame's three families without its Arabic font, which is not in the binary: a browser would ask for it wherever
-     a page has Arabic text. The system's font shows that. */
+  /* InkFrame's three families without its Arabic font, which is not in the binary. The system's shows such text. */
   --ink-font-heading: "Bricolage Grotesque", system-ui, sans-serif;
   --ink-font-body: "Instrument Sans", system-ui, sans-serif;
   --ink-font-code: "Geist Mono", ui-monospace, monospace;
@@ -120,10 +118,15 @@
   --line: var(--ink-border-fine) solid var(--ink-color-border);
 }
 
-/* The height of what a finger presses, where one may: min-height: var(--finger, 30px) says how high it is elsewhere. */
+/* The height of what a finger presses, where one may: min-height: var(--finger, 30px) says how high it is elsewhere.
+   There, a link is pressed anywhere in what is around it with the class opens. Any other outside a sentence has
+   InkFrame's data-standalone, and 12 px of room above and below. */
 @media (pointer: coarse), (max-width: 767.98px) {
   :root { --finger: var(--ink-size-touch); }
+  .opens { position: relative; min-height: var(--finger); }
+  .opens .ink-link::before { content: ""; position: absolute; inset: 0 0 -1px; }
 }
+.link-row { gap: calc(var(--finger, 28px) - 20px) var(--ink-space-4); }
 
 /* Whatever has the focus has a ring, inside its edge unless it has an outline-offset of its own. In this layer it gives
    way to the rings of InkFrame's components. */
@@ -149,7 +152,7 @@
   }
 }
 
-/* How the symbols of icons.svg are drawn. InkFrame's own icons say it in attributes, and its class gives the size. */
+/* How the symbols of icons.svg are drawn. InkFrame's own say it in attributes, and its class gives the size. */
 .ink-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ==== The signed-in frame, banners, tabs, menus, the theme switch ==== */
@@ -160,8 +163,8 @@
 /* One line, cut off where its place ends. */
 .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The look of InkFrame's segmented control, which is made of radio buttons: for the theme, which would need a script
-   with them, for links between the views of a page (.segments), and for the parts of a form (.choices). */
+/* The look of InkFrame's segmented control, without its radio buttons: for the theme, which would need a script with
+   them, for links between the views of a page (.segments), and for the parts of a form (.choices). */
 .theme, .segments {
   box-sizing: border-box;
   display: flex;
@@ -200,7 +203,7 @@
 
 /* The sheet: banners from edge to edge at its top, then the page, with the same space between its parts. */
 .sheet-main { outline: none; }
-.sheet-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); font: var(--text); }
+.sheet-content { margin-inline: auto; font: var(--text); }
 .sheet-foot { margin-block-start: var(--ink-space-6); text-align: center; }
 .sheet-foot > .ink-link { padding-block: var(--ink-space-3); }
 /* The licences, at the foot of every frame. */
@@ -210,8 +213,9 @@
 /* What the page is called, and what it offers at the end of the line. And the same for a part of the page. */
 .page-header, .part-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-3) var(--ink-space-4); min-width: 0; }
 .page-header { column-gap: var(--ink-space-6); }
-.page-header > :first-child { min-width: 0; }
+:is(.page-header, .part-header) > :first-child { min-width: 0; }
 .page-header > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-1); }
+.page-header > .inline[open] { flex-basis: 100%; }
 
 /* Links between pages in the look of InkFrame's tabs, which are for the parts of one page. */
 .tabs {
@@ -291,7 +295,7 @@
   .tabs > a:hover { color: var(--ink-color-foreground); }
   :is(.ink-sidebar, .ink-top-bar) .menu > summary:hover { background: var(--ink-color-sidebar-accent); }
 }
-.logo-and-menu { display: flex; align-items: center; gap: var(--ink-space-1); min-width: 0; }
+.logo-and-menu { display: flex; align-items: center; gap: calc((var(--finger, 32px) - 24px) / 2); min-width: 0; }
 .logo-and-menu > .menu { flex: 1; }
 .logo-and-menu > .menu > summary { padding-inline: var(--ink-space-2); }
 .ink-sidebar > .logo-and-menu { padding-inline-start: var(--ink-space-3); }
@@ -318,7 +322,6 @@
 .more-sections {
   inset: auto 0 0;
   width: 100%;
-  max-height: 85vh;
   max-height: 85dvh;
   padding: var(--ink-space-4) var(--ink-space-3) max(var(--ink-space-5), env(safe-area-inset-bottom, 0px));
   overflow-y: auto;
@@ -352,7 +355,6 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .split {
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
-  min-height: 100vh;
   min-height: 100dvh;
   background: var(--ink-color-sidebar);
 }
@@ -398,7 +400,6 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   align-content: center;
   justify-content: center;
   gap: var(--ink-space-6);
-  min-height: 100vh;
   min-height: 100dvh;
   padding: var(--ink-space-6) var(--ink-space-4);
 }
@@ -414,6 +415,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   gap: var(--ink-space-3) var(--ink-space-6);
 }
 .split-sheet > .plain-foot { padding: var(--ink-space-6) var(--ink-space-4); }
+
+/* Fields below each other: <form class="fields ink-stack" data-align="start">. */
+.fields > .ink-field { width: min(100%, 360px); }
 
 /* A field and its button on one line: the button is as far down as the label is high. */
 .form-row { display: grid; grid-template-columns: minmax(0, 320px) auto; align-items: start; gap: var(--ink-space-3); justify-content: start; }
@@ -495,24 +499,10 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .labels { align-items: center; }
 .labels > .ink-chip { padding: 0 var(--ink-space-2); font-size: 12px; line-height: 24px; overflow-wrap: anywhere; }
 .labels > .ink-chip > form { display: contents; }
-.label-remove {
-  position: relative;
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 24px;
-  height: 24px;
-  margin: 0 calc(-1 * var(--ink-space-1-5)) 0 0;
-  padding: 0;
-  border: 0;
-  border-radius: var(--ink-radius-pill);
-  background: transparent;
-  color: var(--ink-color-muted-foreground);
-  cursor: pointer;
-}
-/* As much room for a finger as the next Label leaves. */
-.label-remove::before { content: ""; position: absolute; inset: calc(-1 * var(--ink-space-1)); }
-.label-remove > .ink-icon { width: var(--ink-size-icon-compact); height: var(--ink-size-icon-compact); }
+.label-remove { flex: none; width: 24px; min-height: 24px; margin-inline-end: calc(-1 * var(--ink-space-1-5)); background: transparent; color: var(--ink-color-muted-foreground); }
+/* A finger presses it over the end of its Label, too, and the lines are as far apart as that needs. */
+.label-remove::before { inset: calc((100% - var(--finger, 32px)) / 2); }
+.labels:has(form), .issue-labels { row-gap: calc(var(--finger, 38px) - 26px); }
 
 /* What to do about an Issue. In a column as narrow as the one at the side, each button takes all of its width. */
 .issue-actions { overflow-wrap: anywhere; }
@@ -523,13 +513,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   .mute-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-.issue-parts { column-gap: var(--ink-space-4); }
-
-/* The page of an Issue, and that of a Log. From 1152 px on, what to do stands at the side, with what it happened to and
+/* The page of an Issue. From 1152 px on, what to do stands at the side, with what it happened to and
    the Logs of its trace below that. The last row takes what is left of the height. The Tags of all Events and the
    history are drawn after the Logs, which come last in the page. */
-.event-header > div { min-width: 0; }
-.issue-page, .one-log, .log-results > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
 .event-side > * + * { padding-block-start: var(--ink-space-4); border-block-start: var(--line); }
 .event-main, .event-side { overflow-wrap: anywhere; }
 .issue-page > :is(#breakdown, #history) { order: 1; }
@@ -538,12 +524,10 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* Nobody sees it once something follows. */
 .reading:has(+ *) { display: none; }
 @media (min-width: 1152px) {
-  .issue-page { grid-template: auto auto 1fr / minmax(0, 1fr) 304px; gap: var(--ink-space-6) var(--ink-space-8); }
-  .one-log { grid-template-columns: minmax(0, 1fr) 320px; }
+  .issue-page { display: grid; grid-template: auto auto 1fr / minmax(0, 1fr) 304px; align-items: start; column-gap: var(--ink-space-8); }
   .event-main { grid-area: 1 / 1 / span 3; }
   .acting { grid-area: 1 / 2; }
   .event-side { grid-area: 2 / 2; }
-  .one-log > .event-side { grid-row: 1 / span 3; }
   #trace-logs { grid-area: 3 / 2; }
   /* For whoever may only read there can be nothing at the top of the side. */
   .issue-page:not(:has(> .acting)) > .event-side { grid-row: 1; }
@@ -666,7 +650,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 
 /* ==== The Dashboard and the lists of Issues ==== */
 
-.issue-title > .ink-link, .log-patterns .ink-link { color: inherit; }
+.issue-title > .ink-link { color: inherit; }
 .issue-title b { font-weight: inherit; }
 
 /* The Dashboard. In a narrow place each Project is a block, with the names of its figures. */
@@ -674,13 +658,13 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .dashboard > .figures { padding-block: 0; }
 .events-chart > .small-chart { height: 112px; }
 .attention { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--ink-space-6) var(--ink-space-10); }
-.projects td > a { display: inline-flex; align-items: center; justify-content: end; gap: var(--ink-space-1); min-width: 24px; min-height: var(--ink-size-compact); color: inherit; }
+.projects td > a { display: inline-flex; align-items: center; justify-content: end; gap: var(--ink-space-1); min-width: var(--finger, 24px); min-height: var(--finger, var(--ink-size-compact)); color: inherit; }
 @container (min-width: 620px) {
   .projects .small-chart { width: 150px; }
-  .projects td span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container (max-width: 619.98px) {
   .projects thead { display: none; }
+  .projects .unseen { all: unset; }
   .projects, .projects :is(tbody, th, td) { display: block; }
   .projects tr { display: flex; flex-wrap: wrap; gap: var(--ink-space-1) var(--ink-space-4); padding: var(--ink-space-3) var(--ink-space-4); }
   .projects tr + tr { border-block-start: var(--line); }
@@ -704,7 +688,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .helps > [open] { flex-basis: 100%; }
 
 /* The list, and the preview beside it from 1152 px on, as in preview.js, or in its place. */
-.issue-results, .preview, .selected-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-3); align-items: start; }
+.issue-results, .preview { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-3); align-items: start; }
 /* Only with rows: Chromium fades in the button of an empty list, if that is in a container. */
 .issue-list:has(.issues) { container-type: inline-size; }
 .issues { border-block: var(--line); }
@@ -717,7 +701,8 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .issues .ink-chip { line-height: 18px; }
 .issues p > b { color: var(--ink-color-foreground); }
 .issues > li:has([aria-current]) { background: var(--ink-color-accent); box-shadow: inset 3px 0 0 var(--ink-color-primary); }
-/* On it, the muted text has 5.6:1 in Light and 5.1:1 in Dark, and the accent, as its ring, 4.6:1 and 5.2:1. */
+/* On it, the muted text has 5.6:1 in Light and 5.1:1 in Dark, the accent, as its ring and its chart, 4.6:1 and 5.2:1,
+   and a chart of failures 5.8:1 and 5.3:1. */
 .issues > li:has(:checked) { --ink-color-ring: var(--ink-color-primary); background: var(--ink-color-primary-soft); }
 .select { display: grid; place-items: center; align-self: stretch; min-width: 28px; cursor: pointer; }
 /* The least size of a target, as the bar of a phone can be close. */
@@ -726,7 +711,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 @media (max-width: 1151.98px) {
   .sheet-content:has(.preview) > :not(.issue-results, .page-header), .sheet-content:has(.preview) :is(.page-header > a, .issue-list) { display: none; }
   /* For screen readers. */
-  .sheet-content:has(.preview) > .page-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .sheet-content:has(.preview) > .page-header { position: absolute; clip-path: inset(50%); }
 }
 @media (min-width: 1152px) {
   .issue-results:has(> .preview) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ink-space-6); }
@@ -754,6 +739,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .selected-bar > .buttons { align-items: center; }
 .selected-bar > .buttons::before { content: counter(selected) " selected"; flex: 1 0 100px; font-weight: 600; }
 .selected-bar > .buttons > .ink-button:not([data-variant]) {
+  /* With a pointer on it or pressed, its text has 17.5:1. */
   --ink-button-fill: var(--ink-color-sidebar-primary);
   --ink-button-fill-hover: var(--ink-color-sidebar-accent-foreground);
   --ink-button-fill-active: var(--ink-color-sidebar-accent-foreground);
@@ -812,12 +798,13 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 /* The counts are at the end where there is room, in the look of the Tags of an Issue. */
 .counts [aria-current] { background: var(--ink-color-accent); font-weight: 700; }
 @container (min-width: 760px) {
-  .log-results > div { grid-template-columns: minmax(0, 1fr) 216px; }
+  .log-results > div { display: grid; grid-template-columns: minmax(0, 1fr) 216px; align-items: start; }
   .to-counts { display: none; }
 }
 
 /* Log patterns. In a narrow place each is a block, and says what its numbers are. */
 .log-patterns tbody th { font: var(--code); overflow-wrap: anywhere; }
+.log-patterns .ink-link { color: inherit; }
 .log-patterns small { display: none; font: inherit; }
 @container (max-width: 559.98px) {
   .log-patterns thead { display: none; }
@@ -825,7 +812,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .log-patterns :is(table, tbody) { display: block; }
   .log-patterns tr { display: grid; grid-template-columns: 1fr auto; }
   .log-patterns tbody > tr > * { height: auto; }
-  .log-patterns tbody th { grid-column: 1 / -1; padding-inline: var(--ink-space-4); border: 0; }
+  .log-patterns tbody th { grid-column: 1 / -1; align-content: center; padding-inline: var(--ink-space-4); border: 0; }
   .log-patterns th + td { padding-inline-start: var(--ink-space-4); text-align: start; }
 }
 
@@ -848,6 +835,11 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 [data-is-live]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--ink-space-2); border-radius: 50%; background: var(--ink-color-sidebar-primary); }
 [data-live] .logs a { scroll-margin-block-start: 64px; }
 
+/* The page of a Log, with the parts of an Issue's. */
+@media (min-width: 1152px) {
+  .one-log { display: grid; grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+  .one-log > .event-side { grid-row: 1; }
+}
 /* What is known of one Log, with links that add it to the search. */
 .log-facts > .facts { grid-template-columns: minmax(0, 1fr) max-content; }
 .log-facts dt { grid-column: 1 / -1; margin-block-end: -4px; }
@@ -946,8 +938,8 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .invite > .form-row > .ink-button { margin-block-start: 26px; }
 }
 
-/* A User's Organisations: a table whose rows are a grid, so that the form to leave one can open on a line of its own.
-   Where there is less room, each is a block, and says itself what the columns are called. */
+/* A User's Organisations: a table whose rows are a grid, so that the form to leave one opens on a line of its own.
+   Where there is less room, each says itself what the columns are called. */
 .places, .places > :is(thead, tbody) { display: block; }
 .places tr {
   display: grid;
@@ -963,17 +955,16 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 .places td:first-child { font-weight: 600; }
 .places td > form { display: flex; align-items: center; gap: var(--ink-space-1); }
 /* As much room for a finger as anything else to press. */
-.places td[data-name] label { display: grid; flex: none; place-items: center; width: var(--ink-size-touch); height: var(--ink-size-touch); margin-inline-start: calc((20px - var(--ink-size-touch)) / 2); cursor: pointer; }
+.places td[data-name] label { display: grid; flex: none; place-items: center; width: var(--ink-size-touch); height: var(--ink-size-touch); margin-inline-start: -12px; cursor: pointer; }
 @container (max-width: 559.98px) {
-  .places > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .places > tbody > tr:first-child { padding-block-start: 0; }
   .places td[data-name] { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--ink-space-4); }
   .places td[data-name]::before { content: attr(data-name); color: var(--ink-color-muted-foreground); }
 }
 @container (min-width: 560px) {
   .places tr { grid-template-columns: minmax(0, 1fr) 88px 128px 112px; }
+  .places > thead { all: unset; display: block; border-block-end: var(--line); }
   .places > thead > tr { align-items: end; padding-block-start: 0; }
-  .places > thead { border-block-end: var(--line); }
   .places td:has(> .inline[open]) { grid-column: 1 / -1; }
 }
 

@@ -14,7 +14,7 @@
 {%- if adding.is_some() -%}
 <form method="post" action="{{ remove }}">
 {%- call back() %}{% endcall %}
-<button class="label-remove" aria-label="Remove Label {{ label.name }}" title="Remove">{{ visit.icon("x") }}</button>
+<button class="label-remove ink-button ink-icon-button" data-variant="quiet" data-size="compact" aria-label="Remove Label {{ label.name }}" title="Remove">{{ visit.icon("x") }}</button>
 </form>
 {%- endif %}</li>
 {%- endfor %}

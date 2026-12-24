@@ -26,14 +26,14 @@
 {% endcall %}
 {#- In a narrow place each row is a block without the headings, and the words in `small` say what they do. #}
 <div class="log-patterns ink-table-scroll" role="region" tabindex="0" aria-label="Log patterns">
-<table class="ink-table" data-density="compact">
-<thead><tr><th scope="col">Log pattern</th><th scope="col" data-numeric>Since</th><th scope="col" data-numeric>Logs</th></tr></thead>
-<tbody>
+<table class="ink-table" data-density="compact" role="table">
+<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Log pattern</th><th role="columnheader" scope="col" data-numeric>Since</th><th role="columnheader" scope="col" data-numeric>Logs</th></tr></thead>
+<tbody role="rowgroup">
 {%- for row in counts.rows %}
-<tr><th scope="row">{% if let Some(link) = row.list %}<a class="ink-link" href="{{ link }}">{{ row.template }}</a>{% else %}{{ row.template }}{% endif %}</th><td data-numeric><small>Since </small>{{ row.since }}</td><td data-numeric>{% call logs(row.logs) %}{% endcall %}</td></tr>
+<tr role="row"><th{% if row.list.is_some() %} class="opens"{% endif %} role="rowheader" scope="row">{% if let Some(link) = row.list %}<a class="ink-link" href="{{ link }}">{{ row.template }}</a>{% else %}{{ row.template }}{% endif %}</th><td role="cell" data-numeric><small>Since </small>{{ row.since }}</td><td role="cell" data-numeric>{% call many(row.logs) %}{% endcall %}</td></tr>
 {%- endfor %}
 {%- if counts.others > 0 %}
-<tr><th scope="row">Other patterns</th><td></td><td data-numeric>{% call logs(counts.others) %}{% endcall %}</td></tr>
+<tr role="row"><th role="rowheader" scope="row">Other patterns</th><td role="cell"></td><td role="cell" data-numeric>{% call many(counts.others) %}{% endcall %}</td></tr>
 {%- endif %}
 </tbody>
 </table>
@@ -41,10 +41,10 @@
 <p class="ink-text" data-size="small" data-tone="muted">“Since” is the first hour, in the time that was counted, with Logs of the Log pattern.</p>
 {%- endif %}
 {%- if counts.without > 0 %}
-<p class="ink-text" data-size="small" data-tone="muted">{{ self::logs(&counts.without) }} without a Log pattern.</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ self::amount(&counts.without) }} {{ self::unit(&counts.without) }} without a Log pattern.</p>
 {%- endif %}
 {%- endmatch %}
 </div>
-{%- macro logs(count) -%}
-<b>{{ self::amount(count) }}</b><small> Log{% if count != 1 %}s{% endif %}</small>
+{%- macro many(count) -%}
+<b>{{ self::amount(count) }}</b><small> {{ self::unit(count) }}</small>
 {%- endmacro -%}

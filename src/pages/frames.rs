@@ -135,8 +135,8 @@ impl<'a> SignedIn<'a> {
         self.to(member, ("layout-dashboard", "Dashboard", "/"), is_here)
     }
 
-    /// Those of the open Project. The dock has all but the last, its settings.
-    fn of_project(&self, member: &Member, open: &OpenProject) -> [SectionLink; 4] {
+    /// Those of the open Project, but for its settings, which the dock leaves out.
+    fn of_project(&self, member: &Member, open: &OpenProject) -> [SectionLink; 3] {
         let to = |icon, name, page: &str, is_here| {
             self.to(member, (icon, name, &open.project.address(page)), is_here)
         };
@@ -160,13 +160,13 @@ impl<'a> SignedIn<'a> {
                 "cron-monitors",
                 matches!(here, Some(Section::ProjectCronMonitors(_))),
             ),
-            to(
-                "settings",
-                "Settings",
-                "settings",
-                matches!(here, Some(Section::ProjectSettings(_))),
-            ),
         ]
+    }
+
+    fn settings_of_project(&self, member: &Member, open: &OpenProject) -> SectionLink {
+        let is_here = matches!(self.section, Some(Section::ProjectSettings(_)));
+        let address = open.project.address("settings");
+        self.to(member, ("settings", "Settings", &address), is_here)
     }
 
     /// Those of every Project together.
@@ -461,6 +461,16 @@ impl Visit {
     /// beside it.
     pub fn icon(&self, name: &str) -> Markup {
         Markup::icon(&self.asset("icons.svg"), name)
+    }
+
+    /// The icon in front of an alert or a banner with this `data-status`.
+    pub fn icon_of_status(&self, status: &str) -> Markup {
+        self.icon(match status {
+            "success" => "circle-check",
+            "warning" => "triangle-alert",
+            "error" => "circle-x",
+            _ => "info",
+        })
     }
 
     /// The hidden field that every form needs. Without it, the form is refused.

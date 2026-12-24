@@ -4,7 +4,7 @@
 {%- import "issues/mute.html" as mutes -%}
 {%- import "partials/parts.html" as parts -%}
 {%- let [until, events] = self.mute_fields() %}
-<div class="selected-bar" role="group" aria-label="Selected Issues">
+<div class="selected-bar ink-stack" data-gap="3" role="group" aria-label="Selected Issues">
 {%- if let Some(problem) = problem %}
 {% call parts::note("error") %}{{ problem }}{% endcall %}
 {%- endif %}

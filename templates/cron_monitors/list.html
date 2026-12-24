@@ -51,7 +51,7 @@
 <p class="ink-text" data-size="small" data-tone="muted">{{ lane.counts.described() }}</p>
 {%- endif %}
 {%- if let Some((at, place)) = timeline.last_failure %}
-<p class="ink-text" data-size="small" data-tone="muted">Last failure <a class="ink-link" href="{{ self.runs_in(monitor, environment, &place.to_string()) }}">{{ self::date(at) }}</a></p>
+<p class="ink-text opens" data-size="small" data-tone="muted">Last failure <a class="ink-link" href="{{ self.runs_in(monitor, environment, &place.to_string()) }}">{{ self::date(at) }}</a></p>
 {%- endif %}
 </div>
 {%- if lane.counts.all() > 0 %}

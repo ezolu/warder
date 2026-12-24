@@ -98,9 +98,10 @@ fn amount(count: &i64) -> String {
     number(*count)
 }
 
-fn logs(count: &i64) -> String {
+/// What so many are called.
+fn unit(count: &i64) -> &'static str {
     match count {
-        1 => "1 Log".to_owned(),
-        count => format!("{} Logs", number(*count)),
+        1 => "Log",
+        _ => "Logs",
     }
 }

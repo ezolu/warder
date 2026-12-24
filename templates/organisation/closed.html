@@ -4,6 +4,6 @@
 <h1 class="ink-heading" id="closed">{{ member.organisation.name }} is closed</h1>
 <p class="ink-text">Its pages are shut, and it takes no data until it is opened again.</p>
 {%- if let Some(closed) = visit.places().closed_organisation.as_ref() %}
-<p class="ink-text">{{ closed.text }}{% if let Some(link) = closed.link %} <a class="ink-link" href="{{ link.href }}">{{ link.label }}</a>{% endif %}</p>
+<p class="ink-text">{{ closed.text }}{% if let Some(link) = closed.link %} <a class="ink-link" data-standalone href="{{ link.href }}">{{ link.label }}</a>{% endif %}</p>
 {%- endif %}
 </section>

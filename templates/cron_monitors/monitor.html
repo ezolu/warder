@@ -9,7 +9,7 @@
 {%- endif %}
 {%- endmacro -%}
 {%- macro about_issue(environment, issue, state) -%}
-The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class="ink-link" href="{{ self.issue(issue) }}">Open the Issue</a>
+The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class="ink-link" data-standalone href="{{ self.issue(issue) }}">Open the Issue</a>
 {%- endmacro -%}
 <header class="page-header">
 <div>
@@ -128,7 +128,7 @@ The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class=
 </details>
 <p class="ink-text" data-size="small" data-tone="muted">With -f, curl fails if a Check-in is refused, but does not print why. To see that, call the address without it.</p>
 {%- else %}
-{% call parts::note("warning") %}<b>No active key.</b> Without one, everything sent to this Project is refused. <a class="ink-link" href="{{ self.to("settings") }}">Open the keys</a>{% endcall %}
+{% call parts::note("warning") %}<b>No active key.</b> Without one, everything sent to this Project is refused. <a class="ink-link" data-standalone href="{{ self.to("settings") }}">Open the keys</a>{% endcall %}
 {%- endif %}
 </section>
 </div>
