@@ -353,6 +353,12 @@
   font-weight: 700;
 }
 
+/* Five sections on the smallest phone: each name gets all the room there is, and no word is cut in two. */
+.sections-dock .ink-dock-item {
+  padding-inline: 0;
+  overflow-wrap: normal;
+}
+
 /* What "More" opens on a phone: the browser's own popover, from below. */
 .more-sections {
   inset: auto 0 0;

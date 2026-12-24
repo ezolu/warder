@@ -73,7 +73,7 @@
 <footer class="ink-container sheet-foot" data-size="wide"><a class="ink-link" data-standalone href="{{ visit.asset("licences.txt") }}">Licences</a></footer>
 </div>
 {%- if let Some(member) = member %}
-<nav class="ink-dock" aria-label="Main">
+<nav class="ink-dock sections-dock" aria-label="Main">
 <ul role="list">
 {%- call navigation::links([self.dashboard(member)], "ink-dock-item") %}{% endcall %}
 {%- if let Some(open) = self.open() %}
