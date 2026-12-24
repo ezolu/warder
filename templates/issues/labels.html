@@ -6,15 +6,15 @@
 {%- endfor %}
 {%- endmacro -%}
 {%- if adding.is_some() || !labels.is_empty() %}
-<div class="issue-labels" role="group" aria-label="Labels">
+<div class="issue-labels ink-stack" data-direction="row" data-gap="3" data-align="start" role="group" aria-label="Labels">
 {%- if !labels.is_empty() %}
-<ul class="labels">
+<ul class="labels ink-chip-list" role="list">
 {%- for (label, remove) in labels %}
-<li><span class="label">{{ label.name }}</span>
-{%- if adding.is_some() %}
+<li class="ink-chip">{{ label.name }}
+{%- if adding.is_some() -%}
 <form method="post" action="{{ remove }}">
 {%- call back() %}{% endcall %}
-<button data-variant="ghost" data-size="icon" aria-label="Remove Label {{ label.name }}" title="Remove">{{ visit.icon("x") }}</button>
+<button class="label-remove ink-button ink-icon-button" data-variant="quiet" data-size="compact" aria-label="Remove Label {{ label.name }}" title="Remove">{{ visit.icon("x") }}</button>
 </form>
 {%- endif %}</li>
 {%- endfor %}
@@ -22,13 +22,13 @@
 {%- endif %}
 {%- if let Some(adding) = adding %}
 <details class="inline"{% if adding.problem.is_some() %} open{% endif %}>
-<summary class="btn" data-variant="secondary">{{ visit.icon("plus") }}Add a Label</summary>
-<form class="form-row" method="post" action="{{ adding.to }}">
+<summary class="ink-button" data-variant="quiet" data-size="compact">{{ visit.icon("plus") }}Add a Label</summary>
+<form method="post" action="{{ adding.to }}">
 {%- call back() %}{% endcall %}
 {%- for field in adding.name() %}
 {{ field }}
 {%- endfor %}
-<button>Add Label</button>
+<button class="ink-button" data-size="compact">Add Label</button>
 </form>
 </details>
 {%- endif %}

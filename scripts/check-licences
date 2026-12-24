@@ -58,6 +58,7 @@ REFUSED = [
     "MIT AND GPL-3.0-only",
     "GPL-2.0-only WITH Classpath-exception-2.0",
     "BSL-1.0",  # Permissive, but not on the list.
+    "OFL-1.1",  # Allowed for font files only (ADR 0029), and a crate is code.
     None,  # Says nothing about its licence.
 ]
 

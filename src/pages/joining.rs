@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::{
     App, date,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, of_sign_in},
     frames, redirect, sign_in,
     visit::{Visit, start_session},
 };
@@ -131,7 +131,7 @@ async fn draw(
     });
     let fields = match with_user {
         Some(_) => Vec::new(),
-        None => focus_on_problem(vec![
+        None => of_sign_in(vec![
             Field::new("Email", "email", "email", "username")
                 .value(&offer.email)
                 .fixed(),

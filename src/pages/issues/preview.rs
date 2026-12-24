@@ -10,7 +10,7 @@ use super::{
 use crate::{
     events::{Event, Issue, OpenEvent},
     links::Link,
-    pages::date,
+    pages::{date, visit::Visit},
 };
 
 /// How many frames of the stack trace it has, from the newest.
@@ -19,6 +19,7 @@ const FRAMES: usize = 5;
 #[derive(Template)]
 #[template(path = "issues/preview.html")]
 pub struct Preview {
+    visit: Visit,
     pub issue: Issue,
     project: String,
     actions: Actions,
@@ -39,6 +40,7 @@ impl HtmlSafe for Preview {}
 impl Preview {
     /// `project` is the name of the one that the Issue belongs to.
     pub fn new(
+        visit: &Visit,
         (issue, latest): (Issue, Option<OpenEvent>),
         project: String,
         (actions, about): (Actions, Option<About>),
@@ -50,6 +52,7 @@ impl Preview {
             .as_ref()
             .and_then(|event| Carried::read(event.payload.as_ref()?, event.happened_at, false));
         Self {
+            visit: visit.clone(),
             issue,
             project,
             actions,

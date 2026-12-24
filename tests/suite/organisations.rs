@@ -244,7 +244,7 @@ async fn the_operator_area_is_apart_and_shows_projects_by_id() {
         404
     );
 
-    // The Operator area has no Organisation in the rail, and Projects by their ids.
+    // The Operator area has no Organisation in the navigation, and Projects by their ids.
     let address = "/organisation/self-health";
     let health = open_until_it_shows(&mut amira, address, "too large").await;
     health.shows_words("Project 1: 1 Event too large");

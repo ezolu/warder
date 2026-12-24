@@ -1,38 +1,40 @@
 {#- Pages outside the Organisation: what Warder is on one side, and the form on the other. Below
-    860 px only the name stays, above the form. -#}
+    860 px only the name stays, above the form. The side is on ink, and the form on a sheet. -#}
 <!doctype html>
-<html lang="en" class="{{ visit.theme.name() }}">
+<html lang="en"{% if let Some(appearance) = visit.theme.appearance() %} data-ink-appearance="{{ appearance }}"{% endif %}>
 <head>
 {% include "partials/head.html" %}
 </head>
 <body>
-<a class="skip-link" href="#main">Skip to content</a>
+<a class="ink-app-frame-skip" href="#main">Skip to content</a>
 <div class="split">
 <header class="split-aside">
-{% include "partials/brand.html" %}
+<div class="ink-top-bar">{% include "partials/brand.html" %}</div>
 <div class="split-pitch">
-<p>Errors and Logs from your Sentry SDKs, in one place.</p>
-<ul>
+<p class="split-claim">Errors and Logs from your Sentry SDKs, in one place.</p>
+<ul class="ink-stack" data-gap="6" role="list">
 <li>{{ visit.icon("triangle-alert") }}<b>Issues, grouped</b><span>Events with the same cause become one Issue to resolve or mute.</span></li>
 <li>{{ visit.icon("scroll-text") }}<b>Logs next to errors</b><span>Search structured Logs and jump between a Log and its Issue.</span></li>
 <li>{{ visit.icon("clock") }}<b>Jobs that went quiet</b><span>Cron Monitors tell you when a scheduled job stops running.</span></li>
 </ul>
 </div>
 </header>
-<div class="split-main">
-<main id="main" tabindex="-1">
+<div class="split-sheet">
+<main id="main" class="split-main" tabindex="-1">
 {%- if let Some(banner) = visit.places().banner.as_ref() %}
 {% include "partials/banner.html" %}
 {%- endif %}
-<div>
-<h1>{{ title }}</h1>
-<p class="muted">{{ intro }}</p>
+<div class="split-middle ink-stack" data-gap="6">
+<div class="ink-stack" data-gap="1">
+<h1 class="ink-heading">{{ title }}</h1>
+<p class="ink-text" data-tone="muted">{{ intro }}</p>
 </div>
 {{ middle|safe }}
+</div>
 </main>
-<footer class="split-foot">
+<footer class="plain-foot">
 {% include "partials/theme.html" %}
-<a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a>
+<a class="ink-link" data-standalone href="{{ visit.asset("licences.txt") }}">Licences</a>
 </footer>
 </div>
 </div>

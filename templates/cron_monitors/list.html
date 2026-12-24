@@ -1,54 +1,57 @@
+{%- import "partials/parts.html" as parts -%}
 {%- import "cron_monitors/marks.html" as marks -%}
 <header class="page-header">
 <div>
-<h1>Cron Monitors</h1>
-<p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
+<h1 class="ink-heading">Cron Monitors</h1>
+<p class="ink-text" data-tone="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
 </div>
 {%- if member.manages_cron_monitors(project) %}
-<a class="btn" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>
+<a class="ink-button" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>
 {%- endif %}
 </header>
 {%- if was_deleted %}
-<p class="banner" data-variant="success" role="status"><b>The Cron Monitor was deleted.</b> Its open Issues were resolved, and are kept.</p>
+{% call parts::alert("success", "The Cron Monitor was deleted.") %}Its open Issues were resolved, and are kept.{% endcall %}
 {%- endif %}
 {%- if listed.all > 0 %}
-<nav class="segmented" aria-label="Which Cron Monitors, by their last 24 hours">
+{% call parts::segments("Which Cron Monitors, by their last 24 hours") %}
 {%- for (name, count, link, is_this) in self.choices() %}
 <a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ name }} ({{ self::number(*count) }})</a>
 {%- endfor %}
-</nav>
+{% endcall %}
 {%- endif %}
 {%- if !listed.monitors.is_empty() %}
 {% call marks::legend() %}{% endcall %}
 <div class="timelines">
 <div class="timeline-axis">
-<p>Last 24 hours, UTC</p>
+<p class="ink-text" data-size="small" data-tone="muted">Last 24 hours, UTC</p>
 <svg aria-hidden="true">
 {%- for (place, anchor, time) in self.times() %}<text x="{{ place }}%" y="18" text-anchor="{{ anchor }}">{{ time }}</text>{% endfor -%}
 </svg>
 </div>
-<ul class="rows">
+<ul class="monitors ink-list" role="list">
 {%- for listed in listed.monitors %}
 {%- let monitor = listed.monitor %}
-<li>
-<a href="{{ self.open(monitor) }}"><b>{{ monitor.name }}</b></a>
-<p class="help">{{ monitor.when() }}</p>
-<ul class="cron-environments">
+<li class="ink-list-item">
+<div>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ self.open(monitor) }}"><b>{{ monitor.name }}</b></a></p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ monitor.when() }}</p>
+</div>
+<ul class="lanes ink-stack" data-gap="2" role="list">
 {%- if listed.environments.is_empty() %}
-<li><span class="badge" data-variant="info">Waiting for the first Check-in</span></li>
+<li><p class="ink-text"><span class="ink-badge" data-status="information">Waiting for the first Check-in</span></p></li>
 {%- endif %}
 {%- for (environment, timeline) in listed.environments %}
 {%- let lane = Lane::new(monitor, environment, timeline) %}
 <li>
 <div>
-<p><a href="{{ self.runs_in(monitor, environment, "") }}">{{ environment.name }}</a>
-{%- if environment.next_at.is_none() %} <span class="badge" data-variant="info">Waiting for the next Check-in</span>{% endif %}
-{%- if let Some(run) = environment.last_run %} <span class="badge" data-variant="{{ run.variant() }}">{{ run.result() }}</span>{% endif %}</p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ self.runs_in(monitor, environment, "") }}">{{ environment.name }}</a>
+{%- if environment.next_at.is_none() %} <span class="ink-badge" data-status="information">Waiting for the next Check-in</span>{% endif %}
+{%- if let Some(run) = environment.last_run %} <span class="ink-badge" data-status="{{ run.status() }}">{{ run.result() }}</span>{% endif %}</p>
 {%- if lane.counts.all() > 0 %}
-<p class="help">{{ lane.counts.described() }}</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ lane.counts.described() }}</p>
 {%- endif %}
 {%- if let Some((at, place)) = timeline.last_failure %}
-<p class="help">Last failure <a href="{{ self.runs_in(monitor, environment, &place.to_string()) }}">{{ self::date(at) }}</a></p>
+<p class="ink-text opens" data-size="small" data-tone="muted">Last failure <a class="ink-link" href="{{ self.runs_in(monitor, environment, &place.to_string()) }}">{{ self::date(at) }}</a></p>
 {%- endif %}
 </div>
 {%- if lane.counts.all() > 0 %}
@@ -56,15 +59,15 @@
 {%- for mark in lane.marks %}{% call marks::mark(mark) %}{% endcall %}{% endfor -%}
 </svg>
 {%- else %}
-<p class="help">
+<p class="ink-text" data-size="small" data-tone="muted">
 {%- if let Some(run) = environment.last_run %}Last run {{ self::date(run.started_at) }}.{% else %}No run is kept.{% endif %}
 {%- if let Some(next) = environment.next_at %} Next run expected {{ self::date(next) }}.{% endif %}</p>
 {%- endif %}
 </li>
 {%- endfor %}
 {%- if listed.more > 0 %}
-<li><a href="{{ self.open(monitor) }}">{{ listed.more }} more Environment{% if listed.more > 1 %}s{% endif %}</a>
-{%- if listed.more_with_failures > 0 %} <span class="badge" data-variant="destructive">{{ listed.more_with_failures }} with failures</span>{% endif %}</li>
+<li><p class="ink-text"><a class="ink-link" data-standalone href="{{ self.open(monitor) }}">{{ listed.more }} more Environment{% if listed.more > 1 %}s{% endif %}</a>
+{%- if listed.more_with_failures > 0 %} <span class="ink-badge" data-status="error">{{ listed.more_with_failures }} with failures</span>{% endif %}</p></li>
 {%- endif %}
 </ul>
 </li>
@@ -72,18 +75,15 @@
 </ul>
 </div>
 {%- if let Some(next) = listed.next %}
-<p><a class="btn" data-variant="secondary" href="{{ self.next(next) }}">More Cron Monitors</a></p>
+{% call parts::buttons() %}<a class="ink-button" data-variant="quiet" href="{{ self.next(next) }}">More Cron Monitors</a>{% endcall %}
 {%- endif %}
-{%- else %}
-<section class="empty" aria-labelledby="empty">
-{%- if is_first_page && only_with_failures %}
-<h2 id="empty">No failures in the last 24 hours</h2>
+{%- else if is_first_page && only_with_failures %}
+{% call parts::nothing("no-results", "empty", "No failures in the last 24 hours") %}{% endcall %}
 {%- else if is_first_page %}
-<h2 id="empty">No Cron Monitors yet</h2>
-<p>If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors(project) %}create one{% else if project.archived.is_some() %}an Owner or Admin can create one once the Project is unarchived{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
-<a class="btn" data-variant="secondary" href="{{ self.to("settings") }}">Open the DSN</a>
+{% call parts::nothing("empty", "empty", "No Cron Monitors yet") %}
+<p class="ink-text">If a job’s Sentry SDK sends its schedule with its Check-ins, the job appears here at its first run. For any other, {% if member.manages_cron_monitors(project) %}create one{% else if project.archived.is_some() %}an Owner or Admin can create one once the Project is unarchived{% else %}an Owner or Admin can create one{% endif %}, and have the job call its address.</p>
+<div class="ink-empty-state-actions"><a class="ink-button" data-variant="quiet" href="{{ self.to("settings") }}">Open the DSN</a></div>
+{% endcall %}
 {%- else %}
-<h2 id="empty">No more Cron Monitors</h2>
-{%- endif %}
-</section>
+{% call parts::nothing("no-results", "empty", "No more Cron Monitors") %}{% endcall %}
 {%- endif %}

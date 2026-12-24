@@ -1,19 +1,18 @@
+{%- import "partials/parts.html" as parts -%}
+{%- import "partials/settings.html" as settings -%}
 <header class="page-header">
 <div>
-<h1>Self-health</h1>
-<p class="muted">How this server is doing. Only the Operator, who runs it, sees this page.</p>
+<h1 class="ink-heading">Self-health</h1>
+<p class="ink-text" data-tone="muted">How this server is doing. Only the Operator, who runs it, sees this page.</p>
 </div>
 </header>
 {{ tabs }}
 {%- if !self.attention().is_empty() %}
-<p class="banner" data-variant="warning" role="status"><b>Needs attention.</b>{% for attention in self.attention() %} {{ attention.words() }}{% endfor %}</p>
+{% call parts::alert("warning", "Needs attention.") %}{% for attention in self.attention() %}{% if !loop.first %} {% endif %}{{ attention.words() }}{% endfor %}{% endcall %}
 {%- endif %}
-<div>
-<section class="section-row" aria-labelledby="processing">
-<div>
-<h2 id="processing">Processing</h2>
-<p class="help">What SDKs send waits in the Backlog until it is stored. While processing is stuck, <code>/up</code> answers 503, so that a check from outside can tell.</p>
-</div>
+<div class="settings">
+<section aria-labelledby="processing">
+{% call settings::about("processing", "Processing") %}What SDKs send waits in the Backlog until it is stored. While processing is stuck, <code class="ink-code">/up</code> answers 503, so that a check from outside can tell.{% endcall %}
 <dl class="facts">
 <dt>State</dt>
 <dd>{{ self.processing() }}</dd>
@@ -25,35 +24,30 @@
 <dd>{{ self.taken() }}</dd>
 </dl>
 </section>
-<section class="section-row" aria-labelledby="refused">
-<div>
-<h2 id="refused">Refused in the last 24 hours</h2>
-<p class="help">What Warder refused, by Project and why. The pages of each Project tell its Members, too.</p>
-</div>
+<section aria-labelledby="refused">
+{% call settings::about("refused", "Refused in the last 24 hours") %}What Warder refused, by Project and why. The pages of each Project tell its Members, too.{% endcall %}
 {%- if report.refused.is_empty() %}
-<p>Nothing was refused.</p>
+<p class="ink-text">Nothing was refused.</p>
 {%- else %}
-<ul class="rows">
+<ul class="ink-list records" role="list">
 {%- for (project, name, loss) in report.refused %}
-<li><p><b>{{ self.named(project, name) }}</b>: {{ loss.amount() }} {{ loss.reason.words() }}</p></li>
+<li class="ink-list-item"><p class="ink-text"><b>{{ self.named(project, name) }}</b>: {{ loss.amount() }} {{ loss.reason.words() }}</p></li>
 {%- endfor %}
 </ul>
 {%- endif %}
 </section>
-<section class="section-row" aria-labelledby="set-aside">
-<div>
-<h2 id="set-aside">Set aside</h2>
-<p class="help">What failed to be stored three times is kept apart for 7 days, up to 10 MB in all, so that a fix can be tried on it. The rest goes on.</p>
-</div>
-<div class="stack">
+<section aria-labelledby="set-aside">
+{% call settings::about("set-aside", "Set aside") %}What failed to be stored three times is kept apart for 7 days, up to 10 MB in all, so that a fix can be tried on it. The rest goes on.{% endcall %}
+<div class="ink-stack" data-gap="3">
 {%- if report.damaged_backlog %}
-<p class="banner" data-variant="warning">The Backlog was found damaged, and what could still be read was kept. The damaged file is <code>backlog.damaged</code> in the data directory, for SQLite's own tools. Delete it once it is of no more use.</p>
+{% call parts::note("warning") %}The Backlog was found damaged, and what could still be read was kept. The damaged file is <code class="ink-code">backlog.damaged</code> in the data directory, for SQLite's own tools. Delete it once it is of no more use.{% endcall %}
 {%- endif %}
 {%- if report.set_aside.envelopes == 0 %}
-<p>Nothing is set aside.</p>
+<p class="ink-text">Nothing is set aside.</p>
 {%- else %}
-<p>{{ self.set_aside() }}</p>
-<table class="listing">
+<p class="ink-text">{{ self.set_aside() }}</p>
+<div class="ink-table-scroll" role="region" tabindex="0" aria-label="The newest that were set aside">
+<table class="ink-table" data-density="compact">
 <caption>The newest</caption>
 <thead><tr><th scope="col">Project</th><th scope="col">Set aside</th><th scope="col">Why the last try failed</th></tr></thead>
 <tbody>
@@ -62,14 +56,12 @@
 {%- endfor %}
 </tbody>
 </table>
+</div>
 {%- endif %}
 </div>
 </section>
-<section class="section-row" aria-labelledby="disk">
-<div>
-<h2 id="disk">Disk</h2>
-<p class="help">Nothing is deleted early to make room. <a href="{{ visit.links.of_installation(SETTINGS) }}">The limits are in Settings.</a></p>
-</div>
+<section aria-labelledby="disk">
+{% call settings::about("disk", "Disk") %}Nothing is deleted early to make room. <a class="ink-link" data-standalone href="{{ visit.links.of_installation(SETTINGS) }}">The limits are in Settings.</a>{% endcall %}
 <dl class="facts">
 <dt>Free space</dt>
 <dd>{{ self.free_space() }}</dd>
@@ -79,36 +71,27 @@
 <dd>{{ self.cap() }}</dd>
 </dl>
 </section>
-<section class="section-row" aria-labelledby="memory">
-<div>
-<h2 id="memory">Memory</h2>
-<p class="help">Each release is tested to stay under 100 MB while it takes 10 Events and 200 Logs a second.</p>
-</div>
-<p>{{ self.memory() }}</p>
+<section aria-labelledby="memory">
+{% call settings::about("memory", "Memory") %}Each release is tested to stay under 100 MB while it takes 10 Events and 200 Logs a second.{% endcall %}
+<p class="ink-text">{{ self.memory() }}</p>
 </section>
-<section class="section-row" aria-labelledby="backups">
-<div>
-<h2 id="backups">Backups</h2>
-<p class="help">Each holds all that Warder keeps. <code>warder restore</code> puts one back while the server is stopped, also on another server, which then starts with all Notifications muted.</p>
-</div>
-<ul class="rows">
+<section aria-labelledby="backups">
+{% call settings::about("backups", "Backups") %}Each holds all that Warder keeps. <code class="ink-code">warder restore</code> puts one back while the server is stopped, also on another server, which then starts with all Notifications muted.{% endcall %}
+<ul class="ink-list records" role="list">
 {%- for line in self.backups() %}
-<li><p>{{ line }}</p></li>
+<li class="ink-list-item"><p class="ink-text">{{ line }}</p></li>
 {%- endfor %}
 </ul>
 </section>
-<section class="section-row" aria-labelledby="notifications">
-<div>
-<h2 id="notifications">Notifications</h2>
-<p class="help">What holds back the Notifications of every Project.</p>
-</div>
+<section aria-labelledby="notifications">
+{% call settings::about("notifications", "Notifications") %}What holds back the Notifications of every Project.{% endcall %}
 {%- let held = self.notifications() %}
 {%- if held.is_empty() %}
-<p>Nothing holds them back.</p>
+<p class="ink-text">Nothing holds them back.</p>
 {%- else %}
-<ul class="rows">
+<ul class="ink-list records" role="list">
 {%- for one in held %}
-<li><p>{{ one }}</p></li>
+<li class="ink-list-item"><p class="ink-text">{{ one }}</p></li>
 {%- endfor %}
 </ul>
 {%- endif %}

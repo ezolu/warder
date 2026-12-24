@@ -13,7 +13,7 @@ use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
     net::{TcpListener, TcpStream},
     runtime,
-    sync::{mpsc, oneshot},
+    sync::{mpsc, oneshot, watch},
 };
 use tokio_rustls::{
     TlsAcceptor,
@@ -46,6 +46,7 @@ pub struct MailServer {
     /// In PEM. Only who is told to trust it does.
     pub certificate: String,
     replies: Replies,
+    hanging: watch::Sender<bool>,
     told: Told,
     recipients: Recipients,
     emails: mpsc::UnboundedReceiver<Email>,
@@ -114,12 +115,14 @@ impl MailServer {
         listener.set_nonblocking(true).unwrap();
         let address = listener.local_addr().unwrap();
         let (replies, told) = (Replies::default(), Told::default());
+        let hanging = watch::Sender::new(false);
         let recipients = Recipients::default();
         let (keep, emails) = mpsc::unbounded_channel();
         let connection = Connection {
             encryption,
             tls,
             replies: replies.clone(),
+            hanging: hanging.clone(),
             told: told.clone(),
             recipients: recipients.clone(),
             keep,
@@ -147,6 +150,7 @@ impl MailServer {
             encryption,
             certificate,
             replies,
+            hanging,
             told,
             recipients,
             emails,
@@ -203,10 +207,20 @@ impl MailServer {
 
     /// From now on says nothing to `command`, and leaves the client waiting.
     pub fn hang(&self, command: &'static str) {
+        self.hanging.send_replace(false);
         self.replies.lock().unwrap().insert(command, None);
     }
 
-    /// Answers new commands as usual again.
+    /// Waits until a client is left waiting at the command of the last [`hang`](Self::hang).
+    pub async fn until_hanging(&self) {
+        let mut hanging = self.hanging.subscribe();
+        // Cannot fail: `self` holds the sender.
+        let _ = soon(hanging.wait_for(|is| *is)).await;
+    }
+
+    /// Answers new commands as usual again. A command that is still on its way counts as new, and an email whose end
+    /// is, is accepted even if its client has given up since. So wait for [`until_hanging`](Self::until_hanging) first
+    /// if it is to be lost.
     pub fn recover(&self) {
         self.replies.lock().unwrap().clear();
         self.recipients.replies.lock().unwrap().clear();
@@ -244,6 +258,8 @@ struct Connection {
     encryption: Encryption,
     tls: TlsAcceptor,
     replies: Replies,
+    /// Whether a client was left waiting since the last [`MailServer::hang`].
+    hanging: watch::Sender<bool>,
     told: Told,
     recipients: Recipients,
     keep: mpsc::UnboundedSender<Email>,
@@ -359,6 +375,7 @@ impl Connection {
         let reply = self.replies.lock().unwrap().get(command).cloned();
         match reply {
             Some(None) => {
+                self.hanging.send_replace(true);
                 // Until the client gives up.
                 while stream.read_line(&mut String::new()).await? > 0 {}
                 Err(io::ErrorKind::ConnectionAborted.into())

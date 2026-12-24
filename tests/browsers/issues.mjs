@@ -16,6 +16,18 @@ const browsers = [
 const focusedRow = (page) =>
   page.evaluate(() => document.activeElement.closest("li")?.querySelector("a[data-preview]")?.textContent);
 
+// How far the page has scrolled, once it keeps still. WebKit scrolls to what gets the focus only after the key.
+const scrolled = (page) =>
+  page.evaluate(async () => {
+    let last = scrollY;
+    for (let same = 0; same < 5; ) {
+      await new Promise(requestAnimationFrame);
+      same = scrollY === last ? same + 1 : 0;
+      last = scrollY;
+    }
+    return last;
+  });
+
 for (const [name, type, args] of browsers) {
   const browser = await type.launch({ args });
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -40,13 +52,13 @@ for (const [name, type, args] of browsers) {
       await page.keyboard.press(key);
       saw(`${key} goes to ${await focusedRow(page)}`);
     }
-    const before = await page.evaluate(() => scrollY);
+    const before = await scrolled(page);
     await page.keyboard.press("Enter");
     await page.locator("#preview-title").waitFor();
     await page.waitForFunction(() => document.querySelector("[data-said]").textContent);
     saw(`Enter shows the preview of ${await page.locator("#preview-title").textContent()}`);
     saw(`the status says ${await page.locator("[data-said]").textContent()}`);
-    saw(`the list ${(await page.evaluate(() => scrollY)) === before ? "stays" : "moves"}`);
+    saw(`the list ${(await scrolled(page)) === before ? "stays" : "moves"}`);
     saw(`the focus stays on ${await focusedRow(page)}`);
     await page.keyboard.press("x");
     saw(`x selects ${await page.locator('input[name="issue"]:checked').count()}`);

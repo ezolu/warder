@@ -1,21 +1,21 @@
 {#- The fields of an email Channel. Their ids end with `suffix`, so that a page can have them for each Channel. Its own SMTP server is never shown once it is saved. -#}
 {{ self.name() }}
-<fieldset class="checks">
-<legend>Send to</legend>
+<fieldset class="ink-field">
+<legend class="ink-field-label">Send to</legend>
 <div class="choices" role="radiogroup" aria-label="Send to">
 <label><input type="radio" name="to" value="member"{% if !is_address %} checked{% endif %}>A Member</label>
-<div class="stack">
-<div class="field">
-<label for="member{{ suffix }}">Member</label>
-<select id="member{{ suffix }}" name="member"{% if member_problem.is_some() %} aria-describedby="member{{ suffix }}-note" aria-invalid="true"{% endif %}>
+<div>
+<div class="ink-field">
+<label class="ink-field-label" for="member{{ suffix }}">Member</label>
+<select class="ink-select" id="member{{ suffix }}" name="member" aria-describedby="member{{ suffix }}-note"{% if member_problem.is_some() %} aria-invalid="true"{% endif %}>
 {%- for listed in members %}
 <option value="{{ listed.id }}"{% if self.is_chosen(listed) %} selected{% endif %}>{{ listed.user.name }} ({{ listed.user.email }})</option>
 {%- endfor %}
 </select>
 {%- if let Some(problem) = member_problem %}
-<p class="field-error" id="member{{ suffix }}-note">{{ problem }}</p>
+<p class="ink-field-error" id="member{{ suffix }}-note" role="alert">{{ problem }}</p>
 {%- else %}
-<p class="help">Follows them when their email address changes, and stops when they leave.</p>
+<p class="ink-field-help" id="member{{ suffix }}-note">Follows them when their email address changes, and stops when they leave.</p>
 {%- endif %}
 </div>
 </div>
@@ -26,8 +26,8 @@
 </div>
 </fieldset>
 {%- if can_email %}
-<details{% if smtp_problem.is_some() %} open{% endif %}>
-<summary>Send through another SMTP server</summary>
+<details class="fold"{% if smtp_problem.is_some() %} open{% endif %}>
+<summary>{{ visit.icon("chevron-right") }}Send through another SMTP server</summary>
 {{ self.smtp() }}
 </details>
 {%- else %}

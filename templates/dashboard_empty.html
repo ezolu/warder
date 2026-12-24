@@ -1,10 +1,7 @@
 <header class="page-header">
 <div>
-<h1>Dashboard</h1>
-<p class="muted">{{ organisation }}</p>
+<h1 class="ink-heading">Dashboard</h1>
+<p class="ink-text" data-tone="muted">{{ organisation }}</p>
 </div>
 </header>
-{%- if let Some(warning) = warning %}
-{{ warning }}
-{%- endif %}
 {{ first_project }}

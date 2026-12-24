@@ -234,6 +234,7 @@ async fn everything_else_of_an_event_shows_before_its_logs_are_read() {
         start.shows_heading("It broke");
         start.shows("Event id");
         start.shows("Tags of all Events");
+        assert!(start.has_menu_of_a_phone());
         assert_eq!(start.counts("region"), ["eu 1 · 100%"]);
         assert!(!start.html.contains("Paid") && !start.is_whole());
         assert_eq!(page.headers()["x-accel-buffering"], "no");

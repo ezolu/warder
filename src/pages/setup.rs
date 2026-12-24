@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::{
     App,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, of_sign_in},
     frames, redirect,
     visit::{Visit, start_session},
 };
@@ -75,7 +75,7 @@ pub async fn submit(
 }
 
 fn draw(visit: &Visit, typed: &Fields, problems: SetupProblems) -> Result<Response, Failure> {
-    let fields = focus_on_problem([
+    let fields = of_sign_in([
         Field::new("Organisation name", "organisation", "text", "organization")
             .value(&typed.organisation)
             .longest(LONGEST_NAME)

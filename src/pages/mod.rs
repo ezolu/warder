@@ -142,6 +142,11 @@ fn core(routes: Routes) -> Routes {
     routes
         .get("/up", Access::Anyone, up)
         .get("/assets/{name}", Access::Anyone, assets::serve)
+        .get(
+            "/assets/{folder}/{*within}",
+            Access::Anyone,
+            assets::serve_in_folder,
+        )
         .get("/", reads, dashboard::page)
         .get("/projects", reads, projects::list)
         .post("/projects", runs_projects, projects::create)
@@ -445,13 +450,13 @@ async fn up(State(app): State<App>) -> Response {
     }
 }
 
-/// The browser may load styles and images from Warder, and send forms to it. Nothing else.
+/// The browser may load styles, images and fonts from Warder, and send forms to it. Nothing else.
 const CONTENT_SECURITY_POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
-    form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
+    font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
 /// The same, and it may run a script of Warder's own, which may ask Warder for more.
 const POLICY_WITH_SCRIPT: &str = "default-src 'none'; style-src 'self'; img-src 'self'; \
-    form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; \
+    font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; script-src 'self'; \
     connect-src 'self'";
 
 /// Lets the script on a page run. Only for a page that has one from `assets/`.

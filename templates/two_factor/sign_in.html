@@ -1,17 +1,17 @@
-<form class="stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">
+<form class="ink-stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">
 {{ visit.form_token() }}
 <input type="hidden" name="next" value="{{ next }}">
 <input type="hidden" name="with" value="{{ with }}">
 {%- for field in fields %}
 {{ field }}
 {%- endfor %}
-<button>Sign in</button>
+<button class="ink-button" data-size="comfortable">Sign in</button>
 </form>
-<p class="help"><a href="{{ other_way }}">{% if with == RECOVERY %}Use the app instead{% else %}Use a recovery code{% endif %}</a></p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ other_way }}">{% if with == RECOVERY %}Use the app instead{% else %}Use a recovery code{% endif %}</a></p>
 {%- if with == RECOVERY %}
 {%- if visit.area == Area::One %}
-<p class="help">No codes left? Ask an Owner or Admin to turn off your 2FA, or the person who runs this server. There, <code>warder recover you@example.com</code> prints a link that turns it off.</p>
+<p class="ink-text" data-tone="muted">No codes left? Ask an Owner or Admin to turn off your 2FA, or the person who runs this server. There, <code class="ink-code">warder recover you@example.com</code> prints a link that turns it off.</p>
 {%- else %}
-<p class="help">No codes left? Ask an Owner or Admin to turn off your 2FA. If they cannot, ask whoever runs Warder.</p>
+<p class="ink-text" data-tone="muted">No codes left? Ask an Owner or Admin to turn off your 2FA. If they cannot, ask whoever runs Warder.</p>
 {%- endif %}
 {%- endif %}

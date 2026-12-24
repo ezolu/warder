@@ -1,99 +1,113 @@
 #!/usr/bin/env python3
-"""Checks the contrast of the colours in assets/app.css, light and dark, and the size of assets/.
+"""Checks that assets/app.css has no colours of its own and only tokens that exist, and the size of assets/.
 
-Text needs a contrast of 4.5:1 with what is behind it, and a line that carries meaning 3:1: level AA
-of WCAG 2.2.
+InkFrame checks the contrast of its tokens itself, and its command that of the theme (ADR 0029).
 """
 
 import re
 import sys
 from pathlib import Path
 
-ASSETS = Path(__file__).resolve().parent.parent / "assets"
+REPO = Path(__file__).resolve().parent.parent
+ASSETS = REPO / "assets"
 
 # The most that a file may weigh, in KB of 1,024 bytes. A file without a limit is refused.
-LIMITS = {"app.css": 48, "live.js": 6, "preview.js": 4, "keys.js": 2, "icons.svg": 20, "logo.svg": 1, "icons-licence.txt": 4}
+LIMITS = {
+    "app.css": 48,
+    "live.js": 6,
+    "preview.js": 4,
+    "keys.js": 2,
+    "icons.svg": 20,
+    "theme/theme.json": 1,
+    "theme/theme.css": 4,
+    "theme/logo.svg": 1,
+    "theme/logo-dark.svg": 1,
+}
+# The most for all of InkFrame's files in the binary together. The rest of its release is only in the repo.
+INKFRAME = "inkframe/"
+INKFRAME_LIMIT = 400
 
-SURFACES = ["page", "background", "card", "popover", "muted"]
-TEXT = 4.5
-LINE = 3.0
-# Which colours are used on which. Add a pair when a style uses a new one.
-PAIRS = [
-    ("foreground", SURFACES, TEXT),
-    ("muted-foreground", SURFACES, TEXT),
-    ("link", SURFACES, TEXT),
-    ("destructive-text", ["page", "background", "card"], TEXT),
-    ("primary-foreground", ["primary", "primary-hover"], TEXT),
-    ("destructive-foreground", ["destructive", "destructive-hover"], TEXT),
-    ("info-soft-foreground", ["info-soft"], TEXT),
-    ("success-soft-foreground", ["success-soft"], TEXT),
-    ("warning-soft-foreground", ["warning-soft"], TEXT),
-    ("destructive-soft-foreground", ["destructive-soft"], TEXT),
-    ("qr-dark", ["qr"], TEXT),
-    ("input", SURFACES, LINE),
-    ("ring", SURFACES, LINE),
-    ("run-succeeded", ["page"], LINE),
-    ("run-in-progress", ["page"], LINE),
-]
-# These carry no meaning, so nobody has to see them.
-DECORATION = {"border", "shadow", "backdrop"}
+# The colours of a QR code, the only ones that app.css may have: cameras want it dark on light, whatever the theme.
+QR = {"--qr", "--qr-dark"}
+# `color-mix` is no colour of its own, and what it mixes is looked at too.
+WRITTEN = re.compile(r"#[0-9a-f]{3,8}\b|(?<![\w-])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|light-dark)\(", re.I)
+WORD = re.compile(r"(?<![\w-])[a-z]+(?![\w-])", re.I)
+NAMED = set(
+    """aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood
+    cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray
+    darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen
+    darkslateblue darkslategray darkslategrey darkturquoise darkviolet deeppink deepskyblue dimgray dimgrey dodgerblue
+    firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew
+    hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon lightblue lightcoral lightcyan
+    lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray
+    lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue
+    mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred
+    midnightblue mintcream mistyrose moccasin navajowhite navy oldlace olive olivedrab orange orangered orchid
+    palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple
+    rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue
+    slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato turquoise violet wheat white
+    whitesmoke yellow yellowgreen""".split()
+)
 
-COLOUR = re.compile(r"--([\w-]+):\s*light-dark\((#[0-9a-f]+), (#[0-9a-f]+)\);")
-LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|color-mix|light-dark)\(")
+DECLARATION = re.compile(r"(?<![\w-])([\w-]+)\s*:\s*([^;{}]+)(?=[;}])")
+DEFINED = re.compile(r"(?<![\w-])--([\w-]+)\s*:")
 
 
-def luminance(colour):
-    channels = [int(colour[at : at + 2], 16) / 255 for at in (1, 3, 5)]
-    linear = [c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+def without_comments(css):
+    return re.sub(r"/\*.*?\*/", " ", css, flags=re.DOTALL)
 
 
-def contrast(one, other):
-    lighter, darker = sorted((luminance(one), luminance(other)), reverse=True)
-    return (lighter + 0.05) / (darker + 0.05)
+def check_styles():
+    css = without_comments((ASSETS / "app.css").read_text())
+    # What is in quotes is a name or a text, and no colour.
+    for name, value in DECLARATION.findall(re.sub(r"\"[^\"]*\"|'[^']*'", '""', css)):
+        if name in QR:
+            continue
+        for colour in WRITTEN.findall(value) + [it for it in WORD.findall(value) if it.lower() in NAMED]:
+            yield f"app.css: {name} has the colour {colour.rstrip('(')}: use one of InkFrame's tokens"
+
+    release = [ASSETS / INKFRAME / "inkframe.css", ASSETS / "theme/theme.css"]
+    tokens = {name for path in release for name in DEFINED.findall(without_comments(path.read_text()))}
+    own = set(DEFINED.findall(css))
+    used = set(re.findall(r"var\(\s*--([\w-]+)", css))
+    # One of InkFrame's that is given another value here has to be there too, or nothing would read it.
+    changed = {name for name in own if name.startswith("ink-")}
+    for name in sorted((used - own | changed) - tokens):
+        yield f"app.css: --{name} is no token of InkFrame's, nor defined here"
+    print(f"app.css: {len(used)} tokens used")
 
 
-def check_colours(css):
-    css = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
-    colours = {name: {"light": light, "dark": dark} for name, light, dark in COLOUR.findall(css)}
-    checked = set(DECORATION)
-    count = 0
-    for name, surfaces, needed in PAIRS:
-        for surface in surfaces:
-            checked |= {name, surface}
-            for theme in ("light", "dark"):
-                pair = [colours.get(part, {}).get(theme, "") for part in (name, surface)]
-                if not all(re.fullmatch("#[0-9a-f]{6}", colour) for colour in pair):
-                    yield f"--{name} and --{surface} must both be light-dark(#rrggbb, #rrggbb)"
-                    break
-                count += 1
-                found = contrast(*pair)
-                if found < needed:
-                    yield f"{theme}: --{name} on --{surface} is {found:.2f}:1, needs {needed}:1"
-    for name in sorted(colours.keys() - checked):
-        yield f"--{name} is in no pair of {Path(__file__).name}, so nothing checks its contrast"
-    for literal in LITERAL.findall(COLOUR.sub("", css)):
-        yield f"{literal} is not named: use one of the colours at the top of app.css"
-    for name in sorted(set(re.findall(r"var\(--([\w-]+)", css)) - set(re.findall(r"--([\w-]+):", css))):
-        yield f"--{name} is used but not defined"
-    print(f"app.css: {count} pairs of colours checked")
+def check_size(name, size, limit):
+    if size > limit * 1024:
+        yield f"{name}: {size / 1024:.1f} KB, over the limit of {limit} KB"
+    else:
+        print(f"{name}: {size / 1024:.1f} of {limit} KB")
 
 
 def check_sizes():
     for path in sorted(path for path in ASSETS.rglob("*") if path.is_file() and path.name[0] != "."):
         name = path.relative_to(ASSETS).as_posix()
-        size = path.stat().st_size / 1024
-        limit = LIMITS.get(name)
-        if limit is None:
+        if name.startswith(INKFRAME):
+            continue
+        if name not in LIMITS:
             yield f"{name} has no limit in {Path(__file__).name}"
-        elif size > limit:
-            yield f"{name} is {size:.1f} KB, over its limit of {limit} KB"
         else:
-            print(f"{name}: {size:.1f} of {limit} KB")
+            yield from check_size(name, path.stat().st_size, LIMITS[name])
+
+    # The files that are compiled in are those that this names.
+    source = (REPO / "src/pages/assets.rs").read_text()
+    named = {name.removeprefix("../../assets/") for name in re.findall(r'"([^"\n]+)"', source)}
+    inside = [ASSETS / name for name in named if name.startswith(INKFRAME)]
+    missing = [path for path in inside if not path.is_file()]
+    if missing or not inside:
+        yield f"src/pages/assets.rs names none of InkFrame's files, or one that is not there: {missing}"
+        return
+    size = sum(path.stat().st_size for path in inside)
+    yield from check_size(f"InkFrame's {len(inside)} files in the binary", size, INKFRAME_LIMIT)
 
 
 def main():
-    problems = [*check_colours((ASSETS / "app.css").read_text()), *check_sizes()]
+    problems = [*check_styles(), *check_sizes()]
     for problem in problems:
         print(problem, file=sys.stderr)
     sys.exit(1 if problems else 0)

@@ -507,7 +507,7 @@ impl Request {
     }
 
     /// The tabs of the Organisation's area, with those that the Extension adds (ADR 0019), as the core's pages put them
-    /// below their heading. One that leads to this page is marked, and so is the link to the area in the side rail.
+    /// below their heading. One that leads to this page is marked, and so is the link to the area in the navigation.
     /// Nothing without a Member.
     pub fn tabs(&self) -> Markup {
         Markup(self.tabs.clone().unwrap_or_default())
@@ -525,7 +525,7 @@ fn find<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 fn icon(file: &links::Link, name: &str) -> Markup {
     Markup(format!(
-        r##"<svg class="icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
+        r##"<svg class="ink-icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
     ))
 }
 
@@ -577,7 +577,7 @@ pub(crate) enum Frame {
 }
 
 impl Reply {
-    /// A page with the side rail, for a Member. `middle` is HTML, the Extension's own, and brings its heading. Anyone who
+    /// A page with the navigation, for a Member. `middle` is HTML, the Extension's own, and brings its heading. Anyone who
     /// is not a Member gets it in the split frame.
     pub fn signed_in(title: &str, middle: String) -> Self {
         Self(

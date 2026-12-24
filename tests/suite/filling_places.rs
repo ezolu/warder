@@ -1,4 +1,4 @@
-//! The five places in the core's own pages that an Extension fills (ADR 0019): a menu at the top of the side rail, a
+//! The five places in the core's own pages that an Extension fills (ADR 0019): a menu at the top of the navigation, a
 //! banner, tabs and links. It answers with data, and the core draws it.
 
 use warder::extension::{Icon, Item, Menu, PLACES_WAIT, Places, Reading, Role, To};
@@ -43,7 +43,7 @@ async fn an_extension_fills_the_places_of_the_cores_pages_and_the_core_draws_and
     assert_eq!(viewing.organisations, [organisation]);
     assert_eq!(viewing.role, Some(Role::Owner));
 
-    // The menu takes the place of Warder's name in the rail, and the logo stays.
+    // The menu takes the place of Warder's name in the navigation, and the logo stays.
     let names_warder = |page: &Page| page.menu_items().iter().any(|it| it.text == "Warder");
     assert!(!names_warder(&members), "{members}");
     assert!(members.menu_has_logo(), "{members}");
@@ -53,8 +53,10 @@ async fn an_extension_fills_the_places_of_the_cores_pages_and_the_core_draws_and
     assert_eq!(in_menu(&members, "Billing").icon.unwrap(), "receipt");
     assert_eq!(members.link_in_rail("Plans").unwrap(), "/plans");
     assert_eq!(members.link_in_rail("Billing").unwrap(), "/billing");
-    // The bar at the top of a small screen still has the name.
-    assert!(members.top_bar().link("Warder").is_some());
+    // The bar at the top of a small screen has the menu in the place of the name, too.
+    let bar = members.top_bar();
+    assert_eq!(bar.link_in_rail("Plans").unwrap(), "/plans");
+    assert!(bar.link("Warder").is_none());
 
     // The banner, above the content.
     let banner = members.banner().unwrap();

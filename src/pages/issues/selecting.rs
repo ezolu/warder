@@ -106,6 +106,7 @@ impl Again {
 #[derive(Template)]
 #[template(path = "issues/selecting.html")]
 pub struct Selecting {
+    visit: Visit,
     pub to: Link,
     /// What the form sends along, to come back to the same place.
     pub fields: Vec<(&'static str, String)>,
@@ -123,6 +124,7 @@ impl Selecting {
     /// For the list of `asked`, which has the Issues with the ids `listed`. Returns `None` if there is nothing to select.
     pub async fn new(
         app: &App,
+        visit: &Visit,
         projects: &[Project],
         asked: &Asked,
         to: Link,
@@ -145,6 +147,7 @@ impl Selecting {
         let refused = again.and_then(|again| again.refused.as_ref());
         let mute = MuteForms::new(&Status::Open, Counts::Either, refused, app.clock.now());
         Ok(Some(Self {
+            visit: visit.clone(),
             to,
             fields: fields.chain([(LISTED, listed.join(" "))]).collect(),
             elsewhere: elsewhere.collect(),

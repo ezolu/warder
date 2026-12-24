@@ -1,0 +1,5 @@
+{
+  "name": "Warder",
+  "logo": { "light": "logo.svg", "dark": "logo-dark.svg" },
+  "accent": "#7c3aed"
+}

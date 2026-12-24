@@ -371,7 +371,7 @@ impl Hours {
     }
 
     /// The same in words.
-    fn described(&self) -> String {
+    pub(super) fn described(&self) -> String {
         let counts = self.counts();
         let all = counts.iter().sum::<i64>();
         let most = most(&counts);
@@ -567,7 +567,7 @@ pub async fn draw(
             };
             let to = selecting::address(&page);
             let to = visit.links.in_organisation(&member.organisation, &to);
-            Selecting::new(app, &projects, asked, to, ids, again).await?
+            Selecting::new(app, visit, &projects, asked, to, ids, again).await?
         }
         false => None,
     };
@@ -601,8 +601,8 @@ pub async fn draw(
         preview: preview.as_ref(),
         selecting: selecting.as_ref(),
         results: results.as_ref(),
-        script: visit.links.of_installation(&assets::address("preview.js")),
-        keys: visit.links.of_installation(&assets::address("keys.js")),
+        script: visit.links.of_installation(assets::address("preview.js")),
+        keys: visit.links.of_installation(assets::address("keys.js")),
     };
     let name = preview.as_ref().map_or(&title, |it| &it.issue.title);
     let mut drawn = frames::signed_in(visit, member, Some(section), name, &middle)?;
@@ -669,6 +669,6 @@ async fn preview(
     let page = to(&project.address(&format!("issues/{id}")));
     let about = About::new("h3", visit, member, project, issue);
     let project = project.name.clone();
-    let preview = Preview::new(found, project, (actions, about), page, close);
+    let preview = Preview::new(visit, found, project, (actions, about), page, close);
     Ok(preview)
 }

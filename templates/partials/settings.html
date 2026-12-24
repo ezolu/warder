@@ -1,0 +1,8 @@
+{#- The parts of the pages of settings. Import them with `import "partials/settings.html" as settings`. What such a page
+    looks like: `<div class="settings">` with a `<section>` for each row, which holds `about` and then one element. -#}
+
+{#- The left side of a row: what it is, with `id` for the section's aria-labelledby. Between them goes what explains it. -#}
+{%- macro about(id, title) -%}
+<div class="ink-stack" data-gap="1"><h2 class="ink-heading" data-size="part" id="{{ id }}">{{ title }}</h2>
+<p class="ink-text" data-tone="muted">{{ caller() }}</p></div>
+{%- endmacro -%}

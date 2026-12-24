@@ -2,10 +2,10 @@
 <div class="choices" role="radiogroup" aria-label="Schedule">
 <label><input type="radio" name="schedule" value="{{ CRONTAB }}"{% if !fields.is_interval() %} checked{% endif %}>Crontab</label>
 <div>
-<div class="stack">
+<div class="ink-stack">
 {{ fields.draw(Input::Crontab) }}
 {%- if let Some(zone) = fields.zone_elsewhere() %}
-<p class="help">It goes by the time zone {{ zone }}, which has a form of its own.</p>
+<p class="ink-text" data-size="small" data-tone="muted">It goes by the time zone {{ zone }}, which has a form of its own.</p>
 {%- else %}
 {{ fields.draw(Input::TimeZone) }}
 {%- endif %}
@@ -13,17 +13,19 @@
 </div>
 <label><input type="radio" name="schedule" value="{{ INTERVAL }}"{% if fields.is_interval() %} checked{% endif %}>At an interval</label>
 <div>
-<div class="cron-interval">
+<div class="ink-stack" data-gap="2">
+<div class="cron-fields">
 {{ fields.draw(Input::Every) }}
-<div class="field">
-<label for="unit">Unit</label>
-<select id="unit" name="unit">
+<div class="ink-field">
+<label class="ink-field-label" for="unit">Unit</label>
+<select class="ink-select" id="unit" name="unit">
 {%- for (unit, is_chosen) in fields.units() %}
 <option value="{{ unit }}"{% if is_chosen %} selected{% endif %}>{{ unit }}s</option>
 {%- endfor %}
 </select>
 </div>
 </div>
-<p class="help">Counted from the start of the last run.</p>
+<p class="ink-text" data-size="small" data-tone="muted">Counted from the start of the last run.</p>
+</div>
 </div>
 </div>

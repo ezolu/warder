@@ -1,0 +1,79 @@
+@theme inline {
+  --color-background: var(--ink-color-background);
+  --color-foreground: var(--ink-color-foreground);
+  --color-card: var(--ink-color-card);
+  --color-card-foreground: var(--ink-color-card-foreground);
+  --color-popover: var(--ink-color-popover);
+  --color-popover-foreground: var(--ink-color-popover-foreground);
+  --color-muted: var(--ink-color-muted);
+  --color-muted-foreground: var(--ink-color-muted-foreground);
+  --color-accent: var(--ink-color-accent);
+  --color-accent-foreground: var(--ink-color-accent-foreground);
+  --color-border: var(--ink-color-border);
+  --color-input: var(--ink-color-input);
+  --color-ring: var(--ink-color-ring);
+  --color-scrim: var(--ink-color-scrim);
+  --color-primary: var(--ink-color-primary);
+  --color-primary-hover: var(--ink-color-primary-hover);
+  --color-primary-active: var(--ink-color-primary-active);
+  --color-primary-foreground: var(--ink-color-primary-foreground);
+  --color-primary-soft: var(--ink-color-primary-soft);
+  --color-primary-soft-foreground: var(--ink-color-primary-soft-foreground);
+  --color-link: var(--ink-color-link);
+  --color-link-hover: var(--ink-color-link-hover);
+  --color-secondary: var(--ink-color-secondary);
+  --color-secondary-hover: var(--ink-color-secondary-hover);
+  --color-secondary-active: var(--ink-color-secondary-active);
+  --color-secondary-foreground: var(--ink-color-secondary-foreground);
+  --color-destructive: var(--ink-color-destructive);
+  --color-destructive-hover: var(--ink-color-destructive-hover);
+  --color-destructive-active: var(--ink-color-destructive-active);
+  --color-destructive-foreground: var(--ink-color-destructive-foreground);
+  --color-success: var(--ink-color-success);
+  --color-success-foreground: var(--ink-color-success-foreground);
+  --color-success-soft: var(--ink-color-success-soft);
+  --color-warning: var(--ink-color-warning);
+  --color-warning-foreground: var(--ink-color-warning-foreground);
+  --color-warning-soft: var(--ink-color-warning-soft);
+  --color-error: var(--ink-color-error);
+  --color-error-foreground: var(--ink-color-error-foreground);
+  --color-error-soft: var(--ink-color-error-soft);
+  --color-information: var(--ink-color-information);
+  --color-information-foreground: var(--ink-color-information-foreground);
+  --color-information-soft: var(--ink-color-information-soft);
+  --color-sidebar: var(--ink-color-sidebar);
+  --color-sidebar-foreground: var(--ink-color-sidebar-foreground);
+  --color-sidebar-primary: var(--ink-color-sidebar-primary);
+  --color-sidebar-primary-foreground: var(--ink-color-sidebar-primary-foreground);
+  --color-sidebar-accent: var(--ink-color-sidebar-accent);
+  --color-sidebar-accent-foreground: var(--ink-color-sidebar-accent-foreground);
+  --color-sidebar-border: var(--ink-color-sidebar-border);
+  --color-sidebar-ring: var(--ink-color-sidebar-ring);
+  --font-heading: var(--ink-font-heading);
+  --font-body: var(--ink-font-body);
+  --font-code: var(--ink-font-code);
+  --radius-pill: var(--ink-radius-pill);
+  --radius-input: var(--ink-radius-input);
+  --radius-card: var(--ink-radius-card);
+  --radius-sheet: var(--ink-radius-sheet);
+  --shadow-floating: var(--ink-shadow-floating);
+  --shadow-overlay: var(--ink-shadow-overlay);
+  --spacing-compact: var(--ink-size-compact);
+  --spacing-default: var(--ink-size-default);
+  --spacing-comfortable: var(--ink-size-comfortable);
+  --spacing-touch: var(--ink-size-touch);
+  --spacing-icon-compact: var(--ink-size-icon-compact);
+  --spacing-icon: var(--ink-size-icon);
+  --spacing-icon-comfortable: var(--ink-size-icon-comfortable);
+}
+
+@custom-variant dark {
+  &:where(:root[data-ink-appearance="dark"], :root[data-ink-appearance="dark"] *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not([data-ink-appearance="light"]), :root:not([data-ink-appearance="light"]) *) {
+      @slot;
+    }
+  }
+}

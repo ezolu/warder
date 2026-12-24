@@ -1,5 +1,5 @@
 {%- macro rows(rows) %}
-<ul>
+<ul class="ink-list" role="list">
 {%- for row in rows.iter() %}
 <li>{% if let Some(link) = row.link %}<a href="{{ link }}">{% else %}<div>{% endif -%}
 <span>{{ row.shown() }}</span> <span>{{ row.events }}</span>
@@ -8,16 +8,16 @@
 {%- endfor %}
 </ul>
 {%- endmacro -%}
-<aside class="counts" id="breakdown" aria-labelledby="breakdown-title">
-<h2 id="breakdown-title">Tags of all Events</h2>
-<p class="help">How many Events of this Issue have which value, also of those that are no longer kept. A value leads to all Issues of this Project that have it.</p>
+<aside class="tag-counts ink-stack" data-gap="3" id="breakdown" aria-labelledby="breakdown-title">
+<h2 class="ink-heading" id="breakdown-title">Tags of all Events</h2>
+<p class="ink-text" data-size="small" data-tone="muted">How many Events of this Issue have which value, also of those that are no longer kept. A value leads to all Issues of this Project that have it.</p>
 <div class="breakdown">
 {%- for tag in tags %}
 <div>
-<h3>{{ tag.key }}</h3>
+<h3 class="ink-heading" data-size="part">{{ tag.key }}</h3>
 {%- call rows(tag.values) %}{% endcall %}
 {%- if !tag.more.is_empty() %}
-<details>
+<details class="fold">
 <summary>{{ visit.icon("chevron-right") }}{{ tag.more.len() }} more</summary>
 {%- call rows(tag.more) %}{% endcall %}
 </details>
@@ -26,12 +26,12 @@
 {%- call rows(tag.rest) %}{% endcall %}
 {%- endif %}
 {%- if tag.has_others %}
-<p class="help">It has too many values to count each, so a rare one can have more Events than it says here.</p>
+<p class="ink-text" data-size="small" data-tone="muted">It has too many values to count each, so a rare one can have more Events than it says here.</p>
 {%- endif %}
 </div>
 {%- endfor %}
 </div>
 {%- if let Some(most) = most %}
-<p class="help">Only the first {{ most }} Tags of an Issue are counted.</p>
+<p class="ink-text" data-size="small" data-tone="muted">Only the first {{ most }} Tags of an Issue are counted.</p>
 {%- endif %}
 </aside>

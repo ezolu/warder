@@ -1,5 +1,11 @@
 {%- if let Some((title, explanation)) = heading %}
-<h1>{{ title }}</h1>
-<p class="muted">{{ explanation }}</p>
+<header class="page-header">
+<div>
+<h1 class="ink-heading">{{ title }}</h1>
+<p class="ink-text" data-tone="muted">{{ explanation }}</p>
+</div>
+</header>
+<div><a class="ink-button" data-variant="quiet" href="{{ visit.links.of_installation("/") }}">Open Warder</a></div>
+{%- else %}
+<a class="ink-button" data-variant="quiet" data-size="comfortable" href="{{ visit.links.of_installation("/") }}">Open Warder</a>
 {%- endif %}
-<p><a class="btn" data-variant="secondary" href="{{ visit.links.of_installation("/") }}">Open Warder</a></p>

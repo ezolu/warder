@@ -1,4 +1,7 @@
 //! A browser without JavaScript: it keeps cookies, follows redirects and sends forms.
+//!
+//! Some parts of a page are found by an older name of a class, too, such as `badge` beside `ink-badge`: a page of a
+//! binary built on the core may not have moved to InkFrame yet.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -490,8 +493,9 @@ impl Page {
 
     /// The words that mark something on the page: its state, its kind or a Role, such as "Paused".
     pub fn marks(&self) -> Vec<String> {
-        let marks = elements(&self.html, "<span class=\"badge\"");
-        marks.into_iter().map(Self::text_of).collect()
+        let starts = ["<span class=\"ink-badge\"", "<span class=\"badge\""];
+        let marks = starts.iter().flat_map(|it| elements(&self.html, it));
+        marks.map(Self::text_of).collect()
     }
 
     /// Whether something on the page is marked with exactly `word`.
@@ -564,7 +568,7 @@ impl Page {
     pub fn member(&self, email: &str) -> Option<Page> {
         let mut rows = elements(&self.html, "<li").into_iter();
         let row = rows.find(|row| {
-            let addresses = elements(row, "<p class=\"help\"");
+            let addresses = elements(row, "<p class=\"ink-list-item-description\"");
             addresses.into_iter().any(|it| flat(it) == email)
         });
         row.map(|row| self.part(row))
@@ -574,7 +578,8 @@ impl Page {
     pub fn rows_below(&self, title: &str) -> Vec<String> {
         let rows = elements(self.below(title).unwrap_or(""), "<li");
         let rows = rows.into_iter().map(|row| {
-            let actions = row.find("<div class=\"key-actions\"");
+            let actions = row.find("<div class=\"buttons ");
+            let actions = actions.or_else(|| row.find("<div class=\"key-actions\""));
             Self::text_of(&row[..actions.unwrap_or(row.len())])
         });
         rows.collect()
@@ -665,12 +670,15 @@ impl Page {
 
     /// The theme that the page is drawn in: "system", "light" or "dark".
     pub fn theme(&self) -> String {
-        self.tags()[0].attributes["class"].clone()
+        let tags = self.tags();
+        let chosen = tags[0].attributes.get("data-ink-appearance");
+        chosen.map_or("system", String::as_str).to_owned()
     }
 
-    /// The menu of whoever is signed in, at the side. A small screen has the same behind a button.
+    /// The menu of whoever is signed in, at the side. A small screen has the same in its bar, its dock and behind
+    /// "More".
     fn menu(&self) -> Option<&str> {
-        first(&self.html, "<header class=\"app-rail\"")
+        first(&self.html, "<header class=\"ink-sidebar\"")
     }
 
     /// Whether the page stands beside the menu of whoever is signed in.
@@ -696,15 +704,21 @@ impl Page {
 
     /// Whether Warder's logo is in the menu.
     pub fn menu_has_logo(&self) -> bool {
-        let tags = tags(self.menu().expect("it has a menu"));
-        let mut images = tags.iter().filter(|tag| tag.name == "img");
-        images.any(|it| it.attributes["src"].contains("logo."))
+        first(self.menu().expect("it has a menu"), LOGO).is_some()
     }
 
     /// The bar at the top of a small screen.
     pub fn top_bar(&self) -> Page {
-        let bar = first(&self.html, "<header class=\"app-bar\"");
+        let bar = first(&self.html, "<header class=\"ink-top-bar\"");
         self.part(bar.expect("it has a bar"))
+    }
+
+    /// Whether the dock of a small screen is there with what its "More" opens, both to their end.
+    pub fn has_menu_of_a_phone(&self) -> bool {
+        let dock = first(&self.html, "<nav class=\"ink-dock sections-dock\"");
+        let more = first(&self.html, "<div class=\"ink-sidebar more-sections\"");
+        dock.is_some_and(|it| it.ends_with("</nav>"))
+            && more.is_some_and(|it| it.ends_with("</div>"))
     }
 
     /// The name of the User who is signed in, as the menu says it.
@@ -745,16 +759,20 @@ impl Page {
     /// The Extension's banner above the content.
     pub fn banner(&self) -> Option<Banner> {
         let above = self.above_heading().html;
-        let banner = first(&above, "<p class=\"banner\"")?;
+        let mut banners = elements(&above, BANNER).into_iter();
+        // The core's own start with words in bold, which an Extension cannot write.
+        let banner = banners.find(|it| !it.contains("<b>"))?;
         Some(Banner {
             text: Self::text_of(banner),
-            tone: tags(banner)[0].attributes["data-variant"].clone(),
+            tone: tags(banner)[0].attributes["data-status"].clone(),
         })
     }
 
     /// Why Self-health needs attention, on its own page or on another that warns of it: "Processing is stuck."
     pub fn attention(&self) -> Option<String> {
-        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let banners = elements(&self.html, BANNER).into_iter();
+        // On its own page it is no banner of the frame.
+        let banners = banners.chain(elements(&self.html, "<div class=\"ink-alert\""));
         let mut texts = banners.map(|it| Self::text_of(it.split("<a ").next().unwrap()));
         texts.find_map(|text| {
             let why = text.strip_prefix("Self-health needs attention.");
@@ -772,7 +790,7 @@ impl Page {
 
     /// What was refused of the Project in the last 24 hours, if anything was: "1 Event too large."
     pub fn refused(&self) -> Option<String> {
-        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let banners = elements(&self.html, BANNER).into_iter();
         let mut texts = banners.map(|it| flat(it).trim().to_owned());
         texts.find_map(|text| {
             let refused = text.strip_prefix("Refused in the last 24 hours:")?;
@@ -878,14 +896,22 @@ impl Page {
     pub fn problem(&self, name: &str) -> Option<String> {
         let mut wrong = self.wrong(name)?;
         let note = format!("id=\"{}\"", wrong.attributes.remove("aria-describedby")?);
-        let mut problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        let mut problems = self.field_errors().into_iter();
         problems.find(|it| it.contains(&note)).map(Self::text_of)
     }
 
     /// Everything that the page says is wrong with one of its fields.
     pub fn problems(&self) -> Vec<String> {
-        let problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        let problems = self.field_errors().into_iter();
         problems.map(Self::text_of).collect()
+    }
+
+    fn field_errors(&self) -> Vec<&str> {
+        let texts = elements(&self.html, "<p").into_iter();
+        let starts = ["<p class=\"ink-field-error\"", "<p class=\"field-error\""];
+        texts
+            .filter(|it| starts.iter().any(|start| self::starts(it, start)))
+            .collect()
     }
 
     fn wrong(&self, name: &str) -> Option<Tag> {
@@ -986,8 +1012,12 @@ impl Page {
     pub fn issue_events(&self) -> Option<String> {
         let below = self.html.split_once("id=\"preview-title\"");
         let (_, below) = below.or_else(|| self.html.split_once("<h1"))?;
-        let (_, line) = below.split_once("<p class=\"muted\"><b>")?;
-        Some(unescape(line.split('<').next().unwrap()))
+        let lines = below.split("<p class=\"").skip(1);
+        let mut events = lines.filter_map(|it| {
+            let line = it.strip_prefix("ink-text\" data-tone=\"muted\"><b>");
+            line.or_else(|| it.strip_prefix("muted\"><b>"))
+        });
+        Some(unescape(events.next()?.split('<').next().unwrap()))
     }
 
     /// Fails the test unless the page opened and says that its Issue happened this often.
@@ -1005,7 +1035,7 @@ impl Page {
 
     /// The preview of an Issue beside a list, as a page of its own.
     pub fn preview(&self) -> Option<Page> {
-        first(&self.html, "<aside class=\"preview\"").map(|it| self.part(it))
+        first(&self.html, "<aside class=\"preview ink-card\"").map(|it| self.part(it))
     }
 
     /// The title of the Issue in the preview.
@@ -1045,11 +1075,11 @@ impl Page {
 
     /// The Issues in the trace of a Log, each with its title and "Shop · Open".
     pub fn trace_issues(&self) -> Vec<(String, String)> {
-        let list = first(&self.html, "<ul class=\"rows\"").unwrap_or("");
+        let list = self.below("Issues in this trace").unwrap_or("");
         let rows = elements(list, "<li").into_iter();
         rows.map(|row| {
-            let about = first(row, "<p class=\"help\"").unwrap();
-            (flat(first(row, "<b").unwrap()), flat(about))
+            let about = first(row, "<p class=\"ink-list-item-description\"").unwrap();
+            (flat(first(row, "<a").unwrap()), flat(about))
         })
         .collect()
     }
@@ -1077,7 +1107,7 @@ impl Page {
 
     /// What came of the Issues that someone acted on together, each with the titles: "2 Issues were resolved".
     pub fn results(&self) -> Vec<(String, Vec<String>)> {
-        let results = first(&self.html, "<section class=\"banner results\"");
+        let results = first(&self.html, "<div class=\"results ink-alert\"");
         let groups = elements(results.unwrap_or(""), "<details").into_iter();
         groups
             .map(|group| {
@@ -1089,11 +1119,11 @@ impl Page {
 
     /// The Issues that are selected but not in the list on this page, each with its title.
     pub fn selected_elsewhere(&self) -> Vec<(String, SelectBox)> {
-        let elsewhere = first(&self.html, "<fieldset class=\"elsewhere\"");
-        let boxes = elements(elsewhere.unwrap_or(""), "<label").into_iter();
+        let elsewhere = first(&self.html, "<fieldset class=\"elsewhere ink-field\"");
+        let boxes = elements(elsewhere.unwrap_or(""), "<div class=\"ink-choice\"").into_iter();
         boxes
             .map(|label| {
-                let input = &tags(label)[1];
+                let input = &tags(label)[2];
                 let select = SelectBox {
                     value: input.attributes["value"].clone(),
                     is_checked: input.attributes.contains_key("checked"),
@@ -1105,11 +1135,11 @@ impl Page {
 
     /// The Labels on the page where they are managed, each with how many Issues have it.
     pub fn managed_labels(&self) -> Vec<(String, String)> {
-        let rows = elements(&self.html, "<li class=\"managed-label\"").into_iter();
+        let rows = elements(&self.html, "<li class=\"ink-list-item managed-label\"").into_iter();
         rows.map(|row| {
-            let used = first(row, "<span class=\"help\"").unwrap();
+            let used = first(row, "<p class=\"ink-list-item-description\"").unwrap();
             (
-                flat(first(row, "<span class=\"label\"").unwrap()),
+                flat(first(row, "<span class=\"ink-chip\"").unwrap()),
                 flat(used),
             )
         })
@@ -1118,7 +1148,7 @@ impl Page {
 
     /// The name of each saved search that is the one the page shows.
     pub fn saved_as(&self) -> Vec<String> {
-        let lines = elements(&self.html, "<p class=\"saved-as\"").into_iter();
+        let lines = elements(&self.html, "<p class=\"saved-as ink-text\"").into_iter();
         lines.map(|it| flat(first(it, "<b").unwrap())).collect()
     }
 
@@ -1145,7 +1175,9 @@ impl Page {
 
     /// The names of the groups that [`Page::counts`] reads.
     pub fn counted(&self) -> Vec<String> {
-        let counts = first(&self.html, "<aside class=\"counts\"").unwrap_or("");
+        let counts = first(&self.html, "<aside class=\"counts ink-stack\"");
+        let counts = counts.or_else(|| first(&self.html, "<aside class=\"tag-counts ink-stack\""));
+        let counts = counts.unwrap_or("");
         elements(counts, "<h3").into_iter().map(flat).collect()
     }
 
@@ -1164,7 +1196,7 @@ impl Page {
             })
         };
         let all = first(&self.html, "<div class=\"figures\"").unwrap_or("");
-        let projects = first(&self.html, "<table class=\"projects\"").unwrap_or("");
+        let projects = first(&self.html, "<table class=\"ink-table projects\"").unwrap_or("");
         let projects = table_rows(projects).into_iter().flat_map(|row| {
             let name = first(row, "<a").map(flat);
             read(Some(name.unwrap()), row)
@@ -1174,7 +1206,7 @@ impl Page {
 
     /// The keys in the settings of a Project, each with whether it is revoked.
     pub fn keys(&self) -> Vec<(String, bool)> {
-        let rows = elements(&self.html, "<li class=\"key\"").into_iter();
+        let rows = elements(&self.html, "<li class=\"ink-list-item key\"").into_iter();
         rows.map(|row| {
             let row = self.part(row);
             let is_revoked = row.is_marked("Revoked");
@@ -1187,14 +1219,15 @@ impl Page {
     /// The Cron Monitors in a list, from the top.
     pub fn cron_monitors(&self) -> Vec<ListedMonitor> {
         let list = first(&self.html, "<div class=\"timelines\"").unwrap_or("");
-        let rows = elements(first(list, "<ul class=\"rows\"").unwrap_or(""), "<li").into_iter();
+        let rows = elements(
+            first(list, "<ul class=\"monitors ink-list\"").unwrap_or(""),
+            "<li",
+        )
+        .into_iter();
         rows.map(|row| {
             let link = first(row, "<a").unwrap();
             let (_, below) = row.split_once("</a>").unwrap();
-            let lanes = elements(
-                first(row, "<ul class=\"cron-environments\"").unwrap(),
-                "<li",
-            );
+            let lanes = elements(first(row, "<ul class=\"lanes ink-stack\"").unwrap(), "<li");
             ListedMonitor {
                 name: flat(link),
                 link: tags(link)[0].attributes["href"].clone(),
@@ -1207,7 +1240,7 @@ impl Page {
 
     /// What explains how the runs of Cron Monitors are drawn.
     pub fn run_legend(&self) -> Option<String> {
-        first(&self.html, "<ul class=\"run-legend\"").map(Self::text_of)
+        first(&self.html, "<ul class=\"run-legend ink-text ink-stack\"").map(Self::text_of)
     }
 
     /// The runs that are drawn below the chart of how long they took, from the oldest.
@@ -1217,7 +1250,8 @@ impl Page {
 
     /// The title of the chart of how long the runs took.
     pub fn durations_title(&self) -> Option<String> {
-        first(&self.html, "<h2 id=\"durations\"").map(flat)
+        let start = "<h2 class=\"ink-heading\" data-size=\"part\" id=\"durations\"";
+        first(&self.html, start).map(flat)
     }
 
     /// How high each bar of that chart is, from the oldest run.
@@ -1253,7 +1287,10 @@ impl Page {
 
     /// The Environments that a Cron Monitor's page offers, each with whether it is marked for its failures.
     pub fn environments(&self) -> Vec<(String, bool)> {
-        let choices = first(&self.html, "<nav class=\"segmented cron-choices\"");
+        let choices = first(
+            &self.html,
+            "<nav class=\"segments\" aria-label=\"Environment\"",
+        );
         let links = elements(choices.unwrap_or(""), "<a").into_iter();
         links
             .map(|link| {
@@ -1266,7 +1303,8 @@ impl Page {
 
     /// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
     pub fn cron_settings(&self) -> String {
-        let list = first(&self.html, "<dl class=\"cron-settings\"").expect("it has settings");
+        let list =
+            first(&self.html, "<dl class=\"cron-settings ink-stack\"").expect("it has settings");
         let mut shown = list.to_owned();
         for form in elements(list, "<details") {
             shown = shown.replace(form, "");
@@ -1335,16 +1373,16 @@ impl Page {
         assert!(self.link(text).is_some(), "no {text:?} in {}", self.html);
     }
 
-    /// The same as [`Page::link`] for a link of the side rail, which has an icon in front.
+    /// The same as [`Page::link`] for a link of the menu at the side, which has an icon in front.
     pub fn link_in_rail(&self, text: &str) -> Option<String> {
         self.link(&format!("</svg>{text}"))
     }
 
     /// The Issues in a list, from the top.
     pub fn issues(&self) -> Vec<ListedIssue> {
-        let list = self.html.split_once("<ul class=\"rows issues\">");
+        let list = self.html.split_once("<ul class=\"ink-list issues\"");
         let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
-        let rows = list.split("<li>").skip(1);
+        let rows = list.split("<li ").skip(1);
         rows.map(|row| {
             let after = |start: &str| {
                 let (_, rest) = row.split_once(start).unwrap();
@@ -1392,16 +1430,13 @@ impl Page {
 
     /// The Labels of the Issue that the page or its preview shows.
     pub fn labels(&self) -> Vec<String> {
-        let issue = self.html.split_once("class=\"issue-actions\"");
+        let issue = self.html.split_once("class=\"issue-actions ink-stack\"");
         labels(issue.map_or("", |(_, issue)| issue))
     }
 
     /// The Logs in a list, from the top.
     pub fn logs(&self) -> Vec<ListedLog> {
-        let list = self.html.split_once("<ul class=\"logs\">");
-        list.map_or(Vec::new(), |(_, list)| {
-            listed(list.split_once("</ul>").unwrap().0)
-        })
+        first(&self.html, "<ul class=\"logs\"").map_or(Vec::new(), listed)
     }
 
     /// The address that the script of the Stream view opens, if the page has one.
@@ -1412,16 +1447,14 @@ impl Page {
 
     /// The Log patterns in the Patterns view, from the top.
     pub fn patterns(&self) -> Vec<ListedPattern> {
-        let list = self.html.split_once("<ul class=\"logs patterns\">");
-        let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
-        let rows = list.split("<li>").skip(1);
+        let table = first(&self.html, "<div class=\"log-patterns ink-table-scroll\"");
+        let rows = table_rows(table.unwrap_or("")).into_iter();
         rows.map(|row| {
-            let mut texts = row
-                .split("</span>")
-                .map(|it| it.rsplit_once('>').unwrap().1);
-            let mut next = || unescape(texts.next().unwrap());
+            let link = tags(row).into_iter().find(|tag| tag.name == "a");
+            let mut texts = cells(row).into_iter().map(flat);
+            let mut next = || texts.next().unwrap();
             ListedPattern {
-                link: tags(row)[0].attributes.get("href").cloned(),
+                link: link.map(|it| it.attributes["href"].clone()),
                 template: next(),
                 since: next(),
                 logs: next(),
@@ -1521,6 +1554,11 @@ fn starts(html: &str, start: &str) -> bool {
     let is_whole = |rest: &str| rest.starts_with([' ', '>', '/', '\n']);
     rest.is_some_and(|rest| start.ends_with(['>', '=']) || is_whole(rest))
 }
+
+const LOGO: &str = "<span class=\"ink-app-name-logo\"";
+
+/// How a banner of the frame starts.
+const BANNER: &str = "<div class=\"ink-banner\"";
 
 /// The element that `html` starts with, to its end.
 fn element(html: &str) -> &str {
@@ -1659,7 +1697,11 @@ fn drawn_runs(chart: &str) -> Vec<String> {
 
 /// The Labels in a part of a page.
 fn labels(html: &str) -> Vec<String> {
-    let labels = html.split("class=\"label\">").skip(1);
+    let texts = html.split("class=\"").skip(1);
+    let labels = texts.filter_map(|it| {
+        let label = it.strip_prefix("ink-chip\">");
+        label.or_else(|| it.strip_prefix("label\">"))
+    });
     labels
         .map(|rest| unescape(rest.split('<').next().unwrap()))
         .collect()
@@ -1667,9 +1709,10 @@ fn labels(html: &str) -> Vec<String> {
 
 /// The Logs in the rows of a list.
 fn listed(rows: &str) -> Vec<ListedLog> {
-    let rows = rows.split("<li>").skip(1);
+    // One without a level is no Log, such as the moment of an Event.
+    let rows = elements(rows, "<li data-level=").into_iter();
     rows.map(|row| {
-        let link = tags(row)[0].attributes["href"].clone();
+        let link = tags(first(row, "<a").unwrap())[0].attributes["href"].clone();
         let mut texts = row.split("</").map(|it| it.rsplit_once('>').unwrap().1);
         let mut next = || unescape(texts.next().unwrap());
         ListedLog {

@@ -13,7 +13,7 @@ use serde::Deserialize;
 use super::{
     App,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, of_sign_in},
     frames, redirect, sign_in,
     visit::{Visit, start_session},
 };
@@ -109,7 +109,7 @@ fn draw_forgot(
 ) -> Result<Response, Failure> {
     let can_send = app.mailer.is_some();
     let field = Field::new("Email", "email", "email", "username").value(typed);
-    let fields = can_send.then(|| focus_on_problem([field.problem(problem)]));
+    let fields = can_send.then(|| of_sign_in([field.problem(problem)]));
     let intro = if can_send {
         "Warder emails you a link to set a new one."
     } else {
@@ -176,13 +176,12 @@ async fn draw(
 ) -> Result<Response, Failure> {
     let found = app.people.password_link(link).await?;
     let found = found.ok_or(Failure::LinkEnded)?;
-    let fields =
-        focus_on_problem([
-            Field::new("New password", "password", "password", "new-password")
-                .shortest(SHORTEST_PASSWORD)
-                .help("At least 12 characters.")
-                .problem(problem),
-        ]);
+    let fields = of_sign_in([
+        Field::new("New password", "password", "password", "new-password")
+            .shortest(SHORTEST_PASSWORD)
+            .help("At least 12 characters.")
+            .problem(problem),
+    ]);
     let form = PasswordForm {
         visit,
         address: visit.links.set_password(link),

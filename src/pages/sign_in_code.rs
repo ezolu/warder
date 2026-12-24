@@ -12,7 +12,7 @@ use serde::Deserialize;
 use super::{
     App,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, of_sign_in},
     frames, redirect, sign_in,
     visit::{Area, Visit, start_session},
 };
@@ -103,7 +103,7 @@ fn draw(visit: &Visit, asked: &Fields, problem: Option<Unproved>) -> Result<Resp
         next: &asked.next,
         with: if with_recovery { RECOVERY } else { "" },
         other_way: sign_in::leading_to(&visit.links, PAGE, &other_way),
-        fields: focus_on_problem([field.focused().problem(problem.map(Unproved::explained))]),
+        fields: of_sign_in([field.focused().problem(problem.map(Unproved::explained))]),
     };
     frames::split(visit, title, intro, &form)
 }

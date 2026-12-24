@@ -1,61 +1,70 @@
+{%- import "partials/parts.html" as parts -%}
 {%- macro facts(facts) %}
-<dl class="facts" data-columns="3">
+<dl class="facts">
 {%- for fact in facts %}
 <dt>{{ fact.name }}</dt><dd>{{ fact.value }}</dd>
-{%- if let Some(add) = fact.add %}<dd><a href="{{ add }}" aria-label="Add to search: {{ fact.name }}">Add to search</a></dd>
-{%- else %}<dd class="help">Too long to search for</dd>
+{%- if let Some(add) = fact.add %}<dd class="opens"><a class="ink-link" href="{{ add }}" aria-label="Add to search: {{ fact.name }}">Add to search</a></dd>
+{%- else %}<dd>Too long to search for</dd>
 {%- endif %}
 {%- endfor %}
 </dl>
-{%- endmacro %}
-<p><a href="{{ list.0 }}">Back to {{ list.1 }}</a></p>
+{%- endmacro -%}
 <header class="page-header">
 <div>
-<h1>Log</h1>
-<p class="muted"><span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ list.0 }}">Back to {{ list.1 }}</a></p>
+<h1 class="ink-heading">Log</h1>
+<p class="ink-text" data-tone="muted"><span class="ink-badge"{% if let Some(status) = log.severity.status() %} data-status="{{ status }}"{% endif %}>{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
 </div>
 </header>
-<section class="stack" aria-labelledby="message">
-<h2 id="message">Message</h2>
-<pre class="snippet wrap"><code>{{ log.message }}</code></pre>
+<div class="one-log ink-stack" data-gap="6">
+<div class="event-main ink-stack" data-gap="6">
+<section class="ink-stack" data-gap="3" aria-labelledby="message">
+<h2 class="ink-heading" data-size="part" id="message">Message</h2>
+{% call parts::value(log.message) %}{% endcall %}
 {%- if let Some(add) = message %}
-<p><a href="{{ add }}" aria-label="Add to search: message">Add to search</a></p>
-{%- endif %}
-{%- call facts(facts) %}{% endcall %}
-</section>
-<section class="stack" aria-labelledby="trace">
-<h2 id="trace">Trace</h2>
-{%- if let Some(trace) = trace %}
-<p><a href="{{ trace.logs }}">All Logs of this trace</a></p>
-<h3>Issues in this trace</h3>
-{%- if trace.issues.is_empty() %}
-<p class="help">No Event of this trace is kept. None was sent, or it has expired.</p>
-{%- else %}
-<ul class="rows">
-{%- for issue in trace.issues %}
-<li><a href="{{ issue.event }}"><b>{{ issue.title }}</b></a>
-<p class="help">{{ issue.project }} · {{ issue.state }}</p></li>
-{%- endfor %}
-</ul>
-{%- if trace.has_more %}
-<p class="help">There are more Issues in this trace. These are the newest.</p>
-{%- endif %}
-{%- endif %}
-{%- else %}
-<p class="help">This Log has no trace.</p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ add }}" aria-label="Add to search: message">Add to search</a></p>
 {%- endif %}
 </section>
 {%- if !attributes.is_empty() %}
-<section class="stack" aria-labelledby="attributes">
-<h2 id="attributes">Attributes</h2>
+<section class="log-facts ink-stack" data-gap="3" aria-labelledby="attributes">
+<h2 class="ink-heading" data-size="part" id="attributes">Attributes</h2>
 {%- call facts(attributes) %}{% endcall %}
 </section>
 {%- endif %}
-<section class="stack" aria-labelledby="copy">
-<h2 id="copy">Copy</h2>
-<p class="help">One click selects all of it.</p>
-<h3>Link to this Log</h3>
-<pre class="snippet wrap"><code>{{ address }}</code></pre>
-<h3>Log as JSON</h3>
-<pre class="snippet" tabindex="0"><code>{{ json }}</code></pre>
+<section class="ink-stack" data-gap="3" aria-labelledby="copy">
+<h2 class="ink-heading" data-size="part" id="copy">Copy</h2>
+<p class="ink-text" data-size="small" data-tone="muted">One click selects all of it.</p>
+<h3 class="part-of-event">Link to this Log</h3>
+{% call parts::value(address) %}{% endcall %}
+<h3 class="part-of-event">Log as JSON</h3>
+{% call parts::lines("Log as JSON", json) %}{% endcall %}
 </section>
+</div>
+<div class="event-side ink-card ink-stack">
+<section class="log-facts" aria-label="Details">
+{%- call facts(facts) %}{% endcall %}
+</section>
+<section class="ink-stack" data-gap="3" aria-labelledby="trace">
+<h2 class="ink-heading" data-size="part" id="trace">Trace</h2>
+{%- if let Some(trace) = trace %}
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ trace.logs }}">All Logs of this trace</a></p>
+<h3 class="part-of-event">Issues in this trace</h3>
+{%- if trace.issues.is_empty() %}
+<p class="ink-text" data-size="small" data-tone="muted">No Event of this trace is kept. None was sent, or it has expired.</p>
+{%- else %}
+<ul class="ink-list" data-density="compact" role="list">
+{%- for issue in trace.issues %}
+<li class="ink-list-item"><div class="ink-list-item-body"><p class="ink-list-item-title"><a class="ink-link" data-standalone href="{{ issue.event }}"><b>{{ issue.title }}</b></a></p>
+<p class="ink-list-item-description">{{ issue.project }} · {{ issue.state }}</p></div></li>
+{%- endfor %}
+</ul>
+{%- if trace.has_more %}
+<p class="ink-text" data-size="small" data-tone="muted">There are more Issues in this trace. These are the newest.</p>
+{%- endif %}
+{%- endif %}
+{%- else %}
+<p class="ink-text" data-size="small" data-tone="muted">This Log has no trace.</p>
+{%- endif %}
+</section>
+</div>
+</div>

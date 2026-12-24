@@ -8,7 +8,7 @@ use super::to_the_second;
 use crate::{
     links::Link,
     logs::{Pattern, Patterns, Reach, pattern_term},
-    pages::{date, number},
+    pages::{date, number, visit::Visit},
 };
 
 /// How many Log patterns are shown. The rest are counted together.
@@ -16,7 +16,8 @@ const SHOWN: usize = 1000;
 
 #[derive(Template)]
 #[template(path = "logs/patterns.html")]
-pub struct Counted {
+pub struct Counted<'a> {
+    pub visit: &'a Visit,
     /// The orders, each with its link and whether it is this one.
     pub orders: [(&'static str, Link, bool); 2],
     pub period: String,
@@ -24,7 +25,18 @@ pub struct Counted {
     pub counts: Option<Counts>,
 }
 
-impl HtmlSafe for Counted {}
+impl HtmlSafe for Counted<'_> {}
+
+/// What the template uses.
+impl Counted<'_> {
+    /// The heading if there are no Log patterns.
+    fn nothing(&self, counts: &Counts) -> String {
+        match counts.back_to {
+            Some(_) => "No Log patterns found yet".to_owned(),
+            None => format!("No Log patterns in {}", self.period),
+        }
+    }
+}
 
 pub struct Counts {
     /// How far back it got, if not through.
@@ -38,7 +50,7 @@ pub struct Counts {
 
 struct Row {
     template: String,
-    logs: String,
+    logs: i64,
     since: String,
     /// The list of its Logs, or `None` if the search for them is too long.
     list: Option<Link>,
@@ -67,7 +79,7 @@ impl Counts {
         let row = |pattern: Pattern| Row {
             list: list(pattern_term(&pattern.template)),
             template: pattern.template,
-            logs: logs(&pattern.logs),
+            logs: pattern.logs,
             since: date(&pattern.since),
         };
         Self {
@@ -82,9 +94,14 @@ impl Counts {
     }
 }
 
-fn logs(count: &i64) -> String {
+fn amount(count: &i64) -> String {
+    number(*count)
+}
+
+/// What so many are called.
+fn unit(count: &i64) -> &'static str {
     match count {
-        1 => "1 Log".to_owned(),
-        count => format!("{} Logs", number(*count)),
+        1 => "Log",
+        _ => "Logs",
     }
 }

@@ -1,22 +1,28 @@
-{%- if let Some(around) = around %}
+{%- macro help(text) %}
+<p class="ink-text" data-size="small" data-tone="muted">{{ text }}</p>
+{%- endmacro -%}
+{%- match around %}
+{%- when None %}
+{%- call help("Open this page again to see them.") %}{% endcall %}
+{%- when Some(Ok(around)) %}
 {%- if !around.before.is_empty() || !around.after.is_empty() %}
-<ul class="logs">
+<ul class="logs" role="list">
 {{- self.rows(around.after) }}
-<li class="log-moment"><time datetime="{{ moment }}">{{ self.time() }}</time> This Event</li>
+<li class="log-moment"><div><time datetime="{{ moment }}">{{ self.time() }}</time> This Event</div></li>
 {{- self.rows(around.before) }}
 </ul>
 {%- else if !around.is_time_up && !around.has_failed %}
-<p class="help">No Logs of this trace are kept. None were sent, or they have expired.</p>
+{%- call help("No Logs of this trace are kept. None were sent, or they have expired.") %}{% endcall %}
 {%- endif %}
 {%- if around.is_time_up %}
-<p class="help">There was no time to look for Logs in every Project.</p>
+{%- call help("There was no time to look for Logs in every Project.") %}{% endcall %}
 {%- endif %}
 {%- if around.has_failed %}
-<p class="help">Some Logs cannot be read. The server’s log says why.</p>
+{%- call help("Some Logs cannot be read. The server’s log says why.") %}{% endcall %}
 {%- endif %}
 {%- if !around.before.is_empty() || !around.after.is_empty() || around.is_time_up %}
-<p><a href="{{ self.all() }}">All Logs of this trace</a></p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ self.all() }}">All Logs of this trace</a></p>
 {%- endif %}
-{%- else %}
-<p class="help">The Logs cannot be read. The server’s log says why.</p>
-{%- endif %}
+{%- when Some(Err(_)) %}
+{%- call help("The Logs cannot be read. The server’s log says why.") %}{% endcall %}
+{%- endmatch %}

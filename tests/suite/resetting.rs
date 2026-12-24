@@ -269,6 +269,7 @@ async fn a_mail_server_that_hangs_holds_up_nothing_else() {
         let started_at = server.clock.now();
         let gives_up_at = soon(server.clock.next_deadline()).await;
         assert_eq!(gives_up_at, started_at + Duration::from_secs(10));
+        mail.until_hanging().await;
         ask(&server, "nobody@example.com")
             .await
             .shows("Check your email");

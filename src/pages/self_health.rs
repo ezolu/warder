@@ -8,7 +8,7 @@ use jiff::Timestamp;
 use super::{
     App, date,
     failure::Failure,
-    frames::{self, Section},
+    frames::{self, Markup, Section},
     number,
     organisation::{Tab, Tabs},
     settings::PAGE as SETTINGS,
@@ -225,10 +225,11 @@ pub async fn page(
     frames::signed_in(&visit, &member, section, "Self-health", &middle)
 }
 
-/// The warning that the Dashboard shows an Operator when something here needs attention.
+/// The banner that an Operator sees on the Dashboard when something here needs attention.
 #[derive(Template)]
 #[template(path = "partials/health_warning.html")]
 pub struct Warning {
+    icon: Markup,
     attention: Vec<Attention>,
     link: Link,
 }
@@ -236,13 +237,21 @@ pub struct Warning {
 impl askama::filters::HtmlSafe for Warning {}
 
 /// The warning for `member`, if they are an Operator and something needs attention. Others are asked nothing.
-pub async fn warning(app: &App, member: &Member) -> Result<Option<Warning>, Failure> {
+pub async fn warning(
+    app: &App,
+    visit: &Visit,
+    member: &Member,
+) -> Result<Option<Warning>, Failure> {
     if !app.people.is_operator(member) {
         return Ok(None);
     }
     let attention = app.health.attention().await?;
     let link = app.links.of_installation(PAGE);
-    Ok((!attention.is_empty()).then_some(Warning { attention, link }))
+    Ok((!attention.is_empty()).then_some(Warning {
+        icon: visit.icon_of_status("warning"),
+        attention,
+        link,
+    }))
 }
 
 /// So many of something: "1 Event", "1,234 Events".

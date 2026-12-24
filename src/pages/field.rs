@@ -26,6 +26,7 @@ pub struct Field<'a> {
     help: &'a str,
     problem: Option<&'a str>,
     has_focus: bool,
+    is_comfortable: bool,
 }
 
 impl HtmlSafe for Field<'_> {}
@@ -48,6 +49,7 @@ impl<'a> Field<'a> {
             help: "",
             problem: None,
             has_focus: false,
+            is_comfortable: false,
         }
     }
 
@@ -106,6 +108,15 @@ impl<'a> Field<'a> {
     pub fn problem(self, problem: Option<&'a str>) -> Self {
         Self { problem, ..self }
     }
+}
+
+/// The fields of a page to sign in, where the form is all there is: as tall as its buttons, with the cursor in the first
+/// that has a problem.
+pub fn of_sign_in<'a, F: AsMut<[Field<'a>]>>(mut fields: F) -> F {
+    for field in fields.as_mut() {
+        field.is_comfortable = true;
+    }
+    focus_on_problem(fields)
 }
 
 /// Puts the cursor into the first field that has a problem.

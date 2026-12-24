@@ -1,0 +1,5318 @@
+@layer theme, base, components, utilities;
+
+@layer theme {
+  :root {
+    --ink-border-fine: 1px;
+    --ink-border-focus: 2px;
+    --ink-color-background: #fff9f3;
+    --ink-color-foreground: #20201e;
+    --ink-color-card: #ffffff;
+    --ink-color-card-foreground: #20201e;
+    --ink-color-popover: #ffffff;
+    --ink-color-popover-foreground: #20201e;
+    --ink-color-muted: #f6efe6;
+    --ink-color-muted-foreground: #5f5952;
+    --ink-color-accent: #f6efe6;
+    --ink-color-accent-foreground: #20201e;
+    --ink-color-border: #e6ddd2;
+    --ink-color-input: #827a71;
+    --ink-color-ring: #e65343;
+    --ink-color-scrim: rgb(21 21 19 / 0.45);
+    --ink-color-primary: #c4402f;
+    --ink-color-primary-hover: #a13424;
+    --ink-color-primary-active: #8a2a1c;
+    --ink-color-primary-foreground: #ffffff;
+    --ink-color-primary-soft: #ffe3dd;
+    --ink-color-primary-soft-foreground: #5a2018;
+    --ink-color-link: #a13424;
+    --ink-color-link-hover: #8a2a1c;
+    --ink-color-secondary: #efe7dc;
+    --ink-color-secondary-hover: #e6dccd;
+    --ink-color-secondary-active: #dccfbd;
+    --ink-color-secondary-foreground: #20201e;
+    --ink-color-destructive: #a8203f;
+    --ink-color-destructive-hover: #8c1a34;
+    --ink-color-destructive-active: #741429;
+    --ink-color-destructive-foreground: #ffffff;
+    --ink-color-success: #1d7348;
+    --ink-color-success-foreground: #ffffff;
+    --ink-color-success-soft: #e2f3e9;
+    --ink-color-warning: #8f5300;
+    --ink-color-warning-foreground: #ffffff;
+    --ink-color-warning-soft: #fcefd6;
+    --ink-color-error: #a8203f;
+    --ink-color-error-foreground: #ffffff;
+    --ink-color-error-soft: #fde6ea;
+    --ink-color-information: #1d5f9a;
+    --ink-color-information-foreground: #ffffff;
+    --ink-color-information-soft: #e1eefa;
+    --ink-color-sidebar: #20201e;
+    --ink-color-sidebar-foreground: #e6ddd2;
+    --ink-color-sidebar-primary: #ff7868;
+    --ink-color-sidebar-primary-foreground: #151513;
+    --ink-color-sidebar-accent: #32312f;
+    --ink-color-sidebar-accent-foreground: #fff9f3;
+    --ink-color-sidebar-border: #32312f;
+    --ink-color-sidebar-ring: #ff7868;
+    --ink-font-heading: "Bricolage Grotesque", "Noto Sans Arabic", system-ui, sans-serif;
+    --ink-font-body: "Instrument Sans", "Noto Sans Arabic", system-ui, sans-serif;
+    --ink-font-code: "Geist Mono", "Noto Sans Arabic", ui-monospace, monospace;
+    --ink-motion-feedback: 150ms;
+    --ink-motion-dialog: 200ms;
+    --ink-motion-drawer: 300ms;
+    --ink-motion-spin: 1000ms;
+    --ink-motion-sweep: 1400ms;
+    --ink-motion-pulse: 1500ms;
+    --ink-radius-pill: 999px;
+    --ink-radius-input: 14px;
+    --ink-radius-card: 22px;
+    --ink-radius-sheet: 24px;
+    --ink-shadow-floating: 0 1px 2px rgb(32 32 30 / 0.08), 0 8px 24px rgb(32 32 30 / 0.14);
+    --ink-shadow-overlay: 0 2px 6px rgb(32 32 30 / 0.08), 0 24px 64px rgb(32 32 30 / 0.22);
+    --ink-size-compact: 32px;
+    --ink-size-default: 36px;
+    --ink-size-comfortable: 44px;
+    --ink-size-touch: 44px;
+    --ink-size-icon-compact: 14px;
+    --ink-size-icon: 16px;
+    --ink-size-icon-comfortable: 20px;
+    --ink-space-1: 4px;
+    --ink-space-2: 8px;
+    --ink-space-3: 12px;
+    --ink-space-4: 16px;
+    --ink-space-5: 20px;
+    --ink-space-6: 24px;
+    --ink-space-8: 32px;
+    --ink-space-10: 40px;
+    --ink-space-12: 48px;
+    --ink-space-16: 64px;
+    --ink-space-20: 80px;
+    --ink-space-24: 96px;
+    --ink-space-0-5: 2px;
+    --ink-space-1-5: 6px;
+    --ink-space-2-5: 10px;
+    --ink-space-3-5: 14px;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-ink-appearance="light"]) {
+      --ink-color-background: #20201e;
+      --ink-color-foreground: #fff9f3;
+      --ink-color-card: #262523;
+      --ink-color-card-foreground: #fff9f3;
+      --ink-color-popover: #262523;
+      --ink-color-popover-foreground: #fff9f3;
+      --ink-color-muted: #2d2b28;
+      --ink-color-muted-foreground: #aaa196;
+      --ink-color-accent: #2d2b28;
+      --ink-color-accent-foreground: #fff9f3;
+      --ink-color-border: #3b3936;
+      --ink-color-ring: #ff7868;
+      --ink-color-primary: #ff7868;
+      --ink-color-primary-hover: #ff9385;
+      --ink-color-primary-active: #ffaa9e;
+      --ink-color-primary-foreground: #151513;
+      --ink-color-primary-soft: #3f2c28;
+      --ink-color-primary-soft-foreground: #ffc6bb;
+      --ink-color-link: #ff7868;
+      --ink-color-link-hover: #ff9385;
+      --ink-color-secondary: #383530;
+      --ink-color-secondary-hover: #43403a;
+      --ink-color-secondary-active: #4e4a43;
+      --ink-color-secondary-foreground: #fff9f3;
+      --ink-color-destructive: #ff7a95;
+      --ink-color-destructive-hover: #ff97ac;
+      --ink-color-destructive-active: #ffb0c0;
+      --ink-color-destructive-foreground: #151513;
+      --ink-color-success: #5fd39a;
+      --ink-color-success-foreground: #151513;
+      --ink-color-success-soft: #29392f;
+      --ink-color-warning: #f3b453;
+      --ink-color-warning-foreground: #151513;
+      --ink-color-warning-soft: #3e3525;
+      --ink-color-error: #ff7a95;
+      --ink-color-error-foreground: #151513;
+      --ink-color-error-soft: #3f2d2f;
+      --ink-color-information: #7ab8f5;
+      --ink-color-information-foreground: #151513;
+      --ink-color-information-soft: #2d353c;
+      --ink-color-sidebar: #151513;
+      --ink-color-sidebar-foreground: #d3c9bd;
+      --ink-color-sidebar-accent: #252422;
+      --ink-color-sidebar-border: #252422;
+      --ink-shadow-floating: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.4);
+      --ink-shadow-overlay: 0 2px 6px rgb(0 0 0 / 0.3), 0 24px 64px rgb(0 0 0 / 0.55);
+    }
+  }
+
+  :root[data-ink-appearance="dark"] {
+    --ink-color-background: #20201e;
+    --ink-color-foreground: #fff9f3;
+    --ink-color-card: #262523;
+    --ink-color-card-foreground: #fff9f3;
+    --ink-color-popover: #262523;
+    --ink-color-popover-foreground: #fff9f3;
+    --ink-color-muted: #2d2b28;
+    --ink-color-muted-foreground: #aaa196;
+    --ink-color-accent: #2d2b28;
+    --ink-color-accent-foreground: #fff9f3;
+    --ink-color-border: #3b3936;
+    --ink-color-ring: #ff7868;
+    --ink-color-primary: #ff7868;
+    --ink-color-primary-hover: #ff9385;
+    --ink-color-primary-active: #ffaa9e;
+    --ink-color-primary-foreground: #151513;
+    --ink-color-primary-soft: #3f2c28;
+    --ink-color-primary-soft-foreground: #ffc6bb;
+    --ink-color-link: #ff7868;
+    --ink-color-link-hover: #ff9385;
+    --ink-color-secondary: #383530;
+    --ink-color-secondary-hover: #43403a;
+    --ink-color-secondary-active: #4e4a43;
+    --ink-color-secondary-foreground: #fff9f3;
+    --ink-color-destructive: #ff7a95;
+    --ink-color-destructive-hover: #ff97ac;
+    --ink-color-destructive-active: #ffb0c0;
+    --ink-color-destructive-foreground: #151513;
+    --ink-color-success: #5fd39a;
+    --ink-color-success-foreground: #151513;
+    --ink-color-success-soft: #29392f;
+    --ink-color-warning: #f3b453;
+    --ink-color-warning-foreground: #151513;
+    --ink-color-warning-soft: #3e3525;
+    --ink-color-error: #ff7a95;
+    --ink-color-error-foreground: #151513;
+    --ink-color-error-soft: #3f2d2f;
+    --ink-color-information: #7ab8f5;
+    --ink-color-information-foreground: #151513;
+    --ink-color-information-soft: #2d353c;
+    --ink-color-sidebar: #151513;
+    --ink-color-sidebar-foreground: #d3c9bd;
+    --ink-color-sidebar-accent: #252422;
+    --ink-color-sidebar-border: #252422;
+    --ink-shadow-floating: 0 1px 2px rgb(0 0 0 / 0.3), 0 8px 24px rgb(0 0 0 / 0.4);
+    --ink-shadow-overlay: 0 2px 6px rgb(0 0 0 / 0.3), 0 24px 64px rgb(0 0 0 / 0.55);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :root {
+      --ink-motion-feedback: 0ms;
+      --ink-motion-dialog: 0ms;
+      --ink-motion-drawer: 0ms;
+      --ink-motion-spin: 0ms;
+      --ink-motion-sweep: 0ms;
+      --ink-motion-pulse: 0ms;
+    }
+  }
+
+  .ink-sidebar, .ink-top-bar, .ink-top-navigation {
+    --ink-color-ring: var(--ink-color-sidebar-ring);
+    --ink-color-secondary: var(--ink-color-sidebar);
+    --ink-color-secondary-hover: var(--ink-color-sidebar-accent);
+    --ink-color-secondary-active: var(--ink-color-sidebar-accent);
+    --ink-color-secondary-foreground: var(--ink-color-sidebar-accent-foreground);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer theme {
+  @font-face {
+    font-family: "Bricolage Grotesque";
+    font-style: normal;
+    font-weight: 200 800;
+    font-display: swap;
+    src: url("./fonts/bricolage-grotesque/bricolage-grotesque-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  @font-face {
+    font-family: "Bricolage Grotesque";
+    font-style: normal;
+    font-weight: 200 800;
+    font-display: swap;
+    src: url("./fonts/bricolage-grotesque/bricolage-grotesque-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+
+  @font-face {
+    font-family: "Instrument Sans";
+    font-style: normal;
+    font-weight: 400 700;
+    font-display: swap;
+    src: url("./fonts/instrument-sans/instrument-sans-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  @font-face {
+    font-family: "Instrument Sans";
+    font-style: normal;
+    font-weight: 400 700;
+    font-display: swap;
+    src: url("./fonts/instrument-sans/instrument-sans-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+
+  @font-face {
+    font-family: "Instrument Sans";
+    font-style: italic;
+    font-weight: 400 700;
+    font-display: swap;
+    src: url("./fonts/instrument-sans/instrument-sans-latin-italic.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  @font-face {
+    font-family: "Instrument Sans";
+    font-style: italic;
+    font-weight: 400 700;
+    font-display: swap;
+    src: url("./fonts/instrument-sans/instrument-sans-latin-ext-italic.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+
+  @font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("./fonts/geist-mono/geist-mono-latin.woff2") format("woff2");
+    unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+  }
+
+  @font-face {
+    font-family: "Geist Mono";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("./fonts/geist-mono/geist-mono-latin-ext.woff2") format("woff2");
+    unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+  }
+
+  @font-face {
+    font-family: "Noto Sans Arabic";
+    font-style: normal;
+    font-weight: 100 900;
+    font-display: swap;
+    src: url("./fonts/noto-sans-arabic/noto-sans-arabic-arabic.woff2") format("woff2");
+    unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFC;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* What happened in one part of a page, beside what it is about: a wash of the status's
+     colour, its icon and its words. A status has the same colours in every app, whatever
+     its accent, so that a warning looks like a warning everywhere. */
+  .ink-alert {
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--ink-space-3);
+    min-width: 0;
+    margin: 0;
+    padding: var(--ink-space-3) var(--ink-space-4);
+    border: var(--ink-border-fine) solid;
+    border-radius: var(--ink-radius-card);
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    overflow-wrap: break-word;
+  }
+
+  .ink-alert[data-status="success"] {
+    border-color: var(--ink-color-success);
+    background: var(--ink-color-success-soft);
+  }
+
+  .ink-alert[data-status="information"] {
+    border-color: var(--ink-color-information);
+    background: var(--ink-color-information-soft);
+  }
+
+  .ink-alert[data-status="warning"] {
+    border-color: var(--ink-color-warning);
+    background: var(--ink-color-warning-soft);
+  }
+
+  .ink-alert[data-status="error"] {
+    border-color: var(--ink-color-error);
+    background: var(--ink-color-error-soft);
+  }
+
+  /* In the middle of the first line. */
+  .ink-alert > .ink-icon {
+    margin-block: 2px;
+    color: var(--ink-color-information);
+  }
+
+  .ink-alert[data-status="success"] > .ink-icon {
+    color: var(--ink-color-success);
+  }
+
+  .ink-alert[data-status="warning"] > .ink-icon {
+    color: var(--ink-color-warning);
+  }
+
+  .ink-alert[data-status="error"] > .ink-icon {
+    color: var(--ink-color-error);
+  }
+
+  .ink-alert-body {
+    display: grid;
+    flex: 1;
+    gap: var(--ink-space-1);
+    min-width: 0;
+  }
+
+  .ink-alert-title {
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .ink-alert-text,
+  :where(.ink-alert-text) > p {
+    margin: 0;
+  }
+
+  .ink-alert-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ink-space-3) var(--ink-space-6);
+    /* A link on its own line is hit 12px around it, which stays inside the message. */
+    margin-block: var(--ink-space-2) var(--ink-space-1);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* The Ink Frame, which is a whole page. From 768px the sidebar is beside a rounded
+     sheet. Below that the top bar is over the sheet and the dock is at its end. The page
+     itself scrolls, so a link to a part of it, Back and find work as on any page. */
+  .ink-app-frame {
+    box-sizing: border-box;
+    display: grid;
+    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    /* Under the dock too, which takes up room after the content and so never hides it. */
+    background: var(--ink-color-background);
+  }
+
+  /* What must stay clear of the bars when the browser brings it into view. */
+  :root:has(.ink-app-frame) {
+    scroll-padding-block: calc(72px + env(safe-area-inset-top, 0px))
+      calc(112px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .ink-app-frame-sheet {
+    /* Nothing in the content can be over the navigation, whatever its z-index. */
+    isolation: isolate;
+    box-sizing: border-box;
+    grid-area: 2 / 1;
+    min-width: 0;
+    margin: 0;
+    padding-block: var(--ink-space-6);
+    padding-inline: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+    background: var(--ink-color-background);
+    color: var(--ink-color-foreground);
+    /* It has focus only to say where Tab goes on from. */
+    outline: none;
+    overflow-wrap: break-word;
+  }
+
+  .ink-app-frame > .ink-sidebar {
+    display: none;
+  }
+
+  .ink-app-frame > .ink-top-bar {
+    position: sticky;
+    z-index: 1;
+    inset-block-start: 0;
+    grid-area: 1 / 1;
+  }
+
+  /* The upper corners of the sheet, which stay while the content goes under the bar. */
+  .ink-app-frame > .ink-top-bar::after {
+    content: "";
+    position: absolute;
+    inset-block-start: 100%;
+    inset-inline: 0;
+    height: var(--ink-radius-sheet);
+    border-start-start-radius: var(--ink-radius-sheet);
+    border-start-end-radius: var(--ink-radius-sheet);
+    box-shadow: 0 0 0 var(--ink-radius-sheet) var(--ink-color-sidebar);
+    clip-path: inset(0);
+    pointer-events: none;
+  }
+
+  .ink-app-frame > .ink-dock {
+    position: sticky;
+    z-index: 1;
+    inset-block-end: 0;
+    grid-area: 3 / 1;
+  }
+
+  /* The bars are always in view, so the page need not move when the focus is in them.
+     This takes away the room that it keeps clear for what is in the sheet. */
+  .ink-app-frame > .ink-top-bar * {
+    scroll-margin-block-start: calc(-72px - env(safe-area-inset-top, 0px));
+  }
+
+  .ink-app-frame > .ink-dock * {
+    scroll-margin-block-end: calc(-112px - env(safe-area-inset-bottom, 0px));
+  }
+
+  /* Not there until the keyboard is on it, which is first of all. */
+  .ink-app-frame-skip {
+    position: fixed;
+    z-index: 2;
+    inset-block-start: calc(var(--ink-space-3) + env(safe-area-inset-top, 0px));
+    inset-inline-start: calc(
+      var(--ink-space-3) + max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))
+    );
+    box-sizing: border-box;
+    max-width: calc(100% - 2 * var(--ink-space-3));
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-3) var(--ink-space-5);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-sidebar-primary);
+    color: var(--ink-color-sidebar-primary-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-app-frame-skip:not(:focus) {
+    width: 1px;
+    height: 1px;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  /* Two lines, so that one of them is clear on the sheet and the other on the ink. */
+  .ink-app-frame-skip:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-sidebar-accent-foreground);
+    outline-offset: var(--ink-border-focus);
+    box-shadow: 0 0 0 6px var(--ink-color-sidebar);
+  }
+
+  @media (min-width: 768px) {
+    .ink-app-frame {
+      grid-template: minmax(0, 1fr) / auto minmax(0, 1fr);
+      padding-inline: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+      background: var(--ink-color-sidebar);
+    }
+
+    :root:has(.ink-app-frame) {
+      /* No more than the space under the last part of the sidebar, or the page would move
+         when that has focus. */
+      scroll-padding-block: var(--ink-space-6)
+        max(var(--ink-space-4), env(safe-area-inset-bottom, 0px));
+    }
+
+    .ink-app-frame > .ink-sidebar {
+      position: sticky;
+      z-index: 1;
+      inset-block-start: 0;
+      display: flex;
+      grid-area: 1 / 1;
+      height: 100vh;
+      height: 100dvh;
+      padding-block-end: max(var(--ink-space-4), env(safe-area-inset-bottom, 0px));
+      overflow-y: auto;
+      /* So that the outline of what has focus is not cut off. */
+      scroll-padding-block: var(--ink-space-4);
+      overscroll-behavior: contain;
+    }
+
+    .ink-app-frame > .ink-top-bar,
+    .ink-app-frame > .ink-dock {
+      display: none;
+    }
+
+    .ink-app-frame-sheet {
+      grid-area: 1 / 2;
+      margin-block: var(--ink-space-2) max(var(--ink-space-2), env(safe-area-inset-bottom, 0px));
+      margin-inline: 0 var(--ink-space-2);
+      padding: var(--ink-space-8) 0;
+      border-radius: var(--ink-radius-sheet);
+    }
+
+    /* The edge of the sheet, which stays while the content goes under the ink around it.
+       The shadow is wide enough for the corner of the window, and is under the sidebar. */
+    .ink-app-frame::after {
+      content: "";
+      position: sticky;
+      inset-block-start: var(--ink-space-2);
+      box-sizing: border-box;
+      grid-area: 1 / 2;
+      align-self: start;
+      height: calc(
+        100dvh - var(--ink-space-2) - max(var(--ink-space-2), env(safe-area-inset-bottom, 0px))
+      );
+      margin-block-start: var(--ink-space-2);
+      margin-inline-end: var(--ink-space-2);
+      border: var(--ink-border-fine) solid var(--ink-color-sidebar-border);
+      border-radius: var(--ink-radius-sheet);
+      box-shadow: 0 0 0 100px var(--ink-color-sidebar);
+      pointer-events: none;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* The app's name beside its logo, in the colour of the text around it. */
+  .ink-app-name {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    max-width: 100%;
+    margin: 0;
+    border-radius: var(--ink-space-1);
+    color: inherit;
+    font: 700 18px/24px var(--ink-font-heading);
+    letter-spacing: normal;
+    text-decoration: none;
+    white-space: normal;
+    /* So that its line is as high as it is, whatever the text around it. */
+    vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+
+  /* As a link, a finger can hit it just outside its edges. */
+  .ink-app-name:any-link::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-app-name:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* The app's theme gives it the logo, and shows it. Without one there is the name alone. */
+  .ink-app-name-logo {
+    box-sizing: border-box;
+    display: none;
+    flex: none;
+    width: var(--ink-space-6);
+    height: var(--ink-space-6);
+    background: center / contain no-repeat;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-appearance-switch {
+    box-sizing: border-box;
+    display: inline-flex;
+    gap: var(--ink-space-0-5);
+    max-width: 100%;
+    min-height: var(--ink-size-default);
+    margin: 0;
+    padding: var(--ink-space-0-5);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-background);
+  }
+
+  .ink-appearance-switch[hidden] {
+    display: none;
+  }
+
+  .ink-appearance-switch label {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--ink-size-touch);
+    margin: 0;
+    padding: 5px var(--ink-space-3);
+    border-radius: var(--ink-radius-pill);
+    color: var(--ink-color-muted-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    /* A label too long for its place takes another line. */
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: break-word;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-feedback),
+      color var(--ink-motion-feedback);
+  }
+
+  /* The radio covers its label and a little more, so that a finger can hit it. */
+  .ink-appearance-switch input {
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2) 0;
+    width: 100%;
+    height: max(100%, var(--ink-size-touch));
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+
+  @media (hover: hover) {
+    .ink-appearance-switch label:hover {
+      background: var(--ink-color-accent);
+      color: var(--ink-color-accent-foreground);
+    }
+  }
+
+  .ink-appearance-switch label:has(:checked) {
+    background: var(--ink-color-foreground);
+    color: var(--ink-color-background);
+  }
+
+  .ink-appearance-switch label:has(:focus-visible) {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    /* Just outside the switch's own border, which would hide half of it. */
+    outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine));
+  }
+
+  @media (forced-colors: active) {
+    .ink-appearance-switch label:has(:checked) {
+      background: SelectedItem;
+      color: SelectedItemText;
+      forced-color-adjust: none;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A page for coming in to an app: a top bar on ink, and one form on a sheet at the
+     middle of it. From 768px the sheet is as high as what it holds, and below that it
+     goes to the edges and the end of the screen. */
+  .ink-auth-layout {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-width: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    margin: 0;
+    background: var(--ink-color-sidebar);
+    overflow-wrap: break-word;
+  }
+
+  .ink-auth-layout-sheet {
+    box-sizing: border-box;
+    flex: 1 0 auto;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    /* No more than 376px for what is in it, the width it has on a desktop. */
+    padding-block: var(--ink-space-8) max(var(--ink-space-8), env(safe-area-inset-bottom, 0px));
+    padding-inline: max(
+      var(--ink-space-4),
+      (100% - 376px) / 2,
+      env(safe-area-inset-left, 0px),
+      env(safe-area-inset-right, 0px)
+    );
+    border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
+    background: var(--ink-color-background);
+    color: var(--ink-color-foreground);
+  }
+
+  @media (min-width: 768px) {
+    .ink-auth-layout {
+      padding-block-end: max(var(--ink-space-12), env(safe-area-inset-bottom, 0px));
+    }
+
+    .ink-auth-layout > .ink-top-bar {
+      padding-inline: max(
+        var(--ink-space-8),
+        env(safe-area-inset-left, 0px),
+        env(safe-area-inset-right, 0px)
+      );
+    }
+
+    .ink-auth-layout-sheet {
+      flex: none;
+      width: 440px;
+      /* From the top and not from the middle, so that an error moves nothing above it. */
+      margin-block-start: clamp(var(--ink-space-6), 8vh, var(--ink-space-24));
+      padding: var(--ink-space-8);
+      border-radius: var(--ink-radius-sheet);
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A person's picture, or their initials when there is none or it does not load.
+     The initials lie under the picture, which covers them once it has loaded. */
+  .ink-avatar {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: var(--ink-size-default);
+    height: var(--ink-size-default);
+    margin: 0;
+    /* Seen only in forced colours, where a background is not. */
+    border: 1px solid transparent;
+    border-radius: 50%;
+    background: var(--ink-color-primary-soft);
+    color: var(--ink-color-primary-soft-foreground);
+    font: 600 13px/1 var(--ink-font-body);
+    letter-spacing: normal;
+    overflow: hidden;
+    vertical-align: middle;
+    user-select: none;
+  }
+
+  .ink-avatar[data-size="compact"] {
+    width: var(--ink-size-compact);
+    height: var(--ink-size-compact);
+    font-size: 12px;
+  }
+
+  .ink-avatar[data-size="comfortable"] {
+    width: var(--ink-size-comfortable);
+    height: var(--ink-size-comfortable);
+    font-size: 15px;
+  }
+
+  .ink-avatar > img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+  }
+
+  /* Its script marks a picture that did not load. */
+  .ink-avatar > img[data-ink-failed] {
+    display: none;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A word or two on a record's state. Its colour is one of the shared status
+     meanings, and its text says the same, for whoever cannot tell the colours apart. */
+  .ink-badge {
+    --ink-badge-fill: var(--ink-color-muted);
+    --ink-badge-text: var(--ink-color-foreground);
+
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ink-space-1);
+    max-width: 100%;
+    margin: 0;
+    padding: 2px var(--ink-space-2);
+    /* Seen only in forced colours, where a background is not. */
+    border: 1px solid transparent;
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-badge-fill);
+    color: var(--ink-badge-text);
+    font: 600 12px/16px var(--ink-font-body);
+    letter-spacing: normal;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-badge:is(:lang(ar), :lang(ur)) {
+    line-height: 20px;
+  }
+
+  .ink-badge[data-status="success"] {
+    --ink-badge-fill: var(--ink-color-success-soft);
+    --ink-badge-text: var(--ink-color-success);
+  }
+
+  .ink-badge[data-status="warning"] {
+    --ink-badge-fill: var(--ink-color-warning-soft);
+    --ink-badge-text: var(--ink-color-warning);
+  }
+
+  .ink-badge[data-status="error"] {
+    --ink-badge-fill: var(--ink-color-error-soft);
+    --ink-badge-text: var(--ink-color-error);
+  }
+
+  .ink-badge[data-status="information"] {
+    --ink-badge-fill: var(--ink-color-information-soft);
+    --ink-badge-text: var(--ink-color-information);
+  }
+
+  .ink-badge > .ink-icon {
+    flex: none;
+    width: var(--ink-size-icon-compact);
+    height: var(--ink-size-icon-compact);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* What concerns the whole app, such as a trial that ends, across the top of the page or of
+     the sheet. It is an alert from edge to edge, with a line under it. A status has the
+     same colours in every app, whatever its accent. */
+  .ink-banner {
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--ink-space-3);
+    min-width: 0;
+    margin: 0;
+    padding: var(--ink-space-3) var(--ink-space-4);
+    width: 100%;
+    border: 0 solid;
+    border-block-end-width: var(--ink-border-fine);
+    border-radius: 0;
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    overflow-wrap: break-word;
+  }
+
+  .ink-banner[data-status="success"] {
+    border-color: var(--ink-color-success);
+    background: var(--ink-color-success-soft);
+  }
+
+  .ink-banner[data-status="information"] {
+    border-color: var(--ink-color-information);
+    background: var(--ink-color-information-soft);
+  }
+
+  .ink-banner[data-status="warning"] {
+    border-color: var(--ink-color-warning);
+    background: var(--ink-color-warning-soft);
+  }
+
+  .ink-banner[data-status="error"] {
+    border-color: var(--ink-color-error);
+    background: var(--ink-color-error-soft);
+  }
+
+  /* In the middle of the first line. */
+  .ink-banner > .ink-icon {
+    margin-block: 2px;
+    color: var(--ink-color-information);
+  }
+
+  .ink-banner[data-status="success"] > .ink-icon {
+    color: var(--ink-color-success);
+  }
+
+  .ink-banner[data-status="warning"] > .ink-icon {
+    color: var(--ink-color-warning);
+  }
+
+  .ink-banner[data-status="error"] > .ink-icon {
+    color: var(--ink-color-error);
+  }
+
+  .ink-banner-body {
+    display: grid;
+    flex: 1;
+    gap: var(--ink-space-1);
+    min-width: 0;
+  }
+
+  .ink-banner-title {
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .ink-banner-text,
+  :where(.ink-banner-text) > p {
+    margin: 0;
+  }
+
+  .ink-banner-action {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ink-space-3) var(--ink-space-6);
+    /* A link on its own line is hit 12px around it, which stays inside the message. */
+    margin-block: var(--ink-space-2) var(--ink-space-1);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Where a page is, from the start of the app to the page itself. All of it is
+     there in every place: a path too long for one line goes on in the next. */
+  .ink-breadcrumbs {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .ink-breadcrumbs ol {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--ink-space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* Each line is 44px high, so that a finger hits the right one
+     of two links under each other. */
+  .ink-breadcrumbs li {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    min-width: 0;
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: 0;
+    color: var(--ink-color-muted-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+  }
+
+  /* A sign that Unicode turns round in text that runs from right to left, so that it
+     always points onwards. A screen reader passes it by. */
+  .ink-breadcrumbs li + li::before {
+    content: "›";
+    content: "›" / "";
+  }
+
+  .ink-breadcrumb {
+    position: relative;
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--ink-space-1);
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    transition: color var(--ink-motion-feedback);
+  }
+
+  .ink-breadcrumb:any-link::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-breadcrumb[aria-current]:not([aria-current="false"]) {
+    color: var(--ink-color-foreground);
+  }
+
+  .ink-breadcrumb:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  @media (hover: hover) {
+    .ink-breadcrumb:any-link:hover {
+      color: var(--ink-color-foreground);
+      text-decoration: underline 2px;
+      text-underline-offset: 0.2em;
+    }
+  }
+
+  /* Where every link has one colour, a line tells this page from those that lead to it. */
+  @media (forced-colors: active) {
+    .ink-breadcrumb[aria-current]:not([aria-current="false"]) {
+      text-decoration: underline 3px;
+      text-underline-offset: 0.3em;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Every property a browser or Tailwind's reset would set is set here, so that
+     the button looks the same with that reset and without it. */
+  .ink-button {
+    --ink-button-fill: var(--ink-color-primary);
+    --ink-button-fill-hover: var(--ink-color-primary-hover);
+    --ink-button-fill-active: var(--ink-color-primary-active);
+    --ink-button-text: var(--ink-color-primary-foreground);
+
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ink-space-2);
+    min-height: var(--ink-size-default);
+    margin: 0;
+    padding: 7px var(--ink-space-4);
+    /* Seen only in forced colours, where a background is not. */
+    border: 1px solid transparent;
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-button-fill);
+    color: var(--ink-button-text);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-decoration: none;
+    /* A label too long for its place takes another line, and so does a word. It has
+       to be anywhere: break-word leaves the button as wide as its longest word. */
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    appearance: none;
+    cursor: pointer;
+    transition: background-color var(--ink-motion-feedback);
+  }
+
+  .ink-button[data-variant="quiet"] {
+    --ink-button-fill: var(--ink-color-secondary);
+    --ink-button-fill-hover: var(--ink-color-secondary-hover);
+    --ink-button-fill-active: var(--ink-color-secondary-active);
+    --ink-button-text: var(--ink-color-secondary-foreground);
+  }
+
+  .ink-button[data-variant="destructive"] {
+    --ink-button-fill: var(--ink-color-destructive);
+    --ink-button-fill-hover: var(--ink-color-destructive-hover);
+    --ink-button-fill-active: var(--ink-color-destructive-active);
+    --ink-button-text: var(--ink-color-destructive-foreground);
+  }
+
+  .ink-button[data-size="compact"] {
+    min-height: var(--ink-size-compact);
+    padding: 5px var(--ink-space-3);
+  }
+
+  .ink-button[data-size="comfortable"] {
+    min-height: var(--ink-size-comfortable);
+    padding: 11px var(--ink-space-5);
+  }
+
+  /* A finger can hit it just outside its edges. */
+  .ink-button::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-button:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  @media (hover: hover) {
+    .ink-button:hover {
+      background: var(--ink-button-fill-hover);
+    }
+  }
+
+  .ink-button:active {
+    background: var(--ink-button-fill-active);
+  }
+
+  /* Nothing behind an open dialog answers the pointer. Safari may otherwise keep the
+     button that opened it hovered or pressed, under the scrim, until the pointer moves. */
+  .ink-button:where(:has(dialog:modal) *):not(dialog:modal *) {
+    background: var(--ink-button-fill);
+  }
+
+  /* It keeps its colours, since it is still the same action, and answers nothing. */
+  .ink-button[data-loading] {
+    --ink-button-fill-hover: var(--ink-button-fill);
+    --ink-button-fill-active: var(--ink-button-fill);
+
+    cursor: progress;
+  }
+
+  /* Every variant alike: what it would do does not matter until it can. The line
+     tells it from a quiet one, whose fill is much the same. */
+  .ink-button:disabled,
+  .ink-button[aria-disabled="true"]:not([data-loading]) {
+    --ink-button-fill: var(--ink-color-muted);
+    --ink-button-fill-hover: var(--ink-color-muted);
+    --ink-button-fill-active: var(--ink-color-muted);
+    --ink-button-text: var(--ink-color-muted-foreground);
+
+    border-color: var(--ink-color-border);
+    cursor: not-allowed;
+  }
+
+  @media (forced-colors: active) {
+    .ink-button:disabled,
+    .ink-button[aria-disabled="true"] {
+      border-color: GrayText;
+      color: GrayText;
+    }
+  }
+
+  /* Three quarters of a ring, which says that something is on its way: where a
+     loading button's icon was, and the spinner. Cut out and not left transparent,
+     which forced colours would fill in. It turns only for who has not asked for
+     less motion. The spinner's own size and colour are in its stylesheet. */
+  .ink-button[data-loading]::after,
+  .ink-spinner {
+    box-sizing: border-box;
+    flex: none;
+    border: 2px solid currentColor;
+    border-radius: 50%;
+    clip-path: polygon(50% 50%, 100% 0, 100% 100%, 0 100%, 0 0);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .ink-button[data-loading]::after,
+    .ink-spinner {
+      animation: ink-ring-turn var(--ink-motion-spin) linear infinite;
+    }
+  }
+
+  @keyframes ink-ring-turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+
+  .ink-button[data-loading]::after {
+    content: "";
+    order: -1;
+    width: var(--ink-size-icon);
+    height: var(--ink-size-icon);
+  }
+
+  .ink-button[data-loading][data-size="compact"]::after {
+    width: var(--ink-size-icon-compact);
+    height: var(--ink-size-icon-compact);
+  }
+
+  .ink-button[data-loading][data-size="comfortable"]::after {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+  }
+
+  .ink-button[data-loading] > .ink-icon {
+    display: none;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A grid, so that a button gives up room down to its longest word, and no further. */
+  .ink-button-group {
+    box-sizing: border-box;
+    display: inline-grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(min-content, max-content);
+    justify-content: start;
+    gap: var(--ink-space-0-5);
+    max-width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    vertical-align: top;
+  }
+
+  /* A finger cannot hit it past its sides, where the next one begins. */
+  .ink-button-group > .ink-button {
+    width: auto;
+    min-width: var(--ink-size-touch);
+    border-radius: 0;
+    overflow-wrap: break-word;
+  }
+
+  .ink-button-group > .ink-button:first-child {
+    border-start-start-radius: var(--ink-radius-pill);
+    border-end-start-radius: var(--ink-radius-pill);
+  }
+
+  .ink-button-group > .ink-button:last-child {
+    border-start-end-radius: var(--ink-radius-pill);
+    border-end-end-radius: var(--ink-radius-pill);
+  }
+
+  /* Its outline lies over the buttons beside it. */
+  .ink-button-group > .ink-button:focus-visible {
+    z-index: 1;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A surface that lies on the page: a fine line round it, and no shadow. */
+  .ink-card {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    /* 16px in a place of up to 320px, and 24px in a wider one. A percentage is of
+       the place it is in, so this is one or the other, and never between. */
+    padding: clamp(var(--ink-space-4), (100% - 320px) * 999, var(--ink-space-6));
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-card);
+    color: var(--ink-color-card-foreground);
+    list-style: none;
+    overflow-wrap: break-word;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* In HTML it is the browser's own checkbox, which is :checked. In React it is an
+     element with that role, and says so in aria-checked. */
+  .ink-checkbox {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: 6px;
+    background: var(--ink-color-card);
+    color: var(--ink-color-primary-foreground);
+    vertical-align: top;
+    appearance: none;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-feedback),
+      border-color var(--ink-motion-feedback);
+  }
+
+  /* A finger can hit it just outside its edges. */
+  .ink-checkbox::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--ink-size-touch)) / 2);
+  }
+
+  @media (hover: hover) {
+    .ink-checkbox:where(:hover:not(:disabled, [data-disabled])) {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-checkbox:is(:checked, :indeterminate, [aria-checked="true"], [aria-checked="mixed"]) {
+    border-color: var(--ink-color-primary);
+    background: var(--ink-color-primary);
+  }
+
+  @media (hover: hover) {
+    .ink-checkbox:is(:checked, :indeterminate, [aria-checked="true"], [aria-checked="mixed"]):where(
+        :hover:not(:disabled, [data-disabled])
+      ) {
+      border-color: var(--ink-color-primary-hover);
+      background: var(--ink-color-primary-hover);
+    }
+  }
+
+  /* A tick is two sides of a box, turned. Lines are drawn in forced colours too. */
+  .ink-checkbox:is(:checked, [aria-checked="true"])::before {
+    content: "";
+    position: absolute;
+    box-sizing: border-box;
+    inset: 0 0 2px;
+    width: 7px;
+    height: 12px;
+    margin: auto;
+    border: solid currentcolor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+  }
+
+  /* Partly selected: a dash, whether or not it is selected as well. */
+  .ink-checkbox:is(:indeterminate, [aria-checked="mixed"])::before {
+    content: "";
+    position: absolute;
+    box-sizing: border-box;
+    inset: 0;
+    width: 10px;
+    height: 2px;
+    margin: auto;
+    border: solid currentcolor;
+    border-width: 2px 0 0;
+    transform: none;
+  }
+
+  /* An error thickens the line, inwards. Focus draws another one round it, so both
+     show at once. */
+  .ink-checkbox[aria-invalid="true"] {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-checkbox:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* No fill behind what it holds, and a broken line, so that it does not take a
+     colour to tell that it cannot be used. The gaps are cut out round the middle:
+     a dashed border has them wherever the browser likes. */
+  .ink-checkbox:is(:disabled, [data-disabled]) {
+    border-color: var(--ink-color-input);
+    background: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    opacity: 1;
+    cursor: not-allowed;
+    mask:
+      linear-gradient(#000 0 0) center / calc(100% - 4px) calc(100% - 4px) no-repeat,
+      repeating-conic-gradient(from -6.75deg, #000 0 13.5deg, transparent 0 22.5deg);
+  }
+
+  /* Forced colours take the shadow away, and the colour of the line with it. */
+  @media (forced-colors: active) {
+    .ink-checkbox[aria-invalid="true"] {
+      border-width: var(--ink-border-focus);
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A label that a record carries, such as a topic. Unlike a badge it says
+     nothing of a state, so it has no status colour: a fine line round it. */
+  .ink-chip {
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ink-space-1);
+    max-width: 100%;
+    margin: 0;
+    padding: 3px var(--ink-space-3);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-card);
+    color: var(--ink-color-foreground);
+    font: 500 13px/18px var(--ink-font-body);
+    letter-spacing: normal;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-chip:is(:lang(ar), :lang(ur)) {
+    line-height: 22px;
+  }
+
+  .ink-chip > .ink-icon {
+    flex: none;
+    width: var(--ink-size-icon-compact);
+    height: var(--ink-size-icon-compact);
+  }
+
+  /* Chips side by side, which take another line when there is no room. */
+  .ink-chip-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ink-space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  /* An item holds its chip alone, with no line of text round it to make it taller. */
+  .ink-chip-list > li {
+    display: flex;
+    min-width: 0;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A group is a field whose control is several choices. The field's own styles lay
+     out a choice: these say how far apart things are in the group. */
+  .ink-choice {
+    box-sizing: border-box;
+    min-width: 0;
+    /* With a line of 20px, each is 44px from the next: as far as a finger needs. */
+    margin: var(--ink-space-6) 0 0;
+    padding: 0;
+  }
+
+  .ink-field-label + .ink-choice {
+    margin-top: var(--ink-space-1-5);
+  }
+
+  .ink-field-help + .ink-choice {
+    margin-top: var(--ink-space-3);
+  }
+
+  /* The help of a group is said before its choices, right under its label. */
+  .ink-field:has(> .ink-choice) > .ink-field-help {
+    margin-top: calc(-1 * var(--ink-space-1));
+  }
+
+  .ink-field:has(> .ink-choice) > .ink-field-error {
+    margin-top: var(--ink-space-3);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A piece of code in a sentence. It runs from left to right in every language. */
+  .ink-code {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 1px 5px;
+    border: 0;
+    border-radius: var(--ink-space-1-5);
+    background: var(--ink-color-muted);
+    color: var(--ink-color-foreground);
+    font-family: var(--ink-font-code);
+    font-size: 0.93em;
+    font-style: normal;
+    font-weight: 400;
+    letter-spacing: normal;
+    direction: ltr;
+    unicode-bidi: isolate;
+    overflow-wrap: anywhere;
+    /* Over two lines, each has its own ends. */
+    -webkit-box-decoration-break: clone;
+    box-decoration-break: clone;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Lines of code, such as a command or a file. They run from left to right in every
+     language, and a long line scrolls inside the block, by keyboard too, instead of
+     widening the page. A copy button sits at its end, beside the lines. */
+  .ink-code-block {
+    position: relative;
+    box-sizing: border-box;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    border: 1px solid var(--ink-color-border);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-muted);
+    color: var(--ink-color-foreground);
+    /* The button stays at the end of the code, which runs from left to right. */
+    direction: ltr;
+  }
+
+  .ink-code-block > pre {
+    box-sizing: border-box;
+    margin: 0;
+    padding: var(--ink-space-3) var(--ink-space-4);
+    overflow-x: auto;
+    border-radius: inherit;
+    font-family: var(--ink-font-code);
+    font-size: 13px;
+    line-height: 20px;
+    font-weight: 400;
+    letter-spacing: normal;
+    white-space: pre;
+    text-align: start;
+    direction: ltr;
+    unicode-bidi: isolate;
+    tab-size: 2;
+    user-select: text;
+  }
+
+  .ink-code-block > pre:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  .ink-code-block > pre > code {
+    font: inherit;
+  }
+
+  /* The button has a column of its own at the end, so that no line runs under it,
+     however far the code is scrolled. */
+  .ink-code-block:has(> .ink-copy-button) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+
+  .ink-code-block:has(> .ink-copy-button) > pre {
+    padding-inline-end: var(--ink-space-2);
+    border-start-end-radius: 0;
+    border-end-end-radius: 0;
+  }
+
+  .ink-code-block > .ink-copy-button {
+    margin-block-start: var(--ink-space-1-5);
+    margin-inline-end: var(--ink-space-1-5);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A combobox: an ink-input with a datalist, which its script makes into a list of
+     options under the input that typing filters. The command palette shows the same
+     list inside its dialog (data-inline). */
+
+  .ink-combobox {
+    position: relative;
+  }
+
+  .ink-combobox-popup {
+    /* The page's own focus colours, as a menu's. */
+    --ink-color-ring: var(--ink-page-ring, var(--ink-color-ring));
+    box-sizing: border-box;
+    margin: 0;
+    padding: var(--ink-space-1);
+    color: var(--ink-color-popover-foreground);
+    font-family: var(--ink-font-body);
+    font-size: 15px;
+    line-height: 1.5;
+  }
+
+  .ink-combobox-popup[popover] {
+    position: fixed;
+    inset: 0 auto auto 0;
+    translate: var(--ink-anchor-x, 0) var(--ink-anchor-y, 0);
+    inline-size: var(--ink-anchor-width, 16rem);
+    max-block-size: min(15rem, 100dvh - 2 * var(--ink-space-2));
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-popover);
+    box-shadow: var(--ink-shadow-overlay);
+    overflow: auto;
+  }
+
+  .ink-combobox[data-inline] .ink-combobox-popup {
+    max-block-size: min(20rem, 60dvh);
+    margin-block-start: var(--ink-space-2);
+    padding: 0;
+    overflow: auto;
+  }
+
+  .ink-combobox-option {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-block-size: var(--ink-size-touch);
+    padding: var(--ink-space-2) var(--ink-space-3);
+    border-radius: var(--ink-radius-input);
+    text-align: start;
+    cursor: pointer;
+  }
+
+  .ink-combobox-option[hidden] {
+    display: none;
+  }
+
+  .ink-combobox-option:hover,
+  .ink-combobox-option[aria-selected="true"] {
+    background: var(--ink-color-accent);
+    color: var(--ink-color-accent-foreground);
+  }
+
+  /* The option the arrows are at, seen as the focus is, while the focus stays in the input. */
+  .ink-combobox-option[aria-selected="true"] {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: calc(-1 * var(--ink-border-focus));
+  }
+
+  .ink-combobox-option[aria-disabled="true"] {
+    color: var(--ink-color-muted-foreground);
+    cursor: default;
+  }
+
+  .ink-combobox-message {
+    margin: 0;
+    padding: var(--ink-space-2) var(--ink-space-3);
+    color: var(--ink-color-muted-foreground);
+    font-size: 13px;
+  }
+
+  .ink-combobox-message[hidden] {
+    display: none;
+  }
+
+  .ink-combobox[data-state="error"] .ink-combobox-message {
+    color: var(--ink-color-error);
+  }
+
+  @media (forced-colors: active) {
+    .ink-combobox-popup[popover] {
+      border-color: CanvasText;
+    }
+
+    .ink-combobox-option[aria-selected="true"] {
+      outline-color: Highlight;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A command palette: an ink-dialog near the top of the page, with an inline
+     ink-combobox of the commands. It wears the dialog's styles too. */
+
+  .ink-dialog.ink-command-palette {
+    inline-size: min(100% - 2 * var(--ink-space-4), 36rem);
+    margin-block-start: min(15dvh, 8rem);
+  }
+
+  .ink-command-palette-body {
+    box-sizing: border-box;
+    inline-size: 100%;
+    padding: var(--ink-space-3);
+  }
+
+  /* The shortcut, shown beside the name of the button that opens it. */
+  .ink-command-palette-shortcut {
+    margin-inline-start: var(--ink-space-2);
+    color: var(--ink-color-muted-foreground);
+    font-family: var(--ink-font-code);
+    font-size: 0.75em;
+  }
+
+  /* Under the pointer the button's ground is darker in Dark, and muted text no longer clear on it. */
+  .ink-button:hover > .ink-command-palette-shortcut,
+  .ink-button:active > .ink-command-palette-shortcut {
+    color: inherit;
+  }
+
+  /* Its search field, as high as a finger needs on any screen. */
+  .ink-command-palette .ink-input {
+    block-size: var(--ink-size-touch);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* At the middle of its place, and no wider than is easy to read. */
+  .ink-container {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    max-width: 768px;
+    margin: 0 auto;
+    /* 16px in a place of up to 640px, and 32px in a wider one, as a card does it. */
+    padding: 0 clamp(var(--ink-space-4), (100% - 640px) * 999, var(--ink-space-8));
+    overflow-wrap: break-word;
+  }
+
+  .ink-container[data-size="narrow"] {
+    max-width: 480px;
+  }
+
+  .ink-container[data-size="wide"] {
+    max-width: 1152px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* An icon button that copies. It shows a tick for a moment once it has. */
+  .ink-copy-button .ink-copy-button-done {
+    display: none;
+  }
+
+  .ink-copy-button[data-copied=""] .ink-copy-button-done {
+    display: inline-block;
+  }
+
+  .ink-copy-button[data-copied=""] .ink-copy-button-copy {
+    display: none;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A date field with the button of its calendar at its end, and the calendar, an
+     ink-popover too, that the date picker's script makes. */
+
+  .ink-date-picker {
+    display: flex;
+    gap: var(--ink-space-2);
+    align-items: center;
+    min-width: 0;
+  }
+
+  .ink-date-picker > .ink-input {
+    flex: 1 1 auto;
+  }
+
+  .ink-date-picker > button {
+    flex: none;
+  }
+
+  /* Until the script shows it: without one, the browser's own date input has a calendar. */
+  .ink-date-picker > button[hidden] {
+    display: none;
+  }
+
+  .ink-popover.ink-calendar {
+    max-inline-size: calc(100vw - 2 * var(--ink-space-2));
+    padding: var(--ink-space-2);
+  }
+
+  .ink-calendar-header {
+    display: flex;
+    gap: var(--ink-space-2);
+    align-items: center;
+    justify-content: space-between;
+    margin-block-end: var(--ink-space-2);
+  }
+
+  .ink-calendar-title {
+    margin: 0;
+    font: 600 14px/20px var(--ink-font-body);
+    text-align: center;
+  }
+
+  /* Arrows of two strokes, as the select draws its own, pointing back and on along the line. */
+  .ink-calendar-previous::after,
+  .ink-calendar-next::after {
+    content: "";
+    box-sizing: content-box;
+    flex: none;
+    inline-size: 7px;
+    block-size: 7px;
+    border-block-start: 2px solid currentColor;
+    border-inline-start: 2px solid currentColor;
+    rotate: -45deg;
+    translate: 2px 0;
+  }
+
+  .ink-calendar-next::after {
+    rotate: 135deg;
+    translate: -2px 0;
+  }
+
+  /* Logical borders put the corner of each arrow at the other side in a right-to-left
+     page, where back points the other way too: so each arrow turns the other way. */
+  .ink-calendar:where([dir="rtl"] *):not(:where([dir="rtl"] [dir="ltr"] *))
+    .ink-calendar-previous::after {
+    rotate: 45deg;
+    translate: -2px 0;
+  }
+
+  .ink-calendar:where([dir="rtl"] *):not(:where([dir="rtl"] [dir="ltr"] *))
+    .ink-calendar-next::after {
+    rotate: -135deg;
+    translate: 2px 0;
+  }
+
+  .ink-calendar-grid {
+    border-collapse: collapse;
+    font: 400 14px/20px var(--ink-font-body);
+  }
+
+  .ink-calendar-weekday {
+    block-size: 32px;
+    padding: 0;
+    color: var(--ink-color-muted-foreground);
+    font-weight: 500;
+    text-align: center;
+  }
+
+  .ink-calendar-cell {
+    padding: 0;
+  }
+
+  .ink-calendar-day {
+    box-sizing: border-box;
+    display: grid;
+    place-items: center;
+    /* As big as a finger needs, and smaller only on a screen too narrow for a week of them. */
+    inline-size: min(44px, (100vw - 4 * var(--ink-space-2)) / 7);
+    block-size: 44px;
+    margin: 0;
+    padding: 0;
+    border: var(--ink-border-fine) solid transparent;
+    border-radius: var(--ink-radius-input);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+  }
+
+  @media (hover: hover) {
+    .ink-calendar-day:hover {
+      background: var(--ink-color-secondary-hover);
+    }
+  }
+
+  .ink-calendar-day:focus-visible {
+    outline: 2px solid var(--ink-color-ring);
+    outline-offset: 1px;
+  }
+
+  .ink-calendar-day[aria-current]:not([aria-current="false"]) {
+    border-color: var(--ink-color-border);
+    font-weight: 600;
+  }
+
+  .ink-calendar-cell[aria-selected="true"] > .ink-calendar-day {
+    background: var(--ink-color-primary);
+    color: var(--ink-color-primary-foreground);
+  }
+
+  .ink-calendar-day[aria-disabled="true"] {
+    background: transparent;
+    color: var(--ink-color-muted-foreground);
+    text-decoration: line-through;
+    cursor: not-allowed;
+  }
+
+  @media (forced-colors: active) {
+    .ink-calendar-cell[aria-selected="true"] > .ink-calendar-day {
+      border-color: Highlight;
+      background: Highlight;
+      color: HighlightText;
+    }
+
+    .ink-calendar-day[aria-disabled="true"] {
+      color: GrayText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Over the page, which cannot be used while it is open: a dialog at the middle, a
+     drawer at one side (data-placement="start" or "end"), or a bottom sheet
+     (data-placement="bottom"). It is a native dialog, opened with showModal(). */
+
+  :root {
+    /* The page's own focus and quiet buttons, kept from the page itself. A dialog whose
+       markup is in the sidebar or the top bar would otherwise have those of the ink. */
+    --ink-page-ring: var(--ink-color-ring);
+    --ink-page-secondary: var(--ink-color-secondary);
+    --ink-page-secondary-hover: var(--ink-color-secondary-hover);
+    --ink-page-secondary-active: var(--ink-color-secondary-active);
+    --ink-page-secondary-foreground: var(--ink-color-secondary-foreground);
+  }
+
+  /* The page itself scrolls in the Ink Frame, so it is the page that stops. Its sticky
+     parts stay where they are. */
+  :root:has(.ink-dialog:modal) {
+    overflow: hidden;
+  }
+
+  .ink-dialog {
+    --ink-color-ring: var(--ink-page-ring);
+    --ink-color-secondary: var(--ink-page-secondary);
+    --ink-color-secondary-hover: var(--ink-page-secondary-hover);
+    --ink-color-secondary-active: var(--ink-page-secondary-active);
+    --ink-color-secondary-foreground: var(--ink-page-secondary-foreground);
+    --ink-dialog-motion: var(--ink-motion-dialog);
+    box-sizing: border-box;
+    inline-size: min(100% - 2 * var(--ink-space-4), 32rem);
+    max-inline-size: none;
+    max-block-size: calc(100dvh - 2 * var(--ink-space-4));
+    margin: auto;
+    padding: 0;
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-sheet);
+    background: var(--ink-color-popover);
+    color: var(--ink-color-popover-foreground);
+    box-shadow: var(--ink-shadow-overlay);
+    font-family: var(--ink-font-body);
+    overflow: hidden;
+    opacity: 0;
+    transition:
+      opacity var(--ink-dialog-motion),
+      translate var(--ink-dialog-motion),
+      scale var(--ink-dialog-motion),
+      overlay var(--ink-dialog-motion) allow-discrete,
+      display var(--ink-dialog-motion) allow-discrete;
+    scale: 0.97;
+  }
+
+  .ink-dialog[open] {
+    display: flex;
+    flex-direction: column;
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
+
+  @starting-style {
+    .ink-dialog[open] {
+      opacity: 0;
+      scale: 0.97;
+    }
+  }
+
+  .ink-dialog::backdrop {
+    background: var(--ink-color-scrim);
+    opacity: 0;
+    transition:
+      opacity var(--ink-dialog-motion),
+      overlay var(--ink-dialog-motion) allow-discrete,
+      display var(--ink-dialog-motion) allow-discrete;
+  }
+
+  .ink-dialog[open]::backdrop {
+    opacity: 1;
+  }
+
+  @starting-style {
+    .ink-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+
+  /* A drawer, the whole height of the screen, at the start or the end of the line. */
+  .ink-dialog:is([data-placement="start"], [data-placement="end"]) {
+    --ink-dialog-motion: var(--ink-motion-drawer);
+    inline-size: min(100% - var(--ink-space-12), 28rem);
+    block-size: 100dvh;
+    max-block-size: 100dvh;
+    margin-block: 0;
+    border-block: 0;
+    border-radius: 0;
+    opacity: 1;
+    scale: 1;
+  }
+
+  .ink-dialog[data-placement="start"] {
+    margin-inline: 0 auto;
+    border-inline-start: 0;
+    border-start-end-radius: var(--ink-radius-sheet);
+    border-end-end-radius: var(--ink-radius-sheet);
+    translate: -100% 0;
+  }
+
+  .ink-dialog[data-placement="end"] {
+    margin-inline: auto 0;
+    border-inline-end: 0;
+    border-start-start-radius: var(--ink-radius-sheet);
+    border-end-start-radius: var(--ink-radius-sheet);
+    translate: 100% 0;
+  }
+
+  /* Arabic and Urdu read the other way, so the start is on the right. */
+  .ink-dialog[data-placement="start"]:where([dir="rtl"], [dir="rtl"] *) {
+    translate: 100% 0;
+  }
+
+  .ink-dialog[data-placement="end"]:where([dir="rtl"], [dir="rtl"] *) {
+    translate: -100% 0;
+  }
+
+  /* A bottom sheet, which a thumb reaches on a phone. */
+  .ink-dialog[data-placement="bottom"] {
+    --ink-dialog-motion: var(--ink-motion-drawer);
+    inline-size: min(100%, 40rem);
+    max-block-size: calc(100dvh - var(--ink-space-12));
+    margin-block: auto 0;
+    border-block-end: 0;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    opacity: 1;
+    scale: 1;
+    translate: 0 100%;
+  }
+
+  .ink-dialog:is([data-placement="start"], [data-placement="end"], [data-placement="bottom"])[open] {
+    translate: 0 0;
+  }
+
+  @starting-style {
+    .ink-dialog[data-placement="start"][open],
+    .ink-dialog[data-placement="end"][open]:where([dir="rtl"], [dir="rtl"] *) {
+      translate: -100% 0;
+    }
+
+    .ink-dialog[data-placement="end"][open],
+    .ink-dialog[data-placement="start"][open]:where([dir="rtl"], [dir="rtl"] *) {
+      translate: 100% 0;
+    }
+
+    .ink-dialog[data-placement="bottom"][open] {
+      translate: 0 100%;
+    }
+  }
+
+  /* Its form: what it says scrolls between a heading and actions that stay in sight. */
+  .ink-dialog-form {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    min-block-size: 0;
+    margin: 0;
+  }
+
+  .ink-dialog-header {
+    display: flex;
+    flex: none;
+    gap: var(--ink-space-3);
+    align-items: center;
+    justify-content: space-between;
+    padding-block: var(--ink-space-4) 0;
+    padding-inline: var(--ink-space-6) var(--ink-space-4);
+  }
+
+  .ink-dialog-header > :first-child {
+    min-inline-size: 0;
+  }
+
+  .ink-dialog-body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    padding: var(--ink-space-4) var(--ink-space-6);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    overflow-wrap: break-word;
+  }
+
+  .ink-dialog-footer {
+    display: flex;
+    flex: none;
+    flex-wrap: wrap;
+    gap: var(--ink-space-2);
+    justify-content: flex-end;
+    padding: var(--ink-space-4) var(--ink-space-6) var(--ink-space-6);
+    border-block-start: var(--ink-border-fine) solid var(--ink-color-border);
+  }
+
+  /* Before a sheet's buttons, the bar a phone shows above the keyboard. */
+  .ink-dialog[data-placement="bottom"] .ink-dialog-footer {
+    padding-block-end: max(var(--ink-space-6), env(safe-area-inset-bottom));
+  }
+
+  @media (forced-colors: active) {
+    .ink-dialog {
+      border: var(--ink-border-fine) solid CanvasText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A fine line. It is a border, which forced colours still show. */
+  .ink-divider {
+    box-sizing: border-box;
+    flex: none;
+    align-self: stretch;
+    width: auto;
+    height: 0;
+    margin: 0;
+    padding: 0;
+    border: 0 solid var(--ink-color-border);
+    border-block-start-width: var(--ink-border-fine);
+    overflow: visible;
+  }
+
+  /* As tall as the row it is in. */
+  .ink-divider[aria-orientation="vertical"] {
+    width: 0;
+    height: auto;
+    border-block-start-width: 0;
+    border-inline-start-width: var(--ink-border-fine);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Sections in a bar that floats over the end of a page. The room around the bar is
+     part of the dock and lets a finger through. */
+  .ink-dock {
+    box-sizing: border-box;
+    display: flex;
+    justify-content: center;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    /* Clear of the line a phone has at its lower edge for going to another app. */
+    padding: var(--ink-space-4)
+      max(var(--ink-space-3), env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px))
+      max(var(--ink-space-4), env(safe-area-inset-bottom, 0px));
+    pointer-events: none;
+  }
+
+  :where(.ink-dock) > ul {
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--ink-space-1);
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+    padding: 5px;
+    border: var(--ink-border-fine) solid var(--ink-color-sidebar-border);
+    /* That of an item, and the space around it. */
+    border-radius: calc(var(--ink-radius-card) + 6px);
+    background: var(--ink-color-sidebar);
+    box-shadow: var(--ink-shadow-floating);
+    list-style: none;
+    pointer-events: auto;
+  }
+
+  :where(.ink-dock) > ul > li {
+    display: flex;
+    flex: 0 1 auto;
+    width: 72px;
+    min-width: 0;
+  }
+
+  .ink-dock-item {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    align-items: center;
+    /* The icons are level when one name takes a second line. */
+    justify-content: flex-start;
+    gap: var(--ink-space-1);
+    min-width: 0;
+    min-height: 52px;
+    margin: 0;
+    padding: 7px var(--ink-space-1);
+    border: 0;
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-sidebar);
+    color: var(--ink-color-sidebar-foreground);
+    font: 500 11px/14px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: center;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    appearance: none;
+    cursor: pointer;
+    transition: background-color var(--ink-motion-feedback);
+  }
+
+  .ink-dock-item > .ink-icon {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+  }
+
+  @media (hover: hover) {
+    .ink-dock-item:hover {
+      background: var(--ink-color-sidebar-accent);
+      color: var(--ink-color-sidebar-accent-foreground);
+    }
+  }
+
+  .ink-dock-item:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-sidebar-ring);
+    /* Between the items, where the bar of the current one cannot hide it. */
+    outline-offset: 1px;
+  }
+
+  /* The current section has a fill, heavier type and a bar, so that it does not
+     depend on colour. */
+  .ink-dock-item[aria-current]:not([aria-current="false"]) {
+    background: var(--ink-color-sidebar-accent);
+    color: var(--ink-color-sidebar-accent-foreground);
+    font-weight: 700;
+  }
+
+  .ink-dock-item[aria-current]:not([aria-current="false"])::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline: calc(50% - var(--ink-space-2-5));
+    /* A border, since forced colours take a background away. */
+    border-block-start: 3px solid var(--ink-color-sidebar-primary);
+    border-radius: var(--ink-radius-pill);
+  }
+
+  .ink-dock-item[aria-current]:not([aria-current="false"]) > .ink-icon {
+    color: var(--ink-color-sidebar-primary);
+  }
+
+  /* Arabic letters reach further up and down than Latin ones. */
+  .ink-dock-item:is(:lang(ar), :lang(ur)) {
+    line-height: 18px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Where a list would be when there is nothing in it, or nothing that matches,
+     with what the person can do next. */
+  .ink-empty-state {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ink-space-2);
+    padding: var(--ink-space-10) var(--ink-space-4);
+    border: var(--ink-border-fine) dashed var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    text-align: center;
+  }
+
+  .ink-empty-state > .ink-icon {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+    margin-block-end: var(--ink-space-2);
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-empty-state > :is(.ink-heading, .ink-text) {
+    max-width: 32rem;
+    margin: 0;
+  }
+
+  .ink-empty-state > .ink-text {
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-empty-state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--ink-space-2);
+    margin-block-start: var(--ink-space-3);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Where a list would be when it could not be loaded. It is laid out as the empty
+     state is, in the colours of an error, with a way to try again. */
+  .ink-error-state {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ink-space-2);
+    padding: var(--ink-space-10) var(--ink-space-4);
+    border: var(--ink-border-fine) dashed var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    text-align: center;
+  }
+
+  .ink-error-state > .ink-icon {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+    margin-block-end: var(--ink-space-2);
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-error-state > :is(.ink-heading, .ink-text) {
+    max-width: 32rem;
+    margin: 0;
+  }
+
+  .ink-error-state > .ink-text {
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-error-state-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: var(--ink-space-2);
+    margin-block-start: var(--ink-space-3);
+  }
+
+  .ink-error-state {
+    border-style: solid;
+    border-color: var(--ink-color-error);
+    background: var(--ink-color-error-soft);
+  }
+
+  .ink-error-state > .ink-icon {
+    color: var(--ink-color-error);
+  }
+
+  .ink-error-state > .ink-text {
+    color: var(--ink-color-foreground);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A control with its label above it, and its help and error under it. */
+  .ink-field {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    border: 0;
+  }
+
+  /* It touches the control, so that a finger on either one hits the field. */
+  .ink-field-label {
+    display: block;
+    margin: 0;
+    padding: 0 0 var(--ink-space-1-5);
+    color: var(--ink-color-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    overflow-wrap: break-word;
+  }
+
+  /* A screen reader already says that the control is required. */
+  .ink-field:has(:required) > .ink-field-label::after {
+    content: " *";
+    content: " *" / "";
+    color: var(--ink-color-error);
+  }
+
+  .ink-field-help,
+  .ink-field-error {
+    margin: var(--ink-space-1-5) 0 0;
+    padding: 0;
+    font: 400 13px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    overflow-wrap: break-word;
+  }
+
+  .ink-field-help {
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-field-error {
+    color: var(--ink-color-error);
+    font-weight: 600;
+  }
+
+  /* A checkbox, a radio or a switch stands before its label, and what else there is
+     to say under the label. */
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch)),
+  .ink-choice {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: var(--ink-space-2-5);
+    align-items: start;
+  }
+
+  .ink-field > :is(.ink-checkbox, .ink-switch),
+  .ink-choice > :is(.ink-checkbox, .ink-radio, .ink-switch) {
+    grid-area: 1 / 1;
+  }
+
+  /* No wider than its words, so that a click far from them changes nothing. */
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch)) > .ink-field-label,
+  .ink-choice > .ink-field-label {
+    position: relative;
+    grid-area: 1 / 2;
+    justify-self: start;
+    max-width: 100%;
+    padding: 0;
+    font-weight: 400;
+    cursor: pointer;
+  }
+
+  /* A finger can hit it above and under its words too. */
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch)) > .ink-field-label::before,
+  .ink-choice > .ink-field-label::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2) 0;
+  }
+
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch):is(:disabled, [data-disabled])) > .ink-field-label,
+  .ink-choice:has(> :is(:disabled, [data-disabled])) > .ink-field-label {
+    color: var(--ink-color-muted-foreground);
+    cursor: not-allowed;
+  }
+
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch)) > :is(.ink-field-help, .ink-field-error),
+  .ink-choice > .ink-field-help {
+    grid-column: 2;
+  }
+
+  .ink-field:has(> :is(.ink-checkbox, .ink-switch)) > .ink-field-help,
+  .ink-choice > .ink-field-help {
+    margin-top: var(--ink-space-0-5);
+  }
+
+  /* A link in the help is over what the label adds for a finger. */
+  .ink-field-help :is(a, button) {
+    position: relative;
+  }
+
+  /* An icon that is there for every error, whether the page, the script or React
+     wrote it: a circle with an exclamation mark. */
+  /*! The icon of an error is Lucide's circle-alert (https://lucide.dev), under the licence in icons/LICENSE. */
+  .ink-field-error {
+    position: relative;
+    padding-inline-start: calc(var(--ink-size-icon) + var(--ink-space-1-5));
+  }
+
+  .ink-field-error::before {
+    content: "";
+    position: absolute;
+    inset-block-start: 2px;
+    inset-inline-start: 0;
+    width: 16px;
+    height: 16px;
+    background: currentcolor;
+    clip-path: path(
+      evenodd,
+      "M8 .667a7.333 7.333 0 0 1 0 14.666a7.333 7.333 0 0 1 0-14.666z M8 2a6 6 0 0 0 0 12a6 6 0 0 0 0-12z M7.333 5.333a.667.667 0 0 1 1.334 0v2.667a.667.667 0 0 1-1.334 0z M7.333 10.667a.667.667 0 0 1 1.334 0a.667.667 0 0 1-1.334 0z"
+    );
+  }
+
+  @media (forced-colors: active) {
+    .ink-field-error::before {
+      background: CanvasText;
+      forced-color-adjust: none;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A file chooser, and under it the files chosen, each with how its upload goes.
+     The chooser is the browser's own input, so that it works without a script. */
+  .ink-file-upload {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-1);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-background);
+    color: var(--ink-color-muted-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    cursor: pointer;
+  }
+
+  /* Drawn as a quiet button. */
+  .ink-file-upload::file-selector-button {
+    box-sizing: border-box;
+    min-height: var(--ink-size-default);
+    margin-block: 0;
+    margin-inline: 0 var(--ink-space-3);
+    padding: 7px var(--ink-space-4);
+    border: 1px solid transparent;
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-secondary);
+    color: var(--ink-color-secondary-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    cursor: pointer;
+    transition: background-color var(--ink-motion-feedback);
+  }
+
+  @media (hover: hover) {
+    .ink-file-upload:hover::file-selector-button {
+      background: var(--ink-color-secondary-hover);
+    }
+  }
+
+  .ink-file-upload:active::file-selector-button {
+    background: var(--ink-color-secondary-active);
+  }
+
+  .ink-file-upload:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  @media (forced-colors: active) {
+    .ink-file-upload::file-selector-button {
+      border-color: ButtonText;
+    }
+  }
+
+  .ink-file-upload:disabled,
+  .ink-file-upload:disabled::file-selector-button {
+    cursor: not-allowed;
+  }
+
+  /* An empty list is not there, for a screen reader either. */
+  .ink-file-list {
+    box-sizing: border-box;
+    display: grid;
+    gap: var(--ink-space-2);
+    margin: var(--ink-space-3) 0 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ink-file-list:empty {
+    display: none;
+  }
+
+  .ink-file {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--ink-space-1) var(--ink-space-3);
+    min-width: 0;
+    padding: var(--ink-space-2) var(--ink-space-3);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-card);
+    color: var(--ink-color-card-foreground);
+    font: 400 13px/20px var(--ink-font-body);
+    letter-spacing: normal;
+  }
+
+  .ink-file-name {
+    grid-column: 1;
+    min-width: 0;
+    font-weight: 600;
+    font-size: 14px;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-file-status {
+    grid-column: 1;
+    min-width: 0;
+    color: var(--ink-color-muted-foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .ink-file[data-state="complete"] > .ink-file-status {
+    color: var(--ink-color-success);
+  }
+
+  .ink-file:is([data-state="rejected"], [data-state="failed"]) {
+    border-color: var(--ink-color-error);
+  }
+
+  .ink-file:is([data-state="rejected"], [data-state="failed"]) > .ink-file-status {
+    color: var(--ink-color-error);
+    font-weight: 600;
+  }
+
+  .ink-file-actions {
+    grid-column: 2;
+    grid-row: 1 / span 3;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: end;
+    gap: var(--ink-space-2);
+  }
+
+  .ink-file-bar {
+    position: relative;
+    grid-column: 1;
+    box-sizing: border-box;
+    height: 8px;
+    overflow: hidden;
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-background);
+  }
+
+  .ink-file-bar::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--ink-file-progress, 0%);
+    border-radius: inherit;
+    background: var(--ink-color-primary);
+    transition: width var(--ink-motion-feedback);
+  }
+
+  .ink-file-bar:not([aria-valuenow])::before {
+    width: 33%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .ink-file-bar:not([aria-valuenow])::before {
+      animation: ink-file-along var(--ink-motion-sweep) ease-in-out infinite;
+    }
+  }
+
+  @keyframes ink-file-along {
+    from {
+      inset-inline-start: -33%;
+    }
+    to {
+      inset-inline-start: 100%;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ink-file:is([data-state="rejected"], [data-state="failed"]) {
+      border-color: CanvasText;
+    }
+
+    .ink-file-bar::before {
+      background: Highlight;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A button that shows what a list is filtered by. It opens a popover of choices
+     beside it, which a phone shows as a sheet from the bottom instead. */
+  .ink-filter-pill {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    gap: var(--ink-space-1);
+    max-width: 100%;
+    min-height: var(--ink-size-default);
+    margin: 0;
+    padding: 0 var(--ink-space-3);
+    border: var(--ink-border-fine) dashed var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-background);
+    color: var(--ink-color-muted-foreground);
+    font: 500 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-feedback),
+      border-color var(--ink-motion-feedback);
+  }
+
+  /* A finger hits it within 44px, though it is 36px tall. */
+  .ink-filter-pill::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  /* Read out too: "Status: Paid". */
+  .ink-filter-pill-label::after {
+    content: ":";
+  }
+
+  .ink-filter-pill-value {
+    color: var(--ink-color-foreground);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  /* It filters something: a solid line and the accent's soft fill. */
+  .ink-filter-pill[data-active] {
+    border-style: solid;
+    border-color: var(--ink-color-primary);
+    background: var(--ink-color-primary-soft);
+    color: var(--ink-color-primary-soft-foreground);
+  }
+
+  /* Its choice wears the accent's colour too. */
+  .ink-filter-pill[data-active] .ink-filter-pill-value {
+    color: inherit;
+  }
+
+  /* Not while its choices are open: under a sheet the page cannot be pointed at, and
+     a browser may keep the hover of the last pointer there. */
+  @media (hover: hover) {
+    .ink-filter-pill:hover:not([aria-expanded="true"]) {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-filter-pill:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: 2px;
+  }
+
+  .ink-filter-pill-panel {
+    min-inline-size: 14rem;
+  }
+
+  .ink-filter-pill-panel > * + * {
+    margin-block-start: var(--ink-space-4);
+  }
+
+  /* A panel that is a <dialog> is shown by its popover beside the pill too, which a
+     dialog that is not open would hide. */
+  .ink-filter-pill-panel:popover-open {
+    display: block;
+  }
+
+  /* On a phone, a sheet along the bottom of the screen, which a thumb reaches: over
+     the page, which waits behind a scrim, when the script opens it as a dialog
+     (:modal), and pinned to the bottom when there is no script to. */
+  @media (width < 768px) {
+    .ink-filter-pill-panel.ink-popover:is(:popover-open, :modal) {
+      inset: auto 0 0;
+      translate: 0 0;
+      inline-size: 100%;
+      max-inline-size: 100%;
+      max-block-size: calc(100dvh - var(--ink-space-12));
+      margin: 0;
+      padding-block-end: max(var(--ink-space-6), env(safe-area-inset-bottom));
+      border-block-end: 0;
+      border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
+    }
+  }
+
+  .ink-filter-pill-panel:modal {
+    display: block;
+    opacity: 1;
+    transition:
+      translate var(--ink-motion-drawer),
+      overlay var(--ink-motion-drawer) allow-discrete,
+      display var(--ink-motion-drawer) allow-discrete;
+  }
+
+  @starting-style {
+    .ink-filter-pill-panel:modal {
+      translate: 0 100%;
+    }
+  }
+
+  /* Only the sheet dims the page: the popover beside the pill leaves it as it is. */
+  .ink-filter-pill-panel:modal::backdrop {
+    background: var(--ink-color-scrim);
+  }
+
+  @media (forced-colors: active) {
+    .ink-filter-pill[data-active] {
+      border-width: var(--ink-border-focus);
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* As many columns as its place has room for, each as wide as the others. */
+  .ink-grid {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+    gap: var(--ink-space-4);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  .ink-grid:is(ul, ol) {
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The gap is all the space there is. With :where() a part's own class wins over this. */
+  :where(.ink-grid) > * {
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  .ink-grid[data-size="narrow"] {
+    grid-template-columns: repeat(auto-fill, minmax(min(160px, 100%), 1fr));
+  }
+
+  .ink-grid[data-size="wide"] {
+    grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr));
+  }
+
+  .ink-grid[data-gap="1"] {
+    gap: var(--ink-space-1);
+  }
+
+  .ink-grid[data-gap="2"] {
+    gap: var(--ink-space-2);
+  }
+
+  .ink-grid[data-gap="3"] {
+    gap: var(--ink-space-3);
+  }
+
+  .ink-grid[data-gap="6"] {
+    gap: var(--ink-space-6);
+  }
+
+  .ink-grid[data-gap="8"] {
+    gap: var(--ink-space-8);
+  }
+
+  .ink-grid[data-gap="12"] {
+    gap: var(--ink-space-12);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* As large as its level asks, or as data-size says. */
+  .ink-heading {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    color: inherit;
+    font: 700 16px/24px var(--ink-font-heading);
+    letter-spacing: -0.01em;
+    text-align: start;
+    text-wrap: balance;
+    overflow-wrap: break-word;
+  }
+
+  .ink-heading:where(h1:not([data-size])),
+  .ink-heading[data-size="page"] {
+    font-size: 28px;
+    line-height: 34px;
+    letter-spacing: -0.03em;
+  }
+
+  .ink-heading:where(h2:not([data-size])),
+  .ink-heading[data-size="section"] {
+    font-size: 20px;
+    line-height: 28px;
+    letter-spacing: -0.02em;
+  }
+
+  /* One with tabindex="-1" has focus only to say where a person goes on from, when one
+     step takes the place of another. There is nothing to press. */
+  .ink-heading:focus {
+    outline: none;
+  }
+
+  /* Arabic letters are joined, so nothing may push them together or apart. They also
+     reach further up and down, so two lines need more room between them. */
+  .ink-heading:is(:lang(ar), :lang(ur)) {
+    line-height: 1.5;
+    letter-spacing: normal;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* The colour is that of the text around it, by the drawing's own currentColor. */
+  .ink-icon {
+    box-sizing: content-box;
+    display: inline-block;
+    flex: none;
+    width: var(--ink-size-icon);
+    height: var(--ink-size-icon);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    overflow: visible;
+    /* Its middle is at the middle of a capital letter. */
+    vertical-align: calc(0.5cap - var(--ink-size-icon) / 2);
+  }
+
+  .ink-icon[data-size="compact"] {
+    width: var(--ink-size-icon-compact);
+    height: var(--ink-size-icon-compact);
+    vertical-align: calc(0.5cap - var(--ink-size-icon-compact) / 2);
+  }
+
+  .ink-icon[data-size="comfortable"] {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+    vertical-align: calc(0.5cap - var(--ink-size-icon-comfortable) / 2);
+  }
+
+  /* It points along the line, which may run the other way in one part of a page.
+     Not :dir(rtl): a build for older browsers turns that into a list of languages,
+     and is then wrong where a part has a direction of its own. */
+  .ink-icon[data-directional]:where([dir="rtl"] *):not(:where([dir="rtl"] [dir="ltr"] *)) {
+    transform: scaleX(-1);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* An ink-button too, which gives it its colours and its height. */
+  .ink-icon-button {
+    width: var(--ink-size-default);
+    padding: 0;
+  }
+
+  .ink-icon-button[data-size="compact"] {
+    width: var(--ink-size-compact);
+    padding: 0;
+  }
+
+  .ink-icon-button[data-size="comfortable"] {
+    width: var(--ink-size-comfortable);
+    padding: 0;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-input {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: var(--ink-size-default);
+    margin: 0;
+    padding: 0 var(--ink-space-3-5);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-card);
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-overflow: ellipsis;
+    appearance: none;
+    transition: border-color var(--ink-motion-feedback);
+  }
+
+  .ink-input[data-size="compact"] {
+    height: var(--ink-size-compact);
+  }
+
+  .ink-input[data-size="comfortable"] {
+    height: var(--ink-size-comfortable);
+  }
+
+  .ink-input::placeholder {
+    color: var(--ink-color-muted-foreground);
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .ink-input:hover {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  /* Its text can still be selected and copied, so it stays as dark as any other. */
+  .ink-input[readonly] {
+    border-color: var(--ink-color-input);
+    background-color: var(--ink-color-muted);
+  }
+
+  .ink-input:disabled {
+    border-color: var(--ink-color-input);
+    background-color: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    /* Safari would make it fainter still. */
+    -webkit-text-fill-color: currentcolor;
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  /* An error thickens the line, inwards. Focus draws another one round it, so both
+     show at once. */
+  .ink-input[aria-invalid="true"] {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-input:focus {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* What these take is written from left to right in every language. The text that
+     shows what to write, in the page's own language, is not. */
+  .ink-input:is([type="email"], [type="tel"], [type="url"]):not([dir], :placeholder-shown) {
+    direction: ltr;
+  }
+
+  /* Such a value still stands where the page starts, under its label. */
+  .ink-input:is(
+      [dir="ltr"],
+      :is([type="email"], [type="tel"], [type="url"]):not([dir], :placeholder-shown)
+    ):where([dir="rtl"] *):not(:where([dir="rtl"] [dir="ltr"] *)) {
+    text-align: end;
+  }
+
+  /* Safari on a phone zooms in on a field whose text is smaller than this. */
+  @media (pointer: coarse) {
+    .ink-input {
+      font-size: 16px;
+    }
+  }
+
+  /* Forced colours take the shadow away, and the colour of the line with it. */
+  @media (forced-colors: active) {
+    .ink-input[aria-invalid="true"] {
+      border-width: var(--ink-border-focus);
+    }
+
+    .ink-input:disabled {
+      border-color: GrayText;
+      color: GrayText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* In a sentence it has the type of the words around it. The line under it is what
+     tells it from them, so it is always there. */
+  .ink-link {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    border-radius: var(--ink-space-1);
+    background: none;
+    color: var(--ink-color-link);
+    font: inherit;
+    letter-spacing: inherit;
+    text-decoration: underline 1px;
+    text-underline-offset: 0.2em;
+    overflow-wrap: break-word;
+    cursor: pointer;
+    transition: color var(--ink-motion-feedback);
+  }
+
+  /* On a line of its own it has its own type, and a finger can hit it just outside its edges. */
+  .ink-link[data-standalone] {
+    position: relative;
+    display: inline-block;
+    max-width: 100%;
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    /* So that its line is as high as it is, whatever the text around it. */
+    vertical-align: top;
+  }
+
+  .ink-link[data-standalone]::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-link:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  @media (hover: hover) {
+    .ink-link:hover {
+      color: var(--ink-color-link-hover);
+      text-decoration-thickness: 2px;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Records one under another, each on a row with a line between them. */
+  .ink-list {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ink-list-item {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-3);
+    min-height: 56px;
+    margin: 0;
+    padding: var(--ink-space-2) 0;
+    border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  }
+
+  .ink-list-item:last-child {
+    border-block-end: 0;
+  }
+
+  .ink-list[data-density="compact"] > .ink-list-item {
+    min-height: var(--ink-size-touch);
+    padding-block: var(--ink-space-1);
+  }
+
+  /* What the row is about takes the room that is left, and gives it up first. */
+  .ink-list-item-body {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  .ink-list-item-title {
+    margin: 0;
+    color: var(--ink-color-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    overflow-wrap: anywhere;
+  }
+
+  .ink-list-item-description {
+    margin: 0;
+    color: var(--ink-color-muted-foreground);
+    font: 400 13px/18px var(--ink-font-body);
+    overflow-wrap: anywhere;
+  }
+
+  .ink-list-item :is(.ink-list-item-title, .ink-list-item-description):is(:lang(ar), :lang(ur)) {
+    line-height: 24px;
+  }
+
+  /* At the end of the row: a badge, a number or a date, and its actions. */
+  .ink-list-item-end {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: var(--ink-space-2);
+    color: var(--ink-color-muted-foreground);
+    font: 400 13px/18px var(--ink-font-body);
+    font-variant-numeric: tabular-nums;
+    unicode-bidi: isolate;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A dropdown menu: a native popover of role="menu" beside the button that opens it
+     (popovertarget). Its script moves the focus between its items. */
+
+  .ink-menu {
+    /* The page's own focus and quiet buttons: one opened from the sidebar or the top
+       bar would otherwise have those of the ink. */
+    --ink-color-ring: var(--ink-page-ring);
+    --ink-color-secondary: var(--ink-page-secondary);
+    --ink-color-secondary-hover: var(--ink-page-secondary-hover);
+    --ink-color-secondary-active: var(--ink-page-secondary-active);
+    --ink-color-secondary-foreground: var(--ink-page-secondary-foreground);
+    box-sizing: border-box;
+    position: fixed;
+    inset: 0 auto auto 0;
+    translate: var(--ink-anchor-x, 0) var(--ink-anchor-y, 0);
+    min-inline-size: 12rem;
+    max-inline-size: min(100vw - 2 * var(--ink-space-2), 20rem);
+    max-block-size: calc(100dvh - 2 * var(--ink-space-2));
+    margin: 0;
+    padding: var(--ink-space-1);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-popover);
+    color: var(--ink-color-popover-foreground);
+    box-shadow: var(--ink-shadow-overlay);
+    font-family: var(--ink-font-body);
+    overflow: auto;
+    opacity: 0;
+    transition:
+      opacity var(--ink-motion-feedback),
+      overlay var(--ink-motion-feedback) allow-discrete,
+      display var(--ink-motion-feedback) allow-discrete;
+  }
+
+  .ink-menu:popover-open {
+    opacity: 1;
+  }
+
+  @starting-style {
+    .ink-menu:popover-open {
+      opacity: 0;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ink-menu {
+      border-color: CanvasText;
+    }
+  }
+
+  /* An item is a button or a link, a whole row high enough for a finger. */
+  .ink-menu-item {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    inline-size: 100%;
+    min-block-size: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-2) var(--ink-space-3);
+    border: 0;
+    border-radius: var(--ink-radius-input);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+    text-decoration: none;
+    cursor: pointer;
+  }
+
+  .ink-menu-item:hover,
+  .ink-menu-item:focus-visible {
+    background: var(--ink-color-accent);
+    color: var(--ink-color-accent-foreground);
+  }
+
+  .ink-menu-item:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: calc(-1 * var(--ink-border-focus));
+  }
+
+  .ink-menu-item[data-variant="destructive"] {
+    color: var(--ink-color-error);
+  }
+
+  .ink-menu-item > .ink-icon {
+    flex: none;
+  }
+
+  .ink-menu-separator {
+    block-size: var(--ink-border-fine);
+    margin: var(--ink-space-1) 0;
+    border: 0;
+    background: var(--ink-color-border);
+  }
+
+  @media (forced-colors: active) {
+    .ink-menu-item:focus-visible {
+      outline-color: Highlight;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* An amount within a known range, such as storage used. Its bar takes a status
+     colour when the amount needs care, and its words say the same. */
+  .ink-meter {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .ink-meter-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 var(--ink-space-2);
+    padding-block-end: var(--ink-space-1-5);
+    color: var(--ink-color-foreground);
+    font: 400 13px/20px var(--ink-font-body);
+    letter-spacing: normal;
+  }
+
+  .ink-meter-label {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-meter-value {
+    color: var(--ink-color-muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ink-meter {
+    --ink-meter-fill: var(--ink-color-primary);
+  }
+
+  .ink-meter[data-status="success"] {
+    --ink-meter-fill: var(--ink-color-success);
+  }
+
+  .ink-meter[data-status="warning"] {
+    --ink-meter-fill: var(--ink-color-warning);
+  }
+
+  .ink-meter[data-status="error"] {
+    --ink-meter-fill: var(--ink-color-error);
+  }
+
+  .ink-meter-track {
+    position: relative;
+    box-sizing: border-box;
+    height: 8px;
+    overflow: hidden;
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-background);
+  }
+
+  .ink-meter-track::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--ink-meter-value, 0%);
+    border-radius: inherit;
+    background: var(--ink-meter-fill);
+  }
+
+  @media (forced-colors: active) {
+    .ink-meter-track::before {
+      background: Highlight;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* The pages of a long list. A place of less than 560px has the page before, the
+     open one and the page after, and a wider one has numbers to choose from. */
+  .ink-pagination {
+    container-type: inline-size;
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .ink-pagination ul {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: var(--ink-space-2);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ink-pagination li {
+    box-sizing: border-box;
+    display: none;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    color: var(--ink-color-muted-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: center;
+  }
+
+  .ink-pagination li:has(> [aria-current]:not([aria-current="false"]), > [rel]) {
+    display: block;
+  }
+
+  /* In its own place, also on the first page and the last, where one is missing. */
+  .ink-pagination li:has(> [rel="prev"]) {
+    grid-column: 1;
+    justify-self: start;
+  }
+
+  .ink-pagination li:has(> [aria-current]:not([aria-current="false"])) {
+    grid-column: 2;
+  }
+
+  .ink-pagination li:has(> [rel="next"]) {
+    grid-column: 3;
+    justify-self: end;
+  }
+
+  .ink-pagination-link {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ink-space-1);
+    min-width: var(--ink-size-default);
+    min-height: var(--ink-size-default);
+    margin: 0;
+    padding: 7px var(--ink-space-1-5);
+    border: var(--ink-border-fine) solid transparent;
+    border-radius: var(--ink-radius-pill);
+    background: none;
+    color: var(--ink-color-foreground);
+    font: inherit;
+    text-align: center;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    transition: background-color var(--ink-motion-feedback);
+  }
+
+  .ink-pagination-link[rel] {
+    padding-inline: var(--ink-space-2);
+  }
+
+  /* A finger can hit it just outside its edges. */
+  .ink-pagination-link::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-pagination-link:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  @media (hover: hover) {
+    .ink-pagination-link:hover {
+      background: var(--ink-color-accent);
+    }
+  }
+
+  /* Where it stands alone its name is written out, which says how many pages there are. */
+  @container (width < 560px) {
+    .ink-pagination-link[aria-current]:not([aria-current="false"])::after {
+      content: attr(aria-label);
+    }
+
+    .ink-pagination-link[aria-current]:not([aria-current="false"]) > span {
+      display: none;
+    }
+  }
+
+  @container (width >= 560px) {
+    .ink-pagination ul {
+      display: flex;
+      flex-wrap: wrap;
+    }
+
+    .ink-pagination li {
+      display: block;
+    }
+
+    .ink-pagination-link[aria-current]:not([aria-current="false"]) {
+      border-color: var(--ink-color-primary);
+      background: var(--ink-color-primary-soft);
+      color: var(--ink-color-primary-soft-foreground);
+    }
+  }
+
+  /* Forced colours draw a transparent line too, and take the fill away. The line then goes
+     round the open page alone. */
+  @media (forced-colors: active) {
+    .ink-pagination-link {
+      border-color: Canvas;
+    }
+
+    .ink-pagination-link[aria-current]:not([aria-current="false"]) {
+      border-color: CanvasText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A native popover beside the button that opens it (popovertarget), which its script
+     places. Escape and a click outside close it. */
+
+  .ink-popover {
+    /* The page's own focus and quiet buttons: one opened from the sidebar or the top
+       bar would otherwise have those of the ink. */
+    --ink-color-ring: var(--ink-page-ring);
+    --ink-color-secondary: var(--ink-page-secondary);
+    --ink-color-secondary-hover: var(--ink-page-secondary-hover);
+    --ink-color-secondary-active: var(--ink-page-secondary-active);
+    --ink-color-secondary-foreground: var(--ink-page-secondary-foreground);
+    box-sizing: border-box;
+    position: fixed;
+    inset: 0 auto auto 0;
+    translate: var(--ink-anchor-x, 0) var(--ink-anchor-y, 0);
+    inline-size: max-content;
+    max-inline-size: min(100vw - 2 * var(--ink-space-2), 20rem);
+    max-block-size: calc(100dvh - 2 * var(--ink-space-2));
+    margin: 0;
+    padding: var(--ink-space-4);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-popover);
+    color: var(--ink-color-popover-foreground);
+    box-shadow: var(--ink-shadow-overlay);
+    font-family: var(--ink-font-body);
+    overflow: auto;
+    opacity: 0;
+    transition:
+      opacity var(--ink-motion-feedback),
+      overlay var(--ink-motion-feedback) allow-discrete,
+      display var(--ink-motion-feedback) allow-discrete;
+  }
+
+  .ink-popover:popover-open {
+    opacity: 1;
+  }
+
+  @starting-style {
+    .ink-popover:popover-open {
+      opacity: 0;
+    }
+  }
+
+  .ink-popover > :first-child {
+    margin-block-start: 0;
+  }
+
+  .ink-popover > :last-child {
+    margin-block-end: 0;
+  }
+
+  @media (forced-colors: active) {
+    .ink-popover {
+      border-color: CanvasText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* How far a task has got: its label, the share done, and a bar. Without a known
+     total, a piece of the bar moves along it, so that it does not look stuck. */
+  .ink-progress {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+  }
+
+  .ink-progress-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 0 var(--ink-space-2);
+    padding-block-end: var(--ink-space-1-5);
+    color: var(--ink-color-foreground);
+    font: 400 13px/20px var(--ink-font-body);
+    letter-spacing: normal;
+  }
+
+  .ink-progress-label {
+    min-width: 0;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-progress-value {
+    color: var(--ink-color-muted-foreground);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .ink-progress-track {
+    position: relative;
+    box-sizing: border-box;
+    height: 8px;
+    overflow: hidden;
+    /* The outline shows where the bar ends, with nothing done yet. */
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-background);
+  }
+
+  .ink-progress-track::before {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-start: 0;
+    width: var(--ink-progress-value, 0%);
+    border-radius: inherit;
+    background: var(--ink-color-primary);
+    transition: width var(--ink-motion-feedback);
+  }
+
+  /* Without a value the total is not known. Under reduced motion it stands still,
+     a third of the way along, and its label still says what is going on. */
+  .ink-progress-track:not([aria-valuenow])::before {
+    width: 33%;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .ink-progress-track:not([aria-valuenow])::before {
+      animation: ink-progress-along var(--ink-motion-sweep) ease-in-out infinite;
+    }
+  }
+
+  @keyframes ink-progress-along {
+    from {
+      inset-inline-start: -33%;
+    }
+    to {
+      inset-inline-start: 100%;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ink-progress-track::before {
+      background: Highlight;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* In HTML it is the browser's own radio, which is :checked. In React it is an
+     element with that role, and says so in aria-checked. */
+  .ink-radio {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-block;
+    flex: none;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: 50%;
+    background: var(--ink-color-card);
+    color: var(--ink-color-primary-foreground);
+    vertical-align: top;
+    appearance: none;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-feedback),
+      border-color var(--ink-motion-feedback);
+  }
+
+  /* A finger can hit it just outside its edges. */
+  .ink-radio::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--ink-size-touch)) / 2);
+  }
+
+  @media (hover: hover) {
+    .ink-radio:where(:hover:not(:disabled, [data-disabled])) {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-radio:is(:checked, [aria-checked="true"]) {
+    border-color: var(--ink-color-primary);
+    background: var(--ink-color-primary);
+  }
+
+  @media (hover: hover) {
+    .ink-radio:is(:checked, [aria-checked="true"]):where(:hover:not(:disabled, [data-disabled])) {
+      border-color: var(--ink-color-primary-hover);
+      background: var(--ink-color-primary-hover);
+    }
+  }
+
+  /* The dot is all border, which forced colours draw and a fill they do not. */
+  .ink-radio:is(:checked, [aria-checked="true"])::before {
+    content: "";
+    position: absolute;
+    box-sizing: border-box;
+    inset: 0;
+    width: 8px;
+    height: 8px;
+    margin: auto;
+    border: 4px solid currentcolor;
+    border-radius: 50%;
+  }
+
+  /* It is the group that is not valid, and each of its lines is thicker, inwards. */
+  .ink-field[aria-invalid="true"] > .ink-choice > .ink-radio {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-radio:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* A broken line, and no fill, for the reason that the checkbox gives. */
+  .ink-radio:is(:disabled, [data-disabled]) {
+    border-color: var(--ink-color-input);
+    background: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  /* What has focus keeps its outline, which this would cut off. A radio may be disabled
+     while a person is on it. */
+  .ink-radio:is(:disabled, [data-disabled]):not(:focus-visible) {
+    mask:
+      linear-gradient(#000 0 0) center / calc(100% - 4px) calc(100% - 4px) no-repeat,
+      repeating-conic-gradient(from -6.75deg, #000 0 13.5deg, transparent 0 22.5deg);
+  }
+
+  /* Forced colours take the shadow away, and the colour of the line with it. */
+  @media (forced-colors: active) {
+    .ink-field[aria-invalid="true"] > .ink-choice > .ink-radio {
+      border-width: var(--ink-border-focus);
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A search input with a magnifier at its start. The input is an ordinary
+     .ink-input of type search, which a form sends without a script. */
+  .ink-search-box {
+    position: relative;
+    display: block;
+    flex: 1 1 12rem;
+    min-width: 0;
+    /* It is a label round its input, a little taller than it, so that a finger
+       that misses the input by a little still reaches it. */
+    padding-block: calc((var(--ink-size-touch) - var(--ink-size-default)) / 2);
+    margin-block: calc((var(--ink-size-default) - var(--ink-size-touch)) / 2);
+  }
+
+  .ink-search-box > .ink-icon {
+    position: absolute;
+    inset-block-start: 50%;
+    inset-inline-start: var(--ink-space-3);
+    width: var(--ink-size-icon);
+    height: var(--ink-size-icon);
+    translate: 0 -50%;
+    color: var(--ink-color-muted-foreground);
+    pointer-events: none;
+  }
+
+  .ink-search-box > .ink-input {
+    padding-inline-start: calc(var(--ink-space-3) + var(--ink-size-icon) + var(--ink-space-2));
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A few views of the same list side by side, one of them chosen. Each is a radio,
+     which a form sends without a script. */
+  .ink-segmented-control {
+    box-sizing: border-box;
+    display: inline-flex;
+    gap: var(--ink-space-0-5);
+    max-width: 100%;
+    margin: 0;
+    padding: var(--ink-space-0-5);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-background);
+  }
+
+  .ink-segmented-control label {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    min-width: var(--ink-size-touch);
+    min-height: calc(var(--ink-size-default) - 2 * var(--ink-space-0-5) - 2 * var(--ink-border-fine));
+    margin: 0;
+    padding: 0 var(--ink-space-3);
+    border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
+    color: var(--ink-color-muted-foreground);
+    font: 500 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: center;
+    overflow-wrap: break-word;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-feedback),
+      color var(--ink-motion-feedback);
+  }
+
+  /* The radio covers its label and a little more, so that a finger can hit it. */
+  .ink-segmented-control input {
+    position: absolute;
+    inset: min(0px, (100% - var(--ink-size-touch)) / 2) 0;
+    width: 100%;
+    height: max(100%, var(--ink-size-touch));
+    margin: 0;
+    opacity: 0;
+    cursor: inherit;
+  }
+
+  @media (hover: hover) {
+    .ink-segmented-control label:hover {
+      background: var(--ink-color-accent);
+      color: var(--ink-color-accent-foreground);
+    }
+  }
+
+  .ink-segmented-control label:has(:checked) {
+    background: var(--ink-color-foreground);
+    color: var(--ink-color-background);
+    font-weight: 600;
+  }
+
+  .ink-segmented-control label:has(:focus-visible) {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    /* Just outside the control's own border, which would hide half of it. */
+    outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine));
+  }
+
+  @media (forced-colors: active) {
+    .ink-segmented-control label:has(:checked) {
+      background: SelectedItem;
+      color: SelectedItemText;
+      forced-color-adjust: none;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-select {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    height: var(--ink-size-default);
+    margin: 0;
+    padding: 0 var(--ink-space-3-5);
+    padding-inline-end: var(--ink-space-8);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-input);
+    background-color: var(--ink-color-card);
+    /* An arrow of two strokes, since a select can hold nothing else. */
+    background-image:
+      linear-gradient(
+        45deg,
+        transparent 40%,
+        var(--ink-color-muted-foreground) 40% 60%,
+        transparent 60%
+      ),
+      linear-gradient(
+        -45deg,
+        transparent 40%,
+        var(--ink-color-muted-foreground) 40% 60%,
+        transparent 60%
+      );
+    background-position:
+      calc(100% - 19px) 50%,
+      calc(100% - 15px) 50%;
+    background-repeat: no-repeat;
+    background-size: 6px 6px;
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    cursor: pointer;
+    appearance: none;
+    transition: border-color var(--ink-motion-feedback);
+  }
+
+  .ink-select[data-size="compact"] {
+    height: var(--ink-size-compact);
+  }
+
+  .ink-select[data-size="comfortable"] {
+    height: var(--ink-size-comfortable);
+  }
+
+  @media (hover: hover) {
+    .ink-select:hover {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-select:disabled {
+    border-color: var(--ink-color-input);
+    background-color: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    /* Safari would make it fainter still. */
+    -webkit-text-fill-color: currentcolor;
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  /* An error thickens the line, inwards. Focus draws another one round it, so both
+     show at once. */
+  .ink-select[aria-invalid="true"] {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-select:focus {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* Safari on a phone zooms in on a field whose text is smaller than this. */
+  @media (pointer: coarse) {
+    .ink-select {
+      font-size: 16px;
+    }
+  }
+
+  /* The arrow is at the end of the line. Not :dir(rtl), for the reason that the icon gives. */
+  .ink-select:where([dir="rtl"], [dir="rtl"] *):not(:where([dir="ltr"], [dir="rtl"] [dir="ltr"] *)) {
+    background-position:
+      15px 50%,
+      19px 50%;
+  }
+
+  /* The browser's own arrow takes the person's colours. */
+  @media (forced-colors: active) {
+    .ink-select {
+      background-image: none;
+      appearance: auto;
+    }
+
+    /* They take the shadow away, and the colour of the line with it. */
+    .ink-select[aria-invalid="true"] {
+      border-width: var(--ink-border-focus);
+    }
+
+    .ink-select:disabled {
+      border-color: GrayText;
+      color: GrayText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Keys to press together, each drawn as a key. */
+  .ink-shortcut {
+    display: inline-flex;
+    gap: var(--ink-space-1);
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    font: inherit;
+    direction: ltr;
+    unicode-bidi: isolate;
+    vertical-align: baseline;
+  }
+
+  .ink-shortcut-key {
+    box-sizing: border-box;
+    display: inline-block;
+    min-width: 20px;
+    margin: 0;
+    padding: 0 var(--ink-space-1-5);
+    border: 1px solid var(--ink-color-border);
+    border-block-end-width: 2px;
+    border-radius: var(--ink-space-1);
+    background: var(--ink-color-background);
+    color: var(--ink-color-foreground);
+    font-family: var(--ink-font-body);
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 18px;
+    letter-spacing: normal;
+    text-align: center;
+    white-space: nowrap;
+  }
+
+  /* Said, and not seen: the symbol beside it is seen. */
+  .ink-shortcut-said {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A column of ink: the app's name, its sections, and whatever else goes above or
+     below them. */
+  .ink-sidebar {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: var(--ink-space-5);
+    width: 264px;
+    max-width: 100%;
+    margin: 0;
+    padding: var(--ink-space-6) var(--ink-space-3) var(--ink-space-4);
+    background: var(--ink-color-sidebar);
+    color: var(--ink-color-sidebar-foreground);
+    /* For its scrollbar. */
+    color-scheme: dark;
+    font: 500 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    overflow-wrap: break-word;
+  }
+
+  /* In line with the icons of the sections. */
+  .ink-sidebar > :not(.ink-sidebar-nav) {
+    margin-inline: var(--ink-space-3);
+  }
+
+  .ink-sidebar > .ink-app-name {
+    align-self: flex-start;
+    color: var(--ink-color-sidebar-accent-foreground);
+  }
+
+  /* It takes the room that is left, so what comes after it is at the bottom. */
+  .ink-sidebar-nav {
+    box-sizing: border-box;
+    flex: 1 0 auto;
+    margin: 0;
+    padding: 0;
+  }
+
+  :where(.ink-sidebar-nav) > ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ink-space-0-5);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .ink-sidebar-item {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-3);
+    width: 100%;
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-2-5) var(--ink-space-3);
+    border: 0;
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-sidebar);
+    color: var(--ink-color-sidebar-foreground);
+    font: 500 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    appearance: none;
+    cursor: pointer;
+    transition: background-color var(--ink-motion-feedback);
+  }
+
+  .ink-sidebar-item > .ink-icon {
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+  }
+
+  @media (hover: hover) {
+    .ink-sidebar-item:hover {
+      background: var(--ink-color-sidebar-accent);
+      color: var(--ink-color-sidebar-accent-foreground);
+    }
+  }
+
+  .ink-sidebar-item:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-sidebar-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* The current section has a fill, heavier type and a bar, so that it does not
+     depend on colour. */
+  .ink-sidebar-item[aria-current]:not([aria-current="false"]) {
+    background: var(--ink-color-sidebar-accent);
+    color: var(--ink-color-sidebar-accent-foreground);
+    font-weight: 700;
+  }
+
+  .ink-sidebar-item[aria-current]:not([aria-current="false"])::before {
+    content: "";
+    position: absolute;
+    inset-block: var(--ink-space-3);
+    inset-inline-start: 0;
+    /* A border, since forced colours take a background away. */
+    border-inline-start: 3px solid var(--ink-color-sidebar-primary);
+    border-radius: var(--ink-radius-pill);
+  }
+
+  .ink-sidebar-item[aria-current]:not([aria-current="false"]) > .ink-icon {
+    color: var(--ink-color-sidebar-primary);
+  }
+
+  /* Arabic letters reach further up and down than Latin ones. */
+  .ink-sidebar-item:is(:lang(ar), :lang(ur)) {
+    line-height: 24px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A page with its navigation at the top and its content under it, at least as tall
+     as the screen. */
+  .ink-simple-layout {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 100dvh;
+    margin: 0;
+    background: var(--ink-color-background);
+    color: var(--ink-color-foreground);
+    overflow-wrap: break-word;
+  }
+
+  /* As a wide container has it: 1152px, with 32px at each edge. */
+  .ink-simple-layout:not([data-content="full"]) > .ink-top-navigation {
+    --ink-top-navigation-width: 1088px;
+  }
+
+  .ink-simple-layout-content {
+    box-sizing: border-box;
+    flex: 1 0 auto;
+    width: 100%;
+    min-width: 0;
+    max-width: 1152px;
+    margin: 0 auto;
+    padding: var(--ink-space-6) clamp(var(--ink-space-4), (100% - 640px) * 999, var(--ink-space-8))
+      var(--ink-space-12);
+  }
+
+  .ink-simple-layout[data-content="full"] > .ink-simple-layout-content {
+    max-width: none;
+  }
+
+  /* The link past the navigation moves the focus here, where there is nothing to press. */
+  .ink-simple-layout-content:focus {
+    outline: none;
+  }
+
+  /* Above the navigation while the keyboard is on it, so that it covers nothing, and
+     out of sight until then. */
+  .ink-simple-layout-skip {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-2) clamp(var(--ink-space-4), (100% - 640px) * 999, var(--ink-space-8));
+    background: var(--ink-color-sidebar-primary);
+    color: var(--ink-color-sidebar-primary-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-decoration: underline 1px;
+    text-underline-offset: 0.2em;
+  }
+
+  .ink-simple-layout-skip:not(:focus) {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+
+  .ink-simple-layout-skip:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-sidebar-primary-foreground);
+    outline-offset: calc(-2 * var(--ink-border-focus));
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Where something will be once it has loaded. A screen reader skips it: what holds
+     it says it is busy. It shimmers only for who has not asked for less motion. */
+  .ink-skeleton {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    height: 1em;
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-muted);
+  }
+
+  .ink-skeleton[data-shape="text"] {
+    height: 0.75em;
+    margin-block: 0.375em;
+    border-radius: var(--ink-radius-pill);
+  }
+
+  .ink-skeleton[data-shape="circle"] {
+    width: var(--ink-size-default);
+    height: var(--ink-size-default);
+    border-radius: 50%;
+  }
+
+  .ink-skeleton[data-shape="block"] {
+    height: 6rem;
+    border-radius: var(--ink-radius-card);
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .ink-skeleton {
+      animation: ink-skeleton-pulse var(--ink-motion-pulse) ease-in-out infinite;
+    }
+  }
+
+  @keyframes ink-skeleton-pulse {
+    50% {
+      opacity: 0.5;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ink-skeleton {
+      border: var(--ink-border-fine) solid GrayText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Three quarters of a ring, which says that something is on its way. The ring and
+     its turning are the loading button's, in the button's stylesheet. Its label is
+     for a screen reader alone. It is a block, so that its height is its own and not
+     the line height of the page around it. */
+  .ink-spinner {
+    display: block;
+    width: var(--ink-size-icon-comfortable);
+    height: var(--ink-size-icon-comfortable);
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-spinner-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A button and the button of a menu of other ways to do it, joined in a button
+     group. The menu is outside the group, which takes its round ends from its first
+     and last child. */
+  .ink-split-button {
+    display: inline-block;
+    max-width: 100%;
+    vertical-align: top;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Two panes side by side, or one under the other in a place of less than 640px. */
+  .ink-split-panel {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ink-space-4);
+    width: 100%;
+    min-width: 0;
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  /* In a narrow place each pane asks for far more than a line has, so it gets one
+     to itself. In a wide one the two ask for less than there is, and share the rest
+     in the same proportion. With :where() a pane's own class wins over this. */
+  :where(.ink-split-panel) > * {
+    box-sizing: border-box;
+    flex: 1 1 max(45%, (640px - 100%) * 999);
+    min-width: 0;
+    margin-block: 0;
+  }
+
+  :where(.ink-split-panel[data-wider="start"]) > :where(:first-child),
+  :where(.ink-split-panel[data-wider="end"]) > :where(:last-child) {
+    flex: 2 1 max(60%, (640px - 100%) * 999);
+  }
+
+  :where(.ink-split-panel[data-wider="start"]) > :where(:last-child),
+  :where(.ink-split-panel[data-wider="end"]) > :where(:first-child) {
+    flex: 1 1 max(30%, (640px - 100%) * 999);
+  }
+
+  .ink-split-panel[data-gap="1"] {
+    gap: var(--ink-space-1);
+  }
+
+  .ink-split-panel[data-gap="2"] {
+    gap: var(--ink-space-2);
+  }
+
+  .ink-split-panel[data-gap="3"] {
+    gap: var(--ink-space-3);
+  }
+
+  .ink-split-panel[data-gap="6"] {
+    gap: var(--ink-space-6);
+  }
+
+  .ink-split-panel[data-gap="8"] {
+    gap: var(--ink-space-8);
+  }
+
+  .ink-split-panel[data-gap="12"] {
+    gap: var(--ink-space-12);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Parts under each other, or in a row, with the same space between them. */
+  .ink-stack {
+    box-sizing: border-box;
+    display: flex;
+    flex-flow: column nowrap;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: var(--ink-space-4);
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  .ink-stack:is(ul, ol) {
+    padding: 0;
+    list-style: none;
+  }
+
+  /* The gap is all the space there is, and no part is wider than the stack. With
+     :where() a part's own class wins over this. */
+  :where(.ink-stack) > * {
+    min-width: 0;
+    max-width: 100%;
+    margin-block: 0;
+  }
+
+  .ink-stack[data-direction="row"] {
+    flex-flow: row wrap;
+    align-items: center;
+  }
+
+  .ink-stack[data-align="start"] {
+    align-items: flex-start;
+  }
+
+  .ink-stack[data-align="center"] {
+    align-items: center;
+  }
+
+  .ink-stack[data-align="end"] {
+    align-items: flex-end;
+  }
+
+  .ink-stack[data-align="stretch"] {
+    align-items: stretch;
+  }
+
+  .ink-stack[data-justify="center"] {
+    justify-content: center;
+  }
+
+  .ink-stack[data-justify="end"] {
+    justify-content: flex-end;
+  }
+
+  .ink-stack[data-justify="between"] {
+    justify-content: space-between;
+  }
+
+  .ink-stack[data-gap="1"] {
+    gap: var(--ink-space-1);
+  }
+
+  .ink-stack[data-gap="2"] {
+    gap: var(--ink-space-2);
+  }
+
+  .ink-stack[data-gap="3"] {
+    gap: var(--ink-space-3);
+  }
+
+  .ink-stack[data-gap="6"] {
+    gap: var(--ink-space-6);
+  }
+
+  .ink-stack[data-gap="8"] {
+    gap: var(--ink-space-8);
+  }
+
+  .ink-stack[data-gap="12"] {
+    gap: var(--ink-space-12);
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* One number that matters, with what it is and how it has changed. An ink-card too. */
+  .ink-stat-card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--ink-space-1);
+  }
+
+  .ink-stat-card-label {
+    margin: 0;
+    color: var(--ink-color-muted-foreground);
+    font: 500 13px/18px var(--ink-font-body);
+  }
+
+  .ink-stat-card-value {
+    margin: 0;
+    color: var(--ink-color-card-foreground);
+    font: 600 28px/36px var(--ink-font-heading);
+    letter-spacing: normal;
+    /* Figures of one width, so that numbers of two cards line up. */
+    font-variant-numeric: tabular-nums;
+    unicode-bidi: isolate;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-stat-card-detail {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--ink-space-2);
+    margin: var(--ink-space-1) 0 0;
+    color: var(--ink-color-muted-foreground);
+    font: 400 13px/18px var(--ink-font-body);
+  }
+
+  .ink-stat-card :is(.ink-stat-card-label, .ink-stat-card-detail):is(:lang(ar), :lang(ur)) {
+    line-height: 22px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* In HTML it is the browser's own checkbox with role="switch", which is :checked.
+     In React it is an element with that role, and says so in aria-checked. */
+  .ink-switch {
+    position: relative;
+    box-sizing: border-box;
+    display: inline-block;
+    flex: none;
+    width: 36px;
+    height: 20px;
+    margin: 0;
+    padding: 0;
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-pill);
+    background: var(--ink-color-card);
+    color: var(--ink-color-muted-foreground);
+    vertical-align: top;
+    appearance: none;
+    cursor: pointer;
+    transition:
+      background-color var(--ink-motion-dialog),
+      border-color var(--ink-motion-dialog);
+  }
+
+  /* What slides. It is all border, which forced colours draw and a fill they do not. */
+  .ink-switch::before {
+    content: "";
+    position: absolute;
+    box-sizing: border-box;
+    inset-block-start: 2px;
+    /* From the start of the line, so it goes the other way in a right-to-left page. */
+    inset-inline-start: 2px;
+    width: 14px;
+    height: 14px;
+    border: 7px solid currentcolor;
+    border-radius: 50%;
+    transition: inset-inline-start var(--ink-motion-dialog);
+  }
+
+  /* A finger can hit it just outside its edges. */
+  .ink-switch::after {
+    content: "";
+    position: absolute;
+    inset: calc((100% - var(--ink-size-touch)) / 2) min(0px, (100% - var(--ink-size-touch)) / 2);
+  }
+
+  @media (hover: hover) {
+    .ink-switch:where(:hover:not(:disabled, [data-disabled])) {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-switch:is(:checked, [aria-checked="true"]) {
+    border-color: var(--ink-color-primary);
+    background: var(--ink-color-primary);
+    color: var(--ink-color-primary-foreground);
+  }
+
+  .ink-switch:is(:checked, [aria-checked="true"])::before {
+    inset-inline-start: calc(100% - 16px);
+  }
+
+  @media (hover: hover) {
+    .ink-switch:is(:checked, [aria-checked="true"]):where(:hover:not(:disabled, [data-disabled])) {
+      border-color: var(--ink-color-primary-hover);
+      background: var(--ink-color-primary-hover);
+    }
+  }
+
+  /* An error thickens the line, inwards. Focus draws another one round it, so both
+     show at once. */
+  .ink-switch[aria-invalid="true"] {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-switch:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* A broken line, and no fill, for the reason that the checkbox gives. */
+  .ink-switch:is(:disabled, [data-disabled]) {
+    border-color: var(--ink-color-input);
+    background: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    opacity: 1;
+    cursor: not-allowed;
+    mask:
+      linear-gradient(#000 0 0) center / calc(100% - 4px) calc(100% - 4px) no-repeat,
+      repeating-conic-gradient(from -4.5deg, #000 0 9deg, transparent 0 15deg);
+  }
+
+  /* Forced colours take the shadow away, and the colour of the line with it. */
+  @media (forced-colors: active) {
+    .ink-switch[aria-invalid="true"] {
+      border-width: var(--ink-border-focus);
+    }
+
+    /* In the middle of the room that is left. */
+    .ink-switch[aria-invalid="true"]::before {
+      margin-block-start: -1px;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Records in rows, and what each one holds in columns. A table wider than its
+     place scrolls inside it, so that the page itself never does. */
+  .ink-table-scroll {
+    box-sizing: border-box;
+    max-width: 100%;
+    margin: 0;
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-card);
+    /* Room under the last row, which the scroll would otherwise cut a finger's reach from. */
+    padding-block-end: var(--ink-space-1);
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .ink-table-scroll:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  .ink-table {
+    --ink-table-row: 56px;
+
+    box-sizing: border-box;
+    width: 100%;
+    margin: 0;
+    border-collapse: collapse;
+    color: var(--ink-color-card-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+  }
+
+  .ink-table[data-density="compact"] {
+    --ink-table-row: var(--ink-size-touch);
+  }
+
+  .ink-table > caption {
+    padding: var(--ink-space-3) var(--ink-space-4) 0;
+    color: var(--ink-color-card-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    text-align: start;
+  }
+
+  .ink-table :is(th, td) {
+    box-sizing: border-box;
+    /* A cell's height is the least its row takes. */
+    height: var(--ink-table-row);
+    padding: var(--ink-space-1) var(--ink-space-2);
+    border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+    text-align: start;
+    vertical-align: middle;
+    /* A column is never narrower than its longest word: a table too wide for its
+       place scrolls, rather than break its names a letter at a time. */
+    overflow-wrap: break-word;
+  }
+
+  .ink-table .ink-badge {
+    white-space: nowrap;
+  }
+
+  .ink-table :is(th, td):first-child {
+    padding-inline-start: var(--ink-space-4);
+  }
+
+  .ink-table :is(th, td):last-child {
+    padding-inline-end: var(--ink-space-4);
+  }
+
+  .ink-table thead th {
+    height: auto;
+    padding-block: var(--ink-space-3) var(--ink-space-2);
+    color: var(--ink-color-muted-foreground);
+    font: 600 13px/18px var(--ink-font-body);
+  }
+
+  .ink-table tbody th {
+    font-weight: 600;
+  }
+
+  .ink-table:is(:lang(ar), :lang(ur)) :is(th, td, caption) {
+    line-height: 24px;
+  }
+
+  .ink-table tbody tr:last-child > :is(th, td) {
+    border-block-end: 0;
+  }
+
+  /* Numbers, amounts and dates end on one line, and keep their own order in Arabic
+     and Urdu. Their figures are all one width, so that columns line up. */
+  .ink-table :is(th, td)[data-numeric] {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+    unicode-bidi: isolate;
+  }
+
+  /* A number is never broken; its heading may take two lines. */
+  .ink-table td[data-numeric] {
+    white-space: nowrap;
+  }
+
+  /* A cell that holds only a checkbox or an action is as narrow as it. */
+  .ink-table :is(th, td)[data-control] {
+    width: 1px;
+    white-space: nowrap;
+  }
+
+  /* A selected row says so with its checkbox; the colour is only a help. */
+  .ink-table tbody tr:has(> * > :is(.ink-checkbox:checked, .ink-checkbox[aria-checked="true"])) {
+    background: var(--ink-color-accent);
+    color: var(--ink-color-accent-foreground);
+  }
+
+  @media (forced-colors: active) {
+    .ink-table tbody tr:has(> * > :is(.ink-checkbox:checked, .ink-checkbox[aria-checked="true"])) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Parts of one thing, shown one at a time. Every tab stays on one line, which
+     scrolls in a place too narrow for them all. */
+  .ink-tabs {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+  }
+
+  /* Positioned, so that a tab's place is measured from here and not from the page. */
+  .ink-tab-list {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    gap: var(--ink-space-1);
+    max-width: 100%;
+    margin: 0 0 var(--ink-space-4);
+    padding: 0;
+    border: 0 solid var(--ink-color-border);
+    border-block-end-width: var(--ink-border-fine);
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .ink-tab {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ink-space-2);
+    min-width: var(--ink-size-touch);
+    /* A longer label takes another line, so that the next tab is never far away. */
+    max-width: min(100%, 220px);
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-2) var(--ink-space-3);
+    border: 0;
+    border-radius: var(--ink-space-2);
+    background: none;
+    color: var(--ink-color-muted-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: center;
+    text-decoration: none;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    appearance: none;
+    cursor: pointer;
+    transition: color var(--ink-motion-feedback);
+  }
+
+  @media (hover: hover) {
+    .ink-tab:hover {
+      color: var(--ink-color-foreground);
+    }
+  }
+
+  .ink-tab[aria-selected="true"] {
+    color: var(--ink-color-foreground);
+  }
+
+  /* A border, which forced colours still show. */
+  .ink-tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto var(--ink-space-3) 0;
+    border-block-end: 3px solid var(--ink-color-primary);
+  }
+
+  /* Inside its edge, since the list cuts off what is outside. */
+  .ink-tab:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: calc(-1 * var(--ink-border-focus));
+  }
+
+  .ink-tab-panel {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    border-radius: var(--ink-space-1);
+  }
+
+  .ink-tab-panel[hidden] {
+    display: none;
+  }
+
+  .ink-tab-panel:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* Without scripts the tabs are links, and every panel is there, under each other. */
+  .ink-tab-panel:not([role]) + .ink-tab-panel {
+    margin-block-start: var(--ink-space-6);
+  }
+
+  /* Where scripts run, but this one is not there yet, only the panel that it will show
+     is seen. Should it never come, each link still brings up its own. */
+  @media (scripting: enabled) {
+    .ink-tabs:has(> .ink-tab-panel:target) > .ink-tab-panel:not([role], :target),
+    .ink-tabs:not(:has(> .ink-tab-panel:target))
+      > .ink-tab-panel:not([role])
+      ~ .ink-tab-panel:not([role]) {
+      display: none;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A paragraph, or any other running text. */
+  .ink-text {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-wrap: pretty;
+    overflow-wrap: break-word;
+  }
+
+  .ink-text[data-size="small"] {
+    font-size: 13px;
+  }
+
+  .ink-text[data-size="large"] {
+    font-size: 16px;
+    line-height: 24px;
+  }
+
+  .ink-text[data-tone="muted"] {
+    color: var(--ink-color-muted-foreground);
+  }
+
+  /* Arabic letters reach further up and down than Latin ones. */
+  .ink-text:is(:lang(ar), :lang(ur)) {
+    line-height: 24px;
+  }
+
+  .ink-text[data-size="large"]:is(:lang(ar), :lang(ur)) {
+    line-height: 28px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* With rows="1" it is as tall as an input. */
+  .ink-textarea {
+    box-sizing: border-box;
+    display: block;
+    width: 100%;
+    min-width: 0;
+    min-height: var(--ink-size-default);
+    margin: 0;
+    padding: 7px var(--ink-space-3-5);
+    border: var(--ink-border-fine) solid var(--ink-color-input);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-card);
+    color: var(--ink-color-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    resize: vertical;
+    appearance: none;
+    transition: border-color var(--ink-motion-feedback);
+  }
+
+  .ink-textarea[data-size="compact"] {
+    min-height: var(--ink-size-compact);
+    padding-block: 5px;
+  }
+
+  .ink-textarea[data-size="comfortable"] {
+    min-height: var(--ink-size-comfortable);
+    padding-block: 11px;
+  }
+
+  .ink-textarea::placeholder {
+    color: var(--ink-color-muted-foreground);
+    opacity: 1;
+  }
+
+  @media (hover: hover) {
+    .ink-textarea:hover {
+      border-color: var(--ink-color-foreground);
+    }
+  }
+
+  /* Its text can still be selected and copied, so it stays as dark as any other. */
+  .ink-textarea[readonly] {
+    border-color: var(--ink-color-input);
+    background-color: var(--ink-color-muted);
+  }
+
+  .ink-textarea:disabled {
+    border-color: var(--ink-color-input);
+    background-color: var(--ink-color-muted);
+    color: var(--ink-color-muted-foreground);
+    /* Safari would make it fainter still. */
+    -webkit-text-fill-color: currentcolor;
+    opacity: 1;
+    cursor: not-allowed;
+  }
+
+  /* An error thickens the line, inwards. Focus draws another one round it, so both
+     show at once. */
+  .ink-textarea[aria-invalid="true"] {
+    border-color: var(--ink-color-error);
+    box-shadow: inset 0 0 0 var(--ink-border-fine) var(--ink-color-error);
+  }
+
+  .ink-textarea:focus {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  /* Safari on a phone zooms in on a field whose text is smaller than this. */
+  @media (pointer: coarse) {
+    .ink-textarea {
+      font-size: 16px;
+    }
+  }
+
+  /* Forced colours take the shadow away, and the colour of the line with it. */
+  @media (forced-colors: active) {
+    .ink-textarea[aria-invalid="true"] {
+      border-width: var(--ink-border-focus);
+    }
+
+    .ink-textarea:disabled {
+      border-color: GrayText;
+      color: GrayText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* Brief news in a corner of the screen, over the page. The toaster holds them, the
+     newest last, and lets the pointer through between them. On a phone it is clear of
+     the dock. A status has the same colours in every app, whatever its accent. */
+  .ink-toaster {
+    position: fixed;
+    z-index: 3;
+    inset-block-end: calc(var(--ink-space-4) + env(safe-area-inset-bottom, 0px));
+    inset-inline: var(--ink-space-3);
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--ink-space-2);
+    margin: 0;
+    padding: 0;
+    pointer-events: none;
+    /* Over an open dialog it is a popover, without a popover's own box. */
+    inset-block-start: auto;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    border: 0;
+    background: none;
+    color: inherit;
+  }
+
+  /* Above the dock, which is as high as its items and the room around them. The toaster
+     may be anywhere in the page. */
+  .ink-toaster:where(body:has(.ink-app-frame > .ink-dock) *) {
+    inset-block-end: calc(
+      2 * var(--ink-space-4) + 64px + var(--ink-space-2) + env(safe-area-inset-bottom, 0px)
+    );
+  }
+
+  @media (min-width: 768px) {
+    .ink-toaster,
+    .ink-toaster:where(body:has(.ink-app-frame > .ink-dock) *) {
+      inset-block-end: calc(var(--ink-space-6) + env(safe-area-inset-bottom, 0px));
+      inset-inline: auto var(--ink-space-6);
+      width: 380px;
+    }
+  }
+
+  .ink-toast {
+    box-sizing: border-box;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--ink-space-2);
+    min-width: 0;
+    margin: 0;
+    padding-block: var(--ink-space-2);
+    padding-inline: var(--ink-space-4) var(--ink-space-2);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-card);
+    background: var(--ink-color-popover);
+    box-shadow: var(--ink-shadow-floating);
+    color: var(--ink-color-popover-foreground);
+    font: 400 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    overflow-wrap: break-word;
+    pointer-events: auto;
+  }
+
+  /* In the middle of the first line, which is as high as the buttons beside it. */
+  .ink-toast > .ink-icon {
+    margin-block: 8px;
+    margin-inline-end: var(--ink-space-1);
+    color: var(--ink-color-information);
+  }
+
+  .ink-toast[data-status="success"] > .ink-icon {
+    color: var(--ink-color-success);
+  }
+
+  .ink-toast[data-status="warning"] > .ink-icon {
+    color: var(--ink-color-warning);
+  }
+
+  .ink-toast[data-status="error"] > .ink-icon {
+    color: var(--ink-color-error);
+  }
+
+  .ink-toast-body {
+    display: grid;
+    flex: 1;
+    gap: var(--ink-space-1);
+    min-width: 0;
+    padding-block: 6px;
+  }
+
+  .ink-toast-title,
+  .ink-toast-text {
+    margin: 0;
+  }
+
+  .ink-toast-title {
+    font-weight: 600;
+  }
+
+  .ink-toast-text {
+    color: var(--ink-color-muted-foreground);
+  }
+
+  .ink-toast-action,
+  .ink-toast-dismiss {
+    flex: none;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A short explanation over a control, a manual popover that the control names in
+     aria-describedby. Its script shows it on hover and keyboard focus. */
+
+  .ink-tooltip {
+    box-sizing: border-box;
+    position: fixed;
+    inset: 0 auto auto 0;
+    translate: var(--ink-anchor-x, 0) var(--ink-anchor-y, 0);
+    inline-size: max-content;
+    max-inline-size: min(100vw - 2 * var(--ink-space-2), 16rem);
+    max-block-size: calc(100dvh - 2 * var(--ink-space-2));
+    margin: 0;
+    padding: var(--ink-space-1) var(--ink-space-2);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: var(--ink-radius-input);
+    background: var(--ink-color-popover);
+    color: var(--ink-color-popover-foreground);
+    box-shadow: var(--ink-shadow-overlay);
+    font-family: var(--ink-font-body);
+    font-size: 13px;
+    line-height: 20px;
+    overflow: auto;
+    opacity: 0;
+    transition:
+      opacity var(--ink-motion-feedback),
+      overlay var(--ink-motion-feedback) allow-discrete,
+      display var(--ink-motion-feedback) allow-discrete;
+  }
+
+  .ink-tooltip:popover-open {
+    opacity: 1;
+  }
+
+  @starting-style {
+    .ink-tooltip:popover-open {
+      opacity: 0;
+    }
+  }
+
+  @media (forced-colors: active) {
+    .ink-tooltip {
+      border-color: CanvasText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* A bar of ink across the top of a page. The first part is at its start, and the
+     others are at its end. */
+  .ink-top-bar {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    width: 100%;
+    min-width: 0;
+    min-height: 56px;
+    margin: 0;
+    /* A phone's own parts, such as a notch, may be over the edges of the screen. */
+    padding-block: calc(var(--ink-space-1-5) + env(safe-area-inset-top, 0px)) var(--ink-space-1-5);
+    padding-inline: max(
+      var(--ink-space-4),
+      env(safe-area-inset-left, 0px),
+      env(safe-area-inset-right, 0px)
+    );
+    background: var(--ink-color-sidebar);
+    color: var(--ink-color-sidebar-accent-foreground);
+    color-scheme: dark;
+    font: 500 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    overflow-wrap: break-word;
+  }
+
+  :where(.ink-top-bar) > :where(:first-child) {
+    min-width: 0;
+    margin-inline-end: auto;
+  }
+
+  .ink-top-bar > .ink-app-name {
+    margin-inline-end: auto;
+    color: var(--ink-color-sidebar-accent-foreground);
+  }
+
+  /* A long name takes another line before a button beside it breaks a word. */
+  .ink-top-bar > .ink-button {
+    overflow-wrap: break-word;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  /* The app's name, its few sections and what else is at hand, on ink at the top of a
+     page. The sections have a line to themselves in a place of less than 640px. They
+     never scroll or fold away, so each is in sight with no script. */
+  .ink-top-navigation {
+    /* How wide what is in it gets, which lines it up with the content under it. */
+    --ink-top-navigation-width: 100%;
+
+    container-type: inline-size;
+    box-sizing: border-box;
+    display: grid;
+    /* The name has what it needs, as far as what is at the end leaves it room. */
+    grid-template-columns: fit-content(100%) minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0 var(--ink-space-4);
+    margin: 0;
+    /* 16px at the edges of a place of up to 640px, and 32px of a wider one. */
+    padding: var(--ink-space-2)
+      max(
+        clamp(var(--ink-space-4), (100% - 640px) * 999, var(--ink-space-8)),
+        (100% - var(--ink-top-navigation-width)) / 2
+      );
+    background: var(--ink-color-sidebar);
+    color: var(--ink-color-sidebar-accent-foreground);
+  }
+
+  /* Each part gives way to the others, down to its longest word. */
+  .ink-top-navigation > * {
+    min-width: 0;
+  }
+
+  .ink-top-navigation > nav {
+    box-sizing: border-box;
+    grid-area: 2 / 1 / auto / -1;
+    margin: 0;
+  }
+
+  .ink-top-navigation ul {
+    box-sizing: border-box;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--ink-space-1);
+    /* The words of the first one stand under the app's name. */
+    margin: 0 calc(-1 * var(--ink-space-3));
+    padding: 0;
+    list-style: none;
+  }
+
+  .ink-top-navigation li {
+    box-sizing: border-box;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .ink-top-navigation-link {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    min-width: var(--ink-size-touch);
+    min-height: var(--ink-size-touch);
+    margin: 0;
+    padding: var(--ink-space-2) var(--ink-space-3);
+    border-radius: var(--ink-space-2);
+    background: none;
+    color: var(--ink-color-sidebar-foreground);
+    font: 600 14px/20px var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+    transition:
+      background-color var(--ink-motion-feedback),
+      color var(--ink-motion-feedback);
+  }
+
+  @media (hover: hover) {
+    .ink-top-navigation-link:hover {
+      background: var(--ink-color-sidebar-accent);
+      color: var(--ink-color-sidebar-accent-foreground);
+    }
+  }
+
+  .ink-top-navigation-link[aria-current]:not([aria-current="false"]) {
+    color: var(--ink-color-sidebar-accent-foreground);
+  }
+
+  /* A border, which forced colours still show. */
+  .ink-top-navigation-link[aria-current]:not([aria-current="false"])::after {
+    content: "";
+    position: absolute;
+    inset: auto var(--ink-space-3) var(--ink-space-1);
+    border-block-end: 3px solid var(--ink-color-sidebar-primary);
+  }
+
+  .ink-top-navigation-link:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: calc(-1 * var(--ink-border-focus));
+  }
+
+  /* Its first line is as high as a finger needs, so that the name is hit above the
+     sections as well, also with nothing at the end. */
+  .ink-top-navigation > .ink-app-name {
+    min-height: var(--ink-size-touch);
+  }
+
+  .ink-top-navigation-end {
+    box-sizing: border-box;
+    display: flex;
+    grid-area: 1 / 3;
+    align-items: center;
+    gap: var(--ink-space-2);
+    min-height: var(--ink-size-touch);
+    margin: 0;
+  }
+
+  @container (width >= 640px) {
+    .ink-top-navigation > .ink-app-name {
+      max-width: 40cqi;
+    }
+
+    .ink-top-navigation > nav {
+      grid-area: 1 / 2;
+    }
+
+    .ink-top-navigation ul {
+      margin: 0;
+    }
+  }
+}

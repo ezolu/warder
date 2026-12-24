@@ -10,12 +10,12 @@ use axum::{
     http::{HeaderValue, Method, StatusCode, header},
     response::{IntoResponse, Response},
 };
-use sha2::{Digest, Sha256};
 use url::form_urlencoded;
 
 use super::{
     App, CONTENT_SECURITY_POLICY, FORM_TOKEN,
     access::{self, Routes},
+    assets::{Served, with_hash},
     failure::Failure,
     frames::{self, Section},
     organisation::Tabs,
@@ -30,7 +30,7 @@ use crate::{
         pages::{self, Frame, Page, Pages, Replying, Sites},
     },
     links::{Link, Links},
-    people::{Member, hex},
+    people::Member,
 };
 
 /// The most that another server may send to one of the Extension's addresses, in bytes.
@@ -57,17 +57,14 @@ pub struct Added {
 struct Asset {
     /// The last part of its address, with a hash of its content.
     name: String,
-    media_type: &'static str,
-    content: &'static str,
+    served: Served,
 }
 
 impl Asset {
-    fn new(stem: &str, extension: &str, media_type: &'static str, content: &'static str) -> Self {
-        let hash = hex(&Sha256::digest(content)[..8]);
+    fn new(stem: &str, extension: &str, content: &'static str) -> Self {
         Self {
-            name: format!("{stem}.{hash}.{extension}"),
-            media_type,
-            content,
+            name: format!("{}.{extension}", with_hash(stem, [content.as_bytes()])),
+            served: Served::new(extension, content.as_bytes()),
         }
     }
 }
@@ -105,7 +102,7 @@ impl Added {
         let form_action: Vec<_> = form_action.chain(sites.forms.iter().cloned()).collect();
         let icons = pages
             .icons
-            .map(|svg| Asset::new("extension-icons", "svg", "image/svg+xml", svg));
+            .map(|svg| Asset::new("extension-icons", "svg", svg));
         let own_icons = icons
             .as_ref()
             .map(|icons| links.of_installation(&format!("/assets/{}", icons.name)));
@@ -119,7 +116,7 @@ impl Added {
             pages: pages.pages,
             stylesheet: pages
                 .stylesheet
-                .map(|css| Asset::new("extension", "css", "text/css; charset=utf-8", css)),
+                .map(|css| Asset::new("extension", "css", css)),
             icons,
             sites: sites.forms,
             policy: HeaderValue::try_from(policy).expect("checked sites are plain ASCII"),
@@ -129,11 +126,11 @@ impl Added {
         }
     }
 
-    /// The media type and content of the file that is served as `name`, if it is one of the Extension's.
-    pub fn asset(&self, name: &str) -> Option<(&'static str, &'static str)> {
+    /// The file that is served as `name`, if it is one of the Extension's.
+    pub fn asset(&self, name: &str) -> Option<&Served> {
         let assets = [&self.stylesheet, &self.icons].into_iter().flatten();
         let mut assets = assets.filter(|asset| asset.name == name);
-        assets.next().map(|asset| (asset.media_type, asset.content))
+        assets.next().map(|asset| &asset.served)
     }
 
     fn link(app: &App, asset: Option<&Asset>) -> Option<Link> {

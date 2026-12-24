@@ -433,7 +433,7 @@ pub const STYLESHEET: &str = ".plan { font-weight: 600; }\n";
 
 /// Its icons.
 pub const ICONS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg">
-<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l4-2 4 2 4-2 4 2V2"/></symbol>
+<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l4-2 4 2 4-2 4 2V2z"/></symbol>
 </svg>
 "#;
 
@@ -952,24 +952,28 @@ fn state(project: &Project) -> &'static str {
 #[derive(Template)]
 #[template(
     ext = "html",
-    source = r#"<h1>Welcome</h1>
-<p>Hello, {{ user.name }}.</p>
+    source = r#"<div class="ink-stack" data-gap="6">
+<h1 class="ink-heading">Welcome</h1>
+<p class="ink-text">Hello, {{ user.name }}.</p>
 {%- if let Some(problem) = problem %}
-<p class="banner" data-variant="danger">{{ problem }}</p>
+<div class="ink-alert" role="alert" data-status="error">{{ request.icon("circle-x") }}<div class="ink-alert-body"><div class="ink-alert-text">{{ problem }}</div></div></div>
 {%- endif %}
 {%- for invitation in invitations %}
-<form method="post" action="{{ request.of_installation(&format!("/welcome/invitations/{}", invitation.id)) }}">
+<form class="ink-stack" data-align="start" method="post" action="{{ request.of_installation(&format!("/welcome/invitations/{}", invitation.id)) }}">
 {{ request.form_token() }}
-<p>{{ invitation.inviter }} invited you to {{ invitation.organisation.name }} as {{ invitation.role.name() }}.</p>
-<button type="submit">Join {{ invitation.organisation.name }}</button>
+<p class="ink-text">{{ invitation.inviter }} invited you to {{ invitation.organisation.name }} as {{ invitation.role.name() }}.</p>
+<button class="ink-button" type="submit">Join {{ invitation.organisation.name }}</button>
 </form>
 {%- endfor %}
-<form method="post" action="{{ request.of_installation("/welcome/organisations") }}">
+<form class="ink-stack" data-align="start" method="post" action="{{ request.of_installation("/welcome/organisations") }}">
 {{ request.form_token() }}
-<label for="name">Name of the Organisation</label>
-<input id="name" name="name" value="">
-<button type="submit">Create Organisation</button>
-</form>"#
+<div class="ink-field">
+<label class="ink-field-label" for="name">Name of the Organisation</label>
+<input class="ink-input" id="name" name="name" value="">
+</div>
+<button class="ink-button" type="submit">Create Organisation</button>
+</form>
+</div>"#
 )]
 struct Welcome<'a> {
     request: &'a Request,
@@ -981,11 +985,13 @@ struct Welcome<'a> {
 #[derive(Template)]
 #[template(
     ext = "html",
-    source = r#"<form method="post" action="{{ request.of_installation("/sign-up") }}">
+    source = r#"<form class="ink-stack" method="post" action="{{ request.of_installation("/sign-up") }}">
 {{ request.form_token() }}
-<label for="email">Email</label>
-<input id="email" name="email" type="email" value="">
-<button type="submit">Email me a link</button>
+<div class="ink-field">
+<label class="ink-field-label" for="email">Email</label>
+<input class="ink-input" id="email" name="email" type="email" value="">
+</div>
+<button class="ink-button" type="submit">Email me a link</button>
 </form>"#
 )]
 struct SignUp<'a> {
@@ -996,18 +1002,24 @@ struct SignUp<'a> {
 #[template(
     ext = "html",
     source = r#"{%- if let Some(problem) = problem %}
-<p class="banner" data-variant="danger">{{ problem }}</p>
+<div class="ink-alert" role="alert" data-status="error">{{ request.icon("circle-x") }}<div class="ink-alert-body"><div class="ink-alert-text">{{ problem }}</div></div></div>
 {%- endif %}
-<form method="post" action="{{ request.of_installation(&format!("/sign-up/{}", self.token)) }}">
+<form class="ink-stack" method="post" action="{{ request.of_installation(&format!("/sign-up/{}", self.token)) }}">
 {{ request.form_token() }}
-<p>You sign in with {{ email }}.</p>
-<label for="name">Your name</label>
-<input id="name" name="name" value="">
-<label for="password">Password</label>
-<input id="password" name="password" type="password" value="">
-<label for="organisation">Name of the Organisation</label>
-<input id="organisation" name="organisation" value="">
-<button type="submit">Create Organisation</button>
+<p class="ink-text">You sign in with {{ email }}.</p>
+<div class="ink-field">
+<label class="ink-field-label" for="name">Your name</label>
+<input class="ink-input" id="name" name="name" value="">
+</div>
+<div class="ink-field">
+<label class="ink-field-label" for="password">Password</label>
+<input class="ink-input" id="password" name="password" type="password" value="">
+</div>
+<div class="ink-field">
+<label class="ink-field-label" for="organisation">Name of the Organisation</label>
+<input class="ink-input" id="organisation" name="organisation" value="">
+</div>
+<button class="ink-button" type="submit">Create Organisation</button>
 </form>"#
 )]
 struct SignUpForm<'a> {
@@ -1020,38 +1032,52 @@ struct SignUpForm<'a> {
 #[derive(Template)]
 #[template(
     ext = "html",
-    source = r#"<h1>People</h1>
-<p>Found for “{{ asked }}”, by name, email address or id.</p>
-<h2>Organisations</h2>
+    source = r#"<div class="ink-stack" data-gap="6">
+<h1 class="ink-heading">People</h1>
+<p class="ink-text">Found for “{{ asked }}”, by name, email address or id.</p>
+<h2 class="ink-heading">Organisations</h2>
+<div class="settings">
 {%- for shown in organisations %}
-<section class="organisation">
-<h3>{{ shown.organisation.name }}</h3>
-<p>Id {{ shown.organisation.id }}, at /o/{{ shown.organisation.public_id }}{% if shown.organisation.is_closed %}, closed{% endif %}.</p>
-<p>Owners:{% for owner in shown.owners %} {{ owner.email }}{% endfor %}</p>
-<ul>
+<section>
+<div>
+<h3 class="ink-heading">{{ shown.organisation.name }}</h3>
+<p class="ink-text">Id {{ shown.organisation.id }}, at /o/{{ shown.organisation.public_id }}{% if shown.organisation.is_closed %}, closed{% endif %}.</p>
+</div>
+<div class="ink-stack">
+<p class="ink-text">Owners:{% for owner in shown.owners %} {{ owner.email }}{% endfor %}</p>
+<ul class="ink-list" role="list">
 {%- for (project, events) in shown.projects %}
-<li>{{ project.id }} {{ project.name }} ({{ self::state(project) }}): {{ events }} Events this hour</li>
+<li class="ink-list-item">{{ project.id }} {{ project.name }} ({{ self::state(project) }}): {{ events }} Events this hour</li>
 {%- endfor %}
 </ul>
+</div>
 </section>
 {%- endfor %}
-<h2>Users</h2>
+</div>
+<h2 class="ink-heading">Users</h2>
+<div class="settings">
 {%- for shown in users %}
-<section class="user">
-<h3>{{ shown.user.name }}</h3>
-<p>{{ shown.user.email }}, id {{ shown.user.id }}.</p>
-<p>Organisations:{% for membership in shown.memberships %} {{ membership.organisation.name }} as {{ membership.role.name() }}{% endfor %}</p>
+<section>
+<div>
+<h3 class="ink-heading">{{ shown.user.name }}</h3>
+<p class="ink-text">{{ shown.user.email }}, id {{ shown.user.id }}.</p>
+</div>
+<div class="ink-stack">
+<p class="ink-text">Organisations:{% for membership in shown.memberships %} {{ membership.organisation.name }} as {{ membership.role.name() }}{% endfor %}</p>
 {%- if let Some(two_factor) = shown.two_factor %}
-<p>Uses 2FA since {{ two_factor.since }}{% if let Some(at) = two_factor.signed_in_at %}, last signed in with it at {{ at }}{% else %}, not signed in with it yet{% endif %}.</p>
-<form method="post" action="{{ request.of_installation(&format!("/installation/people/{}/two-factor", shown.user.id)) }}">
+<p class="ink-text">Uses 2FA since {{ two_factor.since }}{% if let Some(at) = two_factor.signed_in_at %}, last signed in with it at {{ at }}{% else %}, not signed in with it yet{% endif %}.</p>
+<form class="ink-stack" data-align="start" method="post" action="{{ request.of_installation(&format!("/installation/people/{}/two-factor", shown.user.id)) }}">
 {{ request.form_token() }}
-<button type="submit">Turn off 2FA of {{ shown.user.email }}</button>
+<button class="ink-button" type="submit">Turn off 2FA of {{ shown.user.email }}</button>
 </form>
 {%- else %}
-<p>Does not use 2FA.</p>
+<p class="ink-text">Does not use 2FA.</p>
 {%- endif %}
+</div>
 </section>
-{%- endfor %}"#
+{%- endfor %}
+</div>
+</div>"#
 )]
 struct People<'a> {
     request: &'a Request,
@@ -1068,10 +1094,10 @@ fn billing(request: &Request, chosen: Option<&str>, status: u16) -> Reply {
 #[derive(Template)]
 #[template(
     ext = "html",
-    source = r#"<p>{% if let Some(user) = request.user() %}Signed in as {{ user.name }}.{% else %}Not signed in.{% endif %}</p>
-<ul><li class="plan">Small</li><li class="plan">Large</li></ul>
+    source = r#"<p class="ink-text">{% if let Some(user) = request.user() %}Signed in as {{ user.name }}.{% else %}Not signed in.{% endif %}</p>
+<ul class="ink-list" role="list"><li class="ink-list-item plan">Small</li><li class="ink-list-item plan">Large</li></ul>
 {%- if may_bill %}
-<a href="{{ request.in_organisation("/billing") }}">Billing</a>
+<a class="ink-link" data-standalone href="{{ request.in_organisation("/billing") }}">Billing</a>
 {%- endif %}"#
 )]
 struct Plans<'a> {
@@ -1081,13 +1107,17 @@ struct Plans<'a> {
 }
 
 #[derive(Template)]
-#[template(ext = "html", source = "<p>{{ text }}</p>")]
+#[template(ext = "html", source = r#"<p class="ink-text">{{ text }}</p>"#)]
 struct Text<'a> {
     text: &'a str,
 }
 
 #[derive(Template)]
-#[template(ext = "html", source = "<h1>{{ title }}</h1>\n<p>{{ text }}</p>")]
+#[template(
+    ext = "html",
+    source = r#"<h1 class="ink-heading">{{ title }}</h1>
+<p class="ink-text">{{ text }}</p>"#
+)]
 struct Heading<'a> {
     title: &'a str,
     text: &'a str,
@@ -1096,22 +1126,26 @@ struct Heading<'a> {
 #[derive(Template)]
 #[template(
     ext = "html",
-    source = r#"<h1>{{ request.own_icon("receipt") }}Billing</h1>
+    source = r#"<div class="ink-stack" data-gap="6">
+<h1 class="ink-heading">{{ request.own_icon("receipt") }} Billing</h1>
 {{ request.tabs() }}
 {%- if let Some(chosen) = chosen %}
-<p class="banner" data-variant="success">You chose the {{ chosen }} plan.</p>
+<div class="ink-alert" role="status" data-status="success">{{ request.icon("circle-check") }}<div class="ink-alert-body"><div class="ink-alert-text">You chose the {{ chosen }} plan.</div></div></div>
 {%- endif %}
-<form method="post" action="{{ request.in_organisation("/billing") }}">
+<form class="ink-stack" data-align="start" method="post" action="{{ request.in_organisation("/billing") }}">
 {{ request.form_token() }}
-<label for="plan">Plan</label>
-<input id="plan" name="plan" value="">
-<button type="submit">Choose plan</button>
+<div class="ink-field">
+<label class="ink-field-label" for="plan">Plan</label>
+<input class="ink-input" id="plan" name="plan" value="">
+</div>
+<button class="ink-button" type="submit">Choose plan</button>
 </form>
-<form method="post" action="{{ request.in_organisation("/billing/pay") }}">
+<form class="ink-stack" data-align="start" method="post" action="{{ request.in_organisation("/billing/pay") }}">
 {{ request.form_token() }}
-<button type="submit">{{ request.icon("chevron-right") }}Pay</button>
+<button class="ink-button" type="submit">{{ request.icon("chevron-right") }}Pay</button>
 </form>
-<p><a href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a></p>"#
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ request.in_organisation("/billing/1") }}">Invoice 1</a></p>
+</div>"#
 )]
 struct Billing<'a> {
     request: &'a Request,

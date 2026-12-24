@@ -12,7 +12,7 @@ use crate::support::{
     server::TestServer,
 };
 
-const POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
+const POLICY: &str = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; form-action 'self'; \
     frame-ancestors 'none'; base-uri 'none'";
 
 /// The policy on the Extension's own pages, whose forms may lead to [`PAY_SITE`].
@@ -66,11 +66,10 @@ async fn the_core_puts_its_frame_around_what_an_extension_draws_and_serves_its_f
 
     // Its stylesheet comes after the core's, on its own pages only.
     let own = stylesheets(&billing);
-    assert_eq!(own.len(), 2, "{own:?}");
-    assert_eq!(own[0], stylesheets(&dashboard)[0]);
+    let (last, cores) = own.split_last().unwrap();
+    assert_eq!(cores, stylesheets(&dashboard));
     assert_eq!(stylesheets(&plans), own);
-    assert_eq!(stylesheets(&dashboard).len(), 1);
-    let file = get(&server, &own[1]).await;
+    let file = get(&server, last).await;
     assert_eq!(file.headers()["content-type"], "text/css; charset=utf-8");
     assert_eq!(
         file.headers()["cache-control"],

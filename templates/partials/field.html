@@ -1,6 +1,7 @@
-<div class="field">
-<label for="{{ id }}">{{ label }}</label>
-<input id="{{ id }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
+<div class="ink-field">
+<label class="ink-field-label" for="{{ id }}">{{ label }}</label>
+<input class="ink-input" id="{{ id }}" name="{{ name }}" type="{{ kind }}" autocomplete="{{ autocomplete }}" value="{{ value }}"
+{%- if is_comfortable %} data-size="comfortable"{% endif %}
 {%- if let Some(shown) = when_empty %} placeholder="{{ shown }}"{% else %} required{% endif %}
 {%- if !offers.is_empty() %} list="{{ id }}-offers"{% endif %}
 {%- if is_fixed %} readonly{% endif %}
@@ -16,8 +17,8 @@
 </datalist>
 {%- endif %}
 {%- if let Some(problem) = problem %}
-<p class="field-error" id="{{ id }}-note">{{ problem }}</p>
+<p class="ink-field-error" id="{{ id }}-note" role="alert">{{ problem }}</p>
 {%- else if !help.is_empty() %}
-<p class="help" id="{{ id }}-note">{{ help }}</p>
+<p class="ink-field-help" id="{{ id }}-note">{{ help }}</p>
 {%- endif %}
 </div>

@@ -54,7 +54,7 @@ pub struct FilledText {
 
 #[derive(Debug)]
 pub struct FilledBanner {
-    pub tone: &'static str,
+    pub tone: Tone,
     pub text: String,
     pub link: Option<Drawn>,
 }
@@ -211,7 +211,7 @@ impl Checking<'_> {
                 None => None,
             };
             Some(FilledBanner {
-                tone: Tone::name(banner.tone),
+                tone: banner.tone,
                 text,
                 link,
             })

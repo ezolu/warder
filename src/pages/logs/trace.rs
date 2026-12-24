@@ -15,7 +15,7 @@ use crate::{
     pages::{App, access::Staying, failure::Failure, projects::OpenProject, visit::Visit},
     people::Member,
     projects::Project,
-    storage::Day,
+    storage::{self, Day},
 };
 
 /// What the page of a Log shows of its trace.
@@ -86,8 +86,8 @@ struct Drawn<'a> {
     moment: Timestamp,
     /// The search for all Logs of the trace.
     asked: &'a Asked,
-    /// `None` if nothing could be read.
-    around: Option<&'a Around>,
+    /// What was read, or `None` if they may not see it any more.
+    around: Option<Result<Around, storage::Error>>,
 }
 
 /// What the template uses.
@@ -119,6 +119,7 @@ impl Drawn<'_> {
         let logs = self
             .around
             .iter()
+            .flatten()
             .flat_map(|it| it.after.iter().chain(&it.before));
         logs.into_iter().any(|log| log.position.day != day)
     }
@@ -163,19 +164,19 @@ impl Beside {
         };
         // They may have lost access while it was read.
         let around = match around {
-            Some(around) if self.staying.is_allowed().await => around,
-            _ => {
-                return "\n<p class=\"help\">Open this page again to see them.</p>".to_owned();
-            }
+            Some(around) if self.staying.is_allowed().await => Some(around),
+            _ => None,
         };
-        let around = around.inspect_err(|error| tracing::error!(%error, "Logs cannot be read"));
+        if let Some(Err(error)) = &around {
+            tracing::error!(%error, "Logs cannot be read");
+        }
         let drawn = Drawn {
             links: &self.app.links,
             member: &self.member,
             projects: &self.projects,
             moment: self.moment,
             asked: &Asked::of_trace(&self.trace, self.moment),
-            around: around.as_ref().ok(),
+            around,
         };
         drawn.render().unwrap_or_else(|error| {
             tracing::error!(%error, "Logs cannot be drawn");
