@@ -371,7 +371,7 @@ impl Hours {
     }
 
     /// The same in words.
-    fn described(&self) -> String {
+    pub(super) fn described(&self) -> String {
         let counts = self.counts();
         let all = counts.iter().sum::<i64>();
         let most = most(&counts);

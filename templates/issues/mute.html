@@ -1,8 +1,8 @@
 {#- What the forms for one Issue and for many both have. -#}
 {%- macro within(id, chosen) %}
-<div class="field">
-<label for="{{ id }}">Arrive within</label>
-<select id="{{ id }}" name="within">
+<div class="ink-field">
+<label class="ink-field-label" for="{{ id }}">Arrive within</label>
+<select class="ink-select" id="{{ id }}" name="within">
 {%- for seconds in WINDOWS %}
 <option value="{{ seconds }}"{% if seconds == chosen %} selected{% endif %}>{{ self::span(seconds) }}</option>
 {%- endfor %}

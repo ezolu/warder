@@ -257,6 +257,14 @@ impl Actions {
         })
     }
 
+    /// Whether there is nothing to say or to do.
+    pub(super) fn is_empty(&self) -> bool {
+        !self.is_stale
+            && self.releases.is_none()
+            && self.labels.is_empty()
+            && self.outlook().is_none()
+    }
+
     fn offers(&self, action: Action) -> bool {
         let is_possible = self.job.is_none() || !action.is_about_release();
         is_possible && self.status.is_changed_by(action)

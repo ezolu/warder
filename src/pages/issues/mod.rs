@@ -321,6 +321,16 @@ impl Issue {
             (count, Some(_)) => format!("{count} failures"),
         }
     }
+
+    /// What its small chart shows, in words.
+    fn hours_described(&self) -> String {
+        let what = match self.job {
+            Some(_) => "Failures",
+            None => "Events",
+        };
+        let (last, hours) = (date(&self.last_seen_at), self.hours.described());
+        format!("{what} in each of 24 hours, up to {last}: {hours}")
+    }
 }
 
 pub async fn issue(
