@@ -9,5 +9,9 @@
 </form>
 <p class="help"><a href="{{ other_way }}">{% if with == RECOVERY %}Use the app instead{% else %}Use a recovery code{% endif %}</a></p>
 {%- if with == RECOVERY %}
+{%- if visit.area == Area::One %}
 <p class="help">No codes left? Ask an Owner or Admin to turn off your 2FA, or the person who runs this server. There, <code>warder recover you@example.com</code> prints a link that turns it off.</p>
+{%- else %}
+<p class="help">No codes left? Ask an Owner or Admin to turn off your 2FA. If they cannot, ask whoever runs Warder.</p>
+{%- endif %}
 {%- endif %}
