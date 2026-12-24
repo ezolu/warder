@@ -140,8 +140,7 @@ async fn whatever_the_tags_are_their_breakdown_stays_small() {
 
     let issue = browser.open(ISSUE).await;
     issue.shows("Only the first 100 Tags of an Issue are counted.");
-    let tags = issue.html.split_once("<aside").unwrap().1;
-    assert_eq!(tags.matches("<h3").count(), 100);
+    assert_eq!(issue.counted().len(), 100);
     // Those that begin the same are one, and no search can ask for it.
     assert_eq!(issue.counts("long"), [format!("{long}… 40 · 100%")]);
     assert_eq!(issue.count_links("long").len(), 0);
@@ -153,12 +152,6 @@ async fn whatever_the_tags_are_their_breakdown_stays_small() {
     let found = browser.open(&issue.count_links("same 44")[0]).await;
     assert_eq!(titles(&found), ["It broke"]);
     assert!(issue.html.len() < 1_000_000, "{}", issue.html.len());
-}
-
-/// The title of the Issue that is previewed, if there is one.
-fn previewed(page: &Page) -> Option<String> {
-    let (_, preview) = page.html.split_once("<h2 id=\"preview-title\">")?;
-    Some(preview.split('<').next().unwrap().to_owned())
 }
 
 #[tokio::test]
@@ -180,44 +173,36 @@ async fn an_issue_opens_beside_the_list_which_keeps_its_place_and_search() {
     for list in ["/issues", "/projects/1/issues"] {
         let first = format!("{list}?q=card&state=all&environment=production");
         let first = browser.open(&first).await;
-        assert_eq!(previewed(&first), None);
+        assert_eq!(first.previewed(), None);
         let second = browser.open(&first.link("Older Issues").unwrap()).await;
         let chosen = &second.issues()[7];
         assert_eq!(chosen.title, "Card 57");
 
         let page = browser.open(&chosen.link).await;
-        assert_eq!(previewed(&page).unwrap(), "Card 57");
+        assert_eq!(page.previewed().unwrap(), "Card 57");
         assert_eq!(titles(&page), titles(&second));
         assert_eq!(page.field("q").attributes["value"], "card");
         assert_eq!(page.field("environment").attributes["value"], "production");
         // Only its row is marked, and the address leads to that.
         let id = chosen.link.split_once('#').unwrap().1;
-        let marked = page.tags().into_iter().filter(|tag| {
-            let is_row = tag
-                .attributes
-                .get("id")
-                .is_some_and(|it| it.starts_with("issue-"));
-            is_row && tag.attributes.contains_key("aria-current")
-        });
-        let marked: Vec<_> = marked.map(|tag| tag.attributes["id"].clone()).collect();
-        assert_eq!(marked, [id]);
+        assert_eq!(page.chosen_issues(), [id]);
 
         // From there, to the next one and back to the list.
         let next = browser.open(&page.issues()[8].link).await;
-        assert_eq!(previewed(&next).unwrap(), "Card 58");
+        assert_eq!(next.previewed().unwrap(), "Card 58");
         assert_eq!(titles(&next), titles(&second));
         let closed = next.link("Close preview").unwrap();
         assert!(closed.ends_with(&next.issues()[8].link.split_once('#').unwrap().1));
         let closed = browser.open(&closed).await;
-        assert_eq!(previewed(&closed), None);
+        assert_eq!(closed.previewed(), None);
         assert_eq!(titles(&closed), titles(&second));
         // Another list starts without one.
         for other in ["Older Issues", "Latest Issues", "Open"] {
             let other = browser.open(&page.link(other).unwrap()).await;
-            assert_eq!(previewed(&other), None, "{}", other.address);
+            assert_eq!(other.previewed(), None, "{}", other.address);
         }
         let searched = browser.submit(&page, "Search", &[("q", "card")]).await;
-        assert_eq!(previewed(&searched), None);
+        assert_eq!(searched.previewed(), None);
     }
     // It is one of the Project that the list is of.
     for wrong in [
@@ -264,13 +249,14 @@ async fn a_preview_shows_what_is_needed_to_decide_and_leads_to_the_rest() {
 
     let page = browser.open("/issues?preview=1").await;
     assert_eq!(
-        previewed(&page).unwrap(),
-        "ValueError: no price for &#60;b&#62;tea&#60;/b&#62;"
+        page.previewed().unwrap(),
+        "ValueError: no price for <b>tea</b>"
     );
-    let (_, preview) = page.html.split_once("<aside").unwrap();
-    assert!(preview.contains("<b>2 Events</b> · Shop &#60;1&#62; · Open"));
-    assert!(preview.contains("First seen 31 Dec 2029, 22:30 UTC"));
-    assert!(preview.contains("Last seen 31 Dec 2029, 23:55 UTC"));
+    let preview = page.preview().unwrap();
+    assert_eq!(preview.issue_events().unwrap(), "2 Events");
+    preview.shows_words("2 Events · Shop <1> · Open");
+    preview.shows("First seen 31 Dec 2029, 22:30 UTC");
+    preview.shows("Last seen 31 Dec 2029, 23:55 UTC");
     assert_eq!(
         page.section("Latest Event").unwrap(),
         "Happened 31 Dec 2029, 23:55 UTC Release shop@2 Environment staging"
@@ -283,7 +269,7 @@ async fn a_preview_shows_what_is_needed_to_decide_and_leads_to_the_rest() {
         step_5 shop/cart.py:5 step_4 shop/cart.py:4 3 more frames are on the page of the Issue."
     );
     assert_eq!(page.link("Open Issue").unwrap(), ISSUE);
-    browser.open(ISSUE).await.shows(">Payload as JSON</a>");
+    browser.open(ISSUE).await.shows_link("Payload as JSON");
 
     let page = browser.open("/projects/1/issues?preview=2").await;
     assert_eq!(page.section("Message").unwrap(), "Only said");
@@ -291,6 +277,6 @@ async fn a_preview_shows_what_is_needed_to_decide_and_leads_to_the_rest() {
     let file = format!("events/p1/2030-01-01/{}.json.gz", event_id(3));
     std::fs::remove_file(server.data_dir().join(file)).unwrap();
     let page = browser.open("/projects/1/issues?preview=2").await;
-    assert_eq!(previewed(&page).unwrap(), "Only said");
+    assert_eq!(page.previewed().unwrap(), "Only said");
     page.shows("cannot be read.");
 }

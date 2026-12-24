@@ -8,7 +8,9 @@ use serde_json::json;
 use crate::support::{
     browser::{Browser, Page},
     people::{PASSWORD, set_up},
-    sdk::{Answer, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
+    sdk::{
+        Answer, Sdk, answer, create_project, envelope, event_id, open_until, open_until_it_shows,
+    },
     server::TestServer,
     soon,
 };
@@ -152,9 +154,7 @@ const REFUSED: &str = "Refused in the last 24 hours:";
 /// The line about what was refused, as a person reads it, if the page has one.
 fn refused(page: &Page) -> Option<String> {
     assert_eq!(page.status, 200);
-    let (_, line) = page.html.split_once(REFUSED)?;
-    let line = line.split_once("</p>").unwrap().0.replace("</b>", "");
-    Some(line.trim().to_owned())
+    page.refused()
 }
 
 /// Waits until the server sleeps before it saves what it counted, and lets that time pass.
@@ -291,14 +291,7 @@ async fn members_learn_of_events_and_logs_that_were_too_large_or_could_not_be_sa
 
 /// What the settings say the SDKs dropped, each with why.
 fn dropped(settings: &Page) -> Vec<(String, String)> {
-    let (_, section) = settings.html.split_once("id=\"dropped\"").unwrap();
-    let section = section.split_once("</section>").unwrap().0;
-    let rows = section.split("<dt>").skip(1).map(|row| {
-        let (amount, rest) = row.split_once("</dt><dd>").unwrap();
-        let why = rest.split_once("</dd>").unwrap().0;
-        (amount.to_owned(), why.to_owned())
-    });
-    rows.collect()
+    settings.facts_below("Dropped by the SDKs")
 }
 
 /// An envelope with a report of what an SDK dropped: how much, of what, and why.
@@ -440,7 +433,7 @@ async fn a_report_that_makes_no_sense_costs_nothing_else() {
     assert_eq!(server.clock.deadlines(), []);
 
     // However much an SDK claims, what others count can still be saved and shown.
-    for shown in ["<dt>3 Events", "<dt>6 Events", "<dt>9 Events"] {
+    for shown in ["3 Events", "6 Events", "9 Events"] {
         for _ in 0..3 {
             let claims = [
                 (i64::MAX, "error", "sample_rate"),
@@ -449,7 +442,10 @@ async fn a_report_that_makes_no_sense_costs_nothing_else() {
             assert_eq!(sdk.send(report(&claims)).await.status, 200);
         }
         let_it_save(&server).await;
-        open_until_it_shows(&mut browser, "/projects/1/settings", shown).await;
+        open_until(&mut browser, "/projects/1/settings", shown, |page| {
+            dropped(page).iter().any(|(amount, _)| amount == shown)
+        })
+        .await;
         server.clock.advance(Duration::from_secs(24 * 60 * 60));
     }
     let settings = browser.open("/projects/1/settings").await;

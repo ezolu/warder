@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use crate::support::{
     browser::Browser,
     people::set_up,
-    sdk::{Sdk, create_project, open_until_it_shows},
+    sdk::{Sdk, create_project, open_until_listed},
     server::TestServer,
 };
 
@@ -41,7 +41,7 @@ async fn check(cases: &[Case]) {
         sdk.check_in(&start).await;
         let page = "/projects/1/cron-monitors/1";
         let list = "/projects/1/cron-monitors";
-        open_until_it_shows(&mut browser, list, "<b>backup</b>").await;
+        open_until_listed(&mut browser, list, "backup").await;
         let page = browser.open(page).await;
         let (_, next) = page.html.split_once("Next run expected ").unwrap();
         // Two dates in the text of a case: the one it starts at, and this.

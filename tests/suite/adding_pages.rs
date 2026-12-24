@@ -45,21 +45,22 @@ async fn the_core_puts_its_frame_around_what_an_extension_draws_and_serves_its_f
     let server = TestServer::start_with_extension(TestExtension::new()).await;
     let mut visitor = Browser::new(&server);
     let plans = visitor.open("/plans").await;
-    plans.shows("<h1>Plans</h1>");
+    plans.shows_heading("Plans");
     plans.shows("Choose how long Warder keeps what it is sent.");
     plans.shows("Not signed in.");
-    plans.shows("class=\"split\"");
-    plans.shows("<title>Plans · Warder</title>");
+    assert!(plans.is_for_visitors());
+    assert_eq!(plans.title().unwrap(), "Plans · Warder");
 
     let (mut amira, dashboard) = set_up(&server).await;
     let billing = amira.open("/billing").await;
-    billing.shows("Billing</h1>");
-    billing.shows("class=\"app-rail\"");
-    billing.shows("<title>Billing · Warder</title>");
+    billing.shows_heading("Billing");
+    assert!(billing.has_menu());
+    assert_eq!(billing.title().unwrap(), "Billing · Warder");
     assert!(billing.link_in_rail("All Projects").is_some());
     // Its own icon, and one of the core's.
-    billing.shows("#receipt\"/>");
-    billing.shows("#chevron-right\"/>");
+    for icon in ["receipt", "chevron-right"] {
+        assert!(billing.has_icon(icon), "{icon}");
+    }
     let plans = amira.open("/plans").await;
     plans.shows("Signed in as Amira Khan.");
 
@@ -98,7 +99,7 @@ async fn the_core_puts_its_frame_around_what_an_extension_draws_and_serves_its_f
         .submit(&billing, "Choose plan", &[("plan", "huge")])
         .await;
     assert_eq!(wrong.status, 422);
-    assert!(wrong.html.contains("class=\"app-rail\""));
+    assert!(wrong.has_menu());
     amira.open("/billing/1").await.shows("Nothing to pay.");
     let unknown = amira.open("/billing/2").await;
     assert_eq!(unknown.status, 404);

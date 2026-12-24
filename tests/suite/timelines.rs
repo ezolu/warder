@@ -4,9 +4,9 @@
 use serde_json::{Value, json};
 
 use crate::support::{
-    browser::Page,
-    jobs::{End, Job, LIST, badge, check_in, crontab, runs},
-    sdk::{event_id, open_until_it_shows},
+    browser::{Lane, ListedMonitor, Page},
+    jobs::{End, Job, LIST, check_in, crontab, runs},
+    sdk::{event_id, open_until_it_shows, open_until_marked},
 };
 
 const MINUTE: u64 = 60;
@@ -25,68 +25,21 @@ fn id(number: usize) -> Value {
     json!({ "check_in_id": event_id(number) })
 }
 
-/// What the list says about one Environment.
-#[derive(Debug)]
-struct Lane {
-    /// All of its text.
-    text: String,
-    /// The timeline in words, if there is one.
-    described: Option<String>,
-    /// What is drawn there: the name of each element with its class, from the left.
-    marks: Vec<String>,
+/// The Cron Monitor `slug` in a list.
+#[track_caller]
+fn row(list: &Page, slug: &str) -> ListedMonitor {
+    let mut rows = list.cron_monitors().into_iter();
+    let row = rows.find(|it| it.name == slug);
+    row.unwrap_or_else(|| panic!("no {slug} in {list}"))
 }
 
-fn text(html: &str) -> String {
-    let html = format!(">{html}");
-    let texts = html.split('<').map(|it| it.split_once('>').unwrap().1);
-    let text = texts.collect::<Vec<_>>().join(" ");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
-/// The shapes in the first chart of `html`, without what is drawn behind them.
-fn shapes(html: &str) -> Vec<String> {
-    let shapes = html
-        .split("class=\"run-")
-        .skip(1)
-        .zip(html.split("class=\"run-"));
-    shapes
-        .map(|(after, before)| {
-            let name = before
-                .rsplit('<')
-                .next()
-                .unwrap()
-                .split(' ')
-                .next()
-                .unwrap();
-            format!("{name} {}", after.split('"').next().unwrap())
-        })
-        .collect()
-}
-
-/// The row of the Cron Monitor `slug` in a list.
-fn row<'a>(list: &'a Page, slug: &str) -> &'a str {
-    let (_, row) = list
-        .html
-        .split_once(&format!("<b>{slug}</b>"))
-        .unwrap_or_else(|| panic!("no {slug} in {}", list.html));
-    row.split("</ul>").next().unwrap()
-}
-
+#[track_caller]
 fn lane(list: &Page, slug: &str, environment: &str) -> Lane {
-    let mut lanes = row(list, slug).split("<li>").skip(1);
-    let name = format!(">{environment}</a>");
-    let lane = lanes.find(|lane| lane.contains(&name));
-    let lane = lane.unwrap_or_else(|| panic!("no {environment} in {}", row(list, slug)));
-    let chart = lane.split_once("<svg").map(|(_, chart)| chart);
-    let described = chart.map(|chart| {
-        let (_, label) = chart.split_once("aria-label=\"").unwrap();
-        label.split('"').next().unwrap().to_owned()
-    });
-    Lane {
-        text: text(lane.split("<svg").next().unwrap()),
-        described,
-        marks: chart.map(shapes).unwrap_or_default(),
-    }
+    let row = row(list, slug);
+    let mut lanes = row.lanes.iter();
+    let lane = lanes.find(|it| it.text.split(' ').next() == Some(environment));
+    let lane = lane.unwrap_or_else(|| panic!("no {environment} in {row:?}"));
+    lane.clone()
 }
 
 impl Job {
@@ -95,7 +48,7 @@ impl Job {
         let failing = format!("{LIST}?only=failures");
         let failing = self.browser.open(&failing).await;
         assert_eq!(failing.status, 200);
-        failing.html.contains("<b>backup</b>")
+        failing.lists("backup")
     }
 
     async fn list(&mut self) -> Page {
@@ -154,25 +107,23 @@ async fn the_list_has_every_kind_of_run_of_the_last_24_hours() {
         04:02 to 04:32 UTC: 1 succeeded; 1 of them late. 04:32 to 05:02 UTC: 1 in progress, 1 succeeded; \
         1 of them extra. All others succeeded on time."
     );
-    // Each has a shape of its own, and a letter if it was late or extra.
+    // Each is drawn, with a letter if it was late or extra.
     assert_eq!(
         shown.marks,
         [
-            "rect succeeded",
-            "line failed",
-            "ellipse missed",
-            "line too-long",
-            "rect succeeded",
-            "text timing",
-            "circle in-progress",
-            "text timing",
+            "succeeded",
+            "failed",
+            "missed",
+            "too long",
+            "succeeded",
+            "L",
+            "in progress",
+            "E",
         ]
     );
     // The legend names them all.
-    let (_, legend) = list.html.split_once("class=\"run-legend\"").unwrap();
-    let legend = text(&format!("<p{}", legend.split("</ul>").next().unwrap()));
     assert_eq!(
-        legend,
+        list.run_legend().unwrap(),
         "Succeeded Failed Missed Took too long In progress No result L Late E Extra"
     );
 }
@@ -186,9 +137,9 @@ async fn a_run_whose_end_warder_could_not_hear_has_a_shape_too() {
     let list = open_until_it_shows(&mut job.browser, LIST, "1 without a result").await;
     let shown = lane(&list, "backup", PRODUCTION);
     assert_eq!(shown.text, "production No result 1 without a result");
-    assert_eq!(shown.marks, ["circle no-result"]);
+    assert_eq!(shown.marks, ["no result"]);
     let page = job.page().await;
-    assert_eq!(shapes(&page.html)[0], "circle no-result");
+    assert_eq!(page.drawn_runs()[0], "no result");
 }
 
 #[tokio::test]
@@ -244,7 +195,7 @@ async fn a_failure_shows_even_if_its_run_started_earlier() {
         "Runs of backup in production in the last 24 hours. \
         06:00 to 06:30 UTC, with 1 that started earlier: 1 took too long."
     );
-    assert_eq!(shown.marks, ["line too-long"]);
+    assert_eq!(shown.marks, ["too long"]);
     job.pass(24 * HOUR);
     let list = job.list().await;
     assert!(lane(&list, "backup", PRODUCTION).described.is_none());
@@ -270,10 +221,7 @@ async fn one_failure_among_the_runs_of_every_minute_stands_out() {
         "Runs of backup in production in the last 24 hours. \
         10:00 to 10:30 UTC: 1 failed, 29 succeeded. All others succeeded on time."
     );
-    assert_eq!(
-        shown.marks,
-        ["rect succeeded", "line failed", "rect succeeded"]
-    );
+    assert_eq!(shown.marks, ["succeeded", "failed", "succeeded"]);
 
     // It is far down in the table of runs, and the link leads there.
     let failure = list.link("1 Jan 2030, 10:15 UTC").unwrap();
@@ -319,32 +267,26 @@ async fn no_failure_is_hidden_by_a_limit_of_the_list() {
     let failing = format!("{LIST}?only=failures");
     open_until_it_shows(&mut job.browser, &failing, "4 with failures").await;
     let list = job.browser.open(LIST).await;
-    list.shows(">All (55)</a>");
+    list.shows_link("All (55)");
     assert!(!list.html.contains("job-54"));
     // The one that failed is shown instead of one that did not.
-    let names = |row: &str| {
-        let names = row
-            .split("<li>")
-            .skip(1)
-            .map(|lane| text(&format!("<li>{lane}")));
-        let names = names.map(|lane| lane.split(' ').next().unwrap().to_owned());
+    let names = |row: ListedMonitor| {
+        let lanes = row.lanes.into_iter();
+        let names = lanes.map(|lane| lane.text.split(' ').next().unwrap().to_owned());
         names.collect::<Vec<_>>()
     };
     assert_eq!(
         names(row(&list, "job-00")),
         ["e0", "e1", "e2", "e3", "e8", "5"]
     );
-    assert!(text(row(&list, "job-00")).ends_with("5 more Environments"));
+    assert!(row(&list, "job-00").text.ends_with("5 more Environments"));
 
     let failing = job
         .browser
         .open(&list.link("With failures (2)").unwrap())
         .await;
-    assert_eq!(
-        failing.html.matches("class=\"cron-environments\"").count(),
-        2
-    );
-    let last = text(row(&failing, "job-54"));
+    assert_eq!(failing.cron_monitors().len(), 2);
+    let last = row(&failing, "job-54").text;
     assert!(
         last.ends_with("5 more Environments 4 with failures"),
         "{last}"
@@ -352,10 +294,11 @@ async fn no_failure_is_hidden_by_a_limit_of_the_list() {
     // Its page has them all, and marks them.
     let page = job
         .browser
-        .open(&failing.link("<b>job-54</b>").unwrap())
+        .open(&failing.link_of_row("job-54").unwrap())
         .await;
-    assert_eq!(page.html.matches("Failures</span>e").count(), 9);
-    assert!(!page.html.contains("Failures</span>production"));
+    let mut expected: Vec<_> = (0..9).map(|it| (format!("e{it}"), true)).collect();
+    expected.push((PRODUCTION.to_owned(), false));
+    assert_eq!(page.environments(), expected);
 }
 
 #[tokio::test]
@@ -384,8 +327,8 @@ async fn the_list_of_those_with_failures_can_be_empty_and_has_pages() {
         .browser
         .open(&failing.link("More Cron Monitors").unwrap())
         .await;
-    more.shows("<b>job-50</b>");
-    assert_eq!(more.html.matches("class=\"cron-environments\"").count(), 1);
+    more.shows_row("job-50");
+    assert_eq!(more.cron_monitors().len(), 1);
 }
 
 /// What the page says about how long the last runs took, and how high each bar is, from the oldest.
@@ -393,15 +336,7 @@ fn durations(page: &Page, title: &str) -> (String, Vec<f64>) {
     let said = page
         .section(title)
         .unwrap_or_else(|| panic!("no {title:?} in {}", page.html));
-    let bars = page.html.split("class=\"duration\"").skip(1);
-    let heights = bars.map(|bar| {
-        let place = |name: &str| {
-            let (_, place) = bar.split_once(&format!(" {name}=\"")).unwrap();
-            place.split('"').next().unwrap().parse::<f64>().unwrap()
-        };
-        place("y1") - place("y2")
-    });
-    (said, heights.collect())
+    (said, page.durations())
 }
 
 #[tokio::test]
@@ -430,7 +365,7 @@ async fn the_chart_shows_a_job_getting_slower_against_its_limit() {
     }
     let expected = [[48.0; 20].as_slice(), &[96.0; 10]].concat();
     assert_eq!(bars, expected);
-    assert_eq!(shapes(&page.html)[..30], ["rect succeeded"; 30]);
+    assert_eq!(page.drawn_runs()[..30], ["succeeded"; 30]);
 }
 
 /// Bars beside a limit that is far above would all look the same, and so would those beside one run that hung.
@@ -456,9 +391,8 @@ async fn the_chart_fits_runs_that_are_far_from_the_limit() {
     job.until_recorded().await;
     job.pass(30 * HOUR);
     let address = format!("{LIST}/1");
-    let page = open_until_it_shows(&mut job.browser, &address, &badge("Took too long")).await;
-    let title = page.html.split_once("id=\"durations\">").unwrap().1;
-    let title = title.split('<').next().unwrap().to_owned();
+    let page = open_until_marked(&mut job.browser, &address, "Took too long").await;
+    let title = page.durations_title().unwrap();
     let (said, bars) = durations(&page, &title);
     assert!(said.contains("and the longest took 1 d 6 h."), "{said}");
     assert!(
@@ -481,7 +415,7 @@ async fn a_timeline_full_of_failures_is_described_by_its_last_ones() {
     let list = job.list().await;
     let shown = lane(&list, "backup", PRODUCTION);
     assert!(shown.text.contains("12 failed"), "{shown:?}");
-    assert_eq!(shown.marks, ["line failed"; 12]);
+    assert_eq!(shown.marks, ["failed"; 12]);
     let described = shown.described.unwrap();
     let start = "Runs of backup in production in the last 24 hours. The last 10 half hours with anything out of the ordinary, \
         of 12: \

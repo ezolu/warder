@@ -23,7 +23,7 @@ pub async fn set_up(server: &TestServer) -> (Browser, Page) {
 pub async fn set_up_in(mut browser: Browser, path: &str) -> (Browser, Page) {
     let setup = browser.open(&format!("{path}/setup")).await;
     let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     (browser, dashboard)
 }
 
@@ -64,23 +64,15 @@ pub async fn join(
 ) -> Browser {
     let invited = invite(inviter, email, role).await;
     let (browser, dashboard) = accept(server, &shown_link(server, &invited), name).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     browser
 }
 
 /// The row of the Member with the address `email` in the list on `page`, which must be there.
 #[track_caller]
 pub fn row_of(page: &Page, email: &str) -> Page {
-    let mut rows = page.html.split("<li>").skip(1);
-    let row = rows.find(|row| row.contains(&format!("<p class=\"help\">{email}</p>")));
-    let row = row.unwrap_or_else(|| panic!("no {email} on {}: {}", page.address, page.html));
-    Page {
-        status: page.status,
-        address: page.address.clone(),
-        headers: page.headers.clone(),
-        html: row.split("</li>").next().unwrap().to_owned(),
-        set_cookies: Vec::new(),
-    }
+    let row = page.member(email);
+    row.unwrap_or_else(|| panic!("no {email} on {}: {}", page.address, page.html))
 }
 
 /// Presses `button` in the row of the Member with the address `email`, and returns what `browser` shows then.

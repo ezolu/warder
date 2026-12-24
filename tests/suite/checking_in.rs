@@ -11,7 +11,7 @@ use crate::support::{
     jobs::{DAILY, Job, LIST, check_in, crontab, runs},
     people::{set_up, set_up_in},
     process::WARDER,
-    sdk::{Answer, Sdk, answer, create_project, open_until_it_shows},
+    sdk::{Answer, Sdk, answer, create_project, open_until_it_shows, open_until_listed},
     server::TestServer,
     soon,
 };
@@ -130,7 +130,7 @@ async fn any_slug_can_be_in_the_address_and_its_last_slash_can_be_left_out() {
     let list = job.browser.open(LIST).await;
     let odd = job
         .browser
-        .open(&list.link("<b>a/b c+d%é?</b>").unwrap())
+        .open(&list.link_of_row("a/b c+d%é?").unwrap())
         .await;
     assert_eq!(runs(&odd, "production"), ["00:00 Succeeded 0 s"]);
     assert!(!list.html.contains("unknown"));
@@ -358,13 +358,12 @@ async fn the_page_shows_the_address_and_examples_that_work() {
             "SCHEDULE ",
         ),
     ] {
-        let name = format!("<b>{name}</b>");
-        let list = open_until_it_shows(&mut browser, list, &name).await;
-        let page = browser.open(&list.link(&name).unwrap()).await;
-        let address = page.code_after(">Check in without an SDK</h2>");
+        let list = open_until_listed(&mut browser, list, name).await;
+        let page = browser.open(&list.link_of_row(name).unwrap()).await;
+        let address = page.code_below("Check in without an SDK");
         assert_eq!(address, format!("{start}ok{end}"));
-        let line = page.code_after(">In a crontab</h3>");
-        let script = page.code_after("that takes too long</summary>");
+        let line = page.code_below("In a crontab");
+        let script = page.code_below("Also report a run that takes too long");
         let line = command(&line, times);
         for (job, result) in [("true", "ok"), ("false", "error")] {
             let with_job = |text: &str| text.replace("/path/to/job", job);
@@ -379,14 +378,7 @@ async fn the_page_shows_the_address_and_examples_that_work() {
         }
         // The first Check-in, and two runs.
         let count = async {
-            while browser
-                .open(&page.address)
-                .await
-                .html
-                .matches("<tr><td>")
-                .count()
-                < 3
-            {
+            while browser.open(&page.address).await.listed_runs().len() < 3 {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         };
@@ -399,7 +391,7 @@ async fn the_page_has_no_address_while_the_project_has_no_key() {
     let mut job = Job::new().await;
     job.send("ok", json!({})).await;
     let page = job.page().await;
-    let before = page.code_after(">Check in without an SDK</h2>");
+    let before = page.code_below("Check in without an SDK");
     let settings = job.browser.open("/projects/1/settings").await;
     let without = job.browser.submit(&settings, "Revoke key", &[]).await;
     let page = job.browser.open(&page.address).await;
@@ -411,7 +403,7 @@ async fn the_page_has_no_address_while_the_project_has_no_key() {
 
     job.browser.submit(&without, "Create key", &[]).await;
     let page = job.browser.open(&page.address).await;
-    let after = page.code_after(">Check in without an SDK</h2>");
+    let after = page.code_below("Check in without an SDK");
     assert_ne!(after, before);
     assert_eq!(answer(Client::new().get(&after)).await.status, 200);
 }

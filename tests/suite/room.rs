@@ -12,11 +12,11 @@ use tokio::{
 };
 
 use crate::support::{
-    jobs::{Job, badge, crontab},
+    jobs::{Job, crontab},
     people::set_up,
     sdk::{
         Answer, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
-        logs_envelope, open_until_it_shows,
+        logs_envelope, open_until, open_until_it_shows, open_until_listed, open_until_marked,
     },
     server::TestServer,
     soon,
@@ -273,8 +273,11 @@ async fn a_project_that_fills_its_share_of_the_memory_can_still_check_in() {
     }
     // It was sent twice. The three came at once, so either of them can have been the first.
     let list = browser.open("/projects/1/cron-monitors").await;
-    let mixed = list.link("<b>mixed</b>").unwrap();
-    open_until_it_shows(&mut browser, &mixed, "</tr>\n<tr>").await;
+    let mixed = list.link_of_row("mixed").unwrap();
+    open_until(&mut browser, &mixed, "second run", |page| {
+        page.listed_runs().len() > 1
+    })
+    .await;
 }
 
 /// It may have held the Check-in of the job, whether it was refused or the sender gave up.
@@ -325,8 +328,8 @@ async fn check_ins_that_come_at_once_wait_for_room_and_are_all_taken() {
     }
     let list = "/projects/1/cron-monitors";
     for number in 0..50 {
-        let name = format!("<b>job-{number:02}</b>");
-        open_until_it_shows(&mut browser, list, &name).await;
+        let name = format!("job-{number:02}");
+        open_until_listed(&mut browser, list, &name).await;
     }
 }
 
@@ -398,12 +401,7 @@ async fn a_project_that_fills_its_share_of_the_backlog_is_refused_until_it_is_pr
     }
     // Check-ins are taken and processed meanwhile.
     noisy.check_in(&check_in("backup")).await;
-    open_until_it_shows(
-        &mut browser,
-        "/projects/1/cron-monitors",
-        &badge("Succeeded"),
-    )
-    .await;
+    open_until_marked(&mut browser, "/projects/1/cron-monitors", "Succeeded").await;
     server.clock.advance(Duration::from_secs(1));
     had_no_room(&soon(refused).await.unwrap(), EVENTS);
 

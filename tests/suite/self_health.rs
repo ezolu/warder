@@ -133,7 +133,7 @@ pub async fn open_self_health(browser: &mut Browser) -> Page {
     let members = browser.open("/members").await;
     let link = members.link("Self-health").expect("a tab for Self-health");
     let page = browser.open(&link).await;
-    page.shows("<h1>Self-health</h1>");
+    page.shows_heading("Self-health");
     page
 }
 
@@ -154,12 +154,8 @@ pub async fn until_it_says(browser: &mut Browser, title: &str, text: &str) -> Pa
 /// What a section of `page` says below its heading and what explains it, which must be there.
 #[track_caller]
 pub fn section(page: &Page, title: &str) -> String {
-    let all = page.section(title);
-    let all = all.unwrap_or_else(|| panic!("no {title:?} in {}", page.html));
-    let (_, below) = page.html.split_once(&format!(">{title}</h2>")).unwrap();
-    let (heading, _) = below.split_once("</div>").unwrap();
-    let explained = Page::text_of(heading);
-    all.strip_prefix(&explained).unwrap().trim().to_owned()
+    let section = page.section_without_help(title);
+    section.unwrap_or_else(|| panic!("no {title:?} in {}", page.html))
 }
 
 #[tokio::test]
@@ -243,9 +239,9 @@ async fn an_operator_sees_how_processing_gets_on_and_what_was_taken_and_refused(
         processing.ends_with("Taken in the last minute 0 Events, 0 Logs and 0 Check-ins."),
         "{processing}"
     );
-    health.shows("<b>Needs attention.</b> Processing is stuck.</p>");
+    health.shows_attention("Processing is stuck.");
     let dashboard = owner.open("/").await;
-    dashboard.shows("<b>Self-health needs attention.</b> Processing is stuck.");
+    dashboard.shows_words("Self-health needs attention. Processing is stuck.");
     assert_eq!(dashboard.link("Open Self-health").unwrap(), health.address);
 
     // An Admin is no Operator.
@@ -287,7 +283,7 @@ async fn an_operator_sees_what_was_set_aside_and_a_damaged_backlog() {
     ), "{set_aside}");
     assert!(set_aside.ends_with("refused by the test"), "{set_aside}");
     let dashboard = owner.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> Data was set aside. <a");
+    dashboard.shows_attention("Data was set aside.");
 
     // A page of the Backlog is damaged while Warder does not run.
     let stopped = server.stop().await;
@@ -304,8 +300,11 @@ async fn an_operator_sees_what_was_set_aside_and_a_damaged_backlog() {
         backlog.damaged in the data directory"
     ), "{set_aside}");
     let dashboard = owner.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> ");
-    dashboard.shows(" The Backlog was damaged. <a");
+    let attention = dashboard.attention().unwrap();
+    assert!(
+        attention.ends_with(" The Backlog was damaged."),
+        "{attention}"
+    );
 
     // Once the Operator deletes it, that is over.
     std::fs::remove_file(server.data_dir().join("backlog.damaged")).unwrap();
@@ -342,7 +341,7 @@ async fn an_operator_sees_that_all_notifications_are_muted_and_how_much_memory_w
         section(&health, "Notifications"),
         "All Notifications are muted since 1 Jan 2030, 00:00 UTC. Nothing leaves this server."
     );
-    health.shows("<b>Needs attention.</b> All Notifications are muted.</p>");
+    health.shows_attention("All Notifications are muted.");
     let dashboard = owner.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> All Notifications are muted. <a");
+    dashboard.shows_attention("All Notifications are muted.");
 }

@@ -71,7 +71,7 @@ async fn a_user_sets_a_new_password_through_a_link_in_an_email() {
     let (mut browser, page) = use_link(&server, &email).await;
 
     // Everyone signs in again, this browser too.
-    page.shows("<h1>Sign in</h1>");
+    page.shows_heading("Sign in");
     page.shows("Password changed");
     assert_eq!(browser.open("/").await.address, "/sign-in");
     assert_eq!(signed_in.open("/").await.address, "/sign-in");
@@ -214,7 +214,7 @@ async fn a_reset_never_changes_a_role() {
     ask(&server, AMIRA).await;
     use_link(&server, &mail.next().await).await;
     let dashboard = sign_in(&server, AMIRA, NEW_PASSWORD).await;
-    dashboard.shows("<span>Admin</span>");
+    dashboard.shows_role("Admin");
 }
 
 #[tokio::test]

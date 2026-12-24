@@ -16,7 +16,7 @@ fn messages(page: &Page) -> Vec<String> {
 /// Saves the search that `page` shows, and returns the page that follows.
 async fn save(browser: &mut Browser, page: &Page, name: &str) -> Page {
     let saved = browser.submit(page, "Save search", &[("name", name)]).await;
-    saved.shows(&format!("Saved as <b>{name}</b>"));
+    saved.shows_saved_as(name);
     saved
 }
 
@@ -38,7 +38,7 @@ async fn a_saved_search_is_there_for_others_and_finds_what_it_found() {
     server.clock.advance(Duration::from_secs(60));
     let list = vera.open("/projects/1/logs").await;
     let opened = vera.open(&list.link("Declined").unwrap()).await;
-    opened.shows("Saved as <b>Declined</b>");
+    opened.shows_saved_as("Declined");
     assert_eq!(messages(&opened), ["The card was declined"]);
     assert_eq!(opened.field("q").attributes["value"], "card NOT paid");
 }
@@ -77,8 +77,7 @@ async fn a_saved_search_keeps_its_time_and_its_view() {
     }
     // However it is typed.
     let again = browser.open("/logs?q=++a+&range=7d").await;
-    again.shows("Saved as <b>Week</b>");
-    assert!(!again.html.contains("Saved as <b>Live"));
+    assert_eq!(again.saved_as(), ["Week"]);
     let other = browser.open("/logs?q=a&range=24h").await;
     assert!(!other.html.contains("Saved as"));
 }
@@ -102,7 +101,7 @@ async fn contributors_save_and_delete_searches_and_viewers_only_open_them() {
         let now = browser.open(page).await;
         assert_eq!(now.link("Mine"), None);
         let opened = browser.open(&now.link("Cards").unwrap()).await;
-        opened.shows("Saved as <b>Cards</b>");
+        opened.shows_saved_as("Cards");
         for button in ["Save search", "Delete saved search"] {
             assert!(!opened.offers(button), "{button}");
         }

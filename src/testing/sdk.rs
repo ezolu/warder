@@ -54,6 +54,62 @@ pub async fn open_until_it_shows_within(
     }
 }
 
+/// Opens `address` again and again until `is_there` says that the page shows what the test waits for. `what` names that.
+pub async fn open_until(
+    browser: &mut Browser,
+    address: &str,
+    what: &str,
+    is_there: impl Fn(&Page) -> bool,
+) -> Page {
+    #[expect(clippy::disallowed_methods, reason = "it measures real time")]
+    let started = Instant::now();
+    loop {
+        let page = browser.open(address).await;
+        if is_there(&page) {
+            return page;
+        }
+        assert!(started.elapsed() < PATIENCE, "no {what} in {}", page.html);
+        #[expect(clippy::disallowed_methods, reason = "it looks again in real time")]
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+/// The same, until a list on the page has something [called](Page::lists) `name`.
+pub async fn open_until_listed(browser: &mut Browser, address: &str, name: &str) -> Page {
+    let what = format!("row {name:?}");
+    open_until(browser, address, &what, |page| page.lists(name)).await
+}
+
+/// The same, until something on the page is [marked](Page::is_marked) with `word`.
+pub async fn open_until_marked(browser: &mut Browser, address: &str, word: &str) -> Page {
+    let what = format!("mark {word:?}");
+    open_until(browser, address, &what, |page| page.is_marked(word)).await
+}
+
+/// The same, until the page of an Issue says that it is in `state`.
+pub async fn open_until_state(browser: &mut Browser, address: &str, state: &str) -> Page {
+    let is_it = |page: &Page| page.issue_state().as_deref() == Some(state);
+    open_until(browser, address, &format!("state {state:?}"), is_it).await
+}
+
+/// The same, until the page of an Issue says that it happened this often: "2 Events".
+pub async fn open_until_issue_events(browser: &mut Browser, address: &str, events: &str) -> Page {
+    let is_it = |page: &Page| page.issue_events().as_deref() == Some(events);
+    open_until(browser, address, &format!("Issue with {events}"), is_it).await
+}
+
+/// The same, until exactly this was [refused](Page::refused).
+pub async fn open_until_refused(browser: &mut Browser, address: &str, refused: &str) -> Page {
+    let is_it = |page: &Page| page.refused().as_deref() == Some(refused);
+    open_until(browser, address, &format!("refusal {refused:?}"), is_it).await
+}
+
+/// The same, until a list of Logs has one with exactly this message.
+pub async fn open_until_logged(browser: &mut Browser, address: &str, message: &str) -> Page {
+    let is_it = |page: &Page| page.logs().iter().any(|log| log.message == message);
+    open_until(browser, address, &format!("Log {message:?}"), is_it).await
+}
+
 /// An SDK in an application.
 #[derive(Clone)]
 pub struct Sdk {

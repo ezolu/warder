@@ -8,8 +8,8 @@ use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 use crate::support::{
-    jobs::{End, Job, badge, check_in, crontab},
-    sdk::{Sdk, check_in_envelope, create_project, event_id, open_until_it_shows},
+    jobs::{End, Job, check_in, crontab},
+    sdk::{Sdk, check_in_envelope, create_project, event_id, open_until_marked},
     soon,
 };
 
@@ -490,7 +490,7 @@ async fn other_project(job: &mut Job) -> Sdk {
     let other = Sdk::new(&create_project(&mut job.browser, "Other").await);
     let sent = check_in("ok", &json!({ "monitor_config": hourly() }));
     other.check_in(&sent).await;
-    open_until_it_shows(&mut job.browser, OTHER, &badge("Succeeded")).await;
+    open_until_marked(&mut job.browser, OTHER, "Succeeded").await;
     other
 }
 
@@ -510,7 +510,7 @@ async fn no_run_of_a_project_is_missed_while_its_check_ins_could_not_be_saved() 
         drop(backlog);
         job.pass(3 * MINUTE);
         job.shows("02:00", &[FIRST]).await;
-        open_until_it_shows(&mut job.browser, OTHER, &badge("Missed")).await;
+        open_until_marked(&mut job.browser, OTHER, "Missed").await;
         if let Some(end) = end {
             job = job.down(end, MINUTE).await;
         }
@@ -535,7 +535,7 @@ async fn no_run_is_missed_while_a_project_is_over_the_limit_for_check_ins() {
     }
     job.pass(90 + 5 * MINUTE);
     job.shows("02:00", &[FIRST]).await;
-    open_until_it_shows(&mut job.browser, OTHER, &badge("Missed")).await;
+    open_until_marked(&mut job.browser, OTHER, "Missed").await;
 }
 
 /// Lets no run be recorded. Those that are missed can be.
@@ -554,7 +554,7 @@ async fn a_check_in_that_waits_in_the_backlog_while_its_deadline_passes_is_in_ti
         job.until_processing_failed().await;
         job.pass(5 * MINUTE);
         job.until_processing_failed().await;
-        open_until_it_shows(&mut job.browser, OTHER, &badge("Missed")).await;
+        open_until_marked(&mut job.browser, OTHER, "Missed").await;
         job.shows("01:00", &[FIRST]).await;
         main.execute_batch("DROP TRIGGER refuse").unwrap();
         drop(main);
@@ -594,7 +594,7 @@ async fn a_request_that_is_still_arriving_when_the_deadline_passes_is_in_time() 
     let mut arriving = job.sdk.stall("", start).await;
     job.until_waiting_for(given_up).await;
     job.pass(20);
-    open_until_it_shows(&mut job.browser, OTHER, &badge("Missed")).await;
+    open_until_marked(&mut job.browser, OTHER, "Missed").await;
     job.shows("01:00", &[FIRST]).await;
     arriving.write_all(rest).await.unwrap();
     let second = "01:00 | In progress | 01:04 | 20 s so far";

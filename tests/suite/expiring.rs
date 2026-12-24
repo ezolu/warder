@@ -14,7 +14,7 @@ use crate::{
         people::{set_up, sign_in},
         sdk::{
             Sdk, create_project, envelope, event_id, log, logs_envelope, open_until_it_shows,
-            until_processed,
+            open_until_listed, until_processed,
         },
         server::TestServer,
         shop::{ISSUE, Shop, history, state},
@@ -86,8 +86,8 @@ async fn an_issue_keeps_its_title_counts_and_state_once_its_events_expire_and_a_
     until_no_payloads(shop.server.data_dir()).await;
 
     let issue = browser.open(ISSUE).await;
-    issue.shows("<h1>It broke</h1>");
-    issue.shows("<b>2 Events</b>");
+    issue.shows_heading("It broke");
+    issue.shows_issue_events("2 Events");
     issue.shows("Its Events have expired.");
     assert_eq!(state(&issue), "Resolved");
     assert_eq!(history(&issue), ["Resolved by Amira Khan", "New Issue"]);
@@ -100,7 +100,7 @@ async fn an_issue_keeps_its_title_counts_and_state_once_its_events_expire_and_a_
     let issue = shop.see(ISSUE).await;
     assert_eq!(state(&issue), "Open");
     assert_eq!(history(&issue)[0], "Regression");
-    issue.shows("<b>3 Events</b>");
+    issue.shows_issue_events("3 Events");
     assert_eq!(payload_days(shop.server.data_dir(), 1), ["2030-04-02"]);
 }
 
@@ -272,7 +272,7 @@ async fn below_the_free_space_floor_events_and_logs_are_refused_and_check_ins_st
     let schedule = json!({ "schedule": { "type": "crontab", "value": "@daily" } });
     let check_in = json!({ "monitor_slug": "backup", "status": "ok", "monitor_config": schedule });
     sdk.check_in(&check_in).await;
-    open_until_it_shows(&mut browser, "/projects/1/cron-monitors", "<b>backup</b>").await;
+    open_until_listed(&mut browser, "/projects/1/cron-monitors", "backup").await;
 
     // The Operator learns of it.
     let health = open_self_health(&mut browser).await;
@@ -281,11 +281,11 @@ async fn below_the_free_space_floor_events_and_logs_are_refused_and_check_ins_st
         Check-ins still taken.";
     assert!(disk.contains(reached), "{disk}");
     let dashboard = browser.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> The disk is below the free-space floor.");
+    dashboard.shows_words("Self-health needs attention. The disk is below the free-space floor.");
 
     // Nothing is deleted early.
     server.clock.advance(Duration::from_secs(10));
-    let line = "Refused in the last 24 hours:</b> 2 Logs while the disk of the server was nearly full, 1 Event \
+    let line = "2 Logs while the disk of the server was nearly full, 1 Event \
         while the disk of the server was nearly full.";
     let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "Late").await;
     issues.shows("It broke");
@@ -306,8 +306,7 @@ async fn below_the_free_space_floor_events_and_logs_are_refused_and_check_ins_st
     );
     // The refusals still do, for a day.
     let dashboard = browser.open("/").await;
-    let warning = "Self-health needs attention.</b> Data was refused because the server could not take it. <a";
-    dashboard.shows(warning);
+    dashboard.shows_attention("Data was refused because the server could not take it.");
 }
 
 const SETTINGS: &str = "/organisation/settings";
@@ -450,7 +449,7 @@ async fn over_the_log_disk_cap_the_oldest_whole_days_go_first_unless_an_operator
         their Retention period.";
     until_it_says(&mut browser, "Disk", reached).await;
     let dashboard = browser.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> The Log disk cap made Logs go.");
+    dashboard.shows_words("Self-health needs attention. The Log disk cap made Logs go.");
     let today = "/projects/1/logs?from=2030-01-01T00:00&until=2030-01-04T00:00";
     open_until_counted(&mut browser, today, "info 700").await;
 
@@ -538,7 +537,7 @@ async fn many_events_expire_in_small_steps_while_others_are_taken() {
             sent.await.unwrap();
         }
     }
-    shop.see(ISSUE).await.shows("<b>1200 Events</b>");
+    shop.see(ISSUE).await.shows_issue_events("1200 Events");
 
     shop.server.clock.advance(DAY * 91);
     let mut browser = sign_in(&shop.server, "amira@example.com").await.0;
@@ -547,6 +546,6 @@ async fn many_events_expire_in_small_steps_while_others_are_taken() {
         .await;
     open_until_it_shows(&mut browser, ISSUE, "Its Events have expired.").await;
     open_until_it_shows(&mut browser, "/projects/2/issues", "Meanwhile").await;
-    browser.open(ISSUE).await.shows("<b>1200 Events</b>");
+    browser.open(ISSUE).await.shows_issue_events("1200 Events");
     until_no_payloads(shop.server.data_dir()).await;
 }

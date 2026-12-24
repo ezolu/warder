@@ -109,7 +109,7 @@ async fn each_organisation_is_in_the_address_of_its_pages() {
     let (mut amira, dashboard) = sign_in(&server, "amira@example.com").await;
     let acme_path = format!("/o/{}", acme.public_id);
     assert_eq!(dashboard.address, format!("{acme_path}/"));
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     dashboard.shows("Acme");
     let projects = amira.open(&format!("{acme_path}/projects")).await;
     assert_eq!(projects.status, 200);
@@ -232,9 +232,8 @@ async fn the_operator_area_is_apart_and_shows_projects_by_id() {
         .await;
     settings.shows("Two-factor sign-in");
     assert!(!settings.html.contains("Retention periods"));
-    let (_, tabs) = settings.html.split_once("<nav class=\"tabs\"").unwrap();
-    let (tabs, _) = tabs.split_once("</nav>").unwrap();
-    assert!(!tabs.contains("Self-health"), "{tabs}");
+    assert!(!settings.tabs().is_empty());
+    assert!(settings.tab("Self-health").is_none(), "{settings}");
     let operator_area = settings.link_in_rail("Operator area").unwrap();
     assert_eq!(operator_area, "/organisation/self-health");
     assert_eq!(
@@ -248,7 +247,7 @@ async fn the_operator_area_is_apart_and_shows_projects_by_id() {
     // The Operator area has no Organisation in the rail, and Projects by their ids.
     let address = "/organisation/self-health";
     let health = open_until_it_shows(&mut amira, address, "too large").await;
-    health.shows("<b>Project 1</b>: 1 Event too large");
+    health.shows_words("Project 1: 1 Event too large");
     assert!(!health.html.contains("Checkout"));
     assert!(!health.html.contains("All Projects"));
     let server_settings = amira.open(&health.link("Settings").unwrap()).await;

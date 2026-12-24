@@ -21,8 +21,8 @@ use crate::support::{
     people::{PASSWORD, set_up_in},
     process::{WARDER, WarderProcess},
     sdk::{
-        Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope,
-        open_until_it_shows, open_until_it_shows_within,
+        Sdk, check_in_envelope, create_project, envelope, event_id, logs_envelope, open_until,
+        open_until_it_shows, open_until_it_shows_within, open_until_listed,
     },
     server::TestServer,
     soon,
@@ -203,7 +203,7 @@ async fn resolve(browser: &mut Browser, sdk: &Sdk, project: usize, round: usize)
         let id = event_id((round * 100 + 98) * 1_000_000);
         sdk.capture(&id, &reopening(&id)).await;
         let found = format!("{list}+id:{id}");
-        page = open_until_it_shows(browser, &found, "class=\"rows issues\"").await;
+        page = open_until(browser, &found, "Issue", |it| !it.issues().is_empty()).await;
     }
     if let Some(listed) = page.issues().first() {
         let preview = browser.open(&listed.link).await;
@@ -234,15 +234,8 @@ async fn history(browser: &mut Browser, list: &str, title: &str) -> Vec<(String,
     let mut page = browser.open(&preview.link("Open Issue").unwrap()).await;
     let mut entries = Vec::new();
     loop {
-        let (_, history) = page.html.split_once(">History</h2>").unwrap();
-        let history = history.split("</section>").next().unwrap();
-        for row in history.split("<li>").skip(1) {
-            let (_, what) = row.split_once("<b>").unwrap();
-            let what = what.split('<').next().unwrap().to_owned();
-            let event = row.split_once("<a href=\"").map(|(_, link)| link);
-            let event = event.map(|link| link.split('"').next().unwrap().to_owned());
-            entries.push((what, event));
-        }
+        let history = page.history().into_iter();
+        entries.extend(history.map(|it| (it.what, it.event)));
         let Some(older) = page.link("Older history") else {
             return entries;
         };
@@ -372,20 +365,20 @@ impl Jobs {
         assert!(Self::send(sdk, "the-end", "ok", json!({})).await);
         // Those before it were processed by the time it shows.
         let list = format!("{address}/cron-monitors");
-        let list = open_until_it_shows(browser, &list, "<b>the-end</b>").await;
+        let list = open_until_listed(browser, &list, "the-end").await;
 
-        let pairs = all_runs(browser, &list.link("<b>pairs</b>").unwrap()).await;
+        let pairs = all_runs(browser, &list.link_of_row("pairs").unwrap()).await;
         assert_eq!(pairs.len(), self.paired / 2);
         let failed = pairs.iter().filter(|(result, _)| result == "Failed");
         let failed = failed.count();
         assert_eq!(failed, pairs.len().div_ceil(3));
         // Its Issue has each of them once.
-        let page = browser.open(&list.link("<b>pairs</b>").unwrap()).await;
+        let page = browser.open(&list.link_of_row("pairs").unwrap()).await;
         let issue = browser.open(&page.link("Open the Issue").unwrap()).await;
-        issue.shows(&format!("<b>{failed} failures</b>"));
+        issue.shows_issue_events(&format!("{failed} failures"));
         assert!(pairs.iter().all(|(result, _)| result != "In progress"));
 
-        let alone = all_runs(browser, &list.link("<b>alone</b>").unwrap()).await;
+        let alone = all_runs(browser, &list.link_of_row("alone").unwrap()).await;
         let seconds = alone.iter().map(|(_, took)| {
             let mut parts = took.split(' ');
             let mut seconds = 0;
@@ -413,13 +406,12 @@ async fn all_runs(browser: &mut Browser, address: &str) -> Vec<(String, String)>
     let mut page = browser.open(address).await;
     let mut runs = Vec::new();
     loop {
-        for row in page.html.split("<tr><td>").skip(1) {
-            let row = row.split("</td></tr>").next().unwrap();
-            let (rest, took) = row.rsplit_once("<td>").unwrap();
-            let (_, result) = rest.split_once("data-variant=\"").unwrap();
-            let result = result.split_once('>').unwrap().1.split('<').next();
-            runs.push((result.unwrap().to_owned(), took.to_owned()));
-        }
+        let listed = page.listed_runs().into_iter();
+        runs.extend(listed.map(|run| {
+            // Whether it was late as well follows.
+            let result = run.result.trim_end_matches(" Late").to_owned();
+            (result, run.took)
+        }));
         let Some(older) = page.link("Older runs") else {
             return runs;
         };
@@ -592,10 +584,10 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
         let dashboard = browser.open("/").await;
         // The Projects have the same name, but each links to its own lists.
         let figures = ["new", "regressed", "events"].map(|what| {
-            let start = format!("data-figure=\"{what}\" href=\"{address}/issues?");
-            let (_, figure) = dashboard.html.split_once(&start).unwrap();
-            let (_, count) = figure.split_once("<b>").unwrap();
-            let count = count.split('<').next().unwrap().replace(',', "");
+            let mut figures = dashboard.figures().into_iter();
+            let its_own = format!("{address}/issues?");
+            let figure = figures.find(|it| it.what == what && it.link.starts_with(&its_own));
+            let count = figure.unwrap().count.replace(',', "");
             count.parse::<usize>().unwrap()
         });
         assert_eq!(figures, expected);
@@ -647,7 +639,7 @@ async fn everything_that_was_answered_is_there_once_whenever_the_server_is_kille
             let preview = browser.open(&issue.link).await;
             let issue = browser.open(&preview.link("Open Issue").unwrap()).await;
             assert!(!issue.html.contains("cannot be read"), "{title}");
-            issue.shows(">Payload as JSON</a>");
+            issue.shows_link("Payload as JSON");
             // Each was counted once for its Tags as well.
             let sender = title.rsplit(' ').next().unwrap();
             let counted = format!("{sender} {events} · 100%");

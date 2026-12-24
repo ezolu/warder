@@ -14,31 +14,18 @@ use serde_json::{Value, json};
 use crate::support::{
     browser::{Browser, Page},
     people::set_up,
-    sdk::{KeyIn, Sdk, answer, create_project, envelope, event_id, open_until_it_shows},
+    sdk::{
+        KeyIn, Sdk, answer, create_project, envelope, event_id, open_until_it_shows,
+        open_until_listed,
+    },
     server::TestServer,
     soon,
 };
 
 /// The title and the number of Events of each Issue in the list, as the page writes them.
 fn listed(issues: &Page) -> Vec<(String, String)> {
-    let (_, rows) = issues
-        .html
-        .split_once("<ul class=\"rows issues\">")
-        .unwrap();
-    let rows = rows.split("<li>").skip(1);
-    rows.map(|row| {
-        let mut bold = row.split("<b>").skip(1);
-        let mut next = || {
-            bold.next()
-                .unwrap()
-                .split("</b>")
-                .next()
-                .unwrap()
-                .to_owned()
-        };
-        (next(), next())
-    })
-    .collect()
+    let issues = issues.issues().into_iter();
+    issues.map(|issue| (issue.title, issue.events)).collect()
 }
 
 #[track_caller]
@@ -76,25 +63,25 @@ async fn an_event_sent_by_an_sdk_becomes_an_issue() {
     });
     sdk.capture(&event_id(1), &event).await;
 
-    let title = "ValueError: no price for &#60;b&#62;tea&#60;/b&#62;";
-    let issues = open_until_it_shows(&mut browser, "/projects/1/issues", title).await;
+    let title = "ValueError: no price for <b>tea</b>";
+    let issues = open_until_listed(&mut browser, "/projects/1/issues", title).await;
     assert_listed(&issues, &[(title, "1 Event")]);
     issues.shows("First seen 31 Dec 2029, 23:58 UTC");
     issues.shows("Last seen 31 Dec 2029, 23:58 UTC");
     let preview = browser.open(&issues.issues()[0].link).await;
 
     let issue = browser.open(&preview.link("Open Issue").unwrap()).await;
-    issue.shows(&format!("<h1>{title}</h1>"));
-    for text in [
-        "<b>1 Event</b>",
-        "First seen 31 Dec 2029, 23:58 UTC",
-        &format!("<dt>Event id</dt><dd>{}</dd>", event_id(1)),
-        "<dt>Release</dt><dd>checkout@1.4.0</dd>",
-        "<dt>Environment</dt><dd>staging</dd>",
-        "<dt>Trace id</dt><dd>4bf92f3577b34da6a3ce929d0e0e4736</dd>",
-        "<dt>region</dt><dd>eu &#60;west&#62;</dd>",
+    issue.shows_heading(title);
+    issue.shows_issue_events("1 Event");
+    issue.shows("First seen 31 Dec 2029, 23:58 UTC");
+    for (name, value) in [
+        ("Event id", &event_id(1)[..]),
+        ("Release", "checkout@1.4.0"),
+        ("Environment", "staging"),
+        ("Trace id", "4bf92f3577b34da6a3ce929d0e0e4736"),
+        ("region", "eu <west>"),
     ] {
-        issue.shows(text);
+        issue.shows_fact(name, value);
     }
     assert_eq!(payload(&mut browser, &issue).await, event);
 }
@@ -353,7 +340,7 @@ async fn an_issue_shows_when_its_events_happened_and_the_latest_of_them() {
     issues.shows("First seen 31 Dec 2029, 18:15 UTC");
     issues.shows("Last seen 31 Dec 2029, 23:30 UTC");
     let issue = browser.open("/projects/1/issues/1").await;
-    issue.shows(&format!("<dt>Event id</dt><dd>{}</dd>", event_id(1)));
+    issue.shows_fact("Event id", &event_id(1));
 
     // Without a time that can be right, it is when the Event arrived.
     server.clock.advance(Duration::from_secs(60));
@@ -398,15 +385,9 @@ async fn an_event_has_the_tags_the_application_set_and_those_made_from_the_rest(
     open_until_it_shows(&mut browser, "/projects/1/issues", "Map").await;
 
     let tags = |issue: &Page| {
-        let (_, tags) = issue.html.split_once(">Tags</h3>").unwrap();
-        let tags = tags.split("</dl>").next().unwrap();
-        let tags = tags.split("<dt>").skip(1);
-        tags.map(|tag| {
-            tag.trim_end()
-                .replace("</dt><dd>", "=")
-                .replace("</dd>", "")
-        })
-        .collect::<Vec<_>>()
+        let tags = issue.facts_below("Tags").into_iter();
+        tags.map(|(key, value)| format!("{key}={value}"))
+            .collect::<Vec<_>>()
     };
     let issue = browser.open("/projects/1/issues/1").await;
     assert_eq!(tags(&issue), ["attempt=3", "region=eu"]);
@@ -455,7 +436,7 @@ async fn a_payload_is_a_gzip_file_in_the_directory_of_its_project() {
     // Without the file, the Issue can still be read.
     fs::remove_file(path).unwrap();
     let issue = browser.open("/projects/2/issues/1").await;
-    issue.shows("<h1>It broke</h1>");
+    issue.shows_heading("It broke");
     issue.shows("cannot be read.");
 }
 

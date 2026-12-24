@@ -42,10 +42,10 @@ async fn a_user_changes_their_name_wherever_it_is_shown() {
 
     changed.shows("Your name is now Ada &#60;3 Noor.");
     assert_eq!(changed.field("name").attributes["value"], "Ada <3 Noor");
-    changed.shows("<span class=\"truncate\">Ada &#60;3 Noor</span>");
+    assert_eq!(changed.user_name().unwrap(), "Ada <3 Noor");
     let members = amira.open("/members").await;
     let row = row_of(&members, "ada@example.com");
-    assert!(row.html.contains("<b>Ada &#60;3 Noor</b>"), "{}", row.html);
+    assert!(row.lists("Ada <3 Noor"), "{}", row.html);
     members.shows("Invited by Ada &#60;3 Noor. ");
     let offer = Browser::new(&server).open(&invitation).await;
     offer.shows("Ada &#60;3 Noor invited you");
@@ -58,11 +58,7 @@ async fn a_user_changes_their_name_wherever_it_is_shown() {
         let refused = change(&mut ada, "Save name", &[("name", typed)]).await;
         refuses(&refused, 422, why);
         // Only the field has what was typed.
-        assert!(
-            refused
-                .html
-                .contains("<span class=\"truncate\">Ada &#60;3 Noor</span>")
-        );
+        assert_eq!(refused.user_name().unwrap(), "Ada <3 Noor");
     }
     ada.open("/").await.shows("Ada &#60;3 Noor");
 }
@@ -132,7 +128,7 @@ async fn a_user_changes_their_password_and_their_other_sessions_end() {
     assert_eq!(sign_in_with(&server, AMIRA, PASSWORD).await.status, 422);
     sign_in_with(&server, AMIRA, NEW_PASSWORD)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     // Whoever has a link from before cannot set another one.
     for link in [reset, recovery] {
         let ended = Browser::new(&server).open(&link).await;
@@ -185,7 +181,7 @@ async fn a_user_moves_to_another_address_through_a_link_sent_there() {
     assert!(!asked.html.contains(link.rsplit_once('/').unwrap().1));
     // Opening it changes nothing, because programs that check links do that too.
     let confirm = amira.open(&address(&server, &link)).await;
-    confirm.shows("Once you confirm, you sign in with <b>noor@example.com</b>");
+    confirm.shows_words("Once you confirm, you sign in with noor@example.com");
     amira.open("/tools/warder/").await.shows(AMIRA);
     assert!(mail.is_empty());
 
@@ -228,7 +224,7 @@ async fn join_by_email(
 ) -> Browser {
     let link = invite_by_email(server, mail, owner, email).await;
     let (browser, dashboard) = accept(server, &link, name).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     browser
 }
 
@@ -281,7 +277,7 @@ async fn only_the_mailbox_learns_that_an_address_has_a_user() {
 
     vera.open("/").await.shows(VERA);
     for email in [AMIRA, VERA] {
-        sign_in(&server, email).await.1.shows("<h1>Dashboard</h1>");
+        sign_in(&server, email).await.1.shows_heading("Dashboard");
     }
 }
 
@@ -325,8 +321,8 @@ async fn of_two_users_who_want_the_same_address_the_first_to_confirm_gets_it() {
     loser.open("/").await.shows(other);
     let late = loser.open(link).await;
     refuses(&late, 409, "Someone else signs in with this address");
-    sign_in(&server, other).await.1.shows("<h1>Dashboard</h1>");
-    sign_in(&server, NOOR).await.1.shows("<h1>Dashboard</h1>");
+    sign_in(&server, other).await.1.shows_heading("Dashboard");
+    sign_in(&server, NOOR).await.1.shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -428,7 +424,7 @@ async fn the_link_works_only_for_whoever_asked_for_it() {
     // Whoever reads the mail at a mistyped address could else take the sign-in over.
     let mut visitor = Browser::new(&server);
     let page = visitor.open(&link).await;
-    page.shows("<h1>Sign in</h1>");
+    page.shows_heading("Sign in");
     assert!(!page.html.contains(AMIRA));
     let (action, mut fields) = confirm.form("Use this address");
     for browser in [&mut visitor, &mut vera] {

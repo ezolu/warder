@@ -15,7 +15,7 @@ use crate::support::{
     mail::MailServer,
     people::{PASSWORD, accept, invite, join, row_of, set_up, shown_link, sign_in},
     process::recovery_link,
-    sdk::{Sdk, create_project, event_id, log, open_until_it_shows},
+    sdk::{Sdk, create_project, event_id, log, open_until_it_shows, open_until_listed},
     server::TestServer,
 };
 
@@ -625,7 +625,7 @@ async fn each_role_changes_their_own_address() {
         let link = mail.next().await.link();
         let link = link.strip_prefix(server.origin()).unwrap();
         assert_eq!(route_of(server.routes(), "GET", link), open);
-        visitor.open(link).await.shows("<h1>Sign in</h1>");
+        visitor.open(link).await.shows_heading("Sign in");
         let page = browser.open(link).await;
         let (action, form) = page.form("Use this address");
         assert_eq!(route_of(server.routes(), "POST", &action), confirm);
@@ -633,7 +633,7 @@ async fn each_role_changes_their_own_address() {
         assert_eq!(refused.address, "/sign-in");
         let moved = browser.submit(&page, "Use this address", &[]).await;
         moved.shows(&format!("Your address is now {new}."));
-        moved.shows(&format!("<span>{role}</span>"));
+        moved.shows_role(role);
         assert_eq!(mail.next().await.recipient, email);
     }
 }
@@ -680,7 +680,7 @@ async fn each_role_uses_2fa_and_some_manage_it() {
         let (action, _) = page.form("Sign in");
         assert_eq!(route_of(server.routes(), "POST", &action), enter.0);
         let signed_in = again.submit(&page, "Sign in", &[("code", &codes[0])]).await;
-        signed_in.shows("<h1>Dashboard</h1>");
+        signed_in.shows_heading("Dashboard");
 
         let aaron = "aaron@example.com";
         let mut aarons = join(&server, &mut amira, ("Aaron", aaron), "viewer").await;
@@ -701,7 +701,7 @@ async fn each_role_uses_2fa_and_some_manage_it() {
             let expected = if who.may(role) { 200 } else { 403 };
             assert_eq!(sent.status, expected, "{role}: {route}");
             let members = amira.open("/members").await;
-            let uses_2fa = row_of(&members, aaron).html.contains(">2FA on<");
+            let uses_2fa = row_of(&members, aaron).is_marked("2FA on");
             assert_eq!(uses_2fa, !manage.1.may(role), "{role}");
         }
         let settings = amira.open("/organisation/settings").await;
@@ -730,8 +730,8 @@ async fn each_role_manages_cron_monitors_or_only_reads_them() {
         let check_in =
             json!({ "monitor_slug": stored, "status": "ok", "monitor_config": schedule });
         sdk.check_in(&check_in).await;
-        let list = open_until_it_shows(&mut amira, LIST, &format!("<b>{stored}</b>")).await;
-        let address = list.link(&format!("<b>{stored}</b>")).unwrap();
+        let list = open_until_listed(&mut amira, LIST, &stored).await;
+        let address = list.link_of_row(&stored).unwrap();
         let offers_new = browser.open(LIST).await.link_in_rail("New Cron Monitor");
         assert_eq!(offers_new.is_some(), may, "{role}");
 
@@ -758,12 +758,12 @@ async fn each_role_manages_cron_monitors_or_only_reads_them() {
         let page = amira.open(&address).await;
         assert_eq!(page.status, if may { 404 } else { 200 }, "{role}");
         if !may {
-            page.shows(&format!("<h1>{stored}</h1>"));
+            page.shows_heading(&stored);
             page.shows("Next run expected");
         }
         let list = amira.open(LIST).await;
-        assert_eq!(list.html.contains("<b>report</b>"), may, "{role}");
-        if let Some(created) = list.link("<b>report</b>") {
+        assert_eq!(list.lists("report"), may, "{role}");
+        if let Some(created) = list.link_of_row("report") {
             let created = amira.open(&created).await;
             amira.submit(&created, "Delete Cron Monitor", &[]).await;
         }
@@ -814,10 +814,10 @@ async fn each_role_manages_channels_or_does_not_see_them() {
         );
         // What was refused has changed nothing.
         let page = amira.open(NOTIFICATIONS).await;
-        assert_eq!(page.html.contains("<b>On call</b>"), !may, "{role}");
-        assert_eq!(page.html.contains("<b>Other</b>"), may, "{role}");
+        assert_eq!(page.lists("On call"), !may, "{role}");
+        assert_eq!(page.lists("Other"), may, "{role}");
         page.shows("Not tested yet.");
-        assert!(!page.html.contains(">Off</span>"), "{role}");
+        assert!(!page.is_marked("Off"), "{role}");
 
         amira.submit(&page, "Delete Channel", &[]).await;
 
@@ -841,10 +841,8 @@ async fn each_role_manages_channels_or_does_not_see_them() {
         // Those who may added another, and changed, turned off and deleted the first.
         let page = amira.open(NOTIFICATIONS).await;
         let left = if may { "Other" } else { "Rule" };
-        page.shows(&format!(
-            "<b>{left}</b> <span class=\"badge\" data-variant=\"success\">On</span>"
-        ));
-        assert!(!page.html.contains("<b>Changed</b>"), "{role}");
+        assert_eq!(page.row(left).unwrap().marks(), ["On"], "{role}");
+        assert!(!page.lists("Changed"), "{role}");
         let page = amira.submit(&page, "Delete Alert rule", &[]).await;
         amira.submit(&page, "Delete Channel", &[]).await;
         let page = amira.open(NOTIFICATIONS).await;
@@ -880,10 +878,8 @@ async fn only_an_operator_mutes_all_notifications() {
                 amira.submit(&offered, button, &[]).await;
             }
             let page = amira.open("/organisation/settings").await;
-            page.shows(&format!(
-                "data-variant=\"{}\">{muted}</span>",
-                if muted == "On" { "success" } else { "warning" }
-            ));
+            let server = page.part_below("Notifications from this server").unwrap();
+            assert_eq!(server.marks(), [muted], "{role}");
         }
     }
 }
@@ -1054,10 +1050,8 @@ async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_wou
         let own = amira.open("/account").await;
         let answer = send(&mut amira, &own, &action, form).await;
         assert_eq!(answer.status, 409, "{route}");
-        assert!(
-            answer.html.contains("<h1>This Project is archived</h1>"),
-            "{route}"
-        );
+        let heading = answer.heading();
+        assert_eq!(heading.unwrap(), "This Project is archived", "{route}");
     }
     let new = amira.open("/projects/1/cron-monitors/new").await;
     assert_eq!(new.status, 409);
@@ -1106,7 +1100,7 @@ async fn nobody_changes_an_archived_project_and_its_pages_offer_nothing_that_wou
     let renamed = amira
         .submit(&unarchived, "Save name", &[("name", "Till")])
         .await;
-    renamed.shows("<h1>Till settings</h1>");
+    renamed.shows_heading("Till settings");
 }
 
 #[tokio::test]
@@ -1135,9 +1129,9 @@ async fn nobody_opens_a_project_pending_deletion_but_an_owner_restores_it() {
         for (role, browser) in &mut people {
             let page = browser.open(address).await;
             assert_eq!(page.status, 404, "{role}: {route}");
-            assert!(
-                page.html
-                    .contains("<h1 id=\"closed\">Shop is pending deletion</h1>"),
+            assert_eq!(
+                page.heading().as_deref(),
+                Some("Shop is pending deletion"),
                 "{role}: {route}: {}",
                 page.html
             );

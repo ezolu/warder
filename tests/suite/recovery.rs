@@ -160,17 +160,17 @@ async fn the_user_becomes_owner_only_if_there_is_none() {
     let link = recovery_link(server.data_dir(), BILAL).await;
     let dashboard = use_link(&server, &link).await;
     dashboard.shows("Bilal Aziz");
-    dashboard.shows("<span>Viewer</span>");
+    dashboard.shows_role("Viewer");
 
     let server = server.stop().await.with_role("admin").await.start().await;
     let link = recovery_link(server.data_dir(), BILAL).await;
     let dashboard = use_link(&server, &link).await;
-    dashboard.shows("<span>Owner</span>");
+    dashboard.shows_role("Owner");
     // Only the one who was recovered, and now there is an Owner.
     let link = recovery_link(server.data_dir(), AMIRA).await;
     let dashboard = use_link(&server, &link).await;
     dashboard.shows("Amira Khan");
-    dashboard.shows("<span>Admin</span>");
+    dashboard.shows_role("Admin");
 }
 
 #[tokio::test]

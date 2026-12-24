@@ -19,15 +19,7 @@ fn key(settings: &Page) -> String {
 
 /// Each key in the list, with whether it is marked as revoked.
 fn keys(settings: &Page) -> Vec<(String, bool)> {
-    let rows = settings.html.split("<li class=\"key\">").skip(1);
-    rows.map(|row| {
-        let row = row.split("</li>").next().unwrap();
-        let (_, key) = row.split_once("<code>").unwrap();
-        let revoked = row.contains(">Revoked<");
-        assert_ne!(revoked, row.contains(">Active<"));
-        (key.split_once('<').unwrap().0.to_owned(), revoked)
-    })
-    .collect()
+    settings.keys()
 }
 
 #[tokio::test]
@@ -40,7 +32,7 @@ async fn the_empty_dashboard_leads_to_the_first_project_and_its_dsn() {
     let settings = browser.submit(&dashboard, "Create Project", &fields).await;
 
     assert_eq!(settings.address, "/projects/1/settings");
-    settings.shows("<h1>Checkout &#60;api&#62; settings</h1>");
+    settings.shows_heading("Checkout <api> settings");
     let key = key(&settings);
     assert!(key.len() == 32 && key.bytes().all(|byte| byte.is_ascii_hexdigit()));
     let host = server.address();
@@ -59,7 +51,7 @@ async fn projects_are_listed_on_their_page_and_in_the_switcher_by_their_current_
     let fields = [("name", "Accounts")];
     let settings = browser.submit(&settings, "Save name", &fields).await;
     assert_eq!(settings.address, "/projects/2/settings");
-    settings.shows("<h1>Accounts settings</h1>");
+    settings.shows_heading("Accounts settings");
 
     let server = server.stop().await.start().await;
     let mut browser = browser.on(&server);
@@ -69,7 +61,7 @@ async fn projects_are_listed_on_their_page_and_in_the_switcher_by_their_current_
     for (page, leads_to) in [(projects, "issues"), (settings, "settings")] {
         assert!(!page.html.contains("Storefront"));
         let position = |project: u8| {
-            let link = format!("href=\"/projects/{project}/{leads_to}\"");
+            let link = format!("\"/projects/{project}/{leads_to}\"");
             page.html.find(&link).unwrap()
         };
         assert!(position(2) < position(1));
@@ -98,7 +90,7 @@ async fn a_project_needs_a_name() {
         }
     }
     let settings = browser.open("/projects/1/settings").await;
-    settings.shows("<h1>Checkout settings</h1>");
+    settings.shows_heading("Checkout settings");
     assert_eq!(browser.open("/projects/2/settings").await.status, 404);
 }
 
@@ -118,9 +110,11 @@ async fn the_settings_have_a_snippet_with_the_dsn_for_each_language() {
         (".NET", "SentrySdk.Init(options =>"),
         ("Go", "sentry.Init(sentry.ClientOptions{"),
     ] {
-        settings.shows(&format!("{language}</label>"));
-        let has_it = |code: &String| code.contains(starts_the_sdk) && code.contains(&dsn);
-        assert!(settings.code().iter().any(has_it), "{language}");
+        let code = settings.code_below(language);
+        assert!(
+            code.contains(starts_the_sdk) && code.contains(&dsn),
+            "{language}: {code}"
+        );
     }
 }
 
@@ -289,7 +283,7 @@ async fn only_owners_and_admins_create_and_change_projects() {
         let now = browser.open("/projects/1/settings").await;
         let shown = now.code();
         assert!(dsn(&settings).is_some_and(|dsn| shown.contains(&dsn)));
-        now.shows("<p><b>No limit</b></p>");
+        now.shows("No limit");
         let other = browser.open("/projects/2/settings").await;
         other.shows("No active key");
         for (_, button) in actions {

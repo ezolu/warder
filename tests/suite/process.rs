@@ -324,7 +324,7 @@ async fn an_idle_server_with_cron_monitors_and_channels_does_not_wake_and_writes
     // a moment before their envelope leaves the Backlog.
     let health = "/organisation/self-health";
     open_until_it_shows(&mut browser, health, "Up to date. Nothing waits.").await;
-    browser.open("/").await.shows("<h1>Dashboard</h1>");
+    browser.open("/").await.shows_heading("Dashboard");
     assert_eq!(get(warder.url("/up")).await.status(), 200);
     // A connection that is kept open would be closed some time later.
     drop((browser, sdk));

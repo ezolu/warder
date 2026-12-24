@@ -28,37 +28,24 @@ pub async fn join_by_email(
     let link = mail.next().await.link();
     let link = link.strip_prefix(team.server.origin()).unwrap();
     let (browser, page) = accept(&team.server, link, name).await;
-    page.shows("<h1>Dashboard</h1>");
+    page.shows_heading("Dashboard");
     browser
 }
 
 /// The value of the option of the list called `name` on `page` whose text starts with `text`.
 #[track_caller]
 fn option(page: &Page, name: &str, text: &str) -> String {
-    let start = format!("name=\"{name}\"");
-    let list = page.html.split_once(&start).unwrap().1;
-    let list = list.split("</select>").next().unwrap();
-    let options = list.split("<option value=\"").skip(1);
-    let mut found = options.filter_map(|option| {
-        let (value, rest) = option.split_once('"')?;
-        let text_of = rest.split_once('>')?.1;
-        text_of.starts_with(text).then(|| value.to_owned())
-    });
+    let mut choices = page.choices(name).into_iter();
+    let found = choices.find(|it| it.text.starts_with(text));
     found
-        .next()
-        .unwrap_or_else(|| panic!("no {text} in {list}"))
+        .unwrap_or_else(|| panic!("no {text} in {name} on {page}"))
+        .value
 }
 
 /// A row on the page of Channels.
-pub fn row(page: &str, name: &str) -> String {
-    let rows = page.split("<li>").skip(1);
-    let mut rows = rows.filter(|row| row.contains(&format!("<b>{name}</b>")));
-    rows.next()
+pub fn row(page: &Page, name: &str) -> Page {
+    page.row(name)
         .unwrap_or_else(|| panic!("no {name} in {page}"))
-        .split("</li>")
-        .next()
-        .unwrap()
-        .to_owned()
 }
 
 impl Team {
@@ -119,9 +106,9 @@ async fn a_member_gets_notifications_by_email_and_a_title_cannot_add_headers() {
     let mut mail = MailServer::start();
     let (mut team, _) = team_with_hana(&mut mail).await;
     let added = team.email_member("Hana’s inbox", "Hana Ito").await;
-    let added = row(&added.html, "Hana’s inbox");
-    assert!(added.contains(">Email</span>"), "{added}");
-    assert!(added.contains("Hana Ito, hana@example.com"), "{added}");
+    let added = row(&added, "Hana’s inbox");
+    assert!(added.is_marked("Email"), "{added}");
+    assert!(added.html.contains("Hana Ito, hana@example.com"), "{added}");
     team.add_rule("Everything", &[("channel-2", "on")]).await;
 
     let title = "Card declined\r\nBcc: mallory@example.com\r\n\r\n<b>now</b>";
@@ -161,7 +148,11 @@ async fn a_member_gets_notifications_by_email_and_a_title_cannot_add_headers() {
         "{}",
         test.text
     );
-    assert!(row(&tested.html, "Hana’s inbox").contains("The test was delivered"));
+    assert!(
+        row(&tested, "Hana’s inbox")
+            .html
+            .contains("The test was delivered")
+    );
     team.until_idle().await;
     assert!(mail.is_empty());
 }
@@ -176,8 +167,16 @@ async fn typing_a_members_address_picks_them_and_their_emails_follow_them() {
         .shows("The Channel was added.");
     let typed = [("to", "address"), ("email", "HANA@example.com")];
     let added = team.add_email("Typed", &typed).await;
-    assert!(row(&added.html, "Mailbox").contains("To oncall@example.com"));
-    assert!(row(&added.html, "Typed").contains("To Hana Ito, hana@example.com"));
+    assert!(
+        row(&added, "Mailbox")
+            .html
+            .contains("To oncall@example.com")
+    );
+    assert!(
+        row(&added, "Typed")
+            .html
+            .contains("To Hana Ito, hana@example.com")
+    );
     // What is wrong is said beside the field.
     let typed = [("to", "address"), ("email", "oncall")];
     let refused = team.add_email("Wrong", &typed).await;
@@ -192,7 +191,11 @@ async fn typing_a_members_address_picks_them_and_their_emails_follow_them() {
 
     move_to(&team, &mut hana, &mut mail, "hana.ito@example.com").await;
     let page = team.browser.open(PAGE).await;
-    assert!(row(&page.html, "Typed").contains("To Hana Ito, hana.ito@example.com"));
+    assert!(
+        row(&page, "Typed")
+            .html
+            .contains("To Hana Ito, hana.ito@example.com")
+    );
     team.email_about("Card declined").await;
     let mut to: Vec<_> = [mail.next().await, mail.next().await]
         .into_iter()
@@ -203,14 +206,11 @@ async fn typing_a_members_address_picks_them_and_their_emails_follow_them() {
 
     // Another recipient can be chosen.
     let page = team.browser.open(PAGE).await;
-    let changing = Page {
-        html: row(&page.html, "Mailbox"),
-        ..page
-    };
+    let changing = row(&page, "Mailbox");
     let typed = [("to", "address"), ("email", "desk@example.com")];
     let saved = team.browser.submit(&changing, "Save Channel", &typed).await;
     saved.shows("The Channel was saved.");
-    assert!(row(&saved.html, "Mailbox").contains("To desk@example.com"));
+    assert!(row(&saved, "Mailbox").html.contains("To desk@example.com"));
     team.until_idle().await;
     assert!(mail.is_empty());
 }
@@ -227,30 +227,30 @@ async fn whoever_removes_a_member_sees_their_channels_which_stop_at_once() {
 
     let members = team.browser.open("/members").await;
     let hana = row_of(&members, "hana@example.com");
-    let confirm = hana.html.split("Remove Member").next().unwrap();
-    let confirm = confirm.rsplit("<form").next().unwrap();
-    assert!(
-        confirm.contains("1 Channel sends to Hana Ito. It stops at once."),
-        "{confirm}"
-    );
-    assert!(
-        confirm.contains("<td>Hana’s inbox</td><td>Shop</td>"),
-        "{confirm}"
-    );
+    let mut forms = hana.disclosures().into_iter();
+    let confirm = forms.find(|it| it.page.offers("Remove Member"));
+    let confirm = confirm.unwrap().page;
+    let told = "1 Channel sends to Hana Ito. It stops at once.";
+    assert!(confirm.html.contains(told), "{confirm}");
+    assert_eq!(confirm.table(), [["Hana’s inbox", "Shop"]]);
     let removed = team.browser.submit(&hana, "Remove Member", &[]).await;
     removed.shows("1 Channel needs a new recipient:");
-    removed.shows("href=\"/projects/1/notifications\">Hana’s inbox (Shop)</a>");
+    let channels = removed.link("Hana’s inbox (Shop)");
+    assert_eq!(channels.unwrap(), "/projects/1/notifications");
 
     // What waited is not sent, and nothing more is.
     let page = team.browser.open(PAGE).await;
-    let channel = row(&page.html, "Hana’s inbox");
-    assert!(channel.contains("To Hana Ito, former Member"), "{channel}");
+    let channel = row(&page, "Hana’s inbox");
     assert!(
-        channel.contains("<b>Needs a new recipient.</b> Hana Ito is no longer a Member"),
+        channel.html.contains("To Hana Ito, former Member"),
         "{channel}"
     );
-    assert!(!channel.contains("Send test"), "{channel}");
-    assert!(!channel.contains("waits"), "{channel}");
+    assert!(
+        channel.says("Needs a new recipient. Hana Ito is no longer a Member"),
+        "{channel}"
+    );
+    assert!(!channel.offers("Send test"), "{channel}");
+    assert!(!channel.html.contains("waits"), "{channel}");
     team.server.clock.advance(MINUTE);
     team.send("Out of stock").await;
     team.until_listed("Out of stock").await;
@@ -259,13 +259,14 @@ async fn whoever_removes_a_member_sees_their_channels_which_stop_at_once() {
     assert!(mail.is_empty());
 
     // Once it has another, it sends again.
-    let changing = Page {
-        html: row(&page.html, "Hana’s inbox"),
-        ..page
-    };
+    let changing = row(&page, "Hana’s inbox");
     let typed = [("to", "address"), ("email", "desk@example.com")];
     let saved = team.browser.submit(&changing, "Save Channel", &typed).await;
-    assert!(!row(&saved.html, "Hana’s inbox").contains("Needs a new recipient"));
+    assert!(
+        !row(&saved, "Hana’s inbox")
+            .html
+            .contains("Needs a new recipient")
+    );
     team.email_about("Timed out").await;
     assert_eq!(mail.next().await.recipient, "desk@example.com");
 }
@@ -297,13 +298,13 @@ async fn a_member_turns_off_the_organisations_notification_emails_but_not_those_
     assert!(!saved.form("Save choice").1.contains_key("emails"));
 
     let page = team.browser.open(PAGE).await;
-    let channel = row(&page.html, "Hana’s inbox");
+    let channel = row(&page, "Hana’s inbox");
     assert!(
-        channel.contains("<b>Turned off by the Member.</b> Hana Ito turned off"),
+        channel.says("Turned off by the Member. Hana Ito turned off"),
         "{channel}"
     );
     assert!(
-        !channel.contains("Send test") && !channel.contains("waits"),
+        !channel.offers("Send test") && !channel.html.contains("waits"),
         "{channel}"
     );
     team.server.clock.advance(MINUTE);
@@ -355,7 +356,11 @@ async fn a_channel_sends_through_its_own_smtp_server_which_stops_it_on_a_permane
     ];
     let added = team.add_email("Own", &typed).await;
     added.shows("The Channel was added.");
-    assert!(row(&added.html, "Own").contains("To oncall@example.com, through its own SMTP server"));
+    assert!(
+        row(&added, "Own")
+            .html
+            .contains("To oncall@example.com, through its own SMTP server")
+    );
     assert!(!added.html.contains("sesame") && !added.html.contains("@smtp.example.com/"));
     team.add_rule("Everything", &[("channel-2", "on")]).await;
 
@@ -383,9 +388,11 @@ async fn a_channel_sends_through_its_own_smtp_server_which_stops_it_on_a_permane
     team.email_about("Out of stock").await;
     let at = team.until_sleeps_for(2.0, 2.5).await;
     let page = team.browser.open(PAGE).await;
-    let paused = row(&page.html, "Own");
+    let paused = row(&page, "Own");
     assert!(
-        paused.contains("The mail server refused the recipient with the code 451."),
+        paused
+            .html
+            .contains("The mail server refused the recipient with the code 451."),
         "{paused}"
     );
     // Any permanent failure stops it, and the Owners and Admins are told once.
@@ -401,8 +408,8 @@ async fn a_channel_sends_through_its_own_smtp_server_which_stops_it_on_a_permane
         told.text
     );
     let page = team.browser.open(PAGE).await;
-    let stopped = row(&page.html, "Own");
-    assert!(stopped.contains(">Stopped</span>"), "{stopped}");
+    let stopped = row(&page, "Own");
+    assert!(stopped.is_marked("Stopped"), "{stopped}");
     // Only to drop what waits once it waited a day.
     team.until_sleeps_for(86_000.0, 86_400.0).await;
     assert!(mail.is_empty() && own.is_empty());
@@ -515,18 +522,18 @@ async fn when_the_installations_mail_server_fails_every_notification_email_waits
     let at = team.until_sleeps_for(4.0, 5.0).await;
     let page = team.browser.open(PAGE).await;
     for name in ["Desk", "Hana’s inbox", "Gone"] {
-        let waits = row(&page.html, name);
-        assert!(waits.contains("as every email through this server’s mail server does.</b> The mail server failed: The receiver took longer than 10 seconds."), "{waits}");
-        assert!(waits.contains(">Paused</span>"), "{waits}");
+        let waits = row(&page, name);
+        assert!(waits.says("as every email through this server’s mail server does. The mail server failed: The receiver took longer than 10 seconds."), "{waits}");
+        assert!(waits.is_marked("Paused"), "{waits}");
     }
-    assert!(row(&page.html, "On call").contains(">On</span>"));
+    assert!(row(&page, "On call").is_marked("On"));
     let health = open_self_health(&mut team.browser).await;
     let notifications = section(&health, "Notifications");
     let fails = "The mail server failed 2 times in a row, so every Notification email waits until 1 Jan 2030, \
         00:01 UTC. The last time: The receiver took longer than 10 seconds.";
     assert_eq!(notifications, fails);
     let dashboard = team.browser.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> The mail server fails.");
+    dashboard.shows_words("Self-health needs attention. The mail server fails.");
 
     // Then one email tests it, and the rest follow. Only a refusal of the recipient stops a Channel.
     mail.recover();
@@ -552,14 +559,15 @@ async fn when_the_installations_mail_server_fails_every_notification_email_waits
         ]
     );
     let page = team.browser.open(PAGE).await;
-    let gone = row(&page.html, "Gone");
+    let gone = row(&page, "Gone");
     assert!(
-        gone.contains("The mail server refused the recipient with the code 550."),
+        gone.html
+            .contains("The mail server refused the recipient with the code 550."),
         "{gone}"
     );
-    assert!(gone.contains(">Stopped</span>"), "{gone}");
+    assert!(gone.is_marked("Stopped"), "{gone}");
     for name in ["Desk", "Desk too", "Hana’s inbox"] {
-        assert!(row(&page.html, name).contains(">On</span>"), "{name}");
+        assert!(row(&page, name).is_marked("On"), "{name}");
     }
     let health = open_self_health(&mut team.browser).await;
     assert_eq!(

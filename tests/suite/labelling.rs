@@ -19,20 +19,10 @@ fn titles(page: &Page) -> Vec<String> {
 
 /// What the filter of a list offers, each with the value of its option. The first is the one that is chosen.
 fn offered(page: &Page) -> Vec<(String, String)> {
-    let (_, choice) = page.html.split_once("<select id=\"label\"").unwrap();
-    let choice = choice.split("</select>").next().unwrap();
-    let options = choice.split("<option value=\"").skip(1);
-    let mut options: Vec<_> = options
-        .map(|option| {
-            let (value, rest) = option.split_once('"').unwrap();
-            let name = rest.split_once('>').unwrap().1.split('<').next().unwrap();
-            let is_chosen = rest.starts_with(" selected");
-            (!is_chosen, name.to_owned(), value.to_owned())
-        })
-        .collect();
-    options.sort_by_key(|(is_other, ..)| *is_other);
-    let options = options.into_iter();
-    options.map(|(_, name, value)| (name, value)).collect()
+    let mut choices = page.choices("label");
+    choices.sort_by_key(|it| !it.is_chosen);
+    let choices = choices.into_iter();
+    choices.map(|it| (it.text, it.value)).collect()
 }
 
 /// The value with which a list is filtered by the Label called `name`.
@@ -99,7 +89,7 @@ async fn lists_show_the_labels_of_all_projects_and_filter_by_one() {
     assert_eq!(labels("Two"), [""; 0]);
     assert_eq!(labels("Three"), ["Checkout"]);
     let names: Vec<_> = offered(&all).into_iter().map(|it| it.0).collect();
-    assert_eq!(names, ["Any", "a &#60;b&#62;", "Checkout"]);
+    assert_eq!(names, ["Any", "a <b>", "Checkout"]);
 
     // Every Project offers those of the Organisation, and finds its own Issues.
     let checkout = value_of(&all, "Checkout");
@@ -242,7 +232,7 @@ async fn labels_are_created_on_an_issue_and_put_on_others_and_taken_off() {
     let expected = [
         "Label “Checkout” removed by Amira Khan",
         "Label “Checkout” added by Amira Khan",
-        "Label “needs &#60;design&#62;” added by Amira Khan",
+        "Label “needs <design>” added by Amira Khan",
         "New Issue",
     ];
     assert_eq!(history(&issue), expected);
@@ -263,16 +253,10 @@ async fn labels_do_not_stand_in_the_way_of_resolving_an_issue() {
 
 /// The Labels on their own page, each with how many Issues have it: "Checkout: 2 Issues".
 fn managed(page: &Page) -> Vec<String> {
-    let rows = page.html.split("<li class=\"managed-label\">").skip(1);
-    rows.map(|row| {
-        let after = |start: &str| {
-            let rest = row.split_once(start).unwrap().1;
-            rest.split('<').next().unwrap().to_owned()
-        };
-        let name = after("class=\"label\">");
-        format!("{name}: {}", after("class=\"help\">"))
-    })
-    .collect()
+    let labels = page.managed_labels().into_iter();
+    labels
+        .map(|(name, used)| format!("{name}: {used}"))
+        .collect()
 }
 
 #[tokio::test]
@@ -320,7 +304,7 @@ async fn a_label_is_renamed_everywhere_and_deleting_it_takes_it_off_its_issues()
         let refused = shop.browser.submit(&page, "Save name", &typed).await;
         assert_eq!(refused.status, 422, "{problem}");
         assert!(refused.html.contains(problem), "{}", refused.html);
-        assert!(refused.html.contains("<details class=\"inline\" open>"));
+        assert!(refused.is_open("Save name"));
         assert_eq!(refused.form("Save name").1["name"], typed[0].1);
         assert_eq!(managed(&refused), managed(&page));
     }
@@ -333,7 +317,7 @@ async fn a_label_is_renamed_everywhere_and_deleting_it_takes_it_off_its_issues()
     assert_eq!(issue.labels(), ["Till"]);
     // The history keeps the name that it had each time.
     let expected = [
-        "Label “Pay &#60;ments&#62;” deleted by Amira Khan",
+        "Label “Pay <ments>” deleted by Amira Khan",
         "Label “Till” added by Amira Khan",
         "Label “Checkout” added by Amira Khan",
         "New Issue",
@@ -403,7 +387,7 @@ async fn deleting_a_label_leaves_the_issues_of_archived_projects() {
         managed(&labels),
         ["Checkout: 1 Issue, and 1 in an Archived Project"]
     );
-    labels.shows("It will be taken off 1 Issue.</b> It stays on 1 in an Archived Project");
+    labels.shows_words("It will be taken off 1 Issue. It stays on 1 in an Archived Project");
     let deleted = browser.submit(&labels, "Delete Label", &[]).await;
     assert_eq!(
         managed(&deleted),
@@ -444,7 +428,7 @@ async fn a_label_that_cannot_be_added_changes_nothing_and_the_form_says_why() {
             let refused = shop.browser.submit(&page, "Add Label", &name).await;
             assert_eq!(refused.status, 422, "{problem}");
             assert!(refused.html.contains(problem), "{}", refused.html);
-            assert!(refused.html.contains("<details class=\"inline\" open>"));
+            assert!(refused.is_open("Add Label"));
             assert_eq!(refused.form("Add Label").1["name"], typed);
             assert_eq!(refused.labels(), [""; 0]);
         }

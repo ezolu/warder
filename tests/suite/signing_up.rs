@@ -94,7 +94,7 @@ async fn someone_signs_up_with_an_address_that_a_link_proved_and_is_signed_in_to
         ("organisation", "Initech"),
     ];
     let dashboard = hana.submit(&form, "Create Organisation", &fields).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     dashboard.shows("Initech");
     assert!(
         dashboard.address.starts_with("/o/"),
@@ -209,7 +209,7 @@ async fn a_user_who_exists_creates_another_organisation() {
     assert!(refused.html.contains("Enter a name."));
     let fields = [("name", "Initech")];
     let dashboard = amira.submit(&welcome, "Create Organisation", &fields).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     dashboard.shows("Initech");
     assert_ne!(dashboard.address, of(&acme, "/"));
     let account = amira.open("/account").await;
@@ -335,7 +335,7 @@ async fn an_operator_sees_who_uses_2fa_and_turns_it_off_and_the_password_is_stil
     let code = again
         .submit(&code, "Sign in", &[("code", &*app.code(&server))])
         .await;
-    code.shows("<h1>Dashboard</h1>");
+    code.shows_heading("Dashboard");
     let found = amira.open(people).await;
     found.shows(&format!("last signed in with it at {signed_in_at}."));
 
@@ -354,7 +354,7 @@ async fn an_operator_sees_who_uses_2fa_and_turns_it_off_and_the_password_is_stil
     sign_in(&server, "bo@example.com")
         .await
         .1
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     // Nobody but an Operator can.
     let (action, fields) = found.form("Turn off 2FA of bo@example.com");
     let token = bo.open("/account").await.field("form_token").attributes["value"].clone();
@@ -406,7 +406,7 @@ async fn a_job_turns_off_2fa_for_an_operator_whom_it_kept_and_who_is_one_still_a
     sign_in(&server, "bo@example.com")
         .await
         .1
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     // Once Amira is no Operator, nothing can act for her.
     extension.name_operators(|_| false);
     assert_eq!(turn_off_for(&extension, amira).await, None);
@@ -432,7 +432,7 @@ async fn a_mail_server_that_hangs_holds_up_none_of_its_pages() {
     amira
         .submit(&welcome, "Create Organisation", &[("name", "Initech")])
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     amira.open(&of(&acme, "/")).await.shows("Acme");
     assert!(mail.is_empty());
 

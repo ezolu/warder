@@ -1,6 +1,6 @@
 //! Invitations, the list of Members, and how someone joins.
 
-use std::time::Duration;
+use std::{collections::BTreeSet, time::Duration};
 
 use crate::support::{
     browser::{Browser, Page},
@@ -14,31 +14,12 @@ use crate::support::{
 const HANA: &str = "hana@example.com";
 const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// The Members in the list, or the open Invitations: each row as a person reads it.
-fn rows(page: &Page, title: &str) -> Vec<String> {
-    let Some((_, section)) = page.html.split_once(&format!(">{title}</h2>")) else {
-        return Vec::new();
-    };
-    let section = section.split("</section>").next().unwrap();
-    let rows = section.split("<li").skip(1);
-    rows.map(|row| {
-        // Without what can be done with it.
-        let row = row.split("<div class=\"key-actions\">").next().unwrap();
-        let texts = row
-            .split('<')
-            .map(|it| it.split_once('>').map_or("", |it| it.1));
-        let text = texts.collect::<Vec<_>>().join(" ");
-        text.split_whitespace().collect::<Vec<_>>().join(" ")
-    })
-    .collect()
-}
-
 fn members(page: &Page) -> Vec<String> {
-    rows(page, "Members")
+    page.rows_below("Members")
 }
 
 fn invitations(page: &Page) -> Vec<String> {
-    rows(page, "Open Invitations")
+    page.rows_below("Open Invitations")
 }
 
 #[track_caller]
@@ -53,7 +34,7 @@ async fn someone_joins_with_a_name_and_a_password_and_gets_the_role_of_the_invit
     let (mut owner, dashboard) = set_up(&server).await;
     let organisation = dashboard.link_in_rail("Organisation").unwrap();
     let page = owner.open(&organisation).await;
-    page.shows("aria-label=\"Organisation\"");
+    assert!(page.tab("Members").unwrap().is_here);
     assert_eq!(page.link("Members").unwrap(), page.address);
 
     for (name, email, role, shown) in [
@@ -83,10 +64,10 @@ async fn someone_joins_with_a_name_and_a_password_and_gets_the_role_of_the_invit
         let dashboard = browser.submit(&invitation, "Join", &fields).await;
         assert_eq!(dashboard.address, "/");
         dashboard.shows(name);
-        dashboard.shows(&format!("<span>{shown}</span>"));
+        dashboard.shows_role(shown);
         dashboard.shows(email);
         let (_, dashboard) = sign_in(&server, email).await;
-        dashboard.shows("<h1>Dashboard</h1>");
+        dashboard.shows_heading("Dashboard");
     }
     let (_, refused) = sign_in(&server, "mallory@example.com").await;
     assert_eq!(refused.status, 422);
@@ -130,8 +111,9 @@ async fn what_is_wrong_is_said_and_the_invitation_stays() {
         assert_eq!(refused.status, 422, "{typed:?}");
         assert!(refused.html.contains(problem), "{typed:?}");
         assert_eq!(refused.field("email").attributes["value"], typed);
-        let chosen = "<option value=\"admin\" selected>";
-        assert!(refused.html.contains(chosen), "{typed:?}");
+        let mut roles = refused.choices("role").into_iter();
+        let chosen = roles.find(|it| it.is_chosen).unwrap();
+        assert_eq!(chosen.value, "admin", "{typed:?}");
         assert_eq!(invitations(&refused), [""; 0]);
     }
     assert_eq!(
@@ -201,7 +183,7 @@ async fn an_invitation_lasts_seven_days() {
     // The same address can be invited again, with another Role.
     let again = shown_link(&server, &invite(&mut owner, HANA, "admin").await);
     let (_, dashboard) = accept(&server, &again, "Hana").await;
-    dashboard.shows("<span>Admin</span>");
+    dashboard.shows_role("Admin");
 }
 
 #[tokio::test]
@@ -248,10 +230,10 @@ async fn an_admin_has_no_say_about_owners() {
     let mut admin = join(&server, &mut owner, ("Ada", "ada@example.com"), "admin").await;
 
     let page = admin.open("/members").await;
-    for role in ["viewer", "contributor", "admin"] {
-        assert!(page.html.contains(&format!("<option value=\"{role}\"")));
-    }
-    assert!(!page.html.contains("<option value=\"owner\""));
+    let offered = page.choices("role").into_iter().map(|it| it.value);
+    let offered: BTreeSet<_> = offered.collect();
+    let expected = ["viewer", "contributor", "admin"].map(str::to_owned);
+    assert_eq!(offered, BTreeSet::from(expected));
     let refused = invite(&mut admin, HANA, "owner").await;
     assert_eq!(refused.status, 403);
     assert!(refused.html.contains("Your Role does not allow this"));
@@ -272,7 +254,7 @@ async fn an_admin_has_no_say_about_owners() {
     }
     assert_eq!(invite(&mut admin, HANA, "viewer").await.status, 422);
     let (_, dashboard) = accept(&server, &address, "Hana").await;
-    dashboard.shows("<span>Owner</span>");
+    dashboard.shows_role("Owner");
     join(&server, &mut admin, ("Ben", "ben@example.com"), "admin").await;
 }
 
@@ -296,13 +278,13 @@ async fn every_member_sees_the_members_and_only_owners_and_admins_the_invitation
         ("Ada", "Admin", "ada@example.com"),
         ("Amira Khan", "Owner", "amira@example.com"),
         ("Colin", "Contributor", "colin@example.com"),
-        ("Vera &#60;3", "Viewer", "vera@example.com"),
+        ("Vera <3", "Viewer", "vera@example.com"),
     ];
     let browsers = [
         (ada, "Ada", true),
         (owner.clone(), "Amira Khan", true),
         (colin, "Colin", false),
-        (vera, "Vera &#60;3", false),
+        (vera, "Vera <3", false),
     ];
     for (mut browser, own, sees) in browsers {
         let expected = everyone.map(|(name, role, email)| {
@@ -370,7 +352,7 @@ async fn with_a_mail_server_the_link_is_emailed_and_never_shown() {
     has_ended(&Browser::new(&server).open(&address(&first)).await);
     let (_, dashboard) = accept(&server, &address(&second), "Hana").await;
     assert_eq!(dashboard.address, "/tools/warder/");
-    dashboard.shows("<span>Admin</span>");
+    dashboard.shows_role("Admin");
 }
 
 #[tokio::test]
@@ -438,10 +420,9 @@ async fn a_mail_server_that_hangs_holds_up_the_page_for_three_seconds_only() {
 
     // One that is revoked while it waits is not sent at all.
     let ida = send_in_vain(&server, &owner, "ida@example.com", false).await;
-    let (first, second) = ida.html.split_once("<b>ida@example.com</b> <span").unwrap();
-    assert!(first.contains("<b>hana@example.com</b> <span"));
-    let (_, action) = second.split_once("action=\"").unwrap();
-    let resend = action.split('"').next().unwrap();
+    let hana_and_ida = invitations(&ida);
+    assert!(hana_and_ida[0].starts_with(HANA) && hana_and_ida[1].starts_with("ida@example.com"));
+    let (resend, _) = ida.row("ida@example.com").unwrap().form("Resend");
     let revoke = resend.replace("/resend", "/revoke");
     let (_, fields) = ida.form("Revoke Invitation");
     let revoked = owner.post(&revoke, &fields).await;

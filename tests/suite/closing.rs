@@ -19,12 +19,12 @@ use crate::{
     support::{
         browser::{Browser, Page},
         extension::{PlacesRule, TestExtension},
-        jobs::{Job, badge},
+        jobs::Job,
         mail::MailServer,
         people::{PASSWORD, accept, set_up, sign_in},
         sdk::{
             Answer, KeyIn, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
-            logs_envelope, open_until_it_shows,
+            logs_envelope, open_until_issue_events, open_until_it_shows,
         },
         server::TestServer,
         shop::state,
@@ -168,19 +168,23 @@ async fn join_acme(filled: &mut FilledAcme, (name, email): (&str, &str), role: &
     browser
 }
 
-/// Checks that `page` says only that Acme is closed, with `text` if there is any.
+/// Checks that `page` says only that Acme is closed, with `text` and its link to the plans if there is any.
 #[track_caller]
 fn is_closed(page: &Page, acme: &str, text: Option<&str>, about: &str) {
     assert_eq!(page.status, 404, "{about}: {}", page.html);
-    assert!(
-        page.html.contains("<h1 id=\"closed\">Acme is closed</h1>"),
+    assert_eq!(
+        page.heading().as_deref(),
+        Some("Acme is closed"),
         "{about}: {}",
         page.html
     );
     let explained = "Its pages are shut, and it takes no data until it is opened again.";
     assert!(page.html.contains(explained), "{about}: {}", page.html);
     match text {
-        Some(text) => assert!(page.html.contains(text), "{about}: {}", page.html),
+        Some(text) => {
+            assert!(page.says(&format!("{text} Plans")), "{about}: {page}");
+            assert_eq!(page.link("Plans").as_deref(), Some("/plans"), "{about}");
+        }
         None => assert!(!page.html.contains("Pay to open"), "{about}: {}", page.html),
     }
     for only in ACME_ONLY {
@@ -249,8 +253,7 @@ async fn every_page_of_a_closed_organisation_says_only_that_to_every_role_and_al
     // What was open ends, after what it had sent.
     while live.next_event().await.is_some() {}
 
-    let escaped =
-        Some("Pay to open &#60;b&#62;Acme&#60;/b&#62; again. <a href=\"/plans\">Plans</a>");
+    let escaped = Some("Pay to open <b>Acme</b> again.");
     let routes = server.routes();
     let mut tried = BTreeSet::new();
     let mut people = [
@@ -308,7 +311,7 @@ async fn every_page_of_a_closed_organisation_says_only_that_to_every_role_and_al
     extension.fill(PlacesRule::AreNow(Places::default()));
     amira.open("/account").await.shows("Acme");
     let own = bo.open(&of(&globex, "/")).await;
-    own.shows("<h1>Dashboard</h1>");
+    own.shows_heading("Dashboard");
 
     // Once it is open, everything is as it was, but that its Cron Monitors wait for a Check-in.
     assert!(
@@ -369,9 +372,9 @@ async fn cron_monitors_expect_nothing_while_closed_and_wait_for_a_check_in_once_
 
     for address in [FIRST, &format!("{FIRST}?environment=staging")] {
         let page = job.browser.open(address).await;
-        page.shows("<b>Waiting for the next Check-in.</b>");
+        page.shows_words("Waiting for the next Check-in.");
         assert!(!page.html.contains("Next run expected"), "{}", page.html);
-        assert!(!page.html.contains(&badge("Missed")), "{}", page.html);
+        assert!(!page.is_marked("Missed"), "{}", page.html);
     }
     // Nobody resolved its Issue.
     let issue = job.browser.open("/projects/1/issues/1").await;
@@ -380,7 +383,7 @@ async fn cron_monitors_expect_nothing_while_closed_and_wait_for_a_check_in_once_
     job.send("ok", json!({})).await;
     let page = job.page().await;
     page.shows("Next run expected 5 Jan 2030, 00:00 UTC");
-    assert!(!page.html.contains(&badge("Missed")), "{}", page.html);
+    assert!(!page.is_marked("Missed"), "{}", page.html);
 }
 
 #[tokio::test]
@@ -531,7 +534,8 @@ async fn no_email_of_a_closed_organisation_is_sent_also_if_it_waited_before() {
             .unwrap()
     );
     let members = amira.open(&of(&acme, "/members")).await;
-    members.shows("<b>hana@example.com</b> <span class=\"badge\">Viewer</span> <span class=\"badge\" data-variant=\"destructive\">Not sent</span>");
+    let hana = members.row("hana@example.com").unwrap();
+    assert_eq!(hana.marks(), ["Viewer", "Not sent"]);
     ask_for_a_new_password(&server, "bo@example.com").await;
     assert_eq!(mail.next().await.recipient, "bo@example.com");
     assert!(mail.is_empty());
@@ -546,14 +550,19 @@ async fn with_one_organisation_its_pages_close_and_its_data_expires_by_age_meanw
     sdk.capture(&event_id(1), &json!({ "message": "It broke" }))
         .await;
     let issue = "/projects/1/issues/1";
-    open_until_it_shows(&mut amira, issue, "<b>1 Event</b>").await;
+    open_until_issue_events(&mut amira, issue, "1 Event").await;
 
     assert!(extension.core().close_organisation(1).await.unwrap());
     for address in ["/", issue, "/members", "/organisation/settings"] {
         let page = amira.open(address).await;
         assert_eq!(page.status, 404, "{address}: {}", page.html);
-        let closed = "<h1 id=\"closed\">Acme &#38; Sons is closed</h1>";
-        assert!(page.html.contains(closed), "{address}: {}", page.html);
+        let closed = Some("Acme & Sons is closed");
+        assert_eq!(
+            page.heading().as_deref(),
+            closed,
+            "{address}: {}",
+            page.html
+        );
         assert!(!page.html.contains("It broke"), "{address}");
     }
     // What is the User's own, or the Operator's, is not the Organisation's.
@@ -566,7 +575,7 @@ async fn with_one_organisation_its_pages_close_and_its_data_expires_by_age_meanw
     assert!(extension.core().open_organisation(1).await.unwrap());
     let (mut amira, _) = sign_in(&server, "amira@example.com").await;
     let page = amira.open(issue).await;
-    page.shows("<h1>It broke</h1>");
+    page.shows_heading("It broke");
     page.shows("Its Events have expired.");
 }
 

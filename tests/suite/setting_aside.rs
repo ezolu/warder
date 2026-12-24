@@ -202,7 +202,7 @@ async fn damaged_envelopes_stop_neither_the_server_from_starting_nor_the_ones_be
         try_again(&server).await;
     }
     let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "It broke").await;
-    issues.shows("1 Event<");
+    assert_eq!(issues.issues()[0].events, "1 Event");
     until_set_aside(&server, 6).await;
     let backlog = backlog(server.data_dir());
     let sql = "SELECT count(*) FROM set_aside WHERE reason LIKE '%panicked%'";

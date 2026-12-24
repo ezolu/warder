@@ -71,7 +71,7 @@ async fn an_extension_says_who_is_an_operator_and_every_page_of_the_operator_fol
     let refused = send_as(&mut hana, &refused, "Require 2FA").await;
     assert_eq!(refused.status, 403);
     let dashboard = hana.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> All Notifications are muted.");
+    dashboard.shows_words("Self-health needs attention. All Notifications are muted.");
 
     let members = amira.open("/members").await;
     assert_eq!(members.link("Self-health"), None);
@@ -95,10 +95,7 @@ async fn an_extension_says_who_is_an_operator_and_every_page_of_the_operator_fol
 
 /// What the field for the address says is wrong, if anything.
 fn problem(page: &Page) -> Option<String> {
-    let (_, after) = page
-        .html
-        .split_once("class=\"field-error\" id=\"email-note\">")?;
-    Some(Page::text_of(after.split("</p>").next().unwrap()))
+    page.problem("email")
 }
 
 #[tokio::test]
@@ -131,8 +128,8 @@ async fn an_extension_limits_the_invitations_of_a_day_and_an_inviter_over_it_is_
         .submit(&page, "New link for vera@example.com", &[])
         .await;
     assert_eq!(refused.status, 422);
-    let banner = format!("<b>No new link was made.</b> {over}");
-    assert!(refused.html.contains(&banner), "{}", refused.html);
+    let banner = format!("No new link was made. {over}");
+    assert!(refused.says(&banner), "{}", refused.html);
 
     // A day after the first two.
     server.clock.advance(Duration::from_secs(23 * 60 * 60));

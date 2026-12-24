@@ -8,9 +8,9 @@ use serde_json::json;
 
 use crate::support::{
     browser::Page,
-    jobs::{End, Job, LIST, badge, check_in, crontab, settings},
+    jobs::{End, Job, LIST, check_in, crontab, settings},
     people::{join, manage},
-    sdk::{event_id, open_until_it_shows, until_processed},
+    sdk::{event_id, open_until_it_shows, open_until_state, until_processed},
     shop::{history, state},
     soon,
 };
@@ -22,13 +22,6 @@ const HOUR: u64 = 60 * MINUTE;
 const NEW: &str = "/projects/1/cron-monitors/new";
 /// The page of the first.
 const FIRST: &str = "/projects/1/cron-monitors/1";
-
-/// What the page says about the field called `name`, if that is wrong.
-fn problem(page: &Page, name: &str) -> Option<String> {
-    let start = format!("<p class=\"field-error\" id=\"{name}-note\">");
-    let (_, problem) = page.html.split_once(&start)?;
-    Some(problem.split('<').next().unwrap().to_owned())
-}
 
 impl Job {
     /// Creates the Cron Monitor of the job on a page, with `fields` besides its slug.
@@ -63,7 +56,7 @@ async fn one_is_created_with_every_setting_and_waits_for_its_first_check_in() {
     ];
     let page = job.create(&fields).await;
     assert_eq!(page.address, FIRST);
-    page.shows("<h1>Nightly backup</h1>");
+    page.shows_heading("Nightly backup");
     page.shows("Waiting for the first Check-in");
     assert_eq!(
         settings(&page),
@@ -75,7 +68,7 @@ async fn one_is_created_with_every_setting_and_waits_for_its_first_check_in() {
     let address = job.sdk.check_in_address("backup", "?status=ok");
     assert_eq!(page.code()[0], address.as_str());
     let list = job.browser.open(LIST).await;
-    list.shows("<b>Nightly backup</b>");
+    list.shows_row("Nightly backup");
     list.shows("Waiting for the first Check-in");
     job.pass(48 * HOUR);
     job.until_recorded().await;
@@ -177,9 +170,9 @@ async fn what_is_wrong_is_explained_and_nothing_is_created() {
         let fields = [&[("crontab", "5 4 * * *"), ("may_take", "77")], &fields[..]].concat();
         let refused = job.create(&fields).await;
         assert_eq!(refused.status, 422, "{fields:?}");
-        let said = problem(&refused, field).unwrap_or_default();
+        let said = refused.problem(field).unwrap_or_default();
         assert!(said.starts_with(expected), "{fields:?}: {said:?}");
-        assert_eq!(refused.html.matches("field-error").count(), 1, "{fields:?}");
+        assert_eq!(refused.problems().len(), 1, "{fields:?}");
         // Everything that was typed is still there.
         let (_, kept) = refused.form("Create Cron Monitor");
         for (name, value) in fields.iter().filter(|(_, value)| *value != "second") {
@@ -188,15 +181,7 @@ async fn what_is_wrong_is_explained_and_nothing_is_created() {
         }
     }
     let list = job.browser.open(LIST).await;
-    assert_eq!(list.html.matches("class=\"cron-environments\"").count(), 1);
-}
-
-/// Whether the form with `button` is open before anyone asks for it.
-fn is_open(page: &Page, button: &str) -> bool {
-    let forms = page.html.split("<details").skip(1);
-    let mut forms = forms.map(|it| it.split("</details>").next().unwrap());
-    let form = forms.find(|form| form.contains(&format!(">{button}</button>")));
-    form.unwrap().split('>').next().unwrap().ends_with(" open")
+    assert_eq!(list.cron_monitors().len(), 1);
 }
 
 #[tokio::test]
@@ -263,7 +248,7 @@ async fn each_setting_is_changed_in_place() {
         ("Save name", &[("name", "")], "Name Nightly", "Name backup"),
     ] {
         let page = job.browser.open(FIRST).await;
-        assert!(!is_open(&page, button), "{button}");
+        assert!(!page.is_open(button), "{button}");
         let saved = job.browser.submit(&page, button, fields).await;
         assert_eq!((saved.status, &saved.address[..]), (200, FIRST), "{button}");
         assert!(expected.contains(before), "{before}: {expected}");
@@ -283,16 +268,13 @@ async fn each_setting_is_changed_in_place() {
     ] {
         let refused = job.browser.submit(&page, button, &[(name, value)]).await;
         assert_eq!(refused.status, 422, "{button}");
-        assert!(problem(&refused, name).is_some(), "{button}");
+        assert!(refused.problem(name).is_some(), "{button}");
         assert_eq!(refused.form(button).1[name], value);
         assert_eq!(
-            refused
-                .html
-                .matches("<details class=\"inline\" open")
-                .count(),
+            refused.disclosures().iter().filter(|it| it.is_open).count(),
             1
         );
-        assert!(is_open(&refused, button));
+        assert!(refused.is_open(button));
         assert_eq!(settings(&refused), expected);
     }
     assert_eq!(settings(&job.browser.open(FIRST).await), expected);
@@ -339,7 +321,7 @@ async fn what_code_sets_is_locked_until_a_run_starts_without_sending_it() {
     ] {
         let refused = job.browser.submit(&before, button, &fields).await;
         assert_eq!(refused.status, 409, "{button}");
-        assert!(refused.html.contains("<b>Your code sets this now</b>"));
+        assert!(refused.html.contains("Your code sets this now"));
         assert_eq!(settings(&refused), locked);
     }
     let renamed = job
@@ -347,7 +329,7 @@ async fn what_code_sets_is_locked_until_a_run_starts_without_sending_it() {
         .submit(&page, "Save name", &[("name", "Nightly")])
         .await;
     // It leads back to the same Environment.
-    renamed.shows(">Runs in staging</h2>");
+    assert!(renamed.runs("staging").is_some(), "{renamed}");
     let locked = locked.replacen("backup", "Nightly", 1);
     assert_eq!(settings(&renamed), locked);
 
@@ -459,7 +441,7 @@ async fn another_name_is_also_that_of_its_issues() {
             .browser
             .open(&format!("/projects/1/issues/{issue}"))
             .await;
-        issue.shows(&format!("<h1>Nightly is failing in {environment}</h1>"));
+        issue.shows_heading(&format!("Nightly is failing in {environment}"));
     }
     for (asked, count) in [
         ("q=nightly", 2),
@@ -507,10 +489,10 @@ async fn runs_stop_being_expected_in_one_environment_until_its_next_check_in() {
     job.pass(10 * MINUTE);
     let staging = format!("{FIRST}?environment=staging");
     let page = job.browser.open(&staging).await;
-    assert!(!is_open(&page, STOP));
+    assert!(!page.is_open(STOP));
     let stopped = job.browser.submit(&page, STOP, &[]).await;
     assert_eq!((stopped.status, &stopped.address[..]), (200, &staging[..]));
-    stopped.shows("<b>Not expecting runs since 1 Jan 2030, 00:10 UTC.</b> Amira Khan stopped it.");
+    stopped.shows_words("Not expecting runs since 1 Jan 2030, 00:10 UTC. Amira Khan stopped it.");
     stopped.shows("The Issue of this job in staging is resolved.");
     assert!(!stopped.html.contains("Next run expected"));
     assert!(!stopped.offers(STOP));
@@ -622,7 +604,10 @@ async fn a_check_in_that_arrived_before_the_stop_does_not_start_it_again() {
         job.until_recorded().await;
         let page = job.browser.open(FIRST).await;
         page.shows("Not expecting runs since");
-        assert_eq!(page.html.matches(&badge("Succeeded")).count(), 2);
+        assert_eq!(
+            page.marks().iter().filter(|it| *it == "Succeeded").count(),
+            2
+        );
         job.call_in("ok").await;
         job.browser.open(FIRST).await.shows("Next run expected");
     }
@@ -659,13 +644,13 @@ async fn deleting_one_removes_it_and_its_runs_and_keeps_its_issues_resolved() {
     let issue = job.browser.open("/projects/1/issues/2").await;
     job.browser.submit(&issue, "Mute forever", &[]).await;
     let page = job.browser.open(FIRST).await;
-    assert!(!is_open(&page, DELETE));
+    assert!(!page.is_open(DELETE));
     page.shows("Check-ins that the job still sends are ignored.");
     assert!(!page.html.contains("Your code will create it again"));
     job.pass(MINUTE);
     let list = job.browser.submit(&page, DELETE, &[]).await;
     list.shows("The Cron Monitor was deleted.");
-    assert!(!list.html.contains("<b>Nightly</b>"));
+    assert!(!list.lists("Nightly"));
     assert_eq!(job.browser.open(FIRST).await.status, 404);
     // Someone else may have deleted it already.
     for button in [DELETE, STOP, "Save name"] {
@@ -674,8 +659,8 @@ async fn deleting_one_removes_it_and_its_runs_and_keeps_its_issues_resolved() {
     }
 
     let issue = job.browser.open(ISSUE).await;
-    issue.shows("<h1>Nightly is failing in production</h1>");
-    issue.shows("<b>1 failure</b>");
+    issue.shows_heading("Nightly is failing in production");
+    issue.shows_issue_events("1 failure");
     issue.shows("Its Cron Monitor was deleted, so nothing will reopen it.");
     assert_eq!(state(&issue), "Resolved");
     assert_eq!(history(&issue), ["Resolved by Amira Khan", "New Issue"]);
@@ -708,7 +693,7 @@ async fn deleting_one_removes_it_and_its_runs_and_keeps_its_issues_resolved() {
 
     // Without a schedule, nothing is created. With one, it is another one, with Issues of its own.
     job.call_in("error").await;
-    assert!(!job.browser.open(LIST).await.html.contains("<b>backup</b>"));
+    assert!(!job.browser.open(LIST).await.lists("backup"));
     job.send("error", json!({})).await;
     let page = job.page().await;
     assert_ne!(page.address, FIRST);
@@ -739,8 +724,7 @@ async fn when_the_time_of_a_mute_is_over_the_issue_of_a_stopped_or_deleted_one_i
         job.browser.submit(&page, button, &[]).await;
         assert_eq!(state(&job.browser.open(ISSUE).await), "Muted");
         job.pass(30 * MINUTE);
-        let is_over = "class=\"issue-state\">Resolved<";
-        let issue = open_until_it_shows(&mut job.browser, ISSUE, is_over).await;
+        let issue = open_until_state(&mut job.browser, ISSUE, "Resolved").await;
         let expected = ["Resolved by Warder", "Mute ended"];
         assert_eq!(history(&issue)[..2], expected);
         let said = issue.section("History").unwrap();

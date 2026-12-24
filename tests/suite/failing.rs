@@ -6,7 +6,9 @@ use serde_json::{Value, json};
 use crate::support::{
     browser::Page,
     jobs::{Job, check_in, crontab, runs},
-    sdk::{event_id, open_until_it_shows, until_processed},
+    sdk::{
+        event_id, open_until_issue_events, open_until_it_shows, open_until_state, until_processed,
+    },
     shop::{history, state},
 };
 
@@ -60,9 +62,9 @@ async fn so_many_failures_in_a_row_open_an_issue_and_so_many_successes_resolve_i
     assert_eq!(job.issue_state().await, None);
     job.report(&["error"]).await;
     let issue = job.browser.open(ISSUE).await;
-    issue.shows(&format!("<h1>{TITLE}</h1>"));
+    issue.shows_heading(TITLE);
     // All three that opened it count.
-    issue.shows("<b>3 failures</b>");
+    issue.shows_issue_events("3 failures");
     issue.shows("First seen 1 Jan 2030, 05:00 UTC · Last seen 1 Jan 2030, 07:00 UTC");
     assert_eq!(
         (&state(&issue)[..], history(&issue)),
@@ -88,7 +90,7 @@ async fn so_many_failures_in_a_row_open_an_issue_and_so_many_successes_resolve_i
     issue.shows("The next failure will reopen it.");
     job.report(&["error"]).await;
     let issue = job.browser.open(ISSUE).await;
-    issue.shows("<b>7 failures</b>");
+    issue.shows_issue_events("7 failures");
     let expected = ["Regression", "Resolved by Warder", "New Issue"];
     assert_eq!(
         (&state(&issue)[..], history(&issue)),
@@ -129,14 +131,14 @@ async fn missed_runs_and_those_that_take_too_long_are_failures() {
     job.send("error", json!({})).await;
     job.until_recorded().await;
     let issue = job.browser.open(ISSUE).await;
-    issue.shows("<b>1 failure</b>");
+    issue.shows_issue_events("1 failure");
     assert!(about(&issue).contains("A run failed · 1 Jan 2030, 02:07 UTC"));
 
     job.pass(53 * MINUTE);
     job.send("in_progress", json!({})).await;
     job.until_recorded().await;
     job.pass(10 * MINUTE);
-    let issue = open_until_it_shows(&mut job.browser, ISSUE, "<b>2 failures</b>").await;
+    let issue = open_until_issue_events(&mut job.browser, ISSUE, "2 failures").await;
     assert!(about(&issue).contains("A run took too long · 1 Jan 2030, 03:10 UTC"));
     // It stays a failure, however it ends.
     job.send("ok", json!({})).await;
@@ -145,7 +147,7 @@ async fn missed_runs_and_those_that_take_too_long_are_failures() {
 
     // One that was missed and then succeeds is a success.
     job.pass(55 * MINUTE);
-    open_until_it_shows(&mut job.browser, ISSUE, "<b>3 failures</b>").await;
+    open_until_issue_events(&mut job.browser, ISSUE, "3 failures").await;
     job.send("ok", json!({})).await;
     job.until_recorded().await;
     assert_eq!(job.issue_state().await.unwrap(), "Resolved");
@@ -165,7 +167,7 @@ async fn a_run_that_is_missed_and_then_fails_is_one_failure_in_a_row() {
     job.send("error", json!({})).await;
     job.until_recorded().await;
     let issue = job.browser.open(ISSUE).await;
-    issue.shows("<b>2 failures</b>");
+    issue.shows_issue_events("2 failures");
     issue.shows("First seen 1 Jan 2030, 02:05 UTC · Last seen 1 Jan 2030, 03:00 UTC");
 }
 
@@ -180,7 +182,7 @@ async fn each_environment_has_its_own_issue_which_leads_to_its_runs_and_back() {
     job.until_recorded().await;
     assert_eq!(job.issue_state().await.unwrap(), "Resolved");
     let issue = job.browser.open(STAGING).await;
-    issue.shows("<h1>backup is failing in staging</h1>");
+    issue.shows_heading("backup is failing in staging");
     assert_eq!(state(&issue), "Open");
 
     let page = job
@@ -238,7 +240,7 @@ async fn a_muted_issue_stays_muted_whether_the_job_fails_or_succeeds() {
     let issue = job.browser.open(ISSUE).await;
     assert_eq!(state(&issue), "Muted");
     assert_eq!(history(&issue), history(&muted));
-    issue.shows("<b>3 failures</b>");
+    issue.shows_issue_events("3 failures");
     let opened = job.press("End Mute", &[]).await;
     assert_eq!(state(&opened), "Open");
     job.report(&["ok"]).await;
@@ -279,8 +281,7 @@ async fn when_the_time_of_a_mute_is_over_the_issue_opens_only_if_the_job_is_not_
         job.report(&["ok", last]).await;
         assert_eq!(job.issue_state().await.unwrap(), "Muted");
         job.pass(HOUR);
-        let is_over = format!("class=\"issue-state\">{becomes}<");
-        let issue = open_until_it_shows(&mut job.browser, ISSUE, &is_over).await;
+        let issue = open_until_state(&mut job.browser, ISSUE, becomes).await;
         let set = "Muted until 1 Jan 2030, 04:00 UTC by Amira Khan";
         let expected: Vec<_> = ended.iter().copied().chain([set, "New Issue"]).collect();
         assert_eq!(history(&issue), expected);
@@ -313,7 +314,8 @@ async fn it_is_in_the_lists_with_its_preview_and_can_be_found_and_labelled() {
     }
     let list = job.browser.open("/issues").await;
     // The filter offers its Environment, from which no Event came.
-    list.shows("value=\"production\"");
+    let offers = list.suggestions("environment");
+    assert!(offers.contains(&"production".to_owned()), "{offers:?}");
     let listed = &list.issues()[0];
     assert_eq!(
         (&listed.title[..], &listed.events[..], &listed.project[..]),
@@ -354,25 +356,11 @@ async fn it_is_in_the_lists_with_its_preview_and_can_be_found_and_labelled() {
 /// The count of a figure of the Dashboard for all Projects, and the titles in the list that it opens.
 async fn figure(job: &mut Job, what: &str) -> (String, Vec<String>) {
     let page = job.browser.open("/").await;
-    let mut links = page.tags().into_iter();
-    let figure = links.find(|tag| {
-        tag.attributes
-            .get("data-figure")
-            .is_some_and(|it| it == what)
-    });
-    let link = &figure.unwrap().attributes["href"];
-    let (_, count) = page
-        .html
-        .split_once(&format!("data-figure=\"{what}\""))
-        .unwrap();
-    let count = count
-        .split_once("<b>")
-        .unwrap()
-        .1
-        .split('<')
-        .next()
-        .unwrap();
-    (count.to_owned(), titles(&job.browser.open(link).await))
+    let mut figures = page.figures().into_iter();
+    let figure = figures.find(|it| it.project.is_none() && it.what == what);
+    let figure = figure.unwrap();
+    let listed = job.browser.open(&figure.link).await;
+    (figure.count, titles(&listed))
 }
 
 #[tokio::test]

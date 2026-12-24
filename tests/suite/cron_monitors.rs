@@ -8,9 +8,9 @@ use serde_json::json;
 use crate::support::{
     PATIENCE,
     captures::{Step, apps},
-    jobs::{DAILY, Job, LIST, badge, check_in, crontab, runs, settings},
+    jobs::{DAILY, Job, LIST, check_in, crontab, runs, settings},
     people::set_up,
-    sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows},
+    sdk::{Sdk, create_project, envelope, event_id, open_until_it_shows, open_until_marked},
     server::TestServer,
     soon,
 };
@@ -28,10 +28,10 @@ async fn the_check_ins_of_real_sdks_create_a_cron_monitor_with_the_settings_they
         let check_ins = captures.iter().filter(|it| it.step == Step::CheckIns);
         for (request, result) in check_ins.zip(["In progress", "Succeeded"]) {
             assert_eq!(request.send(&sdk).await.status, 200, "{}", app.name);
-            let list = open_until_it_shows(&mut browser, LIST, &badge(result)).await;
-            assert_eq!(list.link("<b>send-invoices</b>").unwrap(), FIRST);
+            let list = open_until_marked(&mut browser, LIST, result).await;
+            assert_eq!(list.link_of_row("send-invoices").unwrap(), FIRST);
             let page = browser.open(FIRST).await;
-            page.shows("<h1>send-invoices</h1>");
+            page.shows_heading("send-invoices");
             let took = match result {
                 "Succeeded" => "1.5 s",
                 _ => "0 s so far",
@@ -237,8 +237,7 @@ async fn each_environment_has_its_own_runs_from_its_first_check_in_on() {
     assert_eq!(runs(&staging, "staging"), expected);
 
     let list = job.browser.open(LIST).await;
-    let row = list.html.split("<b>backup</b>").nth(1).unwrap();
-    let row = row.split("</ul>").next().unwrap();
+    let row = list.row("backup").unwrap().text();
     let production = row.find("production").unwrap();
     assert!(row.find("Succeeded").unwrap() > production);
     assert!(row.find("In progress").unwrap() > row.find("staging").unwrap());
@@ -354,18 +353,14 @@ async fn crontabs_are_read_as_cron_does() {
     job.until_recorded().await;
     let list = job.browser.open(LIST).await;
     for (number, value) in valid.iter().enumerate() {
-        let (_, row) = list
-            .html
-            .split_once(&format!("<b>good-{number:02}</b>"))
-            .unwrap();
-        let shown = format!("</a>\n<p class=\"help\">{value}, UTC</p>");
-        assert!(row.starts_with(&shown), "{value}: {row}");
+        let row = list.row(&format!("good-{number:02}")).unwrap();
+        assert!(row.has_line(&format!("{value}, UTC")), "{value}: {row}");
     }
     for (number, value) in invalid.iter().enumerate() {
         let name = format!("bad-{number:02}");
         assert!(!list.html.contains(&name), "{value}");
     }
-    list.shows(">0 2 * * *, UTC<");
+    assert!(list.has_line("0 2 * * *, UTC"), "{list}");
 }
 
 #[tokio::test]
@@ -545,7 +540,7 @@ async fn check_ins_are_processed_ahead_of_events_that_came_before_them() {
 
     let server = stopped.start().await;
     let mut browser = browser.on(&server);
-    open_until_it_shows(&mut browser, LIST, &badge("Succeeded")).await;
+    open_until_marked(&mut browser, LIST, "Succeeded").await;
     open_until_it_shows(&mut browser, "/projects/1/issues", "100 Events").await;
     let mut seen = main.prepare("SELECT events FROM seen").unwrap();
     let seen = seen.query_map([], |row| row.get(0)).unwrap();
@@ -568,13 +563,7 @@ async fn a_check_in_that_is_processed_again_is_recorded_once() {
     job.pass(60);
     job.send("ok", json!({})).await;
     let started = Instant::now();
-    while !job
-        .browser
-        .open(FIRST)
-        .await
-        .html
-        .contains(&badge("Succeeded"))
-    {
+    while !job.browser.open(FIRST).await.is_marked("Succeeded") {
         assert!(started.elapsed() < PATIENCE);
         tokio::time::sleep(Duration::from_millis(5)).await;
     }

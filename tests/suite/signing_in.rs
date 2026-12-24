@@ -10,13 +10,13 @@ use serde_json::json;
 
 use crate::support::{
     authenticator::{Authenticator, recovery_codes, set_up_2fa},
-    browser::{Browser, Page, Tag, tags},
+    browser::{Browser, Page, Tag},
     extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
     get,
     mail::MailServer,
     people::{AMIRA, PASSWORD, invite, set_up, shown_link, sign_in},
     process::recovery_link,
-    sdk::{Sdk, event_id, log, made_from, open_until_it_shows},
+    sdk::{Sdk, event_id, log, made_from, open_until_it_shows, open_until_listed},
     server::TestServer,
     soon,
 };
@@ -34,10 +34,10 @@ async fn the_first_person_creates_the_organisation_and_is_signed_in_as_its_owner
     let dashboard = browser.submit(&setup, "Create Organisation", &AMIRA).await;
 
     assert_eq!(dashboard.address, "/");
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     dashboard.shows("Acme &#38; Sons");
     dashboard.shows("Amira Khan");
-    dashboard.shows("<span>Owner</span>");
+    dashboard.shows_role("Owner");
 }
 
 #[tokio::test]
@@ -55,18 +55,17 @@ async fn setup_says_what_is_wrong_and_keeps_what_was_typed_except_the_password()
     let page = browser.submit(&setup, "Create Organisation", &wrong).await;
 
     assert_eq!(page.status, 422);
-    let is_invalid = |name| page.field(name).attributes.contains_key("aria-invalid");
     assert_eq!(page.field("organisation").attributes["value"], wrong[0].1);
-    assert!(!is_invalid("organisation"));
-    assert!(is_invalid("name") && page.html.contains("Enter a name."));
+    assert!(!page.is_wrong("organisation"));
+    assert!(page.is_wrong("name") && page.html.contains("Enter a name."));
     assert!(page.field("name").attributes.contains_key("autofocus"));
     assert_eq!(page.field("email").attributes["value"], "amira");
-    assert!(is_invalid("email") && page.html.contains("Enter an email address"));
-    assert!(is_invalid("password") && page.html.contains("Use at least 12 characters."));
+    assert!(page.is_wrong("email") && page.html.contains("Enter an email address"));
+    assert!(page.is_wrong("password") && page.html.contains("Use at least 12 characters."));
     assert_eq!(page.field("password").attributes["value"], "");
 
     let dashboard = browser.submit(&page, "Create Organisation", &AMIRA).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -310,7 +309,7 @@ async fn someone_who_followed_a_link_reaches_it_after_signing_in() {
     let page = browser.submit(&sign_in, "Sign in", &SIGN_IN).await;
 
     assert_eq!(page.address, link);
-    page.shows("<h1>Dashboard</h1>");
+    page.shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -332,7 +331,7 @@ async fn signing_in_never_leads_to_another_site() {
         let fields = [SIGN_IN[0], SIGN_IN[1], ("next", elsewhere)];
         let page = browser.submit(&sign_in, "Sign in", &fields).await;
         assert_eq!(page.address, "/warder/", "{elsewhere:?}");
-        page.shows("<h1>Dashboard</h1>");
+        page.shows_heading("Dashboard");
     }
 }
 
@@ -636,7 +635,7 @@ pub(crate) async fn all_pages_with(
             let sign_in = browser.open(&format!("{path}/sign-in")).await;
             let wrong = browser.submit(&sign_in, "Sign in", &[]).await;
             let dashboard = browser.submit(&sign_in, "Sign in", &SIGN_IN).await;
-            dashboard.shows("<h1>Dashboard</h1>");
+            dashboard.shows_heading("Dashboard");
             (wrong, (browser, dashboard))
         }
     };
@@ -712,7 +711,7 @@ pub(crate) async fn all_pages_with(
     }
     let last = format!("{cron_monitors}?after=job-49");
     let last = open_until_it_shows(&mut browser, &last, "production").await;
-    let runs = browser.open(&last.link("<b>job-50</b>").unwrap()).await;
+    let runs = browser.open(&last.link_of_row("job-50").unwrap()).await;
     let staging = runs.link("staging").unwrap();
     let staging = open_until_it_shows(&mut browser, &staging, "Older runs").await;
     scheduled.extend(channels);
@@ -729,9 +728,9 @@ pub(crate) async fn all_pages_with(
     let address = format!("{org}/projects/1/issues");
     let issues = open_until_it_shows(&mut browser, &address, "It broke").await;
     let issue = browser.open(&format!("{address}/1")).await;
-    issue.shows("This Event</li>");
+    assert!(issue.has_line("This Event"), "{issue}");
     let traced_log = browser.open(&issue.logs()[0].link).await;
-    traced_log.shows("<b>It broke</b>");
+    assert_eq!(traced_log.trace_issues()[0].0, "It broke");
     // More than one page.
     for number in 0..50 {
         let title = format!("More {number}");
@@ -742,7 +741,7 @@ pub(crate) async fn all_pages_with(
         Sdk::with_dsn(&dsn).capture(&id, &event).await;
     }
     let all_issues = format!("{org}/issues");
-    let all_issues = open_until_it_shows(&mut browser, &all_issues, "More 49<").await;
+    let all_issues = open_until_listed(&mut browser, &all_issues, "More 49").await;
     let preview = browser.open(&all_issues.issues()[0].link).await;
     let preview_of_stack = browser.open(&format!("{address}?preview=1")).await;
     let older_issues = browser
@@ -1333,8 +1332,7 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
         let script: Option<&[&str]> = match page.live() {
             Some(_) => Some(&["/assets/live."]),
             None => page
-                .html
-                .contains("class=\"issue-results\"")
+                .has_issue_list()
                 .then_some(&["/assets/preview.", "/assets/keys."]),
         };
         let policy = match script.is_some() {
@@ -1379,7 +1377,8 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
             }
         }
         let count = |name: &str| tags.iter().filter(|tag| tag.name == name).count();
-        let tokens = page.html.matches("name=\"form_token\"").count();
+        let names = page.field_names().into_iter();
+        let tokens = names.filter(|name| name == "form_token").count();
         assert_eq!(count("form"), tokens, "{}", page.address);
         assert_eq!((count("h1"), count("main")), (1, 1), "{}", page.address);
 
@@ -1411,25 +1410,24 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
 #[tokio::test]
 async fn a_browser_keeps_its_theme_signed_in_or_not() {
     let server = TestServer::start().await;
-    let theme = |page: &Page| page.tags()[0].attributes["class"].clone();
     let (mut browser, dashboard) = set_up(&server).await;
-    assert_eq!(theme(&dashboard), "system");
+    assert_eq!(dashboard.theme(), "system");
 
     let page = browser.open("/?range=7d").await;
     let dark = browser
         .submit(&page, "Dark theme", &[("theme", "dark")])
         .await;
     assert_eq!(
-        (dark.address.as_str(), theme(&dark).as_str()),
+        (dark.address.as_str(), dark.theme().as_str()),
         ("/?range=7d", "dark")
     );
     let signed_out = browser.submit(&dark, "Sign out", &[]).await;
-    assert_eq!(theme(&signed_out), "dark");
+    assert_eq!(signed_out.theme(), "dark");
 
     let system = [("theme", "system")];
     let page = browser.submit(&signed_out, "System theme", &system).await;
     assert_eq!(
-        (page.address.as_str(), theme(&page).as_str()),
+        (page.address.as_str(), page.theme().as_str()),
         ("/sign-in", "system")
     );
 }
@@ -1463,13 +1461,12 @@ async fn visitors_write_nothing_to_disk() {
 /// page, so the person keeps their place.
 #[tokio::test]
 async fn edits_and_confirmations_open_in_place_and_keep_the_page() {
-    const INLINE: &str = "<details class=\"inline\"";
     let server = TestServer::start().await;
     let pages = all_pages(&server, None).await;
     let (mut browser, _) = sign_in(&server, "amira@example.com").await;
     let mut addresses: Vec<_> = pages
         .iter()
-        .filter(|it| it.status == 200 && it.html.contains(INLINE))
+        .filter(|it| it.status == 200 && !it.disclosures().is_empty())
         .map(|it| it.address.split('#').next().unwrap().to_owned())
         .collect();
     addresses.sort();
@@ -1478,18 +1475,18 @@ async fn edits_and_confirmations_open_in_place_and_keep_the_page() {
     let typed = "x".repeat(5000);
     let mut tried = BTreeSet::new();
     for address in &addresses {
-        let count = browser.open(address).await.html.matches(INLINE).count();
-        for index in 1..=count {
+        let count = browser.open(address).await.disclosures().len();
+        for index in 0..count {
             // Afresh each time, as something may have changed.
             let page = browser.open(address).await;
-            let Some(inline) = page.html.split(INLINE).nth(index) else {
+            let mut disclosures = page.disclosures().into_iter();
+            let Some(disclosure) = disclosures.nth(index) else {
                 continue;
             };
-            let inline = inline.split("</details>").next().unwrap();
-            let Some(form) = inline.split("<form").nth(1) else {
+            let Some(form) = disclosure.page.forms().into_iter().next() else {
                 continue;
             };
-            let tags = tags(&format!("<form{}", form.split("</form>").next().unwrap()));
+            let tags = form.tags();
             if tags[0].attributes.get("method").map(String::as_str) != Some("post") {
                 continue;
             }
@@ -1504,13 +1501,10 @@ async fn edits_and_confirmations_open_in_place_and_keep_the_page() {
             let refused = browser.post(action, &mistyped).await;
             let about = format!("{action} on {address}");
             assert_eq!(refused.status, 422, "{about}");
-            assert_eq!(title(&refused.html), title(&page.html), "{about}");
-            let action_in_html = format!("action=\"{}\"", action.replace('&', "&amp;"));
-            let open = format!("{INLINE} open>");
-            let is_open = refused.html.split(&open).skip(1);
-            let is_open = is_open
-                .map(|it| it.split("</details>").next().unwrap())
-                .any(|it| it.contains(&action_in_html));
+            assert_eq!(refused.title(), page.title(), "{about}");
+            let leads_there = |form: &Page| form.tags()[0].attributes.get("action") == Some(action);
+            let mut open = refused.disclosures().into_iter().filter(|it| it.is_open);
+            let is_open = open.any(|it| it.page.forms().iter().any(leads_there));
             assert!(is_open, "{about}: {}", refused.html);
             assert!(!types_text || refused.html.contains(&typed), "{about}");
 
@@ -1556,9 +1550,4 @@ fn fields_of(
         mistyped.insert(name.clone(), value);
     }
     (as_shown, mistyped, types_text)
-}
-
-fn title(html: &str) -> &str {
-    let title = html.split("<title>").nth(1).unwrap();
-    title.split("</title>").next().unwrap()
 }
