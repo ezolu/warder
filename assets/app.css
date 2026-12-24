@@ -1061,8 +1061,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 
 /* ==== Cron Monitors ==== */
 
-/* The shapes of runs, which differ without their colours: the macros are in templates/cron_monitors/marks.html. A pointer
-   can rest anywhere on one. */
+/* The shapes of runs, from templates/cron_monitors/marks.html. A pointer can rest anywhere on one. */
 [class^="run-"] { pointer-events: all; }
 .run-succeeded { fill: var(--ink-color-success); }
 :is(.run-failed, .run-too-long) { stroke: var(--ink-color-error); stroke-width: 6px; }
@@ -1074,12 +1073,11 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 .run-legend { gap: 0 var(--ink-space-4); }
 .run-legend > li { display: flex; align-items: center; gap: var(--ink-space-1-5); }
 .run-legend svg { width: 12px; height: 36px; }
-.run-legend b { color: var(--ink-color-foreground); }
 
-/* The list: the name and schedule, the Environments with their results, and the timelines. With less room the name goes
-   above, and then the timeline below. All have the same 24 hours, with a line every 6, whose times stay in sight. */
+/* The list. With less room the name goes above the Environments, and then the timeline below. There is a line every 6
+   hours, whose times stay in sight. */
 .timelines { container-type: inline-size; }
-:is(.monitors, .lanes) > li, .timeline-axis { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: 0 var(--ink-space-6); }
+:is(.monitors, .lanes) > li, .timeline-axis { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--ink-space-1) var(--ink-space-6); }
 .timeline-axis {
   position: sticky;
   z-index: 1;
@@ -1095,8 +1093,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 .timeline-axis > svg { width: 100%; height: 24px; fill: var(--ink-color-muted-foreground); font-size: 13px; }
 /* So that what has the focus is not below them. */
 .timelines a { scroll-margin-block-start: 48px; }
-.monitors > li { align-items: start; gap: var(--ink-space-1) var(--ink-space-6); padding-block: var(--ink-space-3); }
-.lanes > li { row-gap: var(--ink-space-1); }
+.monitors > li { align-items: start; padding-block: var(--ink-space-3); }
 .lanes .ink-link { font-weight: 400; }
 .timeline { display: block; width: 100%; height: 48px; background: repeating-linear-gradient(90deg, var(--ink-color-border) 0 1px, transparent 1px 25%); }
 @container (min-width: 600px) {
@@ -1120,8 +1117,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   .duration { stroke-width: 12px; }
 }
 
-/* One Cron Monitor: its runs, and its settings beside them where both have room, from 880 px together. */
-/* A name can be long, without a space. */
+/* One Cron Monitor: its settings are beside its runs from 880 px together. A name can be long, without a space. */
 .cron-name { overflow-wrap: anywhere; }
 .cron-main { flex: 999 1 560px; }
 .cron-side { flex: 1 1 288px; }
@@ -1135,11 +1131,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   .runs tr > :is(th, td) { height: auto; padding: 1px 0; border: 0; }
   .runs tr > :nth-child(even) { text-align: end; }
 }
-.cron-settings { margin: var(--ink-space-3) 0 0; overflow-wrap: anywhere; }
-.cron-settings > dt { color: var(--ink-color-muted-foreground); font-size: 13px; }
-.cron-settings > dd { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-1) var(--ink-space-2); min-height: var(--ink-size-compact); margin: 0; }
 .cron-settings > dd + dt { margin-block-start: var(--ink-space-2); }
-.cron-settings .inline[open] { flex-basis: 100%; }
 
 /* Fields beside each other where there is room. Those without a heading stand below the others. */
 .cron-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); align-items: start; gap: var(--ink-space-4); }

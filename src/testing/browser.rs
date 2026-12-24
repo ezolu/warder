@@ -1291,7 +1291,8 @@ impl Page {
 
     /// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
     pub fn cron_settings(&self) -> String {
-        let list = first(&self.html, "<dl class=\"cron-settings\"").expect("it has settings");
+        let list =
+            first(&self.html, "<dl class=\"cron-settings ink-stack\"").expect("it has settings");
         let mut shown = list.to_owned();
         for form in elements(list, "<details") {
             shown = shown.replace(form, "");
