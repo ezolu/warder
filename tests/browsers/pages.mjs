@@ -129,6 +129,7 @@ async function tabThrough(page, problem) {
     start.remove();
     return window.__checks.found.length;
   });
+  const isFirefox = page.context().browser().browserType().name() === "firefox";
   const reached = new Set();
   let first;
   let last;
@@ -145,8 +146,8 @@ async function tabThrough(page, problem) {
       });
     }
     // Firefox, run by Playwright, does not always scroll to the focus, nor let it leave the page after its last link.
-    // What sticks out of sight even then is hidden.
-    if (now && !now.left && !now.inSight) {
+    // What sticks out of sight even then is hidden, and what is still under a bar has no room kept for that bar.
+    if (now && !now.left && (!now.inSight || (now.covered && isFirefox))) {
       now = await page.evaluate(() => {
         document.activeElement.scrollIntoView({ block: "nearest" });
         return window.__checks.focused();
