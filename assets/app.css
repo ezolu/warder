@@ -1166,6 +1166,82 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 
 /* ==== Cron Monitors ==== */
 
+/* The shapes of runs, from templates/cron_monitors/marks.html. A pointer can rest anywhere on one. */
+[class^="run-"] { pointer-events: all; }
+.run-succeeded { fill: var(--ink-color-success); }
+:is(.run-failed, .run-too-long) { stroke: var(--ink-color-error); stroke-width: 6px; }
+.run-too-long { stroke-dasharray: 5 2; }
+:is(.run-missed, .run-no-result) { fill: var(--ink-color-background); stroke: var(--ink-color-error); stroke-width: 1.5px; }
+.run-no-result { stroke: var(--ink-color-muted-foreground); }
+.run-in-progress { fill: var(--ink-color-information); }
+.run-timing { fill: var(--ink-color-foreground); font-size: 11px; font-weight: 600; text-anchor: middle; }
+.run-legend { gap: 0 var(--ink-space-4); }
+.run-legend > li { display: flex; align-items: center; gap: var(--ink-space-1-5); }
+.run-legend svg { width: 12px; height: 36px; }
+
+/* The list. With less room the name goes above the Environments, and then the timeline below. There is a line every 6
+   hours, whose times stay in sight. */
+.timelines { container-type: inline-size; }
+:is(.monitors, .lanes) > li, .timeline-axis { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--ink-space-1) var(--ink-space-6); }
+.timeline-axis {
+  position: sticky;
+  z-index: 1;
+  /* Below the ink around the sheet, or the bar of a phone. */
+  inset-block-start: var(--ink-space-2);
+  padding-block: var(--ink-space-1);
+  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  background: var(--ink-color-background);
+}
+@media (max-width: 767.98px) {
+  .timeline-axis { inset-block-start: calc(56px + env(safe-area-inset-top, 0px)); }
+}
+.timeline-axis > svg { width: 100%; height: 24px; fill: var(--ink-color-muted-foreground); font-size: 13px; }
+/* So that what has the focus is not below them. */
+.timelines a { scroll-margin-block-start: 48px; }
+.monitors > li { align-items: start; padding-block: var(--ink-space-3); }
+.lanes .ink-link { font-weight: 400; }
+.timeline { display: block; width: 100%; height: 48px; background: repeating-linear-gradient(90deg, var(--ink-color-border) 0 1px, transparent 1px 25%); }
+@container (min-width: 600px) {
+  .timeline-axis, .lanes > li { grid-template-columns: 224px minmax(0, 1fr); }
+}
+@container (min-width: 820px) {
+  .monitors > li { grid-template-columns: 192px minmax(0, 1fr); }
+  .timeline-axis { grid-template-columns: 440px minmax(0, 1fr); }
+}
+
+/* How long runs took: a bar for each, with its shape below, and beside them the limit. */
+.durations { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: var(--ink-space-2); }
+.durations > svg { width: 100%; height: 224px; }
+:is(.timeline, .durations svg) { overflow: visible; }
+.durations > svg + svg { fill: var(--ink-color-muted-foreground); font-size: 12px; }
+.duration { stroke: var(--ink-color-success); stroke-width: 6px; }
+.duration[data-kind="failure"] { stroke: var(--ink-color-error); }
+.duration[data-kind="in-progress"] { stroke: var(--ink-color-information); }
+.duration-line { stroke: var(--ink-color-input); }
+@container (min-width: 560px) {
+  .duration { stroke-width: 12px; }
+}
+
+/* One Cron Monitor: its settings are beside its runs from 880 px together. A name can be long, without a space. */
+.cron-name { overflow-wrap: anywhere; }
+.cron-main { flex: 999 1 560px; }
+.cron-side { flex: 1 1 288px; }
+/* Where there is less room, a run takes two lines, and so do the headings. */
+.runs { container-type: inline-size; }
+.runs td { height: 36px; font-variant-numeric: tabular-nums; }
+@container (max-width: 559.98px) {
+  .runs :is(table, thead, tbody) { display: block; }
+  .runs tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: var(--ink-space-1-5) var(--ink-space-4); }
+  .runs tr + tr, .runs tbody { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+  .runs tr > :is(th, td) { height: auto; padding: 1px 0; border: 0; }
+  .runs tr > :nth-child(even) { text-align: end; }
+}
+.cron-settings > dd + dt { margin-block-start: var(--ink-space-2); }
+
+/* Fields beside each other where there is room. Those without a heading stand below the others. */
+.cron-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(224px, 100%), 1fr)); align-items: start; gap: var(--ink-space-4); }
+.cron-fields:only-child { grid-column: -2 / -1; }
+
 /* ==== Projects ==== */
 
 /* A form that opens at the end of the page's heading takes the whole line. */

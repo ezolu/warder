@@ -1207,14 +1207,15 @@ impl Page {
     /// The Cron Monitors in a list, from the top.
     pub fn cron_monitors(&self) -> Vec<ListedMonitor> {
         let list = first(&self.html, "<div class=\"timelines\"").unwrap_or("");
-        let rows = elements(first(list, "<ul class=\"rows\"").unwrap_or(""), "<li").into_iter();
+        let rows = elements(
+            first(list, "<ul class=\"monitors ink-list\"").unwrap_or(""),
+            "<li",
+        )
+        .into_iter();
         rows.map(|row| {
             let link = first(row, "<a").unwrap();
             let (_, below) = row.split_once("</a>").unwrap();
-            let lanes = elements(
-                first(row, "<ul class=\"cron-environments\"").unwrap(),
-                "<li",
-            );
+            let lanes = elements(first(row, "<ul class=\"lanes ink-stack\"").unwrap(), "<li");
             ListedMonitor {
                 name: flat(link),
                 link: tags(link)[0].attributes["href"].clone(),
@@ -1227,7 +1228,7 @@ impl Page {
 
     /// What explains how the runs of Cron Monitors are drawn.
     pub fn run_legend(&self) -> Option<String> {
-        first(&self.html, "<ul class=\"run-legend\"").map(Self::text_of)
+        first(&self.html, "<ul class=\"run-legend ink-text ink-stack\"").map(Self::text_of)
     }
 
     /// The runs that are drawn below the chart of how long they took, from the oldest.
@@ -1237,7 +1238,8 @@ impl Page {
 
     /// The title of the chart of how long the runs took.
     pub fn durations_title(&self) -> Option<String> {
-        first(&self.html, "<h2 id=\"durations\"").map(flat)
+        let start = "<h2 class=\"ink-heading\" data-size=\"part\" id=\"durations\"";
+        first(&self.html, start).map(flat)
     }
 
     /// How high each bar of that chart is, from the oldest run.
@@ -1273,7 +1275,10 @@ impl Page {
 
     /// The Environments that a Cron Monitor's page offers, each with whether it is marked for its failures.
     pub fn environments(&self) -> Vec<(String, bool)> {
-        let choices = first(&self.html, "<nav class=\"segmented cron-choices\"");
+        let choices = first(
+            &self.html,
+            "<nav class=\"segments\" aria-label=\"Environment\"",
+        );
         let links = elements(choices.unwrap_or(""), "<a").into_iter();
         links
             .map(|link| {
@@ -1286,7 +1291,8 @@ impl Page {
 
     /// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
     pub fn cron_settings(&self) -> String {
-        let list = first(&self.html, "<dl class=\"cron-settings\"").expect("it has settings");
+        let list =
+            first(&self.html, "<dl class=\"cron-settings ink-stack\"").expect("it has settings");
         let mut shown = list.to_owned();
         for form in elements(list, "<details") {
             shown = shown.replace(form, "");
