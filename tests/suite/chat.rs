@@ -33,8 +33,8 @@ impl Team {
             .browser
             .submit(&page, &format!("Send test to {name}"), &[])
             .await;
-        let row = channel_row(&tested.html, name);
-        assert!(row.contains("The test was delivered"), "{row}");
+        let row = channel_row(&tested, name);
+        assert!(row.html.contains("The test was delivered"), "{row}");
         tested
     }
 
@@ -56,11 +56,10 @@ impl Team {
 }
 
 /// The row of the Channel called `name` on the page of Channels.
-fn channel_row(page: &str, name: &str) -> String {
-    let rows = page.split("<li>").skip(1);
-    let mut rows = rows.filter(|row| row.contains(&format!("<b>{name}</b>")));
-    let row = rows.next().unwrap_or_else(|| panic!("no {name} in {page}"));
-    row.split("</li>").next().unwrap().to_owned()
+#[track_caller]
+fn channel_row(page: &Page, name: &str) -> Page {
+    page.row(name)
+        .unwrap_or_else(|| panic!("no {name} in {page}"))
 }
 
 /// The body of the next request to `receiver`, with the line that says where it went.
@@ -85,8 +84,8 @@ async fn slack_gets_tests_and_notifications_that_titles_cannot_break() {
             &[("name", "Team chat"), ("address", address)],
         )
         .await;
-    let row = channel_row(&added.html, "Team chat");
-    assert!(row.contains(">Slack</span>"), "{row}");
+    let row = channel_row(&added, "Team chat");
+    assert!(row.is_marked("Slack"), "{row}");
     assert!(!added.html.contains("s3cr3t"));
 
     team.test_chat("Team chat").await;
@@ -499,8 +498,8 @@ async fn each_provider_says_in_its_own_way_what_stops_a_channel_and_how_long_to_
         receiver.next().await;
         team.until_sleeps_for(30.0, 30.0).await;
         let page = team.browser.open(PAGE).await;
-        let row = channel_row(&page.html, "Team chat");
-        assert!(row.contains(">Paused</span>"), "{kind}: {row}");
+        let row = channel_row(&page, "Team chat");
+        assert!(row.is_marked("Paused"), "{kind}: {row}");
         receiver.reply(&answer("200 OK", "", "ok"));
         team.server.clock.advance(Duration::from_secs(30));
         receiver.next().await;
@@ -515,8 +514,8 @@ async fn each_provider_says_in_its_own_way_what_stops_a_channel_and_how_long_to_
         let stopped = async {
             loop {
                 let page = team.browser.open(PAGE).await;
-                let row = channel_row(&page.html, "Team chat");
-                if row.contains(">Stopped</span>") {
+                let row = channel_row(&page, "Team chat");
+                if row.is_marked("Stopped") {
                     return row;
                 }
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -524,7 +523,7 @@ async fn each_provider_says_in_its_own_way_what_stops_a_channel_and_how_long_to_
         };
         let row = soon(stopped).await;
         assert!(
-            row.contains("The receiver refused it with the status"),
+            row.html.contains("The receiver refused it with the status"),
             "{kind}: {row}"
         );
         assert!(receiver.is_empty(), "{kind}");
@@ -579,26 +578,23 @@ async fn a_limit_on_the_servers_own_address_pauses_the_provider_for_everyone_and
     discord.next().await;
     let limited = "The provider limits what this server sends, to every one of its Channels, so they all wait. \
         Nothing is wrong with this Channel.";
-    let row = channel_row(&tested.html, "Discord one");
-    assert!(row.contains(limited), "{row}");
+    let row = channel_row(&tested, "Discord one");
+    assert!(row.html.contains(limited), "{row}");
     let says = "Waits until 1 Jan 2030, 00:10 UTC, as every Discord Channel on this server does.";
     for name in ["Discord one", "Discord two"] {
-        let row = channel_row(&tested.html, name);
-        assert!(
-            row.contains(says) && row.contains(">Paused</span>"),
-            "{row}"
-        );
-        assert!(!row.contains("failure.</b>"), "{row}");
+        let row = channel_row(&tested, name);
+        assert!(row.html.contains(says) && row.is_marked("Paused"), "{row}");
+        assert!(!row.html.contains("after a failure."), "{row}");
     }
-    let row = channel_row(&tested.html, "Slack");
-    assert!(row.contains(">On</span>"), "{row}");
+    let row = channel_row(&tested, "Slack");
+    assert!(row.is_marked("On"), "{row}");
     let health = open_self_health(&mut team.browser).await;
     assert_eq!(
         section(&health, "Notifications"),
         "Discord limits what this server sends, so all of its Channels wait until 1 Jan 2030, 00:10 UTC."
     );
     let dashboard = team.browser.open("/").await;
-    dashboard.shows("Self-health needs attention.</b> A provider limits this server.");
+    dashboard.shows_words("Self-health needs attention. A provider limits this server.");
 
     // Meanwhile, only the others send.
     team.notify("Notified", &["channel-2", "channel-3", "channel-4"])
@@ -626,8 +622,8 @@ async fn a_limit_on_the_servers_own_address_pauses_the_provider_for_everyone_and
     team.until_idle().await;
     let page = team.browser.open(PAGE).await;
     for name in ["Discord one", "Discord two"] {
-        let row = channel_row(&page.html, name);
-        assert!(row.contains(">On</span>"), "{row}");
+        let row = channel_row(&page, name);
+        assert!(row.is_marked("On"), "{row}");
     }
     let health = open_self_health(&mut team.browser).await;
     assert_eq!(
@@ -656,9 +652,10 @@ async fn discords_block_of_the_servers_address_pauses_it_for_15_minutes() {
     discord.next().await;
     team.until_sleeps_for(900.0, 900.0).await;
     let page = team.browser.open(PAGE).await;
-    let row = channel_row(&page.html, "Discord");
+    let row = channel_row(&page, "Discord");
     assert!(
-        row.contains("Waits until 1 Jan 2030, 00:16 UTC, as every Discord Channel"),
+        row.html
+            .contains("Waits until 1 Jan 2030, 00:16 UTC, as every Discord Channel"),
         "{row}"
     );
 
@@ -709,7 +706,7 @@ async fn a_telegram_channel_is_refused_what_is_wrong_and_changed_in_parts() {
         );
     }
     let page = team.browser.open(PAGE).await;
-    assert!(!page.html.contains("<b>Team chat</b>"));
+    assert!(!page.lists("Team chat"));
 
     let first = bot_token(1);
     let fields = [
@@ -718,7 +715,11 @@ async fn a_telegram_channel_is_refused_what_is_wrong_and_changed_in_parts() {
         ("chat", "@warder_test_room"),
     ];
     let added = team.add_chat("Add Telegram Channel", &fields).await;
-    assert!(!channel_row(&added.html, "Team chat").contains("Make new secret"));
+    assert!(
+        !channel_row(&added, "Team chat")
+            .html
+            .contains("Make new secret")
+    );
     assert!(!added.html.contains(&first) && !added.html.contains("warder_test_room"));
 
     // Each part can be kept.
@@ -743,7 +744,7 @@ async fn a_telegram_channel_is_refused_what_is_wrong_and_changed_in_parts() {
         .browser
         .submit(&saved, "Save Channel Team chat", &fields)
         .await;
-    saved.shows("<b>Renamed</b>");
+    saved.shows_row("Renamed");
     assert!(!saved.html.contains(&second));
     team.test_chat("Renamed").await;
     let received = telegram.next().await;
@@ -792,7 +793,7 @@ async fn a_chat_channel_needs_an_address_and_keeps_it_when_none_is_given() {
         .browser
         .submit(&page, "Save Channel Team chat", &[("name", "Ops")])
         .await;
-    saved.shows("<b>Ops</b>");
+    saved.shows_row("Ops");
     team.test_chat("Ops").await;
     assert_eq!(slack.next().await.line, "POST /services/T0/B0/1 HTTP/1.1");
 

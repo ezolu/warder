@@ -72,7 +72,7 @@ async fn see_one(sdk: &Sdk, live: &mut Live) {
 
 async fn stream(browser: &mut Browser) -> Page {
     let page = browser.open("/projects/1/logs?view=stream").await;
-    page.shows("<h1>Shop Logs</h1>");
+    page.shows_heading("Shop Logs");
     page
 }
 
@@ -110,7 +110,7 @@ async fn new_logs_that_match_the_search_show_as_they_arrive() {
     assert_eq!(shown(new.logs()), expected);
     assert_eq!(new.note, None);
     let opened = browser.open(&new.logs()[1].link).await;
-    opened.shows("<code>Order 2 packed</code>");
+    opened.shows_code("Order 2 packed");
     opened.shows("/projects/1/logs?q=paid+OR+packed&#38;view=stream\"");
 }
 
@@ -444,7 +444,7 @@ async fn dates_that_are_over_have_no_new_logs() {
     assert_eq!(shown(page.logs()), ["10:00:00.000 Paid"]);
     page.shows("These dates are over, so no new Logs show here.");
     assert_eq!(page.live(), None);
-    assert!(!page.html.contains("<script"));
+    assert!(!page.has_script());
     let query = page.address.split_once('?').unwrap().1;
     let address = format!("/projects/1/logs/live?{query}");
     assert_eq!(browser.request_live(&address).await.status(), 404);

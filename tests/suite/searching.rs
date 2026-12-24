@@ -10,7 +10,7 @@ use crate::support::{
     browser::{Browser, Page},
     log_files::{change, make_endless, mend},
     people::{PASSWORD, set_up},
-    sdk::{Sdk, create_project, log, open_until_it_shows},
+    sdk::{Sdk, create_project, log, open_until_it_shows, open_until_logged},
     server::TestServer,
     soon,
 };
@@ -275,9 +275,8 @@ async fn a_mistake_is_explained_and_what_was_typed_stays() {
         let wrong = browser.submit(&list, "Search", &[("q", text)]).await;
         assert_eq!(wrong.status, 422, "{text}");
         assert!(wrong.html.contains(explanation), "{text}: {}", wrong.html);
-        let field = wrong.field("q").attributes;
-        assert_eq!(field["value"], text.trim());
-        assert_eq!(field["aria-invalid"], "true");
+        assert_eq!(wrong.field("q").attributes["value"], text.trim());
+        assert!(wrong.is_wrong("q"), "{text}");
         assert!(wrong.logs().is_empty(), "{text}");
         // It can be corrected there.
         let right = browser.submit(&wrong, "Search", &[("q", "paid")]).await;
@@ -338,7 +337,7 @@ async fn a_search_ends_after_a_second_and_can_go_on_from_there() {
         ])
         .await;
     open_until_it_shows(&mut browser, "/projects/1/logs", "Paid 4").await;
-    open_until_it_shows(&mut browser, "/projects/2/logs", "Last<").await;
+    open_until_logged(&mut browser, "/projects/2/logs", "Last").await;
     let day = [("range", "24h")];
     let [shops, stocks] = ["p1-d2029-12-31.sqlite3", "p2-d2029-12-31.sqlite3"];
     let midnight = "1 Jan 2030, 00:00:00 UTC";
@@ -400,8 +399,8 @@ async fn a_page_that_gets_nowhere_in_its_second_repeats_nothing_on_the_next() {
     };
     shop.log(&logs("Shop")).await;
     stock.log(&logs("Stock")).await;
-    open_until_it_shows(&mut browser, "/projects/1/logs", "Shop 79<").await;
-    open_until_it_shows(&mut browser, "/projects/2/logs", "Stock 79<").await;
+    open_until_logged(&mut browser, "/projects/1/logs", "Shop 79").await;
+    open_until_logged(&mut browser, "/projects/2/logs", "Stock 79").await;
     let expected = messages(&browser.open("/logs").await);
     for file in ["p1-d2030-01-01.sqlite3", "p2-d2030-01-01.sqlite3"] {
         let first = browser.open("/logs").await;
@@ -543,7 +542,7 @@ async fn the_next_page_has_what_came_meanwhile_and_the_same_hour_as_the_first() 
     sdk.log(&logs[..100]).await;
     sdk.log(&logs[100..]).await;
     let page = address("/projects/1/logs", "paid", &[]);
-    let first = open_until_it_shows(&mut browser, &page, "Paid 129<").await;
+    let first = open_until_logged(&mut browser, &page, "Paid 129").await;
     server.clock.advance(Duration::from_secs(1800));
     // Both on the page that is open and before it, with a time that another Log has and with one of its own.
     let late = [
@@ -609,7 +608,7 @@ async fn words_with_an_attribute_start_from_whichever_is_shorter_in_each_file() 
         }
     }
     sdk.log(&[log(600.0, "Last")]).await;
-    open_until_it_shows(&mut browser, "/projects/1/logs", "Last<").await;
+    open_until_logged(&mut browser, "/projects/1/logs", "Last").await;
     for day in ["2029-12-31", "2030-01-01"] {
         let trap = "ALTER TABLE logs RENAME TO kept;
             CREATE TABLE needed AS
@@ -654,7 +653,7 @@ async fn a_search_covers_the_last_hour_or_up_to_31_days() {
     ];
     sdk.log(&logs.map(|(time, message)| log(time, message)))
         .await;
-    let mut page = open_until_it_shows(&mut browser, "/projects/1/logs", "Now<").await;
+    let mut page = open_until_logged(&mut browser, "/projects/1/logs", "Now").await;
     page.shows("Logs in the last hour,");
     assert_eq!(messages(&page), ["Now", "Quarter", "Hour"]);
     page = browser.submit(&page, "Search", &[("q", "NOT now")]).await;
@@ -674,7 +673,7 @@ async fn a_search_covers_the_last_hour_or_up_to_31_days() {
         // And the range from one search to the next.
         let other = browser.submit(&page, "Search", &[("q", "now")]).await;
         assert_eq!(messages(&other), ["Now"]);
-        other.shows(&format!("aria-current=\"true\">{range}</a>"));
+        assert!(other.is_chosen(range), "{range}: {other}");
     }
     assert_eq!(page.logs()[4].time, "2 Dec 00:00:01.000");
 
@@ -737,10 +736,7 @@ async fn a_search_covers_the_last_hour_or_up_to_31_days() {
             "{from} to {until}: {}",
             page.html
         );
-        // The form for the search has the dates too, where nobody sees them.
-        let tags = page.tags().into_iter().map(|tag| tag.attributes);
-        let mut tags = tags.filter(|tag| tag.get("id").is_some_and(|id| id == field));
-        assert_eq!(tags.next().unwrap()["aria-invalid"], "true");
+        assert!(page.is_wrong(field), "{from} to {until}");
         assert_eq!(page.field("q").attributes["value"], "NOT now");
     }
     for wrong in [
@@ -758,19 +754,6 @@ async fn a_search_covers_the_last_hour_or_up_to_31_days() {
             .await;
         assert_eq!(page.status, 200, "{far}");
     }
-}
-
-/// Where the link to add the value called `name` to the search leads.
-#[track_caller]
-fn link_to_add(page: &Page, name: &str) -> String {
-    let label = format!("Add to search: {name}");
-    let tag = page.tags().into_iter().find(|tag| {
-        let found = tag.attributes.get("aria-label");
-        found.is_some_and(|found| *found == label)
-    });
-    tag.unwrap_or_else(|| panic!("no {label:?} in {}", page.html))
-        .attributes["href"]
-        .clone()
 }
 
 #[tokio::test]
@@ -811,7 +794,7 @@ async fn any_value_of_an_open_log_can_be_added_to_the_search() {
     let keys = keys.filter(|key| !key.starts_with("sentry."));
     let names: Vec<_> = fixed.into_iter().chain(keys).collect();
     for name in &names {
-        let found = browser.open(&link_to_add(&log, name)).await;
+        let found = browser.open(&log.link_to_add(name)).await;
         assert_eq!(found.status, 200, "{name}: {}", found.address);
         assert_eq!(found.logs().len(), 1, "{name}: {}", found.address);
         assert!(found.logs()[0].message.starts_with("Paid"), "{name}");
@@ -826,13 +809,13 @@ async fn any_value_of_an_open_log_can_be_added_to_the_search() {
             .open(&log.link(&format!("Back to {title}")).unwrap())
             .await;
         assert_eq!(back.address, list.address);
-        let mut narrower = browser.open(&link_to_add(&log, "Severity")).await;
+        let mut narrower = browser.open(&log.link_to_add("Severity")).await;
         let expected = address(page, "(bare OR paid) severity:warn", &wide);
         assert_eq!(narrower.address, expected);
         for _ in 0..2 {
             // The second time it is there already.
             let log = browser.open(&narrower.logs()[0].link).await;
-            narrower = browser.open(&link_to_add(&log, "digits")).await;
+            narrower = browser.open(&log.link_to_add("digits")).await;
             let expected = "(bare OR paid) severity:warn digits:\"42\"";
             assert_eq!(narrower.address, address(page, expected, &wide));
         }
@@ -857,10 +840,10 @@ async fn any_value_of_an_open_log_can_be_added_to_the_search() {
         let log = open_after(days).await;
         let range = range.map(|range| ("range", range));
         let expected = address("/projects/1/logs", "severity:warn", range.as_slice());
-        assert_eq!(link_to_add(&log, "Severity"), expected);
+        assert_eq!(log.link_to_add("Severity"), expected);
     }
     let log = open_after(30).await;
-    let near = browser.open(&link_to_add(&log, "Severity")).await;
+    let near = browser.open(&log.link_to_add("Severity")).await;
     near.shows("Logs in the time from 31 Dec 2029, 23:30 UTC to 1 Jan 2030, 00:30 UTC,");
     assert_eq!(near.logs().len(), 1);
 }
@@ -876,9 +859,9 @@ async fn of_a_long_message_the_start_is_added_and_a_long_value_says_why_it_is_no
         .await;
     let list = open_until_it_shows(&mut browser, "/projects/1/logs", "☕").await;
     let log = browser.open(&list.logs()[1].link).await;
-    let found = browser.open(&link_to_add(&log, "message")).await;
+    let found = browser.open(&log.link_to_add("message")).await;
     assert_eq!(found.logs().len(), 1, "{}", found.address);
-    log.shows("<dd class=\"help\">Too long to search for</dd>");
+    log.shows("Too long to search for");
     let log = browser.open(&list.logs()[0].link).await;
     log.shows("☕");
     assert!(!log.html.contains("Add to search: message"));

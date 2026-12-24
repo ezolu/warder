@@ -172,9 +172,7 @@ async fn an_extension_is_asked_about_each_event_and_batch_of_logs_with_what_was_
 /// The line about what was refused, as a person reads it, if the page has one.
 fn refused(page: &Page) -> Option<String> {
     assert_eq!(page.status, 200);
-    let (_, line) = page.html.split_once("Refused in the last 24 hours:")?;
-    let line = line.split_once("</p>").unwrap().0.replace("</b>", "");
-    Some(line.trim().to_owned())
+    page.refused()
 }
 
 /// Waits until the server sleeps before it saves what it refused, and lets that time pass.
@@ -251,8 +249,7 @@ async fn what_an_extension_refuses_is_answered_by_the_rules_and_shown_with_the_o
     let logs = open_until_it_shows(&mut browser, "/projects/1/logs", "Paid").await;
     assert!(!logs.html.contains("Lost"));
     let_it_save(&server).await;
-    let line =
-        "4 Logs while the plan was &#60;b&#62;paused&#60;/b&#62;, 3 Events over the monthly quota.";
+    let line = "4 Logs while the plan was <b>paused</b>, 3 Events over the monthly quota.";
     let page = open_until_it_shows(&mut browser, "/projects/1/issues", "monthly quota").await;
     assert_eq!(refused_line(&page).as_deref(), Some(line));
     let page = browser.open("/projects/2/settings").await;
@@ -262,8 +259,8 @@ async fn what_an_extension_refuses_is_answered_by_the_rules_and_shown_with_the_o
     );
     let health = browser.open("/members").await;
     let health = browser.open(&health.link("Self-health").unwrap()).await;
-    health.shows("<b>Checkout</b>: 3 Events over the monthly quota");
-    health.shows("<b>Checkout</b>: 4 Logs while the plan was &#60;b&#62;paused&#60;/b&#62;");
+    health.shows_words("Checkout: 3 Events over the monthly quota");
+    health.shows_words("Checkout: 4 Logs while the plan was <b>paused</b>");
     // What it refused is shown again after a restart, with its words.
     let server = server.stop().await.start().await;
     let page = browser.on(&server).open("/projects/1/issues").await;

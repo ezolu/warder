@@ -9,7 +9,7 @@ use url::form_urlencoded;
 use crate::support::{
     browser::{Browser, Page},
     people::set_up,
-    sdk::{Sdk, create_project, event_id, open_until_it_shows, until_processed},
+    sdk::{Sdk, create_project, event_id, open_until, open_until_it_shows, until_processed},
     server::TestServer,
 };
 
@@ -69,7 +69,7 @@ async fn both_lists_show_what_each_issue_is_whose_it_is_and_how_often_and_when_i
     let of_all = browser.open(&all).await;
     let of_shop = browser.open("/projects/1/issues").await;
     let of_till = browser.open("/projects/2/issues").await;
-    of_all.shows("<h1>All Issues</h1>");
+    of_all.shows_heading("All Issues");
     assert_eq!(
         titles(&of_all),
         ["Marker 100.", "Marker 100.", "Not paid", "Drawer stuck"]
@@ -115,8 +115,13 @@ async fn a_sparkline_moves_on_with_the_latest_event_and_takes_late_ones() {
     for (number, (minutes, expected)) in steps.into_iter().enumerate() {
         sdk.capture(&event_id(number), &event("Not paid", minutes))
             .await;
-        let count = format!("<b>{} Event", number + 1);
-        let page = open_until_it_shows(&mut browser, "/projects/1/issues", &count).await;
+        let count = number + 1;
+        let page = open_until(&mut browser, "/projects/1/issues", "newer Event", |page| {
+            let issues = page.issues().into_iter();
+            let mut events = issues.map(|it| it.events);
+            events.any(|it| it.starts_with(&format!("{count} Event")))
+        })
+        .await;
         let mut hours = vec![0; 24];
         for (hour, height) in expected {
             hours[*hour] = *height;
@@ -250,17 +255,9 @@ async fn a_search_finds_text_and_tags_that_one_event_has_together() {
     }
     // The filters offer what came, the newest first.
     let offers = |page: &Page| {
-        // Those of a `select` belong to something else.
-        let mut tags = page.tags().into_iter();
-        let mut offers = Vec::new();
-        while let Some(list) = tags.find(|tag| tag.name == "datalist") {
-            assert!(list.attributes["id"].ends_with("-offers"));
-            let options = tags.by_ref().take_while(|tag| tag.name == "option");
-            offers.extend(options);
-        }
-        let tags = offers.into_iter();
-        tags.map(|tag| tag.attributes["value"].clone())
-            .collect::<Vec<_>>()
+        let mut offers = page.suggestions("environment");
+        offers.extend(page.suggestions("release"));
+        offers
     };
     assert_eq!(offers(&form), ["staging", "production", "shop@2", "shop@1"]);
     let of_till = browser.open("/projects/2/issues").await;
@@ -294,9 +291,8 @@ async fn a_mistake_in_a_search_is_explained() {
             assert_eq!(page.status, 422, "{text}");
             let shown = page.html.replace("&#34;", "\"");
             assert!(shown.contains(explained), "{text}: {shown}");
-            let field = page.field("q");
-            assert_eq!(field.attributes["value"], text);
-            assert_eq!(field.attributes["aria-invalid"], "true");
+            assert_eq!(page.field("q").attributes["value"], text);
+            assert!(page.is_wrong("q"), "{text}");
         }
     }
     for wrong in ["state=lost", "after=1", "after=1.2.3.4", "after=1.2.x"] {

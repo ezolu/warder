@@ -63,7 +63,7 @@ async fn a_test_reaches_a_public_address_signed_and_the_row_says_so() {
     let (server, mut amira) = shop(&internet).await;
 
     let added = add(&mut amira, "On call", HOOK).await;
-    added.shows("<b>On call</b>");
+    added.shows_row("On call");
     let secret = secret(&added);
     let tested = amira.submit(&added, "Send test", &[]).await;
     tested.shows("The test was delivered");
@@ -130,7 +130,7 @@ async fn a_channel_is_changed_turned_off_and_deleted() {
     let page = amira.open(PAGE).await;
     let typed = [("name", " Ops <1> ")];
     let renamed = amira.submit(&page, "Save Channel", &typed).await;
-    renamed.shows("<b>Ops &#60;1&#62;</b>");
+    renamed.shows_row("Ops <1>");
     let tested = amira.submit(&renamed, "Send test", &[]).await;
     tested.shows(DELIVERED);
     let received = old.next().await;
@@ -158,12 +158,12 @@ async fn a_channel_is_changed_turned_off_and_deleted() {
 
     // While it is off, also a form that was open sends nothing.
     let off = amira.submit(&renewed, "Turn off", &[]).await;
-    off.shows(">Off</span>");
+    off.shows_mark("Off");
     assert!(!off.offers("Send test"));
     let sent = amira.submit(&renewed, "Send test", &[]).await;
     assert_eq!(sent.status, 404);
     let on = amira.submit(&off, "Turn on", &[]).await;
-    on.shows(">On</span>");
+    on.shows_mark("On");
     amira.submit(&on, "Send test", &[]).await.shows(DELIVERED);
     new.next().await;
 
@@ -202,7 +202,7 @@ async fn a_channel_belongs_to_its_project() {
     let of_other = amira.open("/projects/2/notifications").await;
     of_other.shows("No Channels yet.");
     let page = amira.open(PAGE).await;
-    page.shows("<b>On call</b>");
+    page.shows_row("On call");
     page.shows("Not tested yet.");
     assert!(internet.looked_up().is_empty());
 }
@@ -255,7 +255,7 @@ async fn an_address_that_cannot_be_sent_to_is_refused() {
             refused.html
         );
     }
-    amira.open(PAGE).await.shows("<b>On call</b>");
+    amira.open(PAGE).await.shows_row("On call");
 }
 
 /// Each with what it is. The first and the last of a range stand for it.

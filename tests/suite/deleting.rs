@@ -10,12 +10,12 @@ use crate::{
     support::{
         authenticator::set_up_2fa,
         browser::{Browser, Page},
-        jobs::{Job, badge},
+        jobs::Job,
         mail::MailServer,
         people::{PASSWORD, accept, set_up, sign_in},
         sdk::{
             Sdk, answer, check_in_envelope, create_project, envelope, event_id, log, logs_envelope,
-            open_until_it_shows,
+            open_until_it_shows, open_until_refused,
         },
         server::TestServer,
         shop::{history, state},
@@ -56,8 +56,8 @@ fn is_refused(page: &Page, why: &str) {
 #[track_caller]
 fn is_closed(page: &Page, name: &str) {
     assert_eq!(page.status, 404, "{}", page.html);
-    let heading = format!("<h1 id=\"closed\">{name} is pending deletion</h1>");
-    assert!(page.html.contains(&heading), "{}", page.html);
+    let heading = format!("{name} is pending deletion");
+    assert_eq!(page.heading(), Some(heading), "{}", page.html);
 }
 
 #[tokio::test]
@@ -160,9 +160,9 @@ async fn an_archived_project_is_deleted_with_a_2fa_code_refuses_everything_and_r
     assert_eq!(restored.address, "/projects?show=archived");
     restored.shows("Checkout");
     server.clock.advance(Duration::from_secs(10));
-    let refused = "Refused in the last 24 hours:</b> 2 Events while the Project was pending deletion, \
+    let refused = "2 Events while the Project was pending deletion, \
         2 Check-ins while the Project was pending deletion, 1 Log while the Project was pending deletion.";
-    let settings = open_until_it_shows(&mut browser, SETTINGS, refused).await;
+    let settings = open_until_refused(&mut browser, SETTINGS, refused).await;
     settings.shows("Archived on");
     let answer = sdk.send(&event).await;
     let limits = answer.header("x-sentry-rate-limits").unwrap();
@@ -202,7 +202,7 @@ async fn every_owner_is_emailed_who_deleted_it_and_the_last_day_to_restore_it() 
     assert!(!settings.offers("Delete Project"));
     let settings = omar.open(SETTINGS).await;
     settings.shows("Every Owner is emailed.");
-    settings.shows("until <b>8 Jan 2030, 01:30 UTC</b>");
+    settings.shows_words("until 8 Jan 2030, 01:30 UTC");
     delete(&mut omar, &settings, "Checkout", &[]).await;
 
     let mut told = Vec::new();
@@ -324,7 +324,7 @@ async fn cron_monitors_expect_nothing_while_pending_deletion_and_wait_for_a_chec
     let restored = job.browser.submit(&pending, "Restore", &[]).await;
     assert_eq!(restored.address, "/projects");
     let page = job.browser.open(FIRST).await;
-    page.shows("<b>Not expecting runs since 1 Jan 2030, 00:00 UTC.</b> Amira Khan stopped it.");
+    page.shows_words("Not expecting runs since 1 Jan 2030, 00:00 UTC. Amira Khan stopped it.");
     let issue = job.browser.open("/projects/1/issues/1").await;
     assert_eq!(state(&issue), "Resolved");
     assert_eq!(history(&issue)[0], "Resolved by Amira Khan");
@@ -334,7 +334,7 @@ async fn cron_monitors_expect_nothing_while_pending_deletion_and_wait_for_a_chec
     job.send("ok", json!({})).await;
     let page = job.page().await;
     page.shows("Next run expected 5 Jan 2030, 00:00 UTC");
-    assert!(!page.html.contains(&badge("Missed")), "{}", page.html);
+    assert!(!page.is_marked("Missed"), "{}", page.html);
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ use crate::support::{
     internet::{Internet, Receiver},
     mail::MailServer,
     people::set_up,
-    sdk::{Sdk, create_project, event_id, open_until_it_shows},
+    sdk::{Sdk, create_project, event_id, open_until_it_shows, open_until_listed},
     server::TestServer,
     shop::history,
     soon,
@@ -115,7 +115,7 @@ impl Team {
     /// Waits until the list of all Issues shows `title`.
     pub async fn until_listed(&mut self, title: &str) -> Page {
         let list = "/projects/1/issues?state=all";
-        open_until_it_shows(&mut self.browser, list, &format!(">{title}<")).await
+        open_until_listed(&mut self.browser, list, title).await
     }
 
     /// Waits until the server sleeps until that time of 1 January 2030, in UTC.
@@ -188,7 +188,7 @@ async fn new_issues_within_a_minute_go_out_together_and_nothing_from_before_the_
     team.send("From before").await;
     team.until_listed("From before").await;
     let added = team.add_rule("Everything", &[]).await;
-    added.shows("<b>Everything</b>");
+    added.shows_row("Everything");
     added.shows("New Issues, Regressions and ended Mutes to On call");
 
     team.send("Card declined").await;
@@ -422,8 +422,9 @@ async fn a_rule_is_changed_turned_off_and_deleted() {
         .submit(&page, "Save Alert rule Paging", &fields)
         .await;
     changed.shows("The Alert rule was saved.");
-    changed.shows("<b>Comebacks</b>");
-    changed.shows("Regressions to On call<");
+    changed.shows_row("Comebacks");
+    let row = changed.row("Comebacks").unwrap();
+    assert!(row.has_line("Regressions to On call"), "{row}");
     step(&mut team, "Only new").await;
 
     let page = team.browser.open(PAGE).await;
@@ -431,13 +432,13 @@ async fn a_rule_is_changed_turned_off_and_deleted() {
         .browser
         .submit(&page, "Turn off the Alert rule Comebacks", &[])
         .await;
-    off.shows(">Off</span>");
+    off.shows_mark("Off");
     step(&mut team, "While off").await;
     let on = team
         .browser
         .submit(&off, "Turn on the Alert rule Comebacks", &[])
         .await;
-    on.shows(">On</span>");
+    on.shows_mark("On");
     let deleted = team
         .browser
         .submit(&on, "Delete Alert rule Comebacks", &[])
@@ -492,9 +493,8 @@ async fn while_the_operator_mutes_notifications_nothing_leaves_also_after_a_rest
         .browser
         .submit(&settings, "Mute all Notifications", &[])
         .await;
-    muted.shows(
-        "<span class=\"badge\" data-variant=\"warning\">Muted</span> since 1 Jan 2030, 00:00 UTC.",
-    );
+    muted.shows_mark("Muted");
+    muted.shows_words("Muted since 1 Jan 2030, 00:00 UTC.");
     team.server.clock.advance(MINUTE);
     team.send("Meanwhile").await;
     team.until_listed("Meanwhile").await;

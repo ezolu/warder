@@ -168,7 +168,7 @@ async fn a_backup_taken_while_sdks_send_restores_with_notifications_muted() {
     let mut browser = browser.moved_to(once.app().url.clone(), settings.origin());
     open_until_it_shows(&mut browser, "/projects/1/issues", "Card declined").await;
     let health = open_self_health(&mut browser).await;
-    health.shows("<b>Needs attention.</b> All Notifications are muted.</p>");
+    health.shows_attention("All Notifications are muted.");
     // What the hook made to restore from is gone.
     let stored = docker(&["exec", &once.app().container, "ls", "/storage/backups"]);
     assert_eq!(stored, "");

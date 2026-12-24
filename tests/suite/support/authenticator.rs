@@ -24,34 +24,14 @@ impl Authenticator {
     /// Scans the QR code on `page`, as it is drawn there.
     #[track_caller]
     pub fn scan(page: &Page) -> Self {
-        let tags = page.tags();
-        let at = tags
-            .iter()
-            .position(|tag| tag.attributes.get("class").is_some_and(|it| it == "qr"));
-        let at = at.unwrap_or_else(|| panic!("no QR code on {}: {}", page.address, page.html));
-        let view = &tags[at].attributes["viewBox"];
-        let view: Vec<i32> = view.split(' ').map(|it| it.parse().unwrap()).collect();
-        let [left, top, width, height] = view[..] else {
-            panic!("{view:?}");
-        };
-        // Each dark square is `M<x> <y>h1v1h-1z`.
-        let squares = tags[at + 1].attributes["d"].split('M').skip(1);
-        let squares: std::collections::BTreeSet<(i32, i32)> = squares
-            .map(|square| {
-                let (x, y) = square
-                    .strip_suffix("h1v1h-1z")
-                    .unwrap()
-                    .split_once(' ')
-                    .unwrap();
-                (x.parse().unwrap(), y.parse().unwrap())
-            })
-            .collect();
+        let code = page.qr_code();
+        let [left, top] = code.start;
         // A camera sees more than one dot of each.
         let scale = 4;
-        let [width, height] = [width, height].map(|it| usize::try_from(it).unwrap() * scale);
+        let [width, height] = code.size.map(|it| usize::try_from(it).unwrap() * scale);
         let is_dark = |x: usize, y: usize| {
             let [x, y] = [x, y].map(|it| i32::try_from(it / scale).unwrap());
-            squares.contains(&(x + left, y + top))
+            code.dark.contains(&(x + left, y + top))
         };
         let mut image = rqrr::PreparedImage::prepare_from_bitmap(width, height, is_dark);
         let (_, text) = image.detect_grids()[0].decode().unwrap();
@@ -126,7 +106,7 @@ pub async fn set_up_2fa(
 /// Those that `page` shows.
 #[track_caller]
 pub fn recovery_codes(page: &Page) -> Vec<String> {
-    page.shows("<h1>Save your recovery codes</h1>");
+    page.shows_heading("Save your recovery codes");
     let codes = page.code();
     codes[0].lines().map(str::to_owned).collect()
 }

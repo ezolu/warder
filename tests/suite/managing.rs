@@ -23,19 +23,14 @@ const OTTO: &str = "otto@example.com";
 /// The Role that the list on `page` shows for `email`.
 #[track_caller]
 fn role_of(page: &Page, email: &str) -> String {
-    let row = row_of(page, email).html;
-    let (_, role) = row.split_once("<span class=\"badge\">").unwrap();
-    role.split('<').next().unwrap().to_owned()
+    row_of(page, email).marks().remove(0)
 }
 
 /// The Role that the side rail shows to whoever uses `browser`.
 async fn own_role(browser: &mut Browser) -> String {
     let dashboard = browser.open("/").await;
-    let roles = ["Viewer", "Contributor", "Admin", "Owner"];
-    let mut roles = roles.into_iter();
-    let role = roles.find(|role| dashboard.html.contains(&format!("<span>{role}</span>")));
+    let role = dashboard.role();
     role.unwrap_or_else(|| panic!("{}: {}", dashboard.address, dashboard.html))
-        .to_owned()
 }
 
 /// Sends what `form` has with `button` from `browser`, which was not offered it.
@@ -68,7 +63,7 @@ async fn an_owner_changes_any_role_from_the_next_request_on() {
     ] {
         let fields = [("role", stored)];
         let saved = manage(&mut amira, COLIN, "Save Role", &fields).await;
-        saved.shows(&format!("<b>Colin &#60;3 is now {article}.</b>"));
+        saved.shows_words(&format!("Colin <3 is now {article}."));
         assert_eq!(role_of(&saved, COLIN), shown);
         assert_eq!(own_role(&mut colin).await, shown);
         let members = colin.open("/members").await;
@@ -80,7 +75,7 @@ async fn an_owner_changes_any_role_from_the_next_request_on() {
     let row = row_of(&members, COLIN);
     assert!(row.html.contains("They can do everything you can"));
     let made = amira.submit(&row, "Make Owner", &[]).await;
-    made.shows("<b>Colin &#60;3 is now an Owner.</b>");
+    made.shows_words("Colin <3 is now an Owner.");
     assert_eq!(own_role(&mut colin).await, "Owner");
 
     // Either of them can now change the other, or step down.
@@ -88,7 +83,7 @@ async fn an_owner_changes_any_role_from_the_next_request_on() {
     let row = row_of(&members, COLIN);
     assert!(row.html.contains("You become an Admin at once."));
     let stepped_down = colin.submit(&row, "Step down to Admin", &[]).await;
-    stepped_down.shows("<b>You are now an Admin.</b>");
+    stepped_down.shows_words("You are now an Admin.");
     assert_eq!(own_role(&mut colin).await, "Admin");
     manage(&mut amira, COLIN, "Make Owner", &[]).await;
     let fields = [("role", "viewer")];
@@ -114,7 +109,7 @@ async fn an_admin_changes_the_roles_of_those_below_owner() {
     }
     let seen = ada.open("/members").await;
     for email in [AMIRA, OTTO] {
-        assert!(!row_of(&seen, email).html.contains("<button"), "{email}");
+        assert!(row_of(&seen, email).buttons().is_empty(), "{email}");
     }
     assert!(!seen.offers("Make Owner"));
 
@@ -299,7 +294,7 @@ async fn a_member_leaves_after_confirming_with_their_password() {
             let refused = colin.submit(&account, "Leave Organisation", &fields).await;
             assert_eq!(refused.status, 422);
             assert!(refused.html.contains("This password is wrong."));
-            assert!(refused.html.contains("<details class=\"inline\" open>"));
+            assert!(refused.is_open("Leave Organisation"));
             assert_eq!(refused.field("password").attributes["value"], "");
         }
         assert_eq!(on_phone.open("/").await.address, "/");
@@ -411,7 +406,8 @@ async fn of_two_owners_who_act_at_once_one_stays() {
             assert!([200, 403, 409].contains(&status), "{}: {status}", amiras.2);
         }
         let page = vera.open("/members").await;
-        let owners = page.html.matches("<span class=\"badge\">Owner</span>");
+        let marks = page.marks().into_iter();
+        let owners = marks.filter(|it| it == "Owner");
         assert_eq!(owners.count(), 1, "{} and {}", amiras.2, ottos.2);
     }
 }

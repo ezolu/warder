@@ -1,6 +1,7 @@
 //! A browser without JavaScript: it keeps cookies, follows redirects and sends forms.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use reqwest::{Method, header, redirect};
 use serde::Deserialize;
@@ -132,6 +133,113 @@ impl Live {
             self.received.extend_from_slice(&more);
         }
     }
+}
+
+/// A link or a button in the menu at the side, or a tab.
+#[derive(Clone, Debug)]
+pub struct MenuItem {
+    /// What it says. For a button that only has an icon, what it is called.
+    pub text: String,
+    /// The name of its icon, if it has one.
+    pub icon: Option<String>,
+    /// `None` for a button.
+    pub link: Option<String>,
+    /// Whether it is marked as the one that is open.
+    pub is_here: bool,
+}
+
+/// What an Extension says above the content of a page.
+#[derive(Clone, Debug)]
+pub struct Banner {
+    pub text: String,
+    /// As the Extension chose it: "warning".
+    pub tone: String,
+}
+
+/// An option of a list to choose from.
+#[derive(Clone, Debug)]
+pub struct Choice {
+    pub value: String,
+    pub text: String,
+    pub is_chosen: bool,
+}
+
+/// An edit or a confirmation that opens in its place on the page.
+pub struct Disclosure {
+    pub is_open: bool,
+    /// What is in it, without others that open within it.
+    pub page: Page,
+}
+
+/// One entry in the history of an Issue.
+#[derive(Clone, Debug)]
+pub struct HistoryEntry {
+    /// What happened: "Resolved".
+    pub what: String,
+    /// The same, with who did it: "Resolved by Amira Khan".
+    pub said: String,
+    /// Where the link to its Event leads, if it has one.
+    pub event: Option<String>,
+}
+
+/// The line of the source that a page points out.
+#[derive(Clone, Debug)]
+pub struct PointedOut {
+    pub text: String,
+    /// Whether it is seen without opening anything.
+    pub is_in_sight: bool,
+}
+
+/// One of the numbers on the Dashboard.
+#[derive(Clone, Debug)]
+pub struct Figure {
+    /// `None` for all Projects together.
+    pub project: Option<String>,
+    /// What it counts: "new", "regressed" or "events".
+    pub what: String,
+    pub count: String,
+    pub link: String,
+}
+
+/// One run in the table of a Cron Monitor's runs.
+#[derive(Clone, Debug)]
+pub struct ListedRun {
+    pub expected: String,
+    /// The result, and "Late" after it if it was: "Succeeded Late".
+    pub result: String,
+    pub started: String,
+    pub took: String,
+}
+
+/// One Cron Monitor in a list.
+#[derive(Clone, Debug)]
+pub struct ListedMonitor {
+    pub name: String,
+    pub link: String,
+    /// What the list says of it below its name.
+    pub text: String,
+    /// Its Environments, and last how many more there are.
+    pub lanes: Vec<Lane>,
+}
+
+/// What the list of Cron Monitors says about one Environment.
+#[derive(Clone, Debug)]
+pub struct Lane {
+    /// All of its text.
+    pub text: String,
+    /// The timeline in words, if there is one.
+    pub described: Option<String>,
+    /// The runs that are drawn there, from the left.
+    pub marks: Vec<String>,
+}
+
+/// The QR code on a page.
+pub struct QrCode {
+    /// Where the drawing starts, from the left and from the top.
+    pub start: [i32; 2],
+    pub size: [i32; 2],
+    /// The dark squares, each by its place from the left and from the top.
+    pub dark: BTreeSet<(i32, i32)>,
 }
 
 /// One Log pattern in the Patterns view.
@@ -313,6 +421,12 @@ impl Browser {
     }
 }
 
+impl fmt::Display for Page {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.html)
+    }
+}
+
 impl Page {
     /// Fails the test unless the page opened and shows `text`.
     #[track_caller]
@@ -323,6 +437,841 @@ impl Page {
 
     pub fn tags(&self) -> Vec<Tag> {
         tags(&self.html)
+    }
+
+    /// A part of this page as a page of its own, to look at only that.
+    fn part(&self, html: &str) -> Page {
+        Page {
+            status: self.status,
+            address: self.address.clone(),
+            headers: self.headers.clone(),
+            html: html.to_owned(),
+            set_cookies: Vec::new(),
+        }
+    }
+
+    /// The name of the page in its tab of the browser.
+    pub fn title(&self) -> Option<String> {
+        first(&self.html, "<title").map(flat)
+    }
+
+    /// The heading of the page.
+    pub fn heading(&self) -> Option<String> {
+        first(&self.html, "<h1").map(|it| flat(it).trim().to_owned())
+    }
+
+    /// Fails the test unless the page opened and has exactly this heading.
+    #[track_caller]
+    pub fn shows_heading(&self, heading: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert_eq!(self.heading().as_deref(), Some(heading), "{}", self.html);
+    }
+
+    /// Everything that a person reads on the page, with one space between its parts.
+    pub fn text(&self) -> String {
+        let body = self.html.split_once("<body").map(|it| it.1);
+        let body = body.and_then(|it| it.split_once('>')).map(|it| it.1);
+        Self::text_of(body.unwrap_or(&self.html))
+    }
+
+    /// Whether a person reads `words` on the page, one after the other, however some of them are set apart.
+    pub fn says(&self, words: &str) -> bool {
+        let (text, words) = (words_of(&self.text()), words_of(words));
+        assert!(!words.is_empty(), "no words to look for");
+        text.windows(words.len()).any(|it| it == words)
+    }
+
+    /// Fails the test unless the page opened and a person reads `words` on it, as [`Page::says`].
+    #[track_caller]
+    pub fn shows_words(&self, words: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert!(self.says(words), "no {words:?} in {}", self.html);
+    }
+
+    /// The words that mark something on the page: its state, its kind or a Role, such as "Paused".
+    pub fn marks(&self) -> Vec<String> {
+        let marks = elements(&self.html, "<span class=\"badge\"");
+        marks.into_iter().map(Self::text_of).collect()
+    }
+
+    /// Whether something on the page is marked with exactly `word`.
+    pub fn is_marked(&self, word: &str) -> bool {
+        self.marks().iter().any(|it| it == word)
+    }
+
+    /// Fails the test unless the page opened and something on it is [marked](Page::is_marked) with `word`.
+    #[track_caller]
+    pub fn shows_mark(&self, word: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert!(self.is_marked(word), "no {word:?} in {}", self.html);
+    }
+
+    /// Whether `text` stands on its own on the page, with nothing before or after it in the same place.
+    pub fn has_line(&self, text: &str) -> bool {
+        let texts = self.html.split('<').filter_map(|it| it.split_once('>'));
+        texts.into_iter().any(|it| unescape(it.1).trim() == text)
+    }
+
+    /// Whether the page shows the icon called `name`.
+    pub fn has_icon(&self, name: &str) -> bool {
+        let mut tags = self.tags().into_iter().filter(|tag| tag.name == "use");
+        tags.any(|tag| {
+            tag.attributes["href"]
+                .split_once('#')
+                .is_some_and(|it| it.1 == name)
+        })
+    }
+
+    /// Whether the page runs a script.
+    pub fn has_script(&self) -> bool {
+        self.html.contains("<script")
+    }
+
+    /// What each button says, also those that open something in its place.
+    pub fn buttons(&self) -> Vec<String> {
+        let buttons = elements(&self.html, "<button").into_iter();
+        buttons.map(Self::text_of).collect()
+    }
+
+    /// The row of what is called `name` in a list: a Channel, an Alert rule, a Member, an Invitation, a Cron Monitor or
+    /// an Issue.
+    pub fn row(&self, name: &str) -> Option<Page> {
+        let mut rows = elements(&self.html, "<li").into_iter();
+        let row = rows.find(|row| elements(row, "<b").into_iter().any(|it| flat(it) == name));
+        row.map(|row| self.part(row))
+    }
+
+    /// Whether a list on the page has something called `name`.
+    pub fn lists(&self, name: &str) -> bool {
+        self.row(name).is_some()
+    }
+
+    /// Fails the test unless the page opened and [lists](Page::lists) `name`.
+    #[track_caller]
+    pub fn shows_row(&self, name: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert!(self.lists(name), "no {name:?} in {}", self.html);
+    }
+
+    /// Where the link leads that opens what is called `name` in a list.
+    pub fn link_of_row(&self, name: &str) -> Option<String> {
+        let mut links = elements(&self.html, "<a").into_iter();
+        let link = links.find(|it| elements(it, "<b").into_iter().any(|it| flat(it) == name));
+        tags(link?)[0].attributes.get("href").cloned()
+    }
+
+    /// The row of the Member with the address `email`.
+    pub fn member(&self, email: &str) -> Option<Page> {
+        let mut rows = elements(&self.html, "<li").into_iter();
+        let row = rows.find(|row| {
+            let addresses = elements(row, "<p class=\"help\"");
+            addresses.into_iter().any(|it| flat(it) == email)
+        });
+        row.map(|row| self.part(row))
+    }
+
+    /// What a person reads in each row of the list below the heading `title`, without what can be done with it.
+    pub fn rows_below(&self, title: &str) -> Vec<String> {
+        let rows = elements(self.below(title).unwrap_or(""), "<li");
+        let rows = rows.into_iter().map(|row| {
+            let actions = row.find("<div class=\"key-actions\"");
+            Self::text_of(&row[..actions.unwrap_or(row.len())])
+        });
+        rows.collect()
+    }
+
+    /// What a person reads in each cell of the tables on the page, by row and without the headings.
+    pub fn table(&self) -> Vec<Vec<String>> {
+        let rows = table_rows(&self.html).into_iter();
+        rows.map(|row| cells(row).into_iter().map(Self::text_of).collect())
+            .collect()
+    }
+
+    /// What a User's Account says of `organisation` among their Organisations: their Role there, and the whole row.
+    pub fn own_organisation(&self, organisation: &str) -> Option<(String, Page)> {
+        let mut rows = table_rows(self.below("Your Organisations")?).into_iter();
+        rows.find_map(|row| {
+            let [name, role, ..] = cells(row)[..] else {
+                return None;
+            };
+            (flat(name) == organisation).then(|| (flat(role), self.part(row)))
+        })
+    }
+
+    /// Each fact that the page lists, as its name and its value: "Release" and "checkout@1.4.0".
+    pub fn facts(&self) -> Vec<(String, String)> {
+        facts(&self.html)
+    }
+
+    /// Those below the heading `title`.
+    pub fn facts_below(&self, title: &str) -> Vec<(String, String)> {
+        facts(self.below(title).unwrap_or(""))
+    }
+
+    /// Fails the test unless the page opened and lists the fact `name` with exactly this value.
+    #[track_caller]
+    pub fn shows_fact(&self, name: &str, value: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        let facts = self.facts();
+        let has_it = facts.iter().any(|it| it.0 == name && it.1 == value);
+        assert!(has_it, "no {name:?} that is {value:?} in {facts:#?}");
+    }
+
+    /// The section below the heading `title`, as a page of its own.
+    pub fn part_below(&self, title: &str) -> Option<Page> {
+        self.below(title).map(|section| self.part(section))
+    }
+
+    /// What [`Page::section`] has, without what explains the heading.
+    pub fn section_without_help(&self, title: &str) -> Option<String> {
+        let (_, content) = self.below(title)?.split_once("</div>")?;
+        Some(Self::text_of(content))
+    }
+
+    /// The section below the heading `title`, from the end of that.
+    fn below(&self, title: &str) -> Option<&str> {
+        let below = |level| self.html.split_once(&format!(">{title}</{level}>"));
+        let (_, section) = below("h3").or_else(|| below("h2"))?;
+        section.split("</section>").next()
+    }
+
+    /// What a person reads in the section below the heading `title` only after opening something, and what is there
+    /// after that.
+    pub fn folded_below(&self, title: &str) -> Option<(String, String)> {
+        let (folded, rest) = self.below(title)?.split_once("</details>")?;
+        Some((Self::text_of(folded), Self::text_of(rest)))
+    }
+
+    /// What is in the middle of the page, without what the frame says about who it is.
+    pub fn middle(&self) -> Page {
+        self.part(first(&self.html, "<main").expect("every page has a middle"))
+    }
+
+    /// What is above the heading of the page.
+    pub fn above_heading(&self) -> Page {
+        self.part(self.html.split_once("<h1").expect("it has a heading").0)
+    }
+
+    /// What follows the first form on the page.
+    pub fn below_form(&self) -> Page {
+        self.part(self.html.split_once("</form>").expect("it has a form").1)
+    }
+
+    /// Whether the page came to its end, once.
+    pub fn is_whole(&self) -> bool {
+        let ends = |end| self.html.matches(end).count() == 1;
+        ends("</main>") && ends("</html>") && self.html.trim_end().ends_with("</html>")
+    }
+
+    /// The theme that the page is drawn in: "system", "light" or "dark".
+    pub fn theme(&self) -> String {
+        self.tags()[0].attributes["class"].clone()
+    }
+
+    /// The menu of whoever is signed in, at the side. A small screen has the same behind a button.
+    fn menu(&self) -> Option<&str> {
+        first(&self.html, "<header class=\"app-rail\"")
+    }
+
+    /// Whether the page stands beside the menu of whoever is signed in.
+    pub fn has_menu(&self) -> bool {
+        self.menu().is_some()
+    }
+
+    /// Whether the page stands beside what Warder is, as those for visitors do.
+    pub fn is_for_visitors(&self) -> bool {
+        first(&self.html, "<div class=\"split\"").is_some()
+    }
+
+    /// What a person reads in the menu.
+    pub fn menu_text(&self) -> String {
+        Self::text_of(self.menu().expect("it has a menu"))
+    }
+
+    /// The links and buttons in the menu, from the top.
+    #[track_caller]
+    pub fn menu_items(&self) -> Vec<MenuItem> {
+        items(self.menu().expect("it has a menu"))
+    }
+
+    /// Whether Warder's logo is in the menu.
+    pub fn menu_has_logo(&self) -> bool {
+        let tags = tags(self.menu().expect("it has a menu"));
+        let mut images = tags.iter().filter(|tag| tag.name == "img");
+        images.any(|it| it.attributes["src"].contains("logo."))
+    }
+
+    /// The bar at the top of a small screen.
+    pub fn top_bar(&self) -> Page {
+        let bar = first(&self.html, "<header class=\"app-bar\"");
+        self.part(bar.expect("it has a bar"))
+    }
+
+    /// The name of the User who is signed in, as the menu says it.
+    pub fn user_name(&self) -> Option<String> {
+        let account = first(self.menu()?, "<details class=\"menu up\"")?;
+        first(account, "<span class=\"truncate\"").map(flat)
+    }
+
+    /// The Role of the User who is signed in, as the menu says it.
+    pub fn role(&self) -> Option<String> {
+        let who = first(self.menu()?, "<p class=\"menu-label\"")?;
+        first(who, "<span>").map(flat)
+    }
+
+    /// Fails the test unless the page opened for a User who is signed in with `role`.
+    #[track_caller]
+    pub fn shows_role(&self, role: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert_eq!(self.role().as_deref(), Some(role), "{}", self.html);
+    }
+
+    /// The tabs of the page, from the left.
+    pub fn tabs(&self) -> Vec<MenuItem> {
+        items(first(&self.html, "<nav class=\"tabs\"").unwrap_or(""))
+    }
+
+    /// The tab that says `text`.
+    pub fn tab(&self, text: &str) -> Option<MenuItem> {
+        self.tabs().into_iter().find(|it| it.text == text)
+    }
+
+    /// Whether the link with exactly `text` is marked as the choice that the page shows, such as a time.
+    pub fn is_chosen(&self, text: &str) -> bool {
+        let links = items(&self.html);
+        links.iter().any(|it| it.is_here && it.text == text)
+    }
+
+    /// The Extension's banner above the content.
+    pub fn banner(&self) -> Option<Banner> {
+        let above = self.above_heading().html;
+        let banner = first(&above, "<p class=\"banner\"")?;
+        Some(Banner {
+            text: Self::text_of(banner),
+            tone: tags(banner)[0].attributes["data-variant"].clone(),
+        })
+    }
+
+    /// Why Self-health needs attention, on its own page or on another that warns of it: "Processing is stuck."
+    pub fn attention(&self) -> Option<String> {
+        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let mut texts = banners.map(|it| Self::text_of(it.split("<a ").next().unwrap()));
+        texts.find_map(|text| {
+            let why = text.strip_prefix("Self-health needs attention.");
+            let why = why.or_else(|| text.strip_prefix("Needs attention."))?;
+            Some(why.trim().to_owned())
+        })
+    }
+
+    /// Fails the test unless the page opened and gives exactly this for [`Page::attention`].
+    #[track_caller]
+    pub fn shows_attention(&self, why: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert_eq!(self.attention().as_deref(), Some(why), "{}", self.html);
+    }
+
+    /// What was refused of the Project in the last 24 hours, if anything was: "1 Event too large."
+    pub fn refused(&self) -> Option<String> {
+        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let mut texts = banners.map(|it| flat(it).trim().to_owned());
+        texts.find_map(|text| {
+            let refused = text.strip_prefix("Refused in the last 24 hours:")?;
+            Some(refused.trim().to_owned())
+        })
+    }
+
+    /// Whether `button` is there but takes no click now.
+    #[track_caller]
+    pub fn is_disabled(&self, button: &str) -> bool {
+        let mut buttons = elements(&self.html, "<button").into_iter();
+        let found = buttons.find(|it| it.contains(button));
+        let found = found.unwrap_or_else(|| panic!("no {button:?} in {}", self.html));
+        tags(found)[0].attributes.contains_key("disabled")
+    }
+
+    /// The edits and confirmations that open in their place, also those within others.
+    pub fn disclosures(&self) -> Vec<Disclosure> {
+        const START: &str = "<details class=\"inline\"";
+        let places = self.html.match_indices(START).map(|it| it.0);
+        let disclosures = places.map(|place| {
+            let whole = element(&self.html[place..]);
+            let mut own = whole.to_owned();
+            for inner in elements(&whole[START.len()..], START) {
+                own = own.replace(inner, "");
+            }
+            Disclosure {
+                is_open: tags(whole)[0].attributes.contains_key("open"),
+                page: self.part(&own),
+            }
+        });
+        disclosures.collect()
+    }
+
+    /// Whether a form with `button` is one that opens in its place, and is open.
+    #[track_caller]
+    pub fn is_open(&self, button: &str) -> bool {
+        assert!(self.offers(button), "no {button:?} in {}", self.html);
+        let mut open = Vec::new();
+        for (place, _) in self.html.match_indices('<') {
+            let rest = &self.html[place..];
+            if starts(rest, "<details") {
+                open.push(tags(element(rest))[0].attributes.contains_key("open"));
+            } else if rest.starts_with("</details>") {
+                open.pop();
+            } else if starts(rest, "<button") && element(rest).contains(button) {
+                let is_open = !open.is_empty() && open.iter().all(|it| *it);
+                if is_open {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// What Enter does in a field of the form with `button`: it presses the first button of the form, which says this.
+    #[track_caller]
+    pub fn enter_presses(&self, button: &str) -> String {
+        let mut forms = self.forms().into_iter();
+        let form = forms.find(|it| it.offers(button));
+        let form = form.unwrap_or_else(|| panic!("no form with {button:?}: {}", self.html));
+        Self::text_of(first(&form.html, "<button").unwrap())
+    }
+
+    /// Each form, as a page of its own. The first of its [`Page::tags`] is the form itself.
+    pub fn forms(&self) -> Vec<Page> {
+        let forms = elements(&self.html, "<form").into_iter();
+        forms.map(|form| self.part(form)).collect()
+    }
+
+    /// The names of all fields on the page.
+    pub fn field_names(&self) -> Vec<String> {
+        let fields = self.tags().into_iter().filter(|tag| {
+            let names = ["input", "select", "textarea"];
+            names.contains(&&*tag.name)
+        });
+        fields
+            .filter_map(|mut tag| tag.attributes.remove("name"))
+            .collect()
+    }
+
+    /// Whether the page has a field called `name`.
+    pub fn has_field(&self, name: &str) -> bool {
+        self.field_names().iter().any(|it| it == name)
+    }
+
+    /// Whether the page asks for a password.
+    pub fn asks_for_a_password(&self) -> bool {
+        let mut tags = self.tags().into_iter();
+        tags.any(|tag| {
+            tag.attributes
+                .get("type")
+                .is_some_and(|it| it == "password")
+        })
+    }
+
+    /// Whether the page marks what was typed into the field called `name` as wrong.
+    pub fn is_wrong(&self, name: &str) -> bool {
+        self.wrong(name).is_some()
+    }
+
+    /// What the page says is wrong with the field called `name`.
+    pub fn problem(&self, name: &str) -> Option<String> {
+        let mut wrong = self.wrong(name)?;
+        let note = format!("id=\"{}\"", wrong.attributes.remove("aria-describedby")?);
+        let mut problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        problems.find(|it| it.contains(&note)).map(Self::text_of)
+    }
+
+    /// Everything that the page says is wrong with one of its fields.
+    pub fn problems(&self) -> Vec<String> {
+        let problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        problems.map(Self::text_of).collect()
+    }
+
+    fn wrong(&self, name: &str) -> Option<Tag> {
+        let mut tags = self.tags().into_iter();
+        tags.find(|tag| {
+            let is = |attribute, value| tag.attributes.get(attribute).is_some_and(|it| it == value);
+            is("name", name) && is("aria-invalid", "true")
+        })
+    }
+
+    /// The options of each list to choose from that is called `name`.
+    pub fn choices(&self, name: &str) -> Vec<Choice> {
+        let lists = elements(&self.html, "<select").into_iter();
+        let lists = lists.filter(|it| {
+            tags(it)[0]
+                .attributes
+                .get("name")
+                .is_some_and(|it| it == name)
+        });
+        let options = lists.flat_map(|list| elements(list, "<option"));
+        options
+            .map(|option| {
+                let tag = &tags(option)[0];
+                Choice {
+                    value: tag.attributes["value"].clone(),
+                    text: flat(option),
+                    is_chosen: tag.attributes.contains_key("selected"),
+                }
+            })
+            .collect()
+    }
+
+    /// What the field called `name` suggests to whoever types into it.
+    pub fn suggestions(&self, name: &str) -> Vec<String> {
+        let Some(list) = self.field(name).attributes.remove("list") else {
+            return Vec::new();
+        };
+        let lists = elements(&self.html, "<datalist").into_iter();
+        let mut lists = lists.map(tags).filter(|it| it[0].attributes["id"] == list);
+        let options = lists.next().expect("its suggestions").into_iter().skip(1);
+        options
+            .map(|mut it| it.attributes.remove("value").unwrap())
+            .collect()
+    }
+
+    /// Whether an address that ends with `#place` leads to something on the page.
+    pub fn has_place(&self, place: &str) -> bool {
+        let mut tags = self.tags().into_iter();
+        tags.any(|tag| tag.attributes.get("id").is_some_and(|it| it == place))
+    }
+
+    /// The first text to copy after what reads exactly `text`: a heading, a language or what opens more.
+    #[track_caller]
+    pub fn code_below(&self, text: &str) -> String {
+        let mut place = 0;
+        for part in self.html.split('<') {
+            place += part.len() + 1;
+            let read = part.split_once('>').map_or("", |it| it.1);
+            if unescape(read).trim() == text {
+                let code = first(&self.html[place - 1..], "<code>");
+                return flat(code.expect("something to copy"));
+            }
+        }
+        panic!("no {text:?} in {}", self.html)
+    }
+
+    /// The QR code on the page.
+    #[track_caller]
+    pub fn qr_code(&self) -> QrCode {
+        let code = first(&self.html, "<svg class=\"qr\"");
+        let code = code.unwrap_or_else(|| panic!("no QR code on {}: {}", self.address, self.html));
+        let tags = tags(code);
+        let view = tags[0].attributes["viewBox"].split(' ');
+        let view: Vec<i32> = view.map(|it| it.parse().unwrap()).collect();
+        let [left, top, width, height] = view[..] else {
+            panic!("{view:?}");
+        };
+        // Each dark square is `M<x> <y>h1v1h-1z`.
+        let squares = tags[1].attributes["d"].split('M').skip(1);
+        let dark = squares.map(|square| {
+            let place = square.strip_suffix("h1v1h-1z").unwrap();
+            let (x, y) = place.split_once(' ').unwrap();
+            (x.parse().unwrap(), y.parse().unwrap())
+        });
+        QrCode {
+            start: [left, top],
+            size: [width, height],
+            dark: dark.collect(),
+        }
+    }
+
+    /// The state of the Issue that the page is about: "Resolved".
+    pub fn issue_state(&self) -> Option<String> {
+        first(&self.html, "<span class=\"issue-state\"").map(flat)
+    }
+
+    /// How often the Issue that the page or its preview shows happened: "3 Events" or "2 failures".
+    pub fn issue_events(&self) -> Option<String> {
+        let below = self.html.split_once("id=\"preview-title\"");
+        let (_, below) = below.or_else(|| self.html.split_once("<h1"))?;
+        let (_, line) = below.split_once("<p class=\"muted\"><b>")?;
+        Some(unescape(line.split('<').next().unwrap()))
+    }
+
+    /// Fails the test unless the page opened and says that its Issue happened this often.
+    #[track_caller]
+    pub fn shows_issue_events(&self, events: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert_eq!(self.issue_events().as_deref(), Some(events));
+    }
+
+    /// The tags of the page from the first section on that shows an Event.
+    pub fn event_tags(&self) -> Vec<Tag> {
+        let tags = self.tags().into_iter();
+        tags.skip_while(|tag| tag.name != "h3").collect()
+    }
+
+    /// The preview of an Issue beside a list, as a page of its own.
+    pub fn preview(&self) -> Option<Page> {
+        first(&self.html, "<aside class=\"preview\"").map(|it| self.part(it))
+    }
+
+    /// The title of the Issue in the preview.
+    pub fn previewed(&self) -> Option<String> {
+        first(&self.html, "<h2 id=\"preview-title\"").map(flat)
+    }
+
+    /// Whether the page has a list of Issues beside which one can be previewed, even if none is in it.
+    pub fn has_issue_list(&self) -> bool {
+        first(&self.html, "<div class=\"issue-results\"").is_some()
+    }
+
+    /// The place in the page of the Issue in the list that is marked as the one that is previewed.
+    pub fn chosen_issues(&self) -> Vec<String> {
+        let rows = self.tags().into_iter().filter(|tag| {
+            let id = tag.attributes.get("id");
+            id.is_some_and(|it| it.starts_with("issue-"))
+        });
+        rows.filter(|tag| tag.attributes.contains_key("aria-current"))
+            .map(|tag| tag.attributes["id"].clone())
+            .collect()
+    }
+
+    /// What happened to the Issue, the last first.
+    #[track_caller]
+    pub fn history(&self) -> Vec<HistoryEntry> {
+        let history = self.below("History");
+        let history = history.unwrap_or_else(|| panic!("no history in {}", self.html));
+        let rows = elements(history, "<li").into_iter();
+        rows.map(|row| HistoryEntry {
+            what: flat(first(row, "<b").unwrap()),
+            said: flat(first(row, "<p").unwrap()).trim().to_owned(),
+            event: first(row, "<a").map(|it| tags(it)[0].attributes["href"].clone()),
+        })
+        .collect()
+    }
+
+    /// The Issues in the trace of a Log, each with its title and "Shop · Open".
+    pub fn trace_issues(&self) -> Vec<(String, String)> {
+        let list = first(&self.html, "<ul class=\"rows\"").unwrap_or("");
+        let rows = elements(list, "<li").into_iter();
+        rows.map(|row| {
+            let about = first(row, "<p class=\"help\"").unwrap();
+            (flat(first(row, "<b").unwrap()), flat(about))
+        })
+        .collect()
+    }
+
+    /// The lines of the source that the page points out.
+    pub fn pointed_out(&self) -> Vec<PointedOut> {
+        let lines = self.html.match_indices("<mark>").map(|(place, _)| {
+            // Whatever began to fold before it and has not ended there holds it.
+            let mut open = Vec::new();
+            for (at, _) in self.html[..place].match_indices('<') {
+                let rest = &self.html[at..];
+                if starts(rest, "<details") {
+                    open.push(tags(element(rest))[0].attributes.contains_key("open"));
+                } else if rest.starts_with("</details>") {
+                    open.pop();
+                }
+            }
+            PointedOut {
+                text: flat(element(&self.html[place..])),
+                is_in_sight: open.iter().all(|it| *it),
+            }
+        });
+        lines.collect()
+    }
+
+    /// What came of the Issues that someone acted on together, each with the titles: "2 Issues were resolved".
+    pub fn results(&self) -> Vec<(String, Vec<String>)> {
+        let results = first(&self.html, "<section class=\"banner results\"");
+        let groups = elements(results.unwrap_or(""), "<details").into_iter();
+        groups
+            .map(|group| {
+                let titles = elements(group, "<li").into_iter().map(flat).collect();
+                (flat(first(group, "<summary").unwrap()), titles)
+            })
+            .collect()
+    }
+
+    /// The Issues that are selected but not in the list on this page, each with its title.
+    pub fn selected_elsewhere(&self) -> Vec<(String, SelectBox)> {
+        let elsewhere = first(&self.html, "<fieldset class=\"elsewhere\"");
+        let boxes = elements(elsewhere.unwrap_or(""), "<label").into_iter();
+        boxes
+            .map(|label| {
+                let input = &tags(label)[1];
+                let select = SelectBox {
+                    value: input.attributes["value"].clone(),
+                    is_checked: input.attributes.contains_key("checked"),
+                };
+                (flat(label).trim().to_owned(), select)
+            })
+            .collect()
+    }
+
+    /// The Labels on the page where they are managed, each with how many Issues have it.
+    pub fn managed_labels(&self) -> Vec<(String, String)> {
+        let rows = elements(&self.html, "<li class=\"managed-label\"").into_iter();
+        rows.map(|row| {
+            let used = first(row, "<span class=\"help\"").unwrap();
+            (
+                flat(first(row, "<span class=\"label\"").unwrap()),
+                flat(used),
+            )
+        })
+        .collect()
+    }
+
+    /// The name of each saved search that is the one the page shows.
+    pub fn saved_as(&self) -> Vec<String> {
+        let lines = elements(&self.html, "<p class=\"saved-as\"").into_iter();
+        lines.map(|it| flat(first(it, "<b").unwrap())).collect()
+    }
+
+    /// Fails the test unless the page opened and shows the search saved as `name`.
+    #[track_caller]
+    pub fn shows_saved_as(&self, name: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        let saved_as = self.saved_as();
+        assert!(
+            saved_as.iter().any(|it| it == name),
+            "{name:?}, not {saved_as:?}"
+        );
+    }
+
+    /// Where the link leads that adds the value of `name` to the search.
+    #[track_caller]
+    pub fn link_to_add(&self, name: &str) -> String {
+        let label = format!("Add to search: {name}");
+        let mut tags = self.tags().into_iter();
+        let link = tags.find(|tag| tag.attributes.get("aria-label") == Some(&label));
+        let link = link.unwrap_or_else(|| panic!("no {label:?} in {}", self.html));
+        link.attributes["href"].clone()
+    }
+
+    /// The names of the groups that [`Page::counts`] reads.
+    pub fn counted(&self) -> Vec<String> {
+        let counts = first(&self.html, "<aside class=\"counts\"").unwrap_or("");
+        elements(counts, "<h3").into_iter().map(flat).collect()
+    }
+
+    /// The numbers on the Dashboard, those of all Projects together first.
+    pub fn figures(&self) -> Vec<Figure> {
+        let read = |project: Option<String>, html| {
+            let links = elements(html, "<a data-figure=").into_iter();
+            links.map(move |link| {
+                let attributes = &tags(link)[0].attributes;
+                Figure {
+                    project: project.clone(),
+                    what: attributes["data-figure"].clone(),
+                    count: flat(first(link, "<b").unwrap()),
+                    link: attributes["href"].clone(),
+                }
+            })
+        };
+        let all = first(&self.html, "<div class=\"figures\"").unwrap_or("");
+        let projects = first(&self.html, "<table class=\"projects\"").unwrap_or("");
+        let projects = table_rows(projects).into_iter().flat_map(|row| {
+            let name = first(row, "<a").map(flat);
+            read(Some(name.unwrap()), row)
+        });
+        read(None, all).chain(projects).collect()
+    }
+
+    /// The keys in the settings of a Project, each with whether it is revoked.
+    pub fn keys(&self) -> Vec<(String, bool)> {
+        let rows = elements(&self.html, "<li class=\"key\"").into_iter();
+        rows.map(|row| {
+            let row = self.part(row);
+            let is_revoked = row.is_marked("Revoked");
+            assert_ne!(is_revoked, row.is_marked("Active"), "{}", row.html);
+            (row.code().remove(0), is_revoked)
+        })
+        .collect()
+    }
+
+    /// The Cron Monitors in a list, from the top.
+    pub fn cron_monitors(&self) -> Vec<ListedMonitor> {
+        let list = first(&self.html, "<div class=\"timelines\"").unwrap_or("");
+        let rows = elements(first(list, "<ul class=\"rows\"").unwrap_or(""), "<li").into_iter();
+        rows.map(|row| {
+            let link = first(row, "<a").unwrap();
+            let (_, below) = row.split_once("</a>").unwrap();
+            let lanes = elements(
+                first(row, "<ul class=\"cron-environments\"").unwrap(),
+                "<li",
+            );
+            ListedMonitor {
+                name: flat(link),
+                link: tags(link)[0].attributes["href"].clone(),
+                text: Self::text_of(below),
+                lanes: lanes.into_iter().map(lane).collect(),
+            }
+        })
+        .collect()
+    }
+
+    /// What explains how the runs of Cron Monitors are drawn.
+    pub fn run_legend(&self) -> Option<String> {
+        first(&self.html, "<ul class=\"run-legend\"").map(Self::text_of)
+    }
+
+    /// The runs that are drawn below the chart of how long they took, from the oldest.
+    pub fn drawn_runs(&self) -> Vec<String> {
+        drawn_runs(first(&self.html, "<div class=\"durations\"").unwrap_or(""))
+    }
+
+    /// The title of the chart of how long the runs took.
+    pub fn durations_title(&self) -> Option<String> {
+        first(&self.html, "<h2 id=\"durations\"").map(flat)
+    }
+
+    /// How high each bar of that chart is, from the oldest run.
+    pub fn durations(&self) -> Vec<f64> {
+        let bars = elements(&self.html, "<line class=\"duration\"").into_iter();
+        bars.map(|bar| {
+            let bar = &tags(bar)[0];
+            let place = |name: &str| bar.attributes[name].parse::<f64>().unwrap();
+            place("y1") - place("y2")
+        })
+        .collect()
+    }
+
+    /// The runs of a Cron Monitor in `environment`, the last first. `None` if the page has no table of them.
+    pub fn runs(&self, environment: &str) -> Option<Vec<ListedRun>> {
+        let section = self.part_below(&format!("Runs in {environment}"))?;
+        Some(section.listed_runs())
+    }
+
+    /// The runs of a Cron Monitor in the Environment that its page shows, the last first.
+    pub fn listed_runs(&self) -> Vec<ListedRun> {
+        let rows = self.table().into_iter().map(|row| {
+            let [expected, result, started, took] = row.try_into().unwrap();
+            ListedRun {
+                expected,
+                result,
+                started,
+                took,
+            }
+        });
+        rows.collect()
+    }
+
+    /// The Environments that a Cron Monitor's page offers, each with whether it is marked for its failures.
+    pub fn environments(&self) -> Vec<(String, bool)> {
+        let choices = first(&self.html, "<nav class=\"segmented cron-choices\"");
+        let links = elements(choices.unwrap_or(""), "<a").into_iter();
+        links
+            .map(|link| {
+                let has_failures = self.part(link).is_marked("Failures");
+                let name = link.trim_end_matches("</a>").rsplit('>').next().unwrap();
+                (unescape(name), has_failures)
+            })
+            .collect()
+    }
+
+    /// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
+    pub fn cron_settings(&self) -> String {
+        let list = first(&self.html, "<dl class=\"cron-settings\"").expect("it has settings");
+        let mut shown = list.to_owned();
+        for form in elements(list, "<details") {
+            shown = shown.replace(form, "");
+        }
+        Self::text_of(&shown)
     }
 
     /// Whether the page has a form with `button`.
@@ -338,6 +1287,14 @@ impl Page {
             .collect()
     }
 
+    /// Fails the test unless the page opened and has exactly `text` to copy.
+    #[track_caller]
+    pub fn shows_code(&self, text: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        let code = self.code();
+        assert!(code.iter().any(|it| it == text), "no {text:?} in {code:#?}");
+    }
+
     /// The text of the first `<code>` after `html`.
     #[track_caller]
     pub fn code_after(&self, html: &str) -> String {
@@ -350,10 +1307,7 @@ impl Page {
     /// What a person reads in the section below the heading `title`, with one space between its parts. `None` if
     /// the page has no such section.
     pub fn section(&self, title: &str) -> Option<String> {
-        let below = |level| self.html.split_once(&format!(">{title}</{level}>"));
-        let (_, section) = below("h3").or_else(|| below("h2"))?;
-        let section = section.split("</section>").next().unwrap();
-        Some(Self::text_of(section))
+        self.below(title).map(Self::text_of)
     }
 
     /// What a person reads in `html`, which starts in the text of an element, with one space between its parts.
@@ -374,7 +1328,14 @@ impl Page {
             .cloned()
     }
 
-    /// The same for a link of the side rail, which has an icon in front.
+    /// Fails the test unless the page opened and has a link with exactly `text`.
+    #[track_caller]
+    pub fn shows_link(&self, text: &str) {
+        assert_eq!(self.status, 200, "{}\n{}", self.address, self.html);
+        assert!(self.link(text).is_some(), "no {text:?} in {}", self.html);
+    }
+
+    /// The same as [`Page::link`] for a link of the side rail, which has an icon in front.
     pub fn link_in_rail(&self, text: &str) -> Option<String> {
         self.link(&format!("</svg>{text}"))
     }
@@ -552,6 +1513,148 @@ impl Page {
         tags.find(|tag| tag.attributes.get("name").is_some_and(|it| it == name))
             .unwrap_or_else(|| panic!("no field {name} on {}", self.address))
     }
+}
+
+/// Whether `html` starts with the start tag of which `start` is the beginning, as [`elements`] takes it.
+fn starts(html: &str, start: &str) -> bool {
+    let rest = html.strip_prefix(start);
+    let is_whole = |rest: &str| rest.starts_with([' ', '>', '/', '\n']);
+    rest.is_some_and(|rest| start.ends_with(['>', '=']) || is_whole(rest))
+}
+
+/// The element that `html` starts with, to its end.
+fn element(html: &str) -> &str {
+    let name = html[1..].split([' ', '>', '/', '\n']).next().unwrap();
+    let (start, end) = (format!("<{name}"), format!("</{name}>"));
+    let mut depth = 0;
+    for (place, _) in html.match_indices('<') {
+        let rest = &html[place..];
+        if rest.starts_with(&end) {
+            depth -= 1;
+            if depth == 0 {
+                return &html[..place + end.len()];
+            }
+        } else if starts(rest, &start) {
+            let is_closed = rest.split('>').next().unwrap().ends_with('/');
+            if !is_closed {
+                depth += 1;
+            } else if depth == 0 {
+                return &html[..=rest.find('>').unwrap()];
+            }
+        }
+    }
+    html
+}
+
+/// The elements in `html` whose start tag begins with `start`, such as `<li` or `<p class="help"`. One within another is
+/// only a part of that.
+fn elements<'a>(html: &'a str, start: &str) -> Vec<&'a str> {
+    let (mut found, mut end) = (Vec::new(), 0);
+    for (place, _) in html.match_indices(start) {
+        if place >= end && starts(&html[place..], start) {
+            let element = element(&html[place..]);
+            end = place + element.len();
+            found.push(element);
+        }
+    }
+    found
+}
+
+fn first<'a>(html: &'a str, start: &str) -> Option<&'a str> {
+    let places = html.match_indices(start).map(|it| &html[it.0..]);
+    places.filter(|it| starts(it, start)).map(element).next()
+}
+
+/// The text of an element exactly as it is, however parts of it are set apart.
+fn flat(element: &str) -> String {
+    let texts = element.split('<').skip(1);
+    let texts = texts.map(|it| it.split_once('>').map_or("", |it| it.1));
+    unescape(&texts.collect::<String>())
+}
+
+/// The words of `text`, and each sign between them on its own, so that no space matters.
+fn words_of(text: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut is_in_word = false;
+    for letter in text.chars() {
+        match (letter.is_alphanumeric(), is_in_word) {
+            (true, true) => words.last_mut().unwrap().push(letter),
+            _ if letter.is_whitespace() => {}
+            _ => words.push(letter.to_string()),
+        }
+        is_in_word = letter.is_alphanumeric();
+    }
+    words
+}
+
+/// The links and buttons in a part of a page.
+fn items(html: &str) -> Vec<MenuItem> {
+    let places = html.match_indices('<').map(|it| &html[it.0..]);
+    let found = places.filter(|it| starts(it, "<a") || starts(it, "<button"));
+    let items = found.map(|it| {
+        let element = element(it);
+        let tags = tags(element);
+        let attributes = &tags[0].attributes;
+        let text = flat(element);
+        let icon = tags.iter().find(|tag| tag.name == "use");
+        let icon = icon.and_then(|it| it.attributes["href"].split_once('#'));
+        MenuItem {
+            text: match attributes.get("aria-label") {
+                Some(called) if text.is_empty() => called.clone(),
+                _ => text,
+            },
+            icon: icon.map(|it| it.1.to_owned()),
+            link: attributes.get("href").cloned(),
+            is_here: attributes.contains_key("aria-current"),
+        }
+    });
+    items.collect()
+}
+
+fn facts(html: &str) -> Vec<(String, String)> {
+    let names = html.match_indices("<dt").map(|it| &html[it.0..]);
+    names
+        .filter(|it| starts(it, "<dt"))
+        .map(|it| (flat(element(it)), flat(first(it, "<dd").unwrap())))
+        .collect()
+}
+
+/// The rows of the tables in `html`, without those of the headings.
+fn table_rows(html: &str) -> Vec<&str> {
+    let tables = elements(html, "<tbody").into_iter();
+    tables.flat_map(|it| elements(it, "<tr")).collect()
+}
+
+fn cells(row: &str) -> Vec<&str> {
+    let places = row.match_indices("<t").map(|it| &row[it.0..]);
+    let cells = places.filter(|it| starts(it, "<td") || starts(it, "<th"));
+    cells.map(element).collect()
+}
+
+/// One Environment in the list of Cron Monitors.
+fn lane(html: &str) -> Lane {
+    let chart = first(html, "<svg");
+    Lane {
+        text: Page::text_of(html.split("<svg").next().unwrap()),
+        described: chart.map(|it| tags(it)[0].attributes["aria-label"].clone()),
+        marks: drawn_runs(chart.unwrap_or("")),
+    }
+}
+
+/// The runs in a chart, from the left, each by its result, such as "too long". The letters that stand below a run follow
+/// it: "L" if it was late.
+fn drawn_runs(chart: &str) -> Vec<String> {
+    let mut runs = Vec::new();
+    for (place, _) in chart.match_indices('<') {
+        let rest = &chart[place..];
+        if starts(rest, "<text class=\"run-timing\"") {
+            runs.push(flat(element(rest)));
+        } else if let Some((_, class)) = rest.split('>').next().unwrap().split_once(" class=\"run-")
+        {
+            runs.push(class.split('"').next().unwrap().replace('-', " "));
+        }
+    }
+    runs
 }
 
 /// The Labels in a part of a page.

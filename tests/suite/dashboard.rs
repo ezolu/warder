@@ -5,9 +5,9 @@ use std::{collections::BTreeMap, fs, time::Duration};
 use serde_json::json;
 
 use crate::support::{
-    browser::{Browser, Page},
+    browser::{Browser, Figure, Page},
     people::{join, set_up},
-    sdk::{START, Sdk, create_project, event_id, open_until_it_shows},
+    sdk::{START, Sdk, create_project, event_id, open_until},
     server::TestServer,
     soon,
 };
@@ -55,7 +55,10 @@ impl Acme {
     /// Returns once the last Event is processed, and so are those of its Project before it.
     async fn until_processed(&mut self) -> Page {
         let found = format!("/issues?state=all&q=sent:{}", self.sent);
-        open_until_it_shows(&mut self.browser, &found, "class=\"rows issues\"").await
+        open_until(&mut self.browser, &found, "Issue", |page| {
+            !page.issues().is_empty()
+        })
+        .await
     }
 
     async fn send_and_wait(&mut self, project: &str, title: &str, minutes: i32) {
@@ -74,7 +77,7 @@ impl Acme {
 
     /// The new Issues, the Regressed Issues and the Events of `whose` Project, or of all.
     #[track_caller]
-    fn figures<'a>(&self, page: &'a Page, whose: &str) -> [Figure<'a>; 3] {
+    fn figures(&self, page: &Page, whose: &str) -> [Figure; 3] {
         ["new", "regressed", "events"].map(|what| figure(page, whose, what))
     }
 
@@ -82,7 +85,7 @@ impl Acme {
     /// [`Self::figures`] has them. Each is how many there are, and the titles in the list that this opens, by name.
     async fn check(&mut self, address: &str, whose: &str, expected: [(&str, &[&str]); 3]) {
         let page = self.browser.open(address).await;
-        page.shows("<h1>Dashboard</h1>");
+        page.shows_heading("Dashboard");
         for (figure, (count, titles)) in self.figures(&page, whose).into_iter().zip(expected) {
             assert_eq!(figure.count, count, "{whose}: {}", figure.link);
             let listed = all_titles(&mut self.browser, &figure.link).await;
@@ -91,31 +94,13 @@ impl Acme {
     }
 }
 
-struct Figure<'a> {
-    count: &'a str,
-    link: String,
-}
-
 /// The figure `what` of the Project called `whose`, or of all together if that is "All Projects".
 #[track_caller]
-fn figure<'a>(page: &'a Page, whose: &str, what: &str) -> Figure<'a> {
-    let part = match whose {
-        "All Projects" => page.html.split_once("class=\"figures\">"),
-        _ => {
-            let (_, table) = page.html.split_once("<tbody>").unwrap();
-            table.split_once(&format!(">{whose}</a>"))
-        }
-    };
-    let (_, part) = part.unwrap_or_else(|| panic!("nothing of {whose} in {}", page.html));
-    let part = part.split("</tr>").next().unwrap();
-    let start = format!("data-figure=\"{what}\" href=\"");
-    let (_, figure) = part.split_once(&start).unwrap();
-    let (link, rest) = figure.split_once('"').unwrap();
-    let (_, count) = rest.split_once("<b>").unwrap();
-    Figure {
-        count: count.split('<').next().unwrap(),
-        link: link.replace("&#38;", "&"),
-    }
+fn figure(page: &Page, whose: &str, what: &str) -> Figure {
+    let project = (whose != "All Projects").then_some(whose);
+    let mut figures = page.figures().into_iter();
+    let figure = figures.find(|it| it.project.as_deref() == project && it.what == what);
+    figure.unwrap_or_else(|| panic!("nothing of {whose} in {page}"))
 }
 
 /// The titles on all pages of the list at `address`, by name.
@@ -252,7 +237,7 @@ async fn a_member_chooses_the_time_range() {
         acme.check(&address, "Shop", expected).await;
         acme.check(&address, "All Projects", expected).await;
         page = acme.browser.open(&address).await;
-        page.shows(&format!("aria-current=\"true\">{range}</a>"));
+        assert!(page.is_chosen(range), "{range}: {page}");
     }
     assert_eq!(acme.browser.open("/?range=1y").await.status, 404);
 }
@@ -406,13 +391,10 @@ async fn what_needs_attention_comes_first_and_the_page_is_the_same_for_every_mem
     page.shows(chart);
 
     // The middle of the page, without what the frame says about who it is.
-    let middle = |page: &Page| {
-        let (_, main) = page.html.split_once("<main").unwrap();
-        main.split("</main>").next().unwrap().to_owned()
-    };
+    let middle = |page: &Page| page.middle().html;
     let vera = ("Vera", "vera@example.com");
     let mut viewer = join(&acme.server, &mut acme.browser, vera, "viewer").await;
     let seen = viewer.open("/").await;
-    seen.shows("<span>Viewer</span>");
+    seen.shows_role("Viewer");
     assert_eq!(middle(&seen), middle(&page));
 }

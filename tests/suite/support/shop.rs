@@ -76,21 +76,10 @@ impl Shop {
 
 /// What has become of an Issue, as its page says.
 pub fn state(page: &Page) -> String {
-    let (_, state) = page.html.split_once("class=\"issue-state\">").unwrap();
-    state.split('<').next().unwrap().to_owned()
+    page.issue_state().expect("it is about an Issue")
 }
 
 /// What happened to an Issue, the last first: "Resolved by Amira Khan".
 pub fn history(page: &Page) -> Vec<String> {
-    let (_, history) = page.html.split_once(">History</h2>").unwrap();
-    let history = history.split("</section>").next().unwrap();
-    let rows = history.split("<li>").skip(1);
-    rows.map(|row| {
-        let (what, _) = row.split_once("</p>").unwrap();
-        what.replace("<p>", "")
-            .replace("<b>", "")
-            .replace("</b>", "")
-    })
-    .map(|row| row.trim().to_owned())
-    .collect()
+    page.history().into_iter().map(|it| it.said).collect()
 }

@@ -12,7 +12,7 @@ use crate::support::{
     people::set_up,
     sdk::{
         START, Sdk, create_project, envelope, event_id, log, logs_envelope, open_until_it_shows,
-        until_processed,
+        open_until_logged, until_processed,
     },
     server::TestServer,
     soon,
@@ -49,19 +49,16 @@ async fn the_logs_of_real_sdks_are_listed_and_can_be_opened() {
             assert_eq!(shown, expected, "{}", app.name);
 
             let log = browser.open(&logs[2].link).await;
-            log.shows("<dt>Severity</dt><dd>warn</dd>");
-            log.shows(&format!("<dt>Release</dt><dd>{RELEASE}</dd>"));
-            log.shows(&format!("<dt>Environment</dt><dd>{ENVIRONMENT}</dd>"));
-            log.shows("<dt>Trace id</dt>");
-            log.shows("<code>The price is old</code>");
-            log.shows("<dt>shop.name</dt><dd>Zoë’s ☕</dd>");
-            log.shows("<dt>shop.open</dt><dd>true</dd>");
-            log.shows("<dt>shop.orders</dt><dd>3</dd>");
-            log.shows("<dt>shop.rate</dt><dd>0.5</dd>");
-            log.shows(&format!(
-                "<dt>sentry.sdk.name</dt><dd>{}</dd>",
-                app.sdk.name
-            ));
+            log.shows_fact("Severity", "warn");
+            log.shows_fact("Release", RELEASE);
+            log.shows_fact("Environment", ENVIRONMENT);
+            assert!(log.facts().iter().any(|(name, _)| name == "Trace id"));
+            log.shows_code("The price is old");
+            log.shows_fact("shop.name", "Zoë’s ☕");
+            log.shows_fact("shop.open", "true");
+            log.shows_fact("shop.orders", "3");
+            log.shows_fact("shop.rate", "0.5");
+            log.shows_fact("sentry.sdk.name", &app.sdk.name);
         }
     }
     // Not every SDK says which version its batch has.
@@ -270,8 +267,8 @@ async fn older_logs_follow_on_the_next_pages_without_gaps_or_repeats() {
         for logs in logs.chunks(100) {
             sdk.log(logs).await;
         }
-        let last = format!("{name} 179<");
-        open_until_it_shows(&mut browser, "/logs", &last).await;
+        let last = format!("{name} 179");
+        open_until_logged(&mut browser, "/logs", &last).await;
     }
     // With one more, a page ends between two Logs of the same time in different Projects.
     shop.log(&[log(59.0, "One more")]).await;
@@ -474,7 +471,7 @@ async fn a_log_is_shown_as_it_was_sent_whatever_is_in_it() {
         ("sentry.severity_text", "notice"),
         ("sentry.environment", " "),
     ] {
-        page.shows(&format!("<dt>{name}</dt><dd>{value}</dd>"));
+        page.shows_fact(name, value);
     }
     // What can be copied: the message, a link that works elsewhere too, and all of it.
     let [copied, link, json] = &page.code()[..] else {
@@ -500,10 +497,7 @@ async fn a_log_is_shown_as_it_was_sent_whatever_is_in_it() {
         },
     });
     assert_eq!(serde_json::from_str::<Value>(json).unwrap(), expected);
-    browser
-        .open(&cut.link)
-        .await
-        .shows("<code>Cut \u{fffd}</code>");
+    browser.open(&cut.link).await.shows_code("Cut \u{fffd}");
 
     // It is found only where it is.
     let elsewhere = paid.link.replace("/projects/1/", "/projects/2/");

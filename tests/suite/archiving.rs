@@ -9,11 +9,11 @@ use crate::{
     alerting::{MINUTE, PAGE, Team, issues},
     support::{
         browser::{Browser, Page},
-        jobs::{Job, badge},
+        jobs::Job,
         people::set_up,
         sdk::{
             Answer, KeyIn, Sdk, answer, check_in_envelope, create_project, envelope, event_id, log,
-            logs_envelope, open_until_it_shows,
+            logs_envelope, open_until_it_shows, open_until_marked,
         },
         server::TestServer,
         shop::{history, state},
@@ -53,7 +53,7 @@ async fn an_archived_project_refuses_everything_for_an_hour_and_takes_it_again_o
     let sdk = Sdk::new(&settings);
     let other = Sdk::new(&create_project(&mut browser, "Storefront").await);
     let settings = browser.open("/projects/1/settings").await;
-    settings.shows("<b>Its data still expires</b>");
+    settings.shows_words("Its data still expires");
     let settings = archive(&mut browser, &settings).await;
     settings.shows("Archived on");
 
@@ -133,11 +133,7 @@ async fn an_archived_project_leaves_every_view_across_projects_and_its_own_pages
     for (address, shown, left_out) in [
         ("/issues?state=all", "Stock broke", "Checkout broke"),
         ("/logs", "Stock said so", "Checkout said so"),
-        (
-            "/projects/2/issues",
-            "Stock broke",
-            "href=\"/projects/1/issues\"",
-        ),
+        ("/projects/2/issues", "Stock broke", "/projects/1/issues\""),
         ("/projects", "Stock", "Checkout"),
     ] {
         let page = browser.open(address).await;
@@ -201,10 +197,10 @@ async fn cron_monitors_expect_nothing_while_archived_and_wait_for_a_check_in_aft
     main.execute_batch("DROP TRIGGER refuse").unwrap();
     job.pass(1);
     let staging = format!("{FIRST}?environment=staging");
-    let page = open_until_it_shows(&mut job.browser, &staging, &badge("Succeeded")).await;
+    let page = open_until_marked(&mut job.browser, &staging, "Succeeded").await;
     assert!(!page.html.contains("Next run expected"), "{}", page.html);
     let page = job.browser.open(FIRST).await;
-    page.shows("<b>Not expecting runs since 1 Jan 2030, 00:00 UTC.</b> Amira Khan stopped it.");
+    page.shows_words("Not expecting runs since 1 Jan 2030, 00:00 UTC. Amira Khan stopped it.");
     assert!(!page.html.contains("Next run expected"));
     let issue = job.browser.open("/projects/1/issues/1").await;
     assert_eq!(state(&issue), "Resolved");
@@ -228,7 +224,7 @@ async fn cron_monitors_expect_nothing_while_archived_and_wait_for_a_check_in_aft
     job.send("ok", json!({})).await;
     let page = job.page().await;
     page.shows("Next run expected 5 Jan 2030, 00:00 UTC");
-    assert!(!page.html.contains(&badge("Missed")), "{}", page.html);
+    assert!(!page.is_marked("Missed"), "{}", page.html);
 }
 
 #[tokio::test]

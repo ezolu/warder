@@ -14,7 +14,7 @@ use super::{
     PATIENCE,
     browser::{Browser, Page},
     people::set_up,
-    sdk::{Sdk, create_project, open_until_it_shows},
+    sdk::{Sdk, create_project, open_until_listed},
     server::TestServer,
 };
 
@@ -32,11 +32,6 @@ pub fn check_in(status: &str, more: &Value) -> Value {
 
 pub fn crontab(value: &str) -> Value {
     json!({ "schedule": { "type": "crontab", "value": value } })
-}
-
-/// The HTML of a run's result. The word alone is on every page with runs, as the charts explain their shapes.
-pub fn badge(result: &str) -> String {
-    format!(">{result}</span>")
 }
 
 /// A Project with a job that runs daily, which has no run yet.
@@ -107,15 +102,14 @@ impl Job {
             "monitor_slug": slug, "status": "ok", "monitor_config": crontab(DAILY),
         });
         self.sdk.check_in(&marker).await;
-        let name = format!("<b>{slug}</b>");
-        open_until_it_shows(&mut self.browser, LIST, &name).await;
+        open_until_listed(&mut self.browser, LIST, &slug).await;
     }
 
     /// The page of the job, once all is recorded.
     pub async fn page(&mut self) -> Page {
         self.until_recorded().await;
         let list = self.browser.open(LIST).await;
-        let link = list.link("<b>backup</b>").expect("it is in the list");
+        let link = list.link_of_row("backup").expect("it is in the list");
         self.browser.open(&link).await
     }
 
@@ -127,20 +121,7 @@ impl Job {
 
 /// The settings on the page of a Cron Monitor, each with its name and value, without the forms to change them.
 pub fn settings(page: &Page) -> String {
-    let (_, rows) = page
-        .html
-        .split_once("<dl class=\"cron-settings\">")
-        .unwrap();
-    let rows = rows.split("</dl>").next().unwrap();
-    let mut parts = rows.split("<details");
-    let mut shown = parts.next().unwrap().to_owned();
-    for part in parts {
-        shown += part.split_once("</details>").unwrap().1;
-    }
-    let texts = shown.split('<').skip(1);
-    let texts = texts.map(|it| it.split_once('>').unwrap().1);
-    let text = texts.collect::<Vec<_>>().join(" ");
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+    page.cron_settings()
 }
 
 /// How a server ends.
@@ -150,27 +131,15 @@ pub enum End {
     Crash,
 }
 
-/// The text of each cell in the table of runs, by row: when it was expected, the result, the start and how long it took.
-/// Of the dates, only the time of day is left if they are on `day`.
+/// Each run in the table, as when it was expected, the result, the start and how long it took. Of the dates, only the
+/// time of day is left if they are on `day`.
 fn cells(page: &Page, environment: &str, day: &str) -> Vec<[String; 4]> {
-    let (_, table) = page
-        .html
-        .split_once(&format!(">Runs in {environment}</h2>"))
-        .unwrap_or_else(|| panic!("no runs in {environment}: {}", page.html));
-    let table = table.split("</section>").next().unwrap();
-    let rows = table.split("<tr><td>").skip(1);
-    rows.map(|row| {
-        let row = row.split("</td></tr>").next().unwrap();
-        let cells = row.split("</td><td>").map(|cell| {
-            let texts = format!(">{cell}");
-            let texts = texts.split('<').map(|it| it.split_once('>').unwrap().1);
-            let text = texts.collect::<Vec<_>>().join(" ");
-            let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-            text.replace(&format!("{day}, "), "").replace(" UTC", "")
-        });
-        cells.collect::<Vec<_>>().try_into().unwrap()
-    })
-    .collect()
+    let runs = page.runs(environment);
+    let runs = runs.unwrap_or_else(|| panic!("no runs in {environment}: {}", page.html));
+    let short = |text: String| text.replace(&format!("{day}, "), "").replace(" UTC", "");
+    let runs = runs.into_iter();
+    runs.map(|run| [run.expected, run.result, run.started, run.took].map(short))
+        .collect()
 }
 
 pub fn runs(page: &Page, environment: &str) -> Vec<String> {
@@ -188,7 +157,7 @@ impl Job {
         loop {
             let list = self.browser.open(LIST).await;
             let mut seen = None;
-            if let Some(link) = list.link("<b>backup</b>") {
+            if let Some(link) = list.link_of_row("backup") {
                 let address = format!("{link}?environment={environment}");
                 let page = self.browser.open(&address).await;
                 if page.status == 200 {

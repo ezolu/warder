@@ -49,17 +49,9 @@ async fn an_event_at_or_after_the_fix_reopens_the_issue_and_an_older_one_does_no
 
 /// The Releases that someone can choose from, each with the value of its option.
 fn releases(page: &Page) -> Vec<(String, String)> {
-    let Some((_, choice)) = page.html.split_once("<select id=\"fixed_in\"") else {
-        return Vec::new();
-    };
-    let choice = choice.split("</select>").next().unwrap();
-    let options = choice.split("<option value=\"").skip(1);
-    let options = options.filter_map(|option| option.split_once("</option>")?.0.split_once('>'));
-    options
-        .map(|(value, name)| (value.split('"').next().unwrap(), name))
-        .filter(|(_, name)| !name.is_empty())
-        .map(|(value, name)| (value.to_owned(), name.to_owned()))
-        .collect()
+    let choices = page.choices("fixed_in").into_iter();
+    let choices = choices.filter(|it| !it.text.is_empty());
+    choices.map(|it| (it.value, it.text)).collect()
 }
 
 fn names(page: &Page) -> Vec<String> {
@@ -170,14 +162,7 @@ async fn releases_have_an_order_that_never_changes() {
     }
     // The filter of a list offers them in the same order.
     let list = shop.browser.open("/projects/1/issues").await;
-    let (_, offers) = list.html.split_once("id=\"release-offers\">").unwrap();
-    let offers = offers.split("</datalist>").next().unwrap();
-    let offers: Vec<_> = offers
-        .split("value=\"")
-        .skip(1)
-        .map(|it| it.split('"').next().unwrap().replace("&#43;", "+"))
-        .collect();
-    assert_eq!(offers, expected);
+    assert_eq!(list.suggestions("release"), expected);
 }
 
 #[tokio::test]
@@ -310,12 +295,12 @@ async fn whoever_acts_on_an_issue_that_has_changed_is_told_so() {
     let resolved = shop.see(ISSUE).await;
     assert_eq!(state(&resolved), "Resolved");
 
-    let told = "<b>This Issue changed while you were looking at it</b>, so nothing was done.";
+    let told = "This Issue changed while you were looking at it, so nothing was done.";
     for button in ["Resolve now", "Resolve in next Release"] {
         for page in [&seen, &preview] {
             let refused = shop.browser.submit(page, button, &[]).await;
             assert_eq!(refused.status, 409);
-            assert!(refused.html.contains(told), "{}", refused.html);
+            assert!(refused.says(told), "{}", refused.html);
             // It is shown as it is now, and can be changed from there.
             assert!(refused.html.contains("from Release 1.0.0 or a later one"));
             assert!(refused.offers("Open again") && !refused.offers("Resolve now"));
@@ -324,7 +309,7 @@ async fn whoever_acts_on_an_issue_that_has_changed_is_told_so() {
     let refused = shop.browser.submit(&preview, "Resolve now", &[]).await;
     assert_eq!(refused.field("q").attributes["value"], "broke");
     let now = shop.see(ISSUE).await;
-    assert!(!now.html.contains(told));
+    assert!(!now.says(told));
     assert_eq!(history(&now), history(&resolved));
 
     // So is whoever did not see that it came back.
@@ -418,7 +403,7 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
     let mut browser = join(&server, &mut amira, ("Vera <3", vera), "contributor").await;
     let issue = browser.open(ISSUE).await;
     let resolved = browser.submit(&issue, "Resolve now", &[]).await;
-    assert_eq!(history(&resolved)[0], "Resolved by Vera &#60;3");
+    assert_eq!(history(&resolved)[0], "Resolved by Vera <3");
     let issue = amira.open(ISSUE).await;
     amira.submit(&issue, "Open again", &[]).await;
 
@@ -432,7 +417,7 @@ async fn the_history_names_who_acted_also_when_they_have_left() {
     let issue = amira.open(ISSUE).await;
     let expected = [
         "Opened again by Amira Noor",
-        "Resolved by Vera &#60;3 (former Member)",
+        "Resolved by Vera <3 (former Member)",
         "New Issue",
     ];
     assert_eq!(history(&issue), expected);
@@ -504,10 +489,10 @@ async fn a_preview_offers_the_same_and_leads_back_to_its_list() {
             let done = shop.browser.submit(&page, button, &chosen).await;
             // It is gone from those that are open, unless it waits, but can still be opened again. Then the place
             // in the list is that of the one below it.
-            let is_listed = done.html.contains("id=\"issue-2\"");
+            let is_listed = done.has_place("issue-2");
             assert_eq!(is_listed, button == "Resolve in next Release", "{button}");
             let row = if is_listed { 2 } else { 1 };
-            assert!(done.html.contains(&format!("id=\"issue-{row}\"")));
+            assert!(done.has_place(&format!("issue-{row}")));
             assert_eq!(
                 (done.status, done.address),
                 (200, format!("{address}#issue-{row}"))
@@ -525,7 +510,7 @@ async fn a_preview_offers_the_same_and_leads_back_to_its_list() {
     assert_eq!((done.status, done.address.as_str()), (200, own.as_str()));
     let refused = shop.browser.submit(&page, "Resolve now", &[]).await;
     assert_eq!(refused.status, 409);
-    assert!(!refused.html.contains("Latest Event</h2>"));
+    assert!(refused.section("Latest Event").is_none());
 }
 
 #[tokio::test]

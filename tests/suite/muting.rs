@@ -8,7 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::support::{
     browser::{Browser, Page},
-    sdk::{envelope, event_id, open_until_it_shows},
+    sdk::{envelope, event_id, open_until_issue_events, open_until_state},
     server::{Stopped, TestServer},
     shop::{ISSUE, Shop, history, state},
     soon,
@@ -51,7 +51,7 @@ async fn until_it_waits_for(server: &TestServer, times: &[&str]) {
 }
 
 async fn until_open(browser: &mut Browser, address: &str) -> Page {
-    open_until_it_shows(browser, address, "class=\"issue-state\">Open<").await
+    open_until_state(browser, address, "Open").await
 }
 
 /// Changes one of the server's databases behind its back.
@@ -79,7 +79,7 @@ async fn a_muted_issue_takes_events_and_stays_muted_until_someone_ends_that() {
     }
     let issue = shop.see(ISSUE).await;
     assert_eq!(state(&issue), "Muted");
-    issue.shows("<b>4 Events</b>");
+    issue.shows_issue_events("4 Events");
     assert_eq!(history(&issue), history(&muted));
     for list in ["/issues", "/projects/1/issues"] {
         let muted = shop.browser.open(&format!("{list}?state=muted")).await;
@@ -268,7 +268,7 @@ async fn a_mute_until_a_volume_ends_when_so_many_events_arrive_within_its_time()
     assert!(said.contains("3 Events arrived within 1 hour"), "{said}");
     let last = format!("{ISSUE}/events/{}", event_id(502));
     assert_eq!(opened.link("Its Event").unwrap(), last);
-    opened.shows("<b>9 Events</b>");
+    opened.shows_issue_events("9 Events");
 
     // The next Mute starts to count anew.
     shop.mute_until_volume("2").await;
@@ -336,12 +336,12 @@ async fn events_that_wait_in_the_backlog_do_not_count_for_a_mute() {
     let fields = [("events", "2"), ("within", "3600")];
     let button = "Mute until that many";
     let muted = shop.browser.submit(&seen, button, &fields).await;
-    muted.shows("<b>1 Event</b>");
+    muted.shows_issue_events("1 Event");
     change(&shop.server, "warder.sqlite3", "DROP TRIGGER refuse");
     shop.server.clock.advance(Duration::from_secs(1));
     shop.send("It broke", "").await;
     let issue = shop.see(ISSUE).await;
-    issue.shows("<b>5 Events</b>");
+    issue.shows_issue_events("5 Events");
     assert_eq!(state(&issue), "Muted");
     shop.send("It broke", "").await;
     assert_eq!(state(&shop.see(ISSUE).await), "Open");
@@ -366,7 +366,7 @@ async fn an_event_that_began_to_arrive_before_a_mute_does_not_count() {
     soon(slow.read_exact(&mut answer)).await.unwrap();
     assert_eq!(&answer, b"HTTP/1.1 200");
     let issue = shop.see(ISSUE).await;
-    issue.shows("<b>2 Events</b>");
+    issue.shows_issue_events("2 Events");
     assert_eq!(state(&issue), "Muted");
     shop.send("It broke", "").await;
     let opened = shop.see(ISSUE).await;
@@ -384,7 +384,7 @@ async fn an_event_that_is_processed_again_counts_once_for_a_mute() {
         BEGIN SELECT raise(ABORT, 'refused by the test'); END";
     change(&shop.server, "backlog.sqlite3", refuse);
     shop.send("It broke", "").await;
-    open_until_it_shows(&mut shop.browser, ISSUE, "<b>2 Events</b>").await;
+    open_until_issue_events(&mut shop.browser, ISSUE, "2 Events").await;
     for _ in 0..3 {
         soon(shop.server.clock.next_deadline()).await;
         shop.server.clock.advance(Duration::from_secs(10));
@@ -397,7 +397,7 @@ async fn an_event_that_is_processed_again_counts_once_for_a_mute() {
     shop.send("It broke", "").await;
     let opened = shop.see(ISSUE).await;
     assert_eq!(state(&opened), "Open");
-    opened.shows("<b>3 Events</b>");
+    opened.shows_issue_events("3 Events");
 }
 
 #[tokio::test]
@@ -448,9 +448,8 @@ async fn a_mute_that_cannot_be_is_refused_with_what_was_typed() {
                 let fields = [(name, wrong), ("within", "3600")];
                 let refused = shop.browser.submit(page, button, &fields).await;
                 assert_eq!(refused.status, 422, "{name}: {wrong:?}");
-                for shown in [problem, "<details class=\"inline\" open>"] {
-                    assert!(refused.html.contains(shown), "{}", refused.html);
-                }
+                assert!(refused.html.contains(problem), "{}", refused.html);
+                assert!(refused.is_open(button), "{}", refused.html);
                 assert_eq!(refused.form(button).1[name], wrong);
                 // It can be put right from there.
                 assert!(refused.offers(button));

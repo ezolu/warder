@@ -14,7 +14,10 @@ use crate::support::{
     browser::{Browser, Page},
     leftovers::{dangling, left_of},
     people::{PASSWORD, set_up, sign_in},
-    sdk::{Sdk, check_in_envelope, create_project, envelope, event_id, log, open_until_it_shows},
+    sdk::{
+        Sdk, check_in_envelope, create_project, envelope, event_id, log, open_until_it_shows,
+        open_until_listed, open_until_refused,
+    },
     server::TestServer,
     soon,
 };
@@ -363,11 +366,7 @@ async fn an_owner_deletes_a_project_permanently_at_once_with_the_same_confirmati
         let refused = purge(&mut browser, &typed).await;
         assert_eq!(refused.status, 422, "{}", refused.html);
         assert!(refused.html.contains(why), "{why}: {}", refused.html);
-        assert!(
-            refused.html.contains("<details class=\"inline\" open>"),
-            "{}",
-            refused.html
-        );
+        assert!(refused.is_open("Delete permanently"), "{}", refused.html);
     }
     assert!(!left_of(server.data_dir(), checkout_id).is_empty());
 
@@ -386,8 +385,8 @@ async fn an_owner_deletes_a_project_permanently_at_once_with_the_same_confirmati
 
     // What was refused of the other Project is saved, although what was refused of this one is not.
     server.clock.advance(Duration::from_secs(10));
-    let refused = "Refused in the last 24 hours:</b> 1 Event while the Project was archived.";
-    open_until_it_shows(
+    let refused = "1 Event while the Project was archived.";
+    open_until_refused(
         &mut browser,
         &format!("/projects/{stock_id}/settings"),
         refused,
@@ -420,7 +419,7 @@ async fn other_projects_are_taken_and_processed_on_time_while_a_large_one_is_pur
     }
     sending.join_all().await;
     let all = format!("/projects/{checkout_id}/issues?state=all");
-    open_until_it_shows(&mut browser, &all, &format!(">Issue {}<", EVENTS - 1)).await;
+    open_until_listed(&mut browser, &all, &format!("Issue {}", EVENTS - 1)).await;
 
     delete(&mut browser, checkout_id, "Checkout").await;
     let pending = browser.open(PENDING).await;

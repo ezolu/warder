@@ -88,14 +88,14 @@ async fn a_backup_of_the_running_server_restores_on_another_with_notifications_m
     let issue = browser.open(&preview.link("Open Issue").unwrap()).await;
     issue.shows("Card declined");
     assert!(!issue.html.contains("cannot be read"), "{}", issue.html);
-    issue.shows(">Payload as JSON</a>");
+    issue.shows_link("Payload as JSON");
     browser.open("/projects/1/logs").await.shows("Paid order 7");
     browser
         .open("/projects/1/cron-monitors")
         .await
         .shows("nightly");
     let health = open_self_health(&mut browser).await;
-    health.shows("<b>Needs attention.</b> All Notifications are muted.</p>");
+    health.shows_attention("All Notifications are muted.");
     let backups = health.section("Backups").unwrap();
     assert!(
         backups.contains("None was taken on this server yet."),

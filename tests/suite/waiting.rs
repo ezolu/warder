@@ -7,6 +7,7 @@ use jiff::Timestamp;
 use crate::{
     alerting::{MINUTE, PAGE, Team, issues},
     support::{
+        browser::Page,
         mail::MailServer,
         people::accept,
         sdk::{Sdk, create_project, event_id, open_until_it_shows},
@@ -50,15 +51,9 @@ impl Team {
 }
 
 /// A row on the page of Channels.
-fn row(page: &str, name: &str) -> String {
-    let rows = page.split("<li>").skip(1);
-    let mut rows = rows.filter(|row| row.contains(&format!("<b>{name}</b>")));
-    rows.next()
-        .unwrap()
-        .split("</li>")
-        .next()
-        .unwrap()
-        .to_owned()
+fn row(page: &Page, name: &str) -> Page {
+    page.row(name)
+        .unwrap_or_else(|| panic!("no {name} in {page}"))
 }
 
 #[tokio::test]
@@ -79,11 +74,11 @@ async fn a_channel_that_fails_pauses_alone_and_what_waited_goes_out_together() {
 
     // Each pause is about twice as long as the one before, and the same Notification tests the Channel.
     let at = team.until_sleeps_for(2.0, 2.5).await;
-    let page = team.browser.open(PAGE).await.html;
+    let page = team.browser.open(PAGE).await;
     let paused = row(&page, "On call");
-    assert!(paused.contains(">Paused</span>"), "{paused}");
-    assert!(paused.contains("<b>Paused until 1 Jan 2030, 00:01 UTC, after a failure.</b> The receiver refused it with the status 503."), "{paused}");
-    assert!(row(&page, "Witness").contains(">On</span>"));
+    assert!(paused.is_marked("Paused"), "{paused}");
+    assert!(paused.says("Paused until 1 Jan 2030, 00:01 UTC, after a failure. The receiver refused it with the status 503."), "{paused}");
+    assert!(row(&page, "Witness").is_marked("On"));
     team.advance_to(at);
     let again = team.receiver.next().await;
     assert_eq!(again.header("webhook-id"), first.header("webhook-id"));
@@ -120,8 +115,8 @@ async fn a_channel_that_fails_pauses_alone_and_what_waited_goes_out_together() {
     assert_eq!(issues(&digest), [new("Second"), new("Third")]);
     team.until_idle().await;
     assert!(team.receiver.is_empty() && witness.is_empty());
-    let page = team.browser.open(PAGE).await.html;
-    assert!(row(&page, "On call").contains(">On</span>"));
+    let page = team.browser.open(PAGE).await;
+    assert!(row(&page, "On call").is_marked("On"));
 }
 
 /// Lets `email` join with `role`, through an Invitation that `mail` gets.
@@ -136,7 +131,7 @@ async fn join_by_email(team: &mut Team, mail: &mut MailServer, email: &str, role
     let link = mail.next().await.link();
     let link = link.strip_prefix(team.server.origin()).unwrap();
     let (_, page) = accept(&team.server, link, role).await;
-    page.shows("<h1>Dashboard</h1>");
+    page.shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -171,9 +166,9 @@ async fn a_permanent_error_stops_a_channel_at_once_and_owners_and_admins_are_tol
     told.sort();
     assert_eq!(told, ["amira@example.com", "hana@example.com"]);
     let page = team.browser.open(PAGE).await;
-    let stopped = row(&page.html, "On call");
-    assert!(stopped.contains(">Stopped</span>"), "{stopped}");
-    assert!(stopped.contains("<b>Stopped 1 Jan 2030, 00:01 UTC.</b> The receiver refused it with the status 410. Nothing is sent to it until it is resumed."), "{stopped}");
+    let stopped = row(&page, "On call");
+    assert!(stopped.is_marked("Stopped"), "{stopped}");
+    assert!(stopped.says("Stopped 1 Jan 2030, 00:01 UTC. The receiver refused it with the status 410. Nothing is sent to it until it is resumed."), "{stopped}");
 
     // Nothing more is sent, and no timer waits but the one to drop what waits.
     team.send("Meanwhile").await;
@@ -187,7 +182,7 @@ async fn a_permanent_error_stops_a_channel_at_once_and_owners_and_admins_are_tol
     // What waited goes out together once it is resumed.
     team.receiver.reply(TAKEN);
     let resumed = team.browser.submit(&page, "Resume On call", &[]).await;
-    resumed.shows(">On</span>");
+    resumed.shows_mark("On");
     let again = team.receiver.next().await;
     assert_eq!(again.header("webhook-id"), tried.header("webhook-id"));
     let notified = team.receiver.next().await.json();
@@ -223,12 +218,14 @@ async fn a_day_without_a_success_stops_a_channel_and_what_waited_a_day_is_droppe
     team.advance_to(at);
     let second = team.receiver.next().await.json();
     assert_eq!(issues(&second)[0].0, "Second");
-    let said = "<b>Stopped 2 Jan 2030, 00:01 UTC.</b>";
+    let said = "Stopped 2 Jan 2030, 00:01 UTC.";
     let page = open_until_it_shows(&mut team.browser, PAGE, said).await;
-    let stopped = row(&page.html, "On call");
-    assert!(stopped.contains("<b>Stopped 2 Jan 2030, 00:01 UTC.</b> Nothing reached the receiver for 24 hours. The last time: The receiver refused it with the status 503."), "{stopped}");
+    let stopped = row(&page, "On call");
+    assert!(stopped.says("Stopped 2 Jan 2030, 00:01 UTC. Nothing reached the receiver for 24 hours. The last time: The receiver refused it with the status 503."), "{stopped}");
     assert!(
-        stopped.contains("1 Notification waited a day and was dropped."),
+        stopped
+            .html
+            .contains("1 Notification waited a day and was dropped."),
         "{stopped}"
     );
 
@@ -237,9 +234,9 @@ async fn a_day_without_a_success_stops_a_channel_and_what_waited_a_day_is_droppe
     team.advance_to(at);
     let dropped = "2 Notifications waited a day and were dropped.";
     let page = open_until_it_shows(&mut team.browser, PAGE, dropped).await;
-    let stopped = row(&page.html, "On call");
+    let stopped = row(&page, "On call");
     team.until_idle().await;
-    assert!(!stopped.contains(" Issue"), "{stopped}");
+    assert!(!stopped.html.contains(" Issue"), "{stopped}");
     assert!(team.receiver.is_empty());
 }
 
@@ -281,9 +278,9 @@ async fn a_pause_survives_a_restart_and_a_test_goes_ahead_of_it() {
     };
     assert_eq!(team.until_sleeps_for(0.0, 600.0).await, resumes_at);
     let page = team.browser.open(PAGE).await;
-    let paused = row(&page.html, "On call");
+    let paused = row(&page, "On call");
     assert!(
-        paused.contains("<b>Paused until 1 Jan 2030, 00:11 UTC"),
+        paused.html.contains("Paused until 1 Jan 2030, 00:11 UTC"),
         "{paused}"
     );
 

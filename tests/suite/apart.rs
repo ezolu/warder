@@ -18,7 +18,7 @@ use crate::{
     roles::route_of,
     support::{
         authenticator::set_up_2fa,
-        browser::{Browser, Page, tags},
+        browser::{Browser, Page},
         extension::TestExtension,
         internet::{Internet, Receiver},
         mail::MailServer,
@@ -83,16 +83,11 @@ async fn manage(browser: &mut Browser, organisation: &Created, email: &str, butt
     browser.submit(&row_of(&members, email), button, &[]).await
 }
 
-/// The row of `organisation` in the table of the User's Organisations on their Account.
+/// What the User's Account says of `organisation` among their Organisations.
 #[track_caller]
-fn organisation_row(account: &Page, organisation: &str) -> String {
-    let (_, section) = account.html.split_once("id=\"organisations\"").unwrap();
-    let section = section.split("</section>").next().unwrap();
-    let rows = section.split("<tr>").skip(2);
-    let mut rows = rows.filter(|row| row.contains(&format!(">{organisation}</a>")));
-    let row = rows.next();
-    let row = row.unwrap_or_else(|| panic!("no {organisation} in {section}"));
-    row.split("</tr>").next().unwrap().to_owned()
+fn organisation_row(account: &Page, organisation: &str) -> (String, Page) {
+    let found = account.own_organisation(organisation);
+    found.unwrap_or_else(|| panic!("no {organisation} in {account}"))
 }
 
 #[tokio::test]
@@ -123,15 +118,15 @@ async fn a_member_who_is_removed_or_leaves_keeps_their_user_and_is_sent_where_th
     let joined = cai.submit(&invitation, "Join Globex", &[]).await;
     assert_eq!(joined.address, of(&globex, "/"));
     let account = cai.open("/account").await;
-    let row = organisation_row(&account, "Globex");
-    assert!(row.contains("<td>Admin</td>"), "{row}");
+    let (role, _) = organisation_row(&account, "Globex");
+    assert_eq!(role, "Admin");
     let fields = [("password", "not the password")];
     let refused = cai.submit(&account, "Leave Globex now", &fields).await;
     assert_eq!(refused.status, 422);
     assert!(refused.html.contains("This password is wrong."));
     // The form stays open in its row.
-    let row = organisation_row(&refused, "Globex");
-    assert!(row.contains("<details class=\"inline\" open>"), "{row}");
+    let (_, row) = organisation_row(&refused, "Globex");
+    assert!(row.is_open("Leave Globex now"), "{row}");
     let fields = [("password", PASSWORD)];
     let left = cai.submit(&refused, "Leave Globex now", &fields).await;
     assert_eq!(left.address, "/account?changed=left");
@@ -159,7 +154,7 @@ async fn an_invitation_to_someone_with_a_user_adds_them_once_they_sign_in() {
     let mut amira = Browser::new(&server);
     let invitation = amira.open(&link).await;
     invitation.shows("amira@example.com has a sign-in here already.");
-    assert!(!invitation.html.contains("type=\"password\""));
+    assert!(!invitation.asks_for_a_password());
     let sign_in_page = amira
         .open(&invitation.link("Sign in as amira@example.com").unwrap())
         .await;
@@ -204,15 +199,17 @@ async fn an_invitation_to_someone_with_a_user_adds_them_once_they_sign_in() {
     assert_eq!(amira.open(&link).await.status, 410);
     // She is in both, with her Role in each, and may leave the one where she is not the only Owner.
     let account = amira.open("/account").await;
-    let acme_row = organisation_row(&account, "Acme");
-    assert!(acme_row.contains("<td>Owner</td>"), "{acme_row}");
+    let (role, acme_row) = organisation_row(&account, "Acme");
+    assert_eq!(role, "Owner");
     assert!(
-        acme_row.contains("The only Owner, so you cannot leave"),
+        acme_row
+            .html
+            .contains("The only Owner, so you cannot leave"),
         "{acme_row}"
     );
-    let globex_row = organisation_row(&account, "Globex");
-    assert!(globex_row.contains("<td>Contributor</td>"), "{globex_row}");
-    assert!(globex_row.contains("Leave Globex now"), "{globex_row}");
+    let (role, globex_row) = organisation_row(&account, "Globex");
+    assert_eq!(role, "Contributor");
+    assert!(globex_row.offers("Leave Globex now"), "{globex_row}");
 }
 
 #[tokio::test]
@@ -275,11 +272,7 @@ async fn nobody_turns_off_the_2fa_of_a_user_who_belongs_to_another_organisation_
     let fields = [("form_token".to_owned(), token)].into_iter().collect();
     let refused = bo.post(&turn_off, &fields).await;
     assert_eq!(refused.status, 409);
-    assert!(
-        refused
-            .html
-            .contains("<b>The 2FA of Amira Khan stays on.</b>")
-    );
+    assert!(refused.says("The 2FA of Amira Khan stays on."));
     assert!(
         row_of(&refused, "amira@example.com")
             .html
@@ -316,7 +309,7 @@ async fn an_organisation_that_requires_2fa_waits_for_it_and_the_others_stay_open
     let waits = amira.open(&address).await;
     let next = format!("%2Fo%2F{}%2Fprojects", globex.public_id);
     assert_eq!(waits.address, format!("/account/2fa?next={next}"));
-    waits.shows("Globex requires 2FA.</b> Set it up to open its pages.");
+    waits.shows_words("Globex requires 2FA. Set it up to open its pages.");
     assert!(!waits.offers("Sign out"));
     assert!(waits.link("Cancel").is_some());
     // Her own Organisation and her Account stay open.
@@ -356,12 +349,12 @@ async fn recovery_from_the_server_restores_a_sign_in_and_never_grants_a_role() {
     let fields = [("password", "a new password for her")];
     let dashboard = amira.submit(&page, "Set password", &fields).await;
     assert_eq!(dashboard.address, of(&acme, "/"));
-    dashboard.shows("<span>Admin</span>");
+    dashboard.shows_role("Admin");
     let account = amira.open("/account").await;
-    let row = organisation_row(&account, "Acme");
-    assert!(row.contains("<td>Admin</td>"), "{row}");
+    let (role, _) = organisation_row(&account, "Acme");
+    assert_eq!(role, "Admin");
     let members = amira.open(&of(&acme, "/members")).await;
-    assert!(!members.html.contains("<span class=\"badge\">Owner</span>"));
+    assert!(!members.is_marked("Owner"));
 }
 
 /// Creates a Project called `name` in `organisation`, and returns its SDK.
@@ -495,10 +488,8 @@ async fn add_channel(
 async fn add_rule(browser: &mut Browser, organisation: &Created, project: i64) {
     let page = of(organisation, &format!("/projects/{project}/notifications"));
     let page = browser.open(&page).await;
-    let boxes = page.html.split("name=\"channel-").skip(1);
-    let boxes: Vec<String> = boxes
-        .map(|rest| format!("channel-{}", rest.split('"').next().unwrap()))
-        .collect();
+    let mut boxes = page.field_names();
+    boxes.retain(|name| name.starts_with("channel-"));
     let mut fields: Vec<(&str, &str)> = boxes.iter().map(|it| (it.as_str(), "on")).collect();
     fields.push(("name", "Everything"));
     let added = browser.submit(&page, "Save new Alert rule", &fields).await;
@@ -639,9 +630,8 @@ pub(crate) struct Form {
 /// Every form on `page` that is sent to an address that starts with `start`, once for each button with a name.
 fn forms_on(page: &Page, start: &str) -> Vec<Form> {
     let mut found = Vec::new();
-    for rest in page.html.split("<form").skip(1) {
-        let form = rest.split("</form>").next().unwrap();
-        let all = tags(&format!("<form{form}"));
+    for form in page.forms() {
+        let all = form.tags();
         let Some(action) = all[0]
             .attributes
             .get("action")
@@ -651,7 +641,7 @@ fn forms_on(page: &Page, start: &str) -> Vec<Form> {
         };
         let mut fields = BTreeMap::new();
         let mut named = Vec::new();
-        for tag in &all[1..] {
+        for (place, tag) in all.iter().enumerate().skip(1) {
             let attributes = &tag.attributes;
             let Some(name) = attributes.get("name") else {
                 continue;
@@ -667,8 +657,7 @@ fn forms_on(page: &Page, start: &str) -> Vec<Form> {
                     fields.entry(name.clone()).or_insert(value);
                 }
                 ("select", _) => {
-                    let options = form.split(&format!("name=\"{name}\"")).nth(1).unwrap();
-                    let option = tags(options).into_iter().find(|it| it.name == "option");
+                    let option = all[place..].iter().find(|it| it.name == "option");
                     let value = option.and_then(|it| it.attributes.get("value").cloned());
                     fields.insert(name.clone(), value.unwrap_or_default());
                 }

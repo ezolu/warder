@@ -14,7 +14,7 @@ const browsers = [
 
 // The title of the Issue whose row has the focus.
 const focusedRow = (page) =>
-  page.evaluate(() => document.activeElement.closest(".issues > li")?.querySelector("a[data-preview]").textContent);
+  page.evaluate(() => document.activeElement.closest("li")?.querySelector("a[data-preview]")?.textContent);
 
 for (const [name, type, args] of browsers) {
   const browser = await type.launch({ args });
@@ -42,14 +42,14 @@ for (const [name, type, args] of browsers) {
     }
     const before = await page.evaluate(() => scrollY);
     await page.keyboard.press("Enter");
-    await page.locator(".preview").waitFor();
+    await page.locator("#preview-title").waitFor();
     await page.waitForFunction(() => document.querySelector("[data-said]").textContent);
     saw(`Enter shows the preview of ${await page.locator("#preview-title").textContent()}`);
     saw(`the status says ${await page.locator("[data-said]").textContent()}`);
     saw(`the list ${(await page.evaluate(() => scrollY)) === before ? "stays" : "moves"}`);
     saw(`the focus stays on ${await focusedRow(page)}`);
     await page.keyboard.press("x");
-    saw(`x selects ${await page.locator(".issues input:checked").count()}`);
+    saw(`x selects ${await page.locator('input[name="issue"]:checked').count()}`);
     await page.locator('input[name="q"]').focus();
     await page.keyboard.press("j");
     saw(`j in the search field types ${await page.locator('input[name="q"]').inputValue()}`);

@@ -84,7 +84,7 @@ async fn a_user_sets_up_2fa_and_signs_in_with_a_code_from_their_app() {
     }
 
     let (mut browser, challenge) = sign_in(&server, AMIRA).await;
-    challenge.shows("<h1>Enter your 2FA code</h1>");
+    challenge.shows_heading("Enter your 2FA code");
     // The password alone opens nothing.
     assert!(
         browser
@@ -108,7 +108,7 @@ async fn a_user_sets_up_2fa_and_signs_in_with_a_code_from_their_app() {
     let code = app.next_code(&server);
     enter(&mut browser, &challenge, &code)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     assert_eq!(browser.open("/projects").await.address, "/projects");
 }
 
@@ -190,7 +190,7 @@ async fn a_code_works_once_also_when_two_come_at_once() {
     let (mut browser, page) = sign_in(&server, AMIRA).await;
     enter(&mut browser, &page, &code)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     let server = server.stop().await.start().await;
     server.clock.advance(STEP);
     let (mut browser, page) = sign_in(&server, AMIRA).await;
@@ -230,18 +230,18 @@ async fn a_recovery_code_signs_in_once_without_the_app() {
     let page = browser
         .open(&page.link("Use a recovery code").unwrap())
         .await;
-    page.shows("<h1>Use a recovery code</h1>");
+    page.shows_heading("Use a recovery code");
     page.shows("warder recover");
     for wrong in ["", "aaaaa-aaaaa", "aaaaa"] {
         let refused = enter(&mut browser, &page, wrong).await;
         refuses(&refused, "This code is wrong.");
-        assert!(refused.html.contains("<h1>Use a recovery code</h1>"));
+        assert_eq!(refused.heading().unwrap(), "Use a recovery code");
     }
     // As someone types it from paper.
     let typed = format!(" {} ", codes[3].to_uppercase().replace('-', " "));
     enter(&mut browser, &page, &typed)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
 
     let account = browser.open("/account").await;
     account.shows("9 of 10 recovery codes left.");
@@ -252,7 +252,7 @@ async fn a_recovery_code_signs_in_once_without_the_app() {
     );
     enter(&mut browser, &page, &codes[4])
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -284,11 +284,11 @@ async fn guessing_is_limited_but_shuts_nobody_out() {
     let code = colins.code(&server);
     enter(&mut other, &page, &code)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     let (mut other, page) = sign_in(&server, AMIRA).await;
     enter(&mut other, &page, &recovery[0])
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
 
     // After a minute there is one more try, then after two, and so on up to an hour.
     for minutes in [1, 2, 4, 8, 16, 32, 60, 60] {
@@ -316,7 +316,7 @@ async fn guessing_is_limited_but_shuts_nobody_out() {
         let code = app.next_code(&server);
         enter(&mut browser, &page, &code)
             .await
-            .shows("<h1>Dashboard</h1>");
+            .shows_heading("Dashboard");
         for _ in 0..4 {
             let (mut browser, page) = sign_in(&server, AMIRA).await;
             refuses(
@@ -416,7 +416,7 @@ async fn a_password_reset_does_not_go_around_2fa() {
 
     let fields = [("email", AMIRA), ("password", NEW_PASSWORD)];
     let page = browser.submit(&reset, "Sign in", &fields).await;
-    page.shows("<h1>Enter your 2FA code</h1>");
+    page.shows_heading("Enter your 2FA code");
     assert!(browser.open("/").await.address.starts_with("/sign-in"));
     // Whoever knew the old password can neither go on with it nor use up the guesses.
     let wrong = app.wrong_code(&server);
@@ -427,7 +427,7 @@ async fn a_password_reset_does_not_go_around_2fa() {
     let code = app.next_code(&server);
     enter(&mut browser, &page, &code)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
 }
 
 /// Presses `button` on the Account of whoever uses `browser`, and returns what it shows then.
@@ -442,7 +442,7 @@ async fn whatever_asks_for_the_password_also_asks_for_a_code() {
     let server = TestServer::start_with_mail(&mail).await;
     let (mut amira, _) = set_up(&server).await;
     let account = amira.open("/account").await;
-    assert!(!account.html.contains("name=\"code\""));
+    assert!(!account.has_field("code"));
     let (app, _) = set_up_2fa(&mut amira, &server).await;
 
     let new = [
@@ -461,7 +461,7 @@ async fn whatever_asks_for_the_password_also_asks_for_a_code() {
             "Make new codes",
             "password",
             &[],
-            "<h1>Save your recovery codes</h1>",
+            "Save your recovery codes",
         ),
         ("Turn off 2FA", "password", &[], "2FA is off."),
     ] {
@@ -490,7 +490,7 @@ async fn whatever_asks_for_the_password_also_asks_for_a_code() {
     // Off, with nothing left of it.
     let account = amira.open("/account").await;
     assert!(account.link("Set up 2FA").is_some());
-    assert!(!account.html.contains("name=\"code\""));
+    assert!(!account.has_field("code"));
     let typed = [
         ("current_password", NEW_PASSWORD),
         ("new_password", PASSWORD),
@@ -498,7 +498,7 @@ async fn whatever_asks_for_the_password_also_asks_for_a_code() {
     confirm(&mut amira, "Change password", &typed)
         .await
         .shows("Your password was changed.");
-    sign_in(&server, AMIRA).await.1.shows("<h1>Dashboard</h1>");
+    sign_in(&server, AMIRA).await.1.shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -538,13 +538,13 @@ async fn new_recovery_codes_replace_the_old_ones() {
     );
     enter(&mut browser, &page, &new[1])
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
     // The app is the same.
     let (mut browser, page) = sign_in(&server, AMIRA).await;
     let code = app.next_code(&server);
     enter(&mut browser, &page, &code)
         .await
-        .shows("<h1>Dashboard</h1>");
+        .shows_heading("Dashboard");
 }
 
 #[tokio::test]
@@ -562,13 +562,13 @@ async fn recovery_from_the_server_turns_2fa_off() {
     sign_in(&server, AMIRA)
         .await
         .1
-        .shows("<h1>Enter your 2FA code</h1>");
+        .shows_heading("Enter your 2FA code");
 
     let fields = [("password", PASSWORD)];
     let dashboard = browser.submit(&page, "Set password", &fields).await;
-    dashboard.shows("<h1>Dashboard</h1>");
+    dashboard.shows_heading("Dashboard");
     assert!(browser.open("/account").await.link("Set up 2FA").is_some());
-    sign_in(&server, AMIRA).await.1.shows("<h1>Dashboard</h1>");
+    sign_in(&server, AMIRA).await.1.shows_heading("Dashboard");
 }
 
 /// Has `owner` require 2FA of every Member, or stop that, and returns what their browser shows then.
@@ -728,7 +728,7 @@ async fn until_they_have_set_it_up_they_can_do_nothing_else() {
             "{route}: {}",
             page.address
         );
-        page.shows("<h1>Set up 2FA</h1>");
+        page.shows_heading("Set up 2FA");
         tried += 1;
     }
     assert!(tried > 40, "{tried}");
@@ -787,16 +787,8 @@ async fn who_may_turn_off_whose_2fa_and_see_who_uses_it() {
         {
             let row = row_of(&members, email);
             let sees = ["owner", "admin"].contains(role);
-            assert_eq!(
-                row.html.contains(">2FA on<"),
-                sees && uses_it,
-                "{role}: {email}"
-            );
-            assert_eq!(
-                row.html.contains(">No 2FA<"),
-                sees && !uses_it,
-                "{role}: {email}"
-            );
+            assert_eq!(row.is_marked("2FA on"), sees && uses_it, "{role}: {email}");
+            assert_eq!(row.is_marked("No 2FA"), sees && !uses_it, "{role}: {email}");
         }
         for (of, email) in emails.iter().enumerate() {
             let may = of != by && (by == 0 || by == 1 && of > 0);
@@ -816,18 +808,18 @@ async fn who_may_turn_off_whose_2fa_and_see_who_uses_it() {
                 assert_eq!(refused.status, 403, "{role}: {email}");
             }
             let (_, page) = sign_in(&server, email).await;
-            page.shows("<h1>Enter your 2FA code</h1>");
+            page.shows_heading("Enter your 2FA code");
         }
     }
 
     for (by, of) in [(1, 2), (1, 3), (0, 1)] {
         let done = manage(&mut people[by].2, &emails[of], "Turn off 2FA", &[]).await;
         done.shows("now signs in with only their password.");
-        assert!(row_of(&done, &emails[of]).html.contains(">No 2FA<"));
+        assert!(row_of(&done, &emails[of]).is_marked("No 2FA"));
         sign_in(&server, &emails[of])
             .await
             .1
-            .shows("<h1>Dashboard</h1>");
+            .shows_heading("Dashboard");
         assert_eq!(people[of].2.open("/").await.address, "/");
     }
     let done = manage(&mut amira, &emails[0], "Turn off 2FA", &[]).await;

@@ -141,9 +141,9 @@ impl Acme {
     }
 
     /// The row of the Channel called `name` on the page of the Channels of the first Project.
-    async fn row(&mut self, name: &str) -> String {
+    async fn row(&mut self, name: &str) -> Page {
         let page = self.amira.open(&self.channels(1)).await;
-        row(&page.html, name)
+        row(&page, name)
     }
 }
 
@@ -199,16 +199,19 @@ async fn another_address_gets_nothing_until_its_reader_presses_the_button_on_the
     assert!(confirm.starts_with("/emails/confirm/"), "{confirm}");
     assert!(stop.starts_with("/emails/stop/"), "{stop}");
     let waiting = acme.row("Agency").await;
-    assert!(waiting.contains("Waiting for confirmation."), "{waiting}");
     assert!(
-        waiting.contains(
+        waiting.html.contains("Waiting for confirmation."),
+        "{waiting}"
+    );
+    assert!(
+        waiting.html.contains(
             "amira@example.com asked 1 Jan 2030, 00:00 UTC, and the link works until 8 Jan 2030"
         ),
         "{waiting}"
     );
-    assert!(!waiting.contains("Send test"), "{waiting}");
+    assert!(!waiting.html.contains("Send test"), "{waiting}");
     assert!(
-        waiting.contains("It can be asked again 2 Jan 2030"),
+        waiting.html.contains("It can be asked again 2 Jan 2030"),
         "{waiting}"
     );
 
@@ -233,8 +236,8 @@ async fn another_address_gets_nothing_until_its_reader_presses_the_button_on_the
     let mut reader = Browser::new(&acme.server);
     for _ in 0..2 {
         let page = reader.open(confirm).await;
-        page.shows("<h1>Get Notifications from Acme &#38; Sons?</h1>");
-        page.shows("<b>amira@example.com</b> wants to send");
+        page.shows_heading("Get Notifications from Acme & Sons?");
+        page.shows_words("amira@example.com wants to send");
         assert!(page.offers("Yes, send them"));
         reader
             .open(stop)
@@ -244,19 +247,20 @@ async fn another_address_gets_nothing_until_its_reader_presses_the_button_on_the
     assert!(
         acme.row("Agency")
             .await
+            .html
             .contains("Waiting for confirmation.")
     );
     let page = reader.open(confirm).await;
     let confirmed = reader.submit(&page, "Yes, send them", &[]).await;
     confirmed.shows("You’re confirmed");
-    confirmed.shows("now go to <b>alerts@example.net</b>");
+    confirmed.shows_words("now go to alerts@example.net");
     // It worked once.
     let used = reader.open(confirm).await;
     assert_eq!(used.status, 410);
     assert!(used.html.contains("This link no longer works"));
 
     let agency = acme.row("Agency").await;
-    assert!(!agency.contains("Waiting"), "{agency}");
+    assert!(!agency.html.contains("Waiting"), "{agency}");
     let page = acme.amira.open(&acme.channels(1)).await;
     acme.amira.submit(&page, "Send test to Agency", &[]).await;
     let test = acme.mail.next().await;
@@ -288,7 +292,7 @@ async fn a_confirmation_covers_every_project_of_the_organisation_and_no_other() 
     let typed = [("to", "address"), ("email", "alerts@example.net")];
     let added = acme.add_email_to(2, "Agency too", &typed).await;
     added.shows("The Channel was added.");
-    assert!(!row(&added.html, "Agency too").contains("Waiting"));
+    assert!(!row(&added, "Agency too").html.contains("Waiting"));
     acme.add_rule(2, &[2]).await;
     acme.notify(&Sdk::new(&till), 2, "Till is stuck", 1).await;
     assert_eq!(acme.mail.next().await.recipient, "alerts@example.net");
@@ -312,12 +316,16 @@ async fn a_confirmation_covers_every_project_of_the_organisation_and_no_other() 
     ];
     let added = acme.amira.submit(&page, "Add email Channel", &fields).await;
     added.shows("The address was asked to confirm.");
-    assert!(row(&added.html, "Agency").contains("Waiting for confirmation."));
+    assert!(
+        row(&added, "Agency")
+            .html
+            .contains("Waiting for confirmation.")
+    );
     let asked = acme.mail.next().await;
     assert_eq!(asked.subject, "Confirm Notifications from Warder");
     // Its page names the Organisation that asks.
     let page = reader.open(&links(&acme.server, &asked)[0]).await;
-    page.shows("<h1>Get Notifications from Globex?</h1>");
+    page.shows_heading("Get Notifications from Globex?");
 }
 
 #[tokio::test]
@@ -330,12 +338,12 @@ async fn the_reader_stops_every_email_without_signing_in_and_the_owners_are_told
     let stop = stop_link(&acme.server, &request);
     let page = reader.open(&stop).await;
     let stopped = reader.submit(&page, "Stop emails", &[]).await;
-    stopped.shows("<h1>Emails stopped</h1>");
-    stopped.shows("Acme &#38; Sons can no longer email <b>ops@example.org</b>, or ask to.");
+    stopped.shows_heading("Emails stopped");
+    stopped.shows_words("Acme & Sons can no longer email ops@example.org, or ask to.");
     let ops = acme.row("Ops").await;
-    assert!(ops.contains("Stopped by its recipient."), "{ops}");
+    assert!(ops.html.contains("Stopped by its recipient."), "{ops}");
     assert!(
-        !ops.contains("Ask again") && !ops.contains("Send test"),
+        !ops.html.contains("Ask again") && !ops.html.contains("Send test"),
         "{ops}"
     );
     // Its link to confirm works no more.
@@ -355,9 +363,9 @@ async fn the_reader_stops_every_email_without_signing_in_and_the_owners_are_told
         refused.html
     );
     let page = reader.open(&stop).await;
-    page.shows("<h1>You stopped these emails</h1>");
+    page.shows_heading("You stopped these emails");
     let allowed = reader.submit(&page, "Allow them again", &[]).await;
-    allowed.shows("<h1>Emails allowed again</h1>");
+    allowed.shows_heading("Emails allowed again");
     assert!(acme.until_idle_and_empty().await);
 
     // Stopped from a Notification, after it had confirmed.
@@ -387,7 +395,7 @@ async fn the_reader_stops_every_email_without_signing_in_and_the_owners_are_told
     .await;
     assert!(acme.until_idle_and_empty().await);
     let ops = acme.row("Ops").await;
-    assert!(ops.contains("Stopped by its recipient."), "{ops}");
+    assert!(ops.html.contains("Stopped by its recipient."), "{ops}");
 }
 
 impl Acme {
@@ -422,7 +430,7 @@ async fn requests_count_as_invitations_and_an_address_is_asked_once_a_day_and_th
 
     for (asked, next) in [(2, "3 Jan 2030"), (3, "")] {
         let agency = acme.row("Agency").await;
-        assert!(agency.contains(" disabled>Ask again</button>"), "{agency}");
+        assert!(agency.is_disabled("Ask again"), "{agency}");
         acme.server.clock.advance(DAY);
         let page = acme.amira.open(&acme.channels(1)).await;
         let again = acme
@@ -432,20 +440,22 @@ async fn requests_count_as_invitations_and_an_address_is_asked_once_a_day_and_th
         again.shows("The address was asked to confirm.");
         let request = acme.mail.next().await;
         assert_eq!(request.recipient, "alerts@example.net");
-        let agency = row(&again.html, "Agency");
+        let agency = row(&again, "Agency");
         match asked {
-            3 => assert!(agency.contains("It was asked 3 times"), "{agency}"),
+            3 => assert!(agency.html.contains("It was asked 3 times"), "{agency}"),
             _ => assert!(
-                agency.contains(&format!("It can be asked again {next}")),
+                agency
+                    .html
+                    .contains(&format!("It can be asked again {next}")),
                 "{agency}"
             ),
         }
     }
     acme.server.clock.advance(DAY);
     let agency = acme.row("Agency").await;
-    assert!(!agency.contains("Ask again"), "{agency}");
+    assert!(!agency.html.contains("Ask again"), "{agency}");
     // Its reader can still confirm with a link that works.
-    assert!(agency.contains("the link works until"), "{agency}");
+    assert!(agency.html.contains("the link works until"), "{agency}");
 }
 
 #[tokio::test]
@@ -543,7 +553,7 @@ async fn the_confirmation_of_a_members_address_ends_with_their_membership() {
     hana.submit(&page, "Yes, send them", &[])
         .await
         .shows("You’re confirmed");
-    assert!(!acme.row("Hana").await.contains("Waiting"));
+    assert!(!acme.row("Hana").await.html.contains("Waiting"));
     let members = acme.amira.open(&of(&acme.acme, "/members")).await;
     let fields = [("email", "hana@example.com"), ("role", "viewer")];
     acme.amira
@@ -552,7 +562,7 @@ async fn the_confirmation_of_a_members_address_ends_with_their_membership() {
     let invitation = acme.mail.next().await;
     let link = links(&acme.server, &invitation).remove(0);
     accept(&acme.server, &link, "Hana Ito").await;
-    assert!(!acme.row("Hana").await.contains("Waiting"));
+    assert!(!acme.row("Hana").await.html.contains("Waiting"));
 
     let members = acme.amira.open(&of(&acme.acme, "/members")).await;
     let removed = acme
@@ -561,12 +571,15 @@ async fn the_confirmation_of_a_members_address_ends_with_their_membership() {
         .await;
     removed.shows("The Member was removed.");
     let hana = acme.row("Hana").await;
-    assert!(hana.contains("Waiting for confirmation."), "{hana}");
+    assert!(hana.html.contains("Waiting for confirmation."), "{hana}");
     // It was asked today.
-    assert!(hana.contains("It can be asked again 2 Jan 2030"), "{hana}");
-    assert!(hana.contains(" disabled>Ask again</button>"), "{hana}");
+    assert!(
+        hana.html.contains("It can be asked again 2 Jan 2030"),
+        "{hana}"
+    );
+    assert!(hana.is_disabled("Ask again"), "{hana}");
     acme.server.clock.advance(DAY);
-    assert!(acme.row("Hana").await.contains("\">Ask again</button>"));
+    assert!(!acme.row("Hana").await.is_disabled("Ask again"));
 }
 
 #[tokio::test]
@@ -580,7 +593,7 @@ async fn a_channel_with_its_own_smtp_server_sends_to_any_address_at_once() {
     ];
     let added = acme.add_email("Own", &typed).await;
     added.shows("The Channel was added.");
-    assert!(!row(&added.html, "Own").contains("Waiting"));
+    assert!(!row(&added, "Own").html.contains("Waiting"));
     acme.add_rule(1, &[1]).await;
     let sdk = acme.sdk.clone();
     acme.notify(&sdk, 1, "Card declined", 1).await;
@@ -632,5 +645,8 @@ async fn a_link_to_confirm_works_for_seven_days() {
     // Amira's session ended too.
     acme.amira = sign_in(&acme.server, "amira@example.com").await.0;
     let agency = acme.row("Agency").await;
-    assert!(agency.contains("and the link no longer works."), "{agency}");
+    assert!(
+        agency.html.contains("and the link no longer works."),
+        "{agency}"
+    );
 }

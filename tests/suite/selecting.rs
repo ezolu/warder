@@ -8,7 +8,7 @@ use serde_json::json;
 use crate::support::{
     browser::{Browser, ListedIssue, Page},
     people::set_up,
-    sdk::{Sdk, create_project, event_id, open_until_it_shows, until_processed},
+    sdk::{Sdk, create_project, event_id, open_until_state, until_processed},
     server::TestServer,
     shop::{history, state},
     soon,
@@ -47,28 +47,14 @@ fn address_of(issue: &ListedIssue) -> String {
 
 /// What the page says about each Issue that someone acted on: "2 Issues were resolved: One, Two".
 fn results(page: &Page) -> Vec<String> {
-    let Some((_, results)) = page.html.split_once("class=\"banner results\"") else {
-        return Vec::new();
-    };
-    let groups = results
-        .split("</section>")
-        .next()
-        .unwrap()
-        .split("<summary>");
-    let groups = groups.skip(1).map(|group| {
-        let (summary, rest) = group.split_once("</summary>").unwrap();
-        let summary = summary.rsplit("</svg>").next().unwrap();
-        let names = rest.split("</li>").filter_map(|row| row.split_once("<li>"));
-        let names = names.map(|(_, row)| {
-            let row = row.trim_end_matches("</a>");
-            row.rsplit('>').next().unwrap().to_owned()
-        });
+    let results = page.results().into_iter();
+    let results = results.map(|(summary, titles)| {
         // Their order says nothing.
-        let names: BTreeSet<_> = names.collect();
-        let names: Vec<_> = names.into_iter().collect();
-        format!("{summary}: {}", names.join(", "))
+        let titles: BTreeSet<_> = titles.into_iter().collect();
+        let titles: Vec<_> = titles.into_iter().collect();
+        format!("{summary}: {}", titles.join(", "))
     });
-    groups.collect()
+    results.collect()
 }
 
 #[tokio::test]
@@ -161,7 +147,7 @@ async fn the_list_says_once_what_came_of_each_issue() {
     assert_eq!(done.status, 200);
     let expected = [
         "2 Issues were resolved: Four, One",
-        "1 Issue was like that already: Two &#60;2&#62;",
+        "1 Issue was like that already: Two <2>",
         "1 Issue changed while you were looking at it, and was skipped: Three",
         &format!("1 Issue does not exist any more: Issue {deleted}"),
     ];
@@ -229,7 +215,7 @@ async fn a_whole_page_is_selected_at_once_and_the_list_keeps_its_search_and_plac
             .1
             .to_owned();
         assert_eq!(done.address, format!("{}#{next}", second.address));
-        assert!(done.html.contains(&format!("id=\"{next}\"")));
+        assert!(done.has_place(&next));
         assert_eq!(done.field("q").attributes["value"], "card");
         assert_eq!(done.field("environment").attributes["value"], "production");
         let mut expected = seen.clone();
@@ -326,8 +312,9 @@ async fn a_mistake_changes_nothing_and_keeps_what_was_selected_and_typed() {
             let refused = browser.act_on(&page, &selected, button, &values).await;
             assert_eq!(refused.status, 422, "{button}");
             assert!(refused.html.contains(problem), "{}", refused.html);
-            assert!(refused.html.contains("<details class=\"inline\" open>"));
-            assert!(refused.html.contains("<option value=\"86400\" selected>"));
+            assert!(refused.is_open(button));
+            let mut windows = refused.choices("within").into_iter();
+            assert!(windows.any(|it| it.is_chosen && it.value == "86400"));
             assert_eq!(is_selected(&refused), selected);
             assert_eq!(titles(&refused), titles(&page));
             assert_eq!(refused.form(button).1[name], typed);
@@ -345,14 +332,8 @@ async fn a_mistake_changes_nothing_and_keeps_what_was_selected_and_typed() {
             "2030-02-03T04:05"
         );
         // Enter in a field does nothing but ask for a button.
-        let first = page.html.split_once("name=\"listed\"").unwrap().0;
-        assert!(
-            first
-                .rsplit_once("<form")
-                .unwrap()
-                .1
-                .contains("<button class=\"on-enter\"")
-        );
+        let button = "Mute selected until then";
+        assert_eq!(page.enter_presses(button), "Choose what to do");
         let asks = browser
             .act_on(&page, &selected, "Choose what to do", &values)
             .await;
@@ -384,19 +365,11 @@ async fn a_mistake_changes_nothing_and_keeps_what_was_selected_and_typed() {
         );
         assert_eq!(is_selected(&many).len(), 50);
         // Those that are not on the page stay selected, too.
-        let (_, elsewhere) = many
-            .html
-            .split_once("not on this page any more</legend>")
-            .unwrap();
-        let (elsewhere, _) = elsewhere.split_once("</fieldset>").unwrap();
-        assert!(elsewhere.contains("> Card 50</label>") && elsewhere.contains("> Card 51</label>"));
-        assert_eq!(elsewhere.matches(" checked>").count(), 2);
-        assert_eq!(
-            elsewhere
-                .matches(&format!("value=\"{}\"", boxes[51]))
-                .count(),
-            1
-        );
+        let elsewhere = many.selected_elsewhere();
+        let titles: Vec<_> = elsewhere.iter().map(|(title, _)| &title[..]).collect();
+        assert_eq!(titles, ["Card 50", "Card 51"]);
+        assert!(elsewhere.iter().all(|(_, select)| select.is_checked));
+        assert_eq!(elsewhere[1].1.value, boxes[51]);
 
         for wrong in [
             &[("action", "resolve_in"), ("fixed_in", "1")][..],
@@ -463,8 +436,7 @@ async fn mutes_that_began_together_end_together_when_their_time_has_come() {
         .iter()
         .filter(|it| all.contains(&it.title.as_str()))
     {
-        let open = "class=\"issue-state\">Open<";
-        let page = open_until_it_shows(&mut browser, &address_of(issue), open).await;
+        let page = open_until_state(&mut browser, &address_of(issue), "Open").await;
         let muted = "Muted until 1 Jan 2030, 06:00 UTC by Amira Khan";
         assert_eq!(history(&page), ["Mute ended", muted, "New Issue"]);
     }

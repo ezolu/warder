@@ -9,7 +9,10 @@ use crate::support::{
     captures::{Step, apps, items_of, written_at},
     log_files::{change, make_endless, mend, until_it_is_read},
     people::set_up,
-    sdk::{START, Sdk, create_project, event_id, log, open_until_it_shows, until_processed},
+    sdk::{
+        START, Sdk, create_project, event_id, log, open_until_it_shows, open_until_listed,
+        until_processed,
+    },
     server::TestServer,
     soon,
 };
@@ -100,7 +103,7 @@ async fn an_event_shows_the_logs_of_its_trace_from_all_projects_and_both_sides_o
 
     // Each opens, and leads back to all Logs of the trace.
     let log = browser.open(&issue.logs()[1].link).await;
-    log.shows("<code>Found no price</code>");
+    log.shows_code("Found no price");
     let all = browser.open(&log.link("Back to All Logs").unwrap()).await;
     assert_eq!(listed(&all), listed(&issue));
     let all = browser
@@ -169,7 +172,7 @@ async fn one_line_says_why_an_event_has_no_logs() {
     for (issue, expected) in [(1, no_trace), (2, no_trace), (3, no_logs)] {
         let page = browser.open(&format!("/projects/1/issues/{issue}")).await;
         assert_eq!(logs_of(&page), expected);
-        assert_eq!(page.html.matches("</html>").count(), 1);
+        assert!(page.is_whole());
     }
     let page = browser.open("/projects/1/issues/4").await;
     assert_eq!(listed(&page), ["Shop: Paid"]);
@@ -179,21 +182,32 @@ async fn one_line_says_why_an_event_has_no_logs() {
     assert_eq!(logs_of(&page), no_logs);
 }
 
+/// What came of a page so far, or since.
+fn part_of_a_page(html: String) -> Page {
+    Page {
+        status: 200,
+        address: String::new(),
+        headers: reqwest::header::HeaderMap::new(),
+        html,
+        set_cookies: Vec::new(),
+    }
+}
+
 /// Opens `address`, whose Logs take longer than there is time, and returns the answer with what came at once.
-async fn open_at_once(browser: &Browser, address: &str) -> (reqwest::Response, String) {
+async fn open_at_once(browser: &Browser, address: &str) -> (reqwest::Response, Page) {
     let mut page = soon(browser.request_live(address)).await;
     assert_eq!(page.status(), 200);
-    let mut start = String::new();
-    while !start.contains(&format!(">{TITLE}</h2>")) {
+    let mut start = part_of_a_page(String::new());
+    while start.section(TITLE).is_none() {
         let more = soon(page.chunk()).await.unwrap().unwrap();
-        start.push_str(std::str::from_utf8(&more).unwrap());
+        start.html.push_str(std::str::from_utf8(&more).unwrap());
     }
     (page, start)
 }
 
 /// The rest of the page.
-async fn rest(page: reqwest::Response) -> String {
-    soon(page.text()).await.unwrap()
+async fn rest(page: reqwest::Response) -> Page {
+    part_of_a_page(soon(page.text()).await.unwrap())
 }
 
 #[tokio::test]
@@ -217,15 +231,11 @@ async fn everything_else_of_an_event_shows_before_its_logs_are_read() {
         let now = server.clock.now();
         // Time stands still, so nothing here waited for the Logs.
         let (page, start) = open_at_once(&browser, address).await;
-        for part in [
-            "<h1>It broke</h1>",
-            "Event id",
-            "Tags of all Events",
-            ">eu<",
-        ] {
-            assert!(start.contains(part), "no {part} in {start}");
-        }
-        assert!(!start.contains("Paid") && !start.contains("</main>"));
+        start.shows_heading("It broke");
+        start.shows("Event id");
+        start.shows("Tags of all Events");
+        assert_eq!(start.counts("region"), ["eu 1 · 100%"]);
+        assert!(!start.html.contains("Paid") && !start.is_whole());
         assert_eq!(page.headers()["x-accel-buffering"], "no");
         // By then, the files before it were read.
         until_it_is_read(&server, file).await;
@@ -245,10 +255,13 @@ async fn everything_else_of_an_event_shows_before_its_logs_are_read() {
         soon(is_second).await;
         server.clock.advance(Duration::from_secs(1));
         let rest = rest(page).await;
-        assert!(rest.contains("There was no time to look for Logs in every Project."));
-        assert!(rest.contains(">All Logs of this trace</a>"));
-        assert_eq!(rest.contains("Paid"), !expected.is_empty());
-        assert!(!rest.contains("Looked") && rest.contains("</html>"));
+        assert!(
+            rest.html
+                .contains("There was no time to look for Logs in every Project.")
+        );
+        assert!(rest.link("All Logs of this trace").is_some());
+        assert_eq!(rest.html.contains("Paid"), !expected.is_empty());
+        assert!(!rest.html.contains("Looked") && rest.is_whole());
         mend(&server, file);
     }
     assert_eq!(
@@ -272,10 +285,10 @@ async fn an_event_shows_although_a_file_of_logs_is_damaged() {
         "DROP TABLE logs; CREATE TABLE logs (id)",
     );
     let issue = browser.open("/projects/1/issues/1").await;
-    issue.shows("<h1>It broke</h1>");
+    issue.shows_heading("It broke");
     assert_eq!(listed(&issue), ["Stock: Looked"]);
     issue.shows("Some Logs cannot be read. The server’s log says why.");
-    assert_eq!(issue.html.matches("</html>").count(), 1);
+    assert!(issue.is_whole());
 }
 
 #[tokio::test]
@@ -291,8 +304,11 @@ async fn nobody_gets_the_logs_of_an_event_after_signing_out() {
     browser.submit(&dashboard, "Sign out", &[]).await;
     // It does not wait for the time to be up.
     let rest = rest(page).await;
-    assert!(rest.contains("Open this page again to see them."), "{rest}");
-    assert!(!rest.contains("Logs of this trace") && rest.contains("</html>"));
+    assert!(
+        rest.html.contains("Open this page again to see them."),
+        "{rest}"
+    );
+    assert!(!rest.html.contains("Logs of this trace") && rest.is_whole());
 }
 
 #[tokio::test]
@@ -317,17 +333,10 @@ async fn whoever_leaves_an_event_no_longer_reads_its_logs() {
 
 /// The Issues on the page of a Log, as "It broke: Shop · Open".
 fn issues(page: &Page) -> Vec<String> {
-    let (_, list) = page.html.split_once("<ul class=\"rows\">").unwrap();
-    let (list, _) = list.split_once("</ul>").unwrap();
-    let rows = list.split("<li>").skip(1);
-    rows.map(|row| {
-        let after = |start: &str| {
-            let (_, rest) = row.split_once(start).unwrap();
-            rest.split('<').next().unwrap()
-        };
-        format!("{}: {}", after("<b>"), after("<p class=\"help\">"))
-    })
-    .collect()
+    let issues = page.trace_issues().into_iter();
+    issues
+        .map(|(title, about)| format!("{title}: {about}"))
+        .collect()
 }
 
 #[tokio::test]
@@ -353,7 +362,7 @@ async fn a_log_leads_to_all_logs_of_its_trace_and_to_the_issues_in_it() {
         let project = if std::ptr::eq(*sdk, &shop) { 1 } else { 2 };
         let title = event["message"].as_str().unwrap();
         let address = format!("/projects/{project}/issues?q=%22{title}%22");
-        open_until_it_shows(&mut browser, &address, &format!("<b>{title}</b>")).await;
+        open_until_listed(&mut browser, &address, title).await;
     }
     until_processed(&mut browser, &shop, 99).await;
     until_processed(&mut browser, &stock, 99).await;
@@ -378,16 +387,13 @@ async fn a_log_leads_to_all_logs_of_its_trace_and_to_the_issues_in_it() {
     );
     // They open at the latest Event of this trace.
     for (title, project, issue, number) in [("No price", 2, 2, 4), ("Not paid", 1, 1, 2)] {
-        let link = log.link(&format!("<b>{title}</b>")).unwrap();
+        let link = log.link_of_row(title).unwrap();
         let expected = format!(
             "/projects/{project}/issues/{issue}/events/{}",
             event_id(number)
         );
         assert_eq!(link, expected);
-        browser
-            .open(&link)
-            .await
-            .shows(&format!("<h1>{title}</h1>"));
+        browser.open(&link).await.shows_heading(title);
     }
 
     let nobody = browser.open(&logs[1].link).await;
@@ -467,8 +473,7 @@ async fn nothing_that_an_sdk_sends_becomes_a_part_of_these_pages() {
     let log = browser.open(&issue.logs()[0].link).await;
     assert_eq!(issues(&log).len(), 1);
     for page in [issue, log] {
-        assert_eq!(page.html.matches("<script").count(), 0);
-        assert_eq!(page.html.matches("</main>").count(), 1);
-        assert!(page.html.trim_end().ends_with("</html>"));
+        assert!(!page.has_script());
+        assert!(page.is_whole());
     }
 }

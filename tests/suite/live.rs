@@ -178,7 +178,7 @@ mod check {
             let server = TestServer::start().await;
             let (mut browser, _) = set_up(&server).await;
             let settings = create_project(&mut browser, "Shop").await;
-            let snippet = settings.code_after(&format!("{language}</label>"));
+            let snippet = settings.code_below(language);
             let sdk = Sdk::new(&settings);
             let mut running = Running::start(&app, Mode::Snippet(&snippet), &sdk).await;
             let mut sent = running.take(Step::Event).await;

@@ -28,11 +28,11 @@ async fn the_events_of_real_sdks_become_issues() {
             }
             let address = "/projects/1/issues/1";
             let issue = open_until_it_shows(&mut browser, address, "Event id").await;
-            issue.shows(&format!("<h1>{}</h1>", app.sdk.title));
-            issue.shows(&format!("<dt>Release</dt><dd>{RELEASE}</dd>"));
-            issue.shows(&format!("<dt>Environment</dt><dd>{ENVIRONMENT}</dd>"));
-            issue.shows("<dt>plan</dt><dd>pro</dd>");
-            issue.shows("<dt>user</dt><dd>42</dd>");
+            issue.shows_heading(&app.sdk.title);
+            issue.shows_fact("Release", RELEASE);
+            issue.shows_fact("Environment", ENVIRONMENT);
+            issue.shows_fact("plan", "pro");
+            issue.shows_fact("user", "42");
         }
     }
 }

@@ -33,7 +33,7 @@ async fn a_member_steps_through_the_events_of_an_issue() {
     until_processed(&mut browser, &sdk, 9).await;
 
     let issue = browser.open("/projects/1/issues/1").await;
-    issue.shows(&format!("<dt>Event id</dt><dd>{}</dd>", event_id(3)));
+    issue.shows_fact("Event id", &event_id(3));
     assert_eq!(issue.link("Link to this Event"), Some(address(3)));
     let steps = ["First", "Older", "Newer", "Latest"];
     assert_eq!(
@@ -47,8 +47,8 @@ async fn a_member_steps_through_the_events_of_an_issue() {
         (2, [None, None, Some(1), Some(3)]),
     ] {
         let event = browser.open(&address(number)).await;
-        event.shows("<h1>It broke</h1>");
-        event.shows(&format!("<dt>Event id</dt><dd>{}</dd>", event_id(number)));
+        event.shows_heading("It broke");
+        event.shows_fact("Event id", &event_id(number));
         let found = steps.map(|step| event.link(step));
         assert_eq!(found, expected.map(|it| it.map(address)), "{number}");
     }
@@ -158,9 +158,10 @@ async fn the_stack_trace_is_newest_first_with_source_lines_and_variables() {
     );
     assert_eq!(stack.matches("Unhandled").count(), 1);
     // The line that failed stands out, and can be seen without opening anything.
-    let (_, open) = issue.html.split_once("<details open>").unwrap();
-    assert!(open.split("</details>").next().unwrap().contains("<mark>"));
-    assert_eq!(issue.html.matches("<mark>").count(), 1);
+    let [failed] = &issue.pointed_out()[..] else {
+        panic!("{issue}");
+    };
+    assert!(failed.is_in_sight, "{failed:?}");
 }
 
 #[tokio::test]
@@ -301,10 +302,9 @@ async fn a_long_trail_of_breadcrumbs_shows_the_latest_and_opens_the_others() {
         .map(|n| json!({ "message": format!("Step {n}.") }))
         .collect();
     let (_server, _, issue) = open(&json!({ "breadcrumbs": crumbs })).await;
-    let (_, crumbs) = issue.html.split_once(">Breadcrumbs</h3>").unwrap();
-    let (earlier, latest) = crumbs.split_once("</details>").unwrap();
-    assert_in_order(earlier, &["30 earlier", "Step 1.", "Step 2.", "Step 30."]);
-    assert_in_order(latest, &["Step 31.", "Step 32.", "Step 50."]);
+    let (earlier, latest) = issue.folded_below("Breadcrumbs").unwrap();
+    assert_in_order(&earlier, &["30 earlier", "Step 1.", "Step 2.", "Step 30."]);
+    assert_in_order(&latest, &["Step 31.", "Step 32.", "Step 50."]);
 }
 
 /// What differs between SDKs, and is not in what was recorded.
@@ -411,8 +411,8 @@ async fn an_event_of_any_shape_opens() {
     for number in 1..=number {
         for frames in ["", "?frames=own"] {
             let page = browser.open(&format!("{}{frames}", address(number))).await;
-            page.shows(&format!("<dt>Event id</dt><dd>{}</dd>", event_id(number)));
-            page.shows(">Payload as JSON</a>");
+            page.shows_fact("Event id", &event_id(number));
+            page.shows_link("Payload as JSON");
         }
     }
 }
@@ -444,11 +444,7 @@ fn filled_with(text: &str) -> Value {
 /// The preview of an Issue, without the list beside it.
 async fn open_preview(browser: &mut Browser, issue: usize) -> Page {
     let address = format!("/projects/1/issues?preview={issue}");
-    let mut page = browser.open(&address).await;
-    let (_, preview) = page.html.split_once("<aside").unwrap();
-    let (preview, _) = preview.split_once("</aside>").unwrap();
-    page.html = format!("<aside{preview}</aside>");
-    page
+    browser.open(&address).await.preview().unwrap()
 }
 
 #[tokio::test]
@@ -471,13 +467,13 @@ async fn nothing_that_an_sdk_sends_becomes_a_part_of_the_page() {
 
     // Whatever the text is, the page has the same tags with the same attributes.
     let shape = |page: &Page| {
-        let tags = page.tags().into_iter().map(|tag| {
+        for tag in page.tags() {
             let has_text = |value: &String| value.contains("alert(");
             assert!(!tag.attributes.values().any(has_text), "{tag:?}");
-            (tag.name, tag.attributes.into_keys().collect::<Vec<_>>())
-        });
-        // Those in front of the first section lead to other Events, which not each of them has.
-        let tags = tags.skip_while(|(name, _)| name != "h3");
+        }
+        // What is in front of them leads to other Events, which not each of them has.
+        let tags = page.event_tags().into_iter();
+        let tags = tags.map(|tag| (tag.name, tag.attributes.into_keys().collect::<Vec<_>>()));
         tags.collect::<Vec<_>>()
     };
     let harmless = browser.open(&address(100)).await;
@@ -498,7 +494,7 @@ async fn nothing_that_an_sdk_sends_becomes_a_part_of_the_page() {
             let shown = section(&page, title);
             assert!(shown.contains(text), "no {text} in {title}: {shown}");
         }
-        assert_eq!(page.html.matches("<script").count(), 0);
+        assert!(!page.has_script());
     }
 
     // Nor does it become a part of the preview beside the list, which has the latest Event of an Issue.
@@ -616,7 +612,7 @@ async fn an_event_opens_without_its_file_or_with_a_damaged_one() {
             None => fs::remove_file(&file).unwrap(),
         }
         let page = browser.open(&address(1)).await;
-        page.shows("<h1>It broke</h1>");
+        page.shows_heading("It broke");
         page.shows("cannot be read.");
         assert_in_order(&section(&page, "Details"), &["Release 1.0"]);
         assert_in_order(&section(&page, "Tags"), &["region eu"]);
