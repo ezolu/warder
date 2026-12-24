@@ -7,7 +7,8 @@
 
    Style classes of our own, and never a plain element such as button, input or a: InkFrame's rules are in cascade
    layers, so every rule here wins over them, however weak its selector. Its own classes are styled by themselves only
-   to mend them on every page: .ink-icon, .ink-input, and a long name in .ink-alert, .ink-banner and .ink-empty-state.
+   to mend them on every page: .ink-icon, .ink-input, and long names in .ink-link, .ink-alert, .ink-banner and
+   .ink-empty-state.
 
    For text, use a pair of colours that InkFrame lists in inkframe/generated/pairs.js. For any other, work out the
    contrast and write it beside the rule: text needs 4.5:1 with what is behind it, and a line that carries meaning 3:1.
@@ -288,7 +289,7 @@
 }
 
 /* The navigation, on ink. */
-.ink-app-frame > .ink-sidebar { gap: var(--ink-space-4); }
+header.ink-sidebar { gap: var(--ink-space-4); }
 .ink-sidebar > :is(.menu, .logo-and-menu, form) { margin-inline: 0; }
 :is(.ink-sidebar, .ink-top-bar) .menu > summary { color: var(--ink-color-sidebar-accent-foreground); }
 @media (hover: hover) {
@@ -320,6 +321,7 @@
 
 /* What "More" opens on a phone: the browser's own popover, from below. */
 .more-sections {
+  display: none;
   inset: auto 0 0;
   width: 100%;
   max-height: 85dvh;
@@ -328,7 +330,7 @@
   border: 0;
   border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
 }
-.more-sections:not(:popover-open) { display: none; }
+@media (max-width: 767.98px) { .more-sections:popover-open { display: flex; } }
 .more-sections::backdrop { background: var(--ink-color-scrim); }
 .more-sections > .ink-button { align-self: flex-end; margin: 0; }
 .more-sections > form {
@@ -337,11 +339,9 @@
   --ink-color-foreground: var(--ink-color-sidebar-foreground);
   --ink-color-background: var(--ink-color-sidebar);
 }
-/* In its place, as there is no room above it. */
 .more-sections > .menu > .menu-panel { position: static; max-height: none; margin-block-start: var(--ink-space-1); }
 
 @media (min-width: 768px) {
-  .more-sections:popover-open { display: none; }
   .banners:has(> .ink-banner) { margin-block: calc(-1 * var(--ink-space-8)) var(--ink-space-8); }
   .banners > .ink-banner { padding-inline: var(--ink-space-8); }
   .banners > .ink-banner:first-child { border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0; }
@@ -443,8 +443,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .choices > :not(label) { display: none; order: 1; flex-basis: 100%; min-width: 0; }
 .choices > label:has(:checked) + * { display: block; }
 
-/* Links between the views of a page. A name can be long, without a space. */
+/* Links between the views of a page. A name can be long. */
 .segments { flex-wrap: wrap; width: fit-content; max-width: 100%; background: var(--ink-color-background); overflow-wrap: anywhere; }
+.segments .ink-badge { flex: none; }
 .segments > a { gap: var(--ink-space-1-5); min-height: var(--finger, 30px); padding: 0 var(--ink-space-3); }
 @media (pointer: coarse), (max-width: 767.98px) {
   .segments > a { padding-inline: var(--ink-space-2-5); }
@@ -454,9 +455,10 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .copied code { user-select: all; -webkit-user-select: all; }
 .copied[data-wraps] > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* A message can hold a long name, or have a title that says it all. */
+/* A link or a message can hold a long name, and a title can say it all. */
 .ink-alert-body, .ink-banner-body { grid-template-columns: minmax(0, 1fr); }
 .ink-alert-text:empty { display: none; }
+.ink-link { overflow-wrap: anywhere; }
 
 /* Records with what can be done with each: <ul class="ink-list records" role="list">. An item holds an
    ink-list-item-body and then a row of buttons, which goes below that where there is no room beside it, where a message
@@ -803,7 +805,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 }
 
 /* Log patterns. In a narrow place each is a block, and says what its numbers are. */
-.log-patterns tbody th { font: var(--code); overflow-wrap: anywhere; }
+.log-patterns tbody th { font: var(--code); }
 .log-patterns .ink-link { color: inherit; }
 .log-patterns small { display: none; font: inherit; }
 @container (max-width: 559.98px) {
@@ -831,9 +833,9 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 @media (min-width: 768px) {
   .bar-on-ink { inset-block-start: var(--ink-space-4); }
 }
-/* The dot of the Stream, and room below the bar for the row with the focus. */
+/* The dot of the Stream, and room below the bar for the focus. */
 [data-is-live]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--ink-space-2); border-radius: 50%; background: var(--ink-color-sidebar-primary); }
-[data-live] .logs a { scroll-margin-block-start: 64px; }
+[data-live] .logs a { scroll-margin-block-start: 72px; }
 
 /* The page of a Log, with the parts of an Issue's. */
 @media (min-width: 1152px) {

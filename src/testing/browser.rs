@@ -713,6 +713,14 @@ impl Page {
         self.part(bar.expect("it has a bar"))
     }
 
+    /// Whether the dock of a small screen is there with what its "More" opens, both to their end.
+    pub fn has_menu_of_a_phone(&self) -> bool {
+        let dock = first(&self.html, "<nav class=\"ink-dock sections-dock\"");
+        let more = first(&self.html, "<div class=\"ink-sidebar more-sections\"");
+        dock.is_some_and(|it| it.ends_with("</nav>"))
+            && more.is_some_and(|it| it.ends_with("</div>"))
+    }
+
     /// The name of the User who is signed in, as the menu says it.
     pub fn user_name(&self) -> Option<String> {
         let account = first(self.menu()?, "<details class=\"menu up\"")?;

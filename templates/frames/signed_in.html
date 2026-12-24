@@ -1,6 +1,8 @@
 {#- Pages inside the Organisation, in InkFrame's app frame. From 768 px the navigation is a column beside the sheet. On
     a phone it is in a bar at the top, in the dock, and in what "More" opens, which is the browser's own popover. Outside
-    any Organisation, where there are many, there are no sections: only the top and the account menu. -#}
+    any Organisation, where there are many, there are no sections: only the top and the account menu.
+    The dock and "More" are before the content: a page can be sent in two parts (signed_in_with_last), and the first
+    has to hold them. -#}
 {%- import "partials/navigation.html" as navigation -%}
 <!doctype html>
 <html lang="en"{% if let Some(appearance) = visit.theme.appearance() %} data-ink-appearance="{{ appearance }}"{% endif %}>
@@ -46,6 +48,39 @@
 {% call navigation::account("menu end", "unseen", true) %}{% endcall %}
 {%- endif %}
 </header>
+{%- if let Some(member) = member %}
+<nav class="ink-dock sections-dock" aria-label="Main">
+<ul role="list">
+{%- call navigation::links([self.dashboard(member)], "ink-dock-item") %}{% endcall %}
+{%- if let Some(open) = self.open() %}
+{%- call navigation::links(self.of_project(member, open), "ink-dock-item") %}{% endcall %}
+{%- else %}
+{%- call navigation::links(self.of_all(member), "ink-dock-item") %}{% endcall %}
+{%- endif %}
+<li><button type="button" class="ink-dock-item" popovertarget="more-sections"{% if self.is_behind_more() %} aria-current="true"{% endif %}>{{ visit.icon("ellipsis") }}More</button></li>
+</ul>
+</nav>
+<div class="ink-sidebar more-sections" id="more-sections" popover role="dialog" aria-label="More">
+<button type="button" class="ink-button" data-variant="quiet" popovertarget="more-sections" popovertargetaction="hide">{{ visit.icon("x") }}Close</button>
+<nav class="ink-sidebar-nav sections" aria-label="More">
+{%- if let Some(open) = self.open() %}
+<ul role="list">
+{%- call navigation::links([self.settings_of_project(member, open)], "ink-sidebar-item") %}{% endcall %}
+</ul>
+<p class="sections-label">Everything</p>
+<ul role="list">
+{%- call navigation::links(self.of_all(member), "ink-sidebar-item") %}{% endcall %}
+</ul>
+{%- endif %}
+<p class="sections-label truncate">{{ member.organisation.name }}</p>
+<ul role="list">
+{%- call navigation::links([self.organisation(member)], "ink-sidebar-item") %}{% endcall %}
+</ul>
+</nav>
+{% include "partials/theme.html" %}
+{% call navigation::account("menu", "truncate", false) %}{% endcall %}
+</div>
+{%- endif %}
 <div class="ink-app-frame-sheet">
 <main id="main" class="sheet-main" tabindex="-1">
 <div class="banners">
@@ -73,41 +108,6 @@
 </main>
 <footer class="ink-container sheet-foot" data-size="wide"><a class="ink-link" data-standalone href="{{ visit.asset("licences.txt") }}">Licences</a></footer>
 </div>
-{%- if let Some(member) = member %}
-<nav class="ink-dock sections-dock" aria-label="Main">
-<ul role="list">
-{%- call navigation::links([self.dashboard(member)], "ink-dock-item") %}{% endcall %}
-{%- if let Some(open) = self.open() %}
-{%- call navigation::links(self.of_project(member, open), "ink-dock-item") %}{% endcall %}
-{%- else %}
-{%- call navigation::links(self.of_all(member), "ink-dock-item") %}{% endcall %}
-{%- endif %}
-<li><button type="button" class="ink-dock-item" popovertarget="more-sections"{% if self.is_behind_more() %} aria-current="true"{% endif %}>{{ visit.icon("ellipsis") }}More</button></li>
-</ul>
-</nav>
-{%- endif %}
 </div>
-{%- if let Some(member) = member %}
-<div class="ink-sidebar more-sections" id="more-sections" popover role="dialog" aria-label="More">
-<button type="button" class="ink-button" data-variant="quiet" popovertarget="more-sections" popovertargetaction="hide">{{ visit.icon("x") }}Close</button>
-<nav class="ink-sidebar-nav sections" aria-label="More">
-{%- if let Some(open) = self.open() %}
-<ul role="list">
-{%- call navigation::links([self.settings_of_project(member, open)], "ink-sidebar-item") %}{% endcall %}
-</ul>
-<p class="sections-label">Everything</p>
-<ul role="list">
-{%- call navigation::links(self.of_all(member), "ink-sidebar-item") %}{% endcall %}
-</ul>
-{%- endif %}
-<p class="sections-label truncate">{{ member.organisation.name }}</p>
-<ul role="list">
-{%- call navigation::links([self.organisation(member)], "ink-sidebar-item") %}{% endcall %}
-</ul>
-</nav>
-{% include "partials/theme.html" %}
-{% call navigation::account("menu", "truncate", false) %}{% endcall %}
-</div>
-{%- endif %}
 </body>
 </html>
