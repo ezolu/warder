@@ -52,7 +52,8 @@ const PIECE: usize = 64 * 1024;
 /// The middle of the page, below what all views have.
 #[derive(Template)]
 #[template(path = "logs/stream.html")]
-pub struct Streamed {
+pub struct Streamed<'a> {
+    pub visit: &'a Visit,
     /// Where the script gets new Logs, or `None` if there can be none.
     pub live: Option<Link>,
     pub reload: Link,
@@ -67,7 +68,28 @@ pub struct Streamed {
     pub rows: String,
 }
 
-impl HtmlSafe for Streamed {}
+impl HtmlSafe for Streamed<'_> {}
+
+/// What the template uses.
+impl Streamed<'_> {
+    /// Of the part that stands there without Logs.
+    fn kind(&self) -> &'static str {
+        if self.is_search {
+            "no-results"
+        } else {
+            "empty"
+        }
+    }
+
+    /// The heading of that.
+    fn nothing(&self) -> String {
+        match (self.searched_to, self.is_search) {
+            (Some(_), _) => "No Logs found yet".to_owned(),
+            (None, true) => format!("No Logs match in {}", self.period),
+            (None, false) => format!("No Logs in {}", self.period),
+        }
+    }
+}
 
 /// The address of the stream, if the page is at `page`.
 pub fn address(page: &str) -> String {

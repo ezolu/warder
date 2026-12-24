@@ -620,6 +620,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 }
 .form-row > .ink-button { margin-block-start: 26px; }
 
+/* A field for a date keeps its outline while the button in it that opens the calendar has the focus. */
+.ink-input:focus-within { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
+
 /* One of several parts to show: a <label> with a radio button, then what it shows, and so on. The labels stand together
    in front, in the look of the segmented control, and only what follows the chosen one shows. */
 .choices { display: flex; flex-wrap: wrap; gap: var(--ink-space-3) var(--ink-space-1); min-width: 0; }
@@ -727,9 +730,6 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* Where there is nothing, a heading or text of more than one line is in the middle, too. */
 .ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; }
 
-/* What is not there until a script shows it, although InkFrame gives it a display. */
-.empty[hidden] { display: none; }
-
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 
 /* A small chart: bars alone on a line. The macro is in templates/issues/chart.html. */
@@ -776,9 +776,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 @container (max-width: 274.98px) {
   .issue-actions > .buttons > *, .issue-actions .buttons .ink-button { width: 100%; }
 }
-.mute-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 224px)); align-items: start; gap: var(--ink-space-3); }
-/* Also while the button in it that opens the calendar has the focus. */
-.mute-fields .ink-input:focus-within { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
+.mute-fields, .date-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 224px)); align-items: start; gap: var(--ink-space-3); }
 @container (max-width: 274.98px) {
   .mute-fields { grid-template-columns: minmax(0, 1fr); }
 }
@@ -792,7 +790,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .event-header, .stack-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-3) var(--ink-space-4); }
 .event-header { padding-block-start: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
 .event-header > div { min-width: 0; }
-.issue-page, .event-main, .event-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
+.issue-page, .event-main, .event-side, .one-log, .log-results > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
 .event-side { gap: var(--ink-space-4); }
 .event-side > * + * { padding-block-start: var(--ink-space-4); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
 .event-main, .event-side { overflow-wrap: anywhere; }
@@ -802,9 +800,11 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .reading:has(+ *) { display: none; }
 @media (min-width: 1152px) {
   .issue-page { grid-template: auto auto 1fr / minmax(0, 1fr) 304px; gap: var(--ink-space-6) var(--ink-space-8); }
+  .one-log { grid-template-columns: minmax(0, 1fr) 320px; }
   .event-main { grid-area: 1 / 1 / span 3; }
   .acting { grid-area: 1 / 2; }
   .event-side { grid-area: 2 / 2; }
+  .one-log > .event-side { grid-row: 1 / span 3; }
   #trace-logs { grid-area: 3 / 2; }
   /* For whoever may only read there can be nothing at the top of the side. */
   .issue-page:not(:has(> .acting)) > .event-side { grid-row: 1; }
@@ -867,9 +867,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 summary.frame { cursor: pointer; }
 summary.frame::-webkit-details-marker { display: none; }
 [open] > summary.frame > .ink-icon { rotate: 90deg; }
-summary.frame:focus-visible, .source:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
+summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
 @media (hover: hover) {
-  summary.frame:hover { background: var(--ink-color-accent); }
+  summary.frame:hover, .logs a:hover { background: var(--ink-color-accent); }
 }
 .frames details > :not(summary, .source) { margin: var(--ink-space-2) var(--ink-space-3) var(--ink-space-3); }
 /* The lines of the source. The one that failed has a bar, too, for whoever does not see its colour. */
@@ -952,6 +952,112 @@ summary.frame:focus-visible, .source:focus-visible { outline: var(--ink-border-f
 /* ==== The Dashboard and the lists of Issues ==== */
 
 /* ==== Logs ==== */
+
+/* What is asked for. The five times fit on one line of a phone. */
+.log-asked > .form-row { grid-template-columns: minmax(0, 1fr) auto; }
+.log-asked [type="search"] { font-family: var(--ink-font-code); }
+@media (max-width: 767.98px) {
+  .log-asked .segments > a { padding-inline: 6px; font-size: 13px; }
+}
+.saved { max-height: 320px; overflow-y: auto; }
+.saved [aria-current] { font-weight: 700; }
+
+/* Logs, also beside an Event: <ul class="logs">, with the rows of templates/logs/rows.html. The edge has the colour of
+   the level. In a narrow place the message goes below. */
+.logs { container-type: inline-size; margin: 0; padding: 0; border-block: var(--ink-border-fine) solid var(--ink-color-border); list-style: none; }
+.logs > li { border-inline-start: 3px solid var(--level, var(--ink-color-border)); }
+[data-level="info"] { --level: var(--ink-color-information); }
+[data-level="warn"] { --level: var(--ink-color-warning); }
+:is([data-level="error"], [data-level="fatal"]) { --level: var(--ink-color-error); }
+.logs > li > * {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--ink-space-3);
+  min-height: 26px;
+  padding: 3px var(--ink-space-3);
+  color: var(--ink-color-foreground);
+  font: 400 13px/20px var(--ink-font-code);
+  text-decoration: none;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .logs > li > * { min-height: var(--ink-size-touch); }
+}
+.logs > .log-moment > div { background: var(--ink-color-muted); font-weight: 600; }
+.logs time, .log-project { color: var(--ink-color-muted-foreground); }
+.log-level { min-width: 40px; color: var(--level, var(--ink-color-muted-foreground)); font-weight: 600; }
+.log-message { display: -webkit-box; flex: 1 0 100%; order: 1; min-width: 0; overflow: hidden; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.log-project { margin-inline-start: auto; font-family: var(--ink-font-body); }
+@container (min-width: 560px) {
+  .logs > li > * { flex-wrap: nowrap; }
+  .log-message { display: block; flex: 1; order: 0; text-overflow: ellipsis; white-space: nowrap; }
+  .log-project { flex: none; max-width: 160px; }
+}
+
+/* The counts are at the end where there is room, in the look of the Tags of an Issue. */
+.log-results { container-type: inline-size; }
+.counts [aria-current] { background: var(--ink-color-accent); font-weight: 700; }
+@container (min-width: 760px) {
+  .log-results > div { grid-template-columns: minmax(0, 1fr) 216px; }
+  .to-counts { display: none; }
+}
+
+/* Log patterns. In a narrow place each is a block, and says what its numbers are. */
+.log-patterns { container-type: inline-size; }
+.log-patterns tbody th { font: 400 13px/20px var(--ink-font-code); overflow-wrap: anywhere; }
+.log-patterns .ink-link { color: inherit; }
+.log-patterns small { display: none; font: inherit; }
+@container (max-width: 559.98px) {
+  .log-patterns thead { display: none; }
+  .log-patterns small { display: inline; }
+  .log-patterns :is(table, tbody) { display: block; }
+  .log-patterns tr { display: grid; grid-template-columns: 1fr auto; }
+  .log-patterns tbody > tr > * { height: auto; }
+  .log-patterns tbody th { grid-column: 1 / -1; padding-inline: var(--ink-space-4); border: 0; }
+  .log-patterns th + td { padding-inline-start: var(--ink-space-4); text-align: start; }
+}
+
+/* A bar on ink that stays in sight, with InkFrame's quiet buttons. */
+.bar-on-ink {
+  --ink-color-ring: var(--ink-color-sidebar-ring);
+  --ink-color-secondary: var(--ink-color-sidebar-accent);
+  --ink-color-secondary-hover: var(--ink-color-sidebar);
+  --ink-color-secondary-active: var(--ink-color-sidebar);
+  --ink-color-secondary-foreground: var(--ink-color-sidebar-accent-foreground);
+
+  position: sticky;
+  z-index: 1;
+  inset-block-start: calc(72px + env(safe-area-inset-top, 0px));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ink-space-2) var(--ink-space-3);
+  padding: 6px var(--ink-space-2);
+  border-radius: var(--ink-radius-card);
+  background: var(--ink-color-sidebar);
+  color: var(--ink-color-sidebar-accent-foreground);
+  font: 400 14px/20px var(--ink-font-body);
+}
+.bar-on-ink > p { margin: 0; }
+@media (min-width: 768px) {
+  .bar-on-ink { inset-block-start: var(--ink-space-4); }
+}
+/* Hidden until the script shows it, although InkFrame gives it a display. */
+.bar-on-ink > [hidden] { display: none; }
+/* The dot of the Stream, and room below the bar for the row with the focus. */
+[data-is-live]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--ink-space-2); border-radius: 50%; background: var(--ink-color-sidebar-primary); }
+[data-live] .logs a { scroll-margin-block-start: 64px; }
+
+/* What is known of one Log, with links that add it to the search. */
+.log-facts { container-type: inline-size; }
+.log-facts > .facts { grid-template-columns: minmax(0, 1fr) max-content; }
+.log-facts dt { grid-column: 1 / -1; margin-block-end: -4px; }
+.log-facts dt + dd { font: 400 13px/20px var(--ink-font-code); }
+@container (min-width: 480px) {
+  .log-facts > .facts { grid-template-columns: fit-content(40%) minmax(0, 1fr) max-content; }
+  .log-facts dt { grid-column: 1; margin: 0; }
+}
 
 /* ==== Cron Monitors ==== */
 

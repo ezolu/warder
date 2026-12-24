@@ -1063,11 +1063,11 @@ impl Page {
 
     /// The Issues in the trace of a Log, each with its title and "Shop · Open".
     pub fn trace_issues(&self) -> Vec<(String, String)> {
-        let list = first(&self.html, "<ul class=\"rows\"").unwrap_or("");
+        let list = self.below("Issues in this trace").unwrap_or("");
         let rows = elements(list, "<li").into_iter();
         rows.map(|row| {
-            let about = first(row, "<p class=\"help\"").unwrap();
-            (flat(first(row, "<b").unwrap()), flat(about))
+            let about = first(row, "<p class=\"ink-list-item-description\"").unwrap();
+            (flat(first(row, "<a").unwrap()), flat(about))
         })
         .collect()
     }
@@ -1136,7 +1136,7 @@ impl Page {
 
     /// The name of each saved search that is the one the page shows.
     pub fn saved_as(&self) -> Vec<String> {
-        let lines = elements(&self.html, "<p class=\"saved-as\"").into_iter();
+        let lines = elements(&self.html, "<p class=\"saved-as ink-text\"").into_iter();
         lines.map(|it| flat(first(it, "<b").unwrap())).collect()
     }
 
@@ -1163,7 +1163,7 @@ impl Page {
 
     /// The names of the groups that [`Page::counts`] reads.
     pub fn counted(&self) -> Vec<String> {
-        let counts = first(&self.html, "<aside class=\"counts\"");
+        let counts = first(&self.html, "<aside class=\"counts ink-stack\"");
         let counts = counts.or_else(|| first(&self.html, "<aside class=\"tag-counts ink-stack\""));
         let counts = counts.unwrap_or("");
         elements(counts, "<h3").into_iter().map(flat).collect()
@@ -1423,10 +1423,7 @@ impl Page {
 
     /// The Logs in a list, from the top.
     pub fn logs(&self) -> Vec<ListedLog> {
-        let list = self.html.split_once("<ul class=\"logs\">");
-        list.map_or(Vec::new(), |(_, list)| {
-            listed(list.split_once("</ul>").unwrap().0)
-        })
+        first(&self.html, "<ul class=\"logs\"").map_or(Vec::new(), listed)
     }
 
     /// The address that the script of the Stream view opens, if the page has one.
@@ -1437,16 +1434,14 @@ impl Page {
 
     /// The Log patterns in the Patterns view, from the top.
     pub fn patterns(&self) -> Vec<ListedPattern> {
-        let list = self.html.split_once("<ul class=\"logs patterns\">");
-        let list = list.map_or("", |(_, list)| list.split_once("</ul>").unwrap().0);
-        let rows = list.split("<li>").skip(1);
+        let table = first(&self.html, "<div class=\"log-patterns ink-table-scroll\"");
+        let rows = table_rows(table.unwrap_or("")).into_iter();
         rows.map(|row| {
-            let mut texts = row
-                .split("</span>")
-                .map(|it| it.rsplit_once('>').unwrap().1);
-            let mut next = || unescape(texts.next().unwrap());
+            let link = tags(row).into_iter().find(|tag| tag.name == "a");
+            let mut texts = cells(row).into_iter().map(flat);
+            let mut next = || texts.next().unwrap();
             ListedPattern {
-                link: tags(row)[0].attributes.get("href").cloned(),
+                link: link.map(|it| it.attributes["href"].clone()),
                 template: next(),
                 since: next(),
                 logs: next(),
@@ -1701,9 +1696,10 @@ fn labels(html: &str) -> Vec<String> {
 
 /// The Logs in the rows of a list.
 fn listed(rows: &str) -> Vec<ListedLog> {
-    let rows = rows.split("<li>").skip(1);
+    // One without a level is no Log, such as the moment of an Event.
+    let rows = elements(rows, "<li data-level=").into_iter();
     rows.map(|row| {
-        let link = tags(row)[0].attributes["href"].clone();
+        let link = tags(first(row, "<a").unwrap())[0].attributes["href"].clone();
         let mut texts = row.split("</").map(|it| it.rsplit_once('>').unwrap().1);
         let mut next = || unescape(texts.next().unwrap());
         ListedLog {

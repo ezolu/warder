@@ -6,8 +6,9 @@ const MOST = 500;
 
 const view = document.querySelector("[data-live]");
 const find = (name) => view.querySelector(name);
-const [pause, reload, status, note] = ["pause", "reload", "status", "note"].map((name) => find(`[data-${name}]`));
-const [empty, list] = [find(".empty"), find(".logs")];
+const [pause, reload, status, note, empty, list] = ["pause", "reload", "status", "note", "empty", "logs"].map((name) =>
+  find(`[data-${name}]`),
+);
 
 // The connection, while there is one. The browser opens it again by itself if it breaks.
 let source;
@@ -32,8 +33,10 @@ function add(html) {
   return hadOne;
 }
 
-function say(text) {
+// `isLive` puts a dot in front of it.
+function say(text, isLive = false) {
   if (status.textContent !== text) status.textContent = text;
+  status.toggleAttribute("data-is-live", isLive);
 }
 
 function close() {
@@ -48,13 +51,13 @@ function open() {
   source.onopen = () => {
     pause.hidden = false;
     reload.hidden = true;
-    say("Live. New Logs show here as they arrive.");
+    say("Live. New Logs show here as they arrive.", true);
   };
   source.onmessage = ({ data }) => {
     const message = JSON.parse(data);
     const hadOne = add(message.rows);
     if (message.note && !(message.noteIfNew && hadOne)) {
-      note.firstElementChild.textContent = message.note;
+      note.querySelector("span").textContent = message.note;
       note.hidden = false;
     }
   };

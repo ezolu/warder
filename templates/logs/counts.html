@@ -1,6 +1,7 @@
 {%- macro rows(group) %}
-<h3 class="truncate" title="{{ group.title }}">{{ group.title }}</h3>
-<ul>
+<div>
+<h3 class="part-of-event truncate" title="{{ group.title }}">{{ group.title }}</h3>
+<ul role="list">
 {%- for row in group.rows %}
 {%- if let Some((link, is_added)) = row.add %}
 <li><a href="{{ link }}" title="{{ row.value }}"{% if *is_added %} aria-current="true"{% endif %}><span class="truncate">{{ row.value }}</span> <span>{{ row.logs }}</span></a></li>
@@ -10,27 +11,32 @@
 {%- endfor %}
 </ul>
 {%- if group.others > 0 %}
-<p class="help">{{ group.others }} more</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ group.others }} more</p>
 {%- endif %}
+</div>
 {%- endmacro -%}
-<aside class="counts" id="counts" aria-labelledby="counts-title">
-<h2 id="counts-title">Counts</h2>
+<aside class="counts ink-stack" data-gap="3" id="counts" aria-labelledby="counts-title">
+<h2 class="ink-heading" data-size="part" id="counts-title">Counts</h2>
 {%- if let Some(reach) = reach %}
-<p class="help">{{ reach }}</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ reach }}</p>
 {%- endif %}
+<div class="breakdown">
 {%- for group in groups %}
 {%- call rows(group) %}{% endcall %}
 {%- endfor %}
+</div>
 {%- if self.has_attributes() %}
-<h2>Attributes</h2>
+<h2 class="ink-heading" data-size="part">Attributes</h2>
 {%- if let Some(reach) = reach_of_attributes %}
-<p class="help">{{ reach }}</p>
+<p class="ink-text" data-size="small" data-tone="muted">{{ reach }}</p>
 {%- endif %}
+<div class="breakdown">
 {%- for group in attributes %}
 {%- call rows(group) %}{% endcall %}
 {%- endfor %}
+</div>
 {%- if !too_many.is_empty() %}
-<p class="help">Too many different values to count: {{ too_many }}</p>
+<p class="ink-text" data-size="small" data-tone="muted">Too many different values to count: {{ too_many }}</p>
 {%- endif %}
 {%- endif %}
 </aside>
