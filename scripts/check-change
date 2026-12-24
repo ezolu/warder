@@ -1,9 +1,9 @@
 #!/bin/sh
 # Runs, on this computer, the checks that the change on this branch needs.
 #
-# While only its makers can read this repository, CI runs `check` alone for a pull request, and whoever merges
-# runs the others here first. `scripts/suites` says which a change needs, from the files that differ from main,
-# whether they are committed or not. The four after `check` need Docker.
+# CI runs `check` alone for a pull request, and whoever merges runs the others here first. `scripts/suites` says
+# which a change needs, from the files that differ from main, whether they are committed or not. The four after
+# `dependencies` need Docker.
 #
 #   scripts/check-change               the checks that this branch needs
 #   scripts/check-change --all         every check
@@ -38,8 +38,12 @@ if needs check; then
     run cargo clippy --locked --all-targets -- -D warnings
     run cargo test --locked
     run scripts/check-assets
-    run scripts/check-licences
     ran="$ran check"
+fi
+if needs dependencies; then
+    run scripts/check-licences
+    run scripts/check-licences --vulnerabilities
+    ran="$ran dependencies"
 fi
 if needs sdks; then
     run cargo test --locked live::check -- --ignored

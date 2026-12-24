@@ -13,35 +13,55 @@ cargo build --release             # build target/release/warder
 
 `cargo run -- --help` lists the settings and the commands. Each is a flag or an environment variable, and those for email are only the latter. Set `BASE_URL` to the address people open, such as `https://example.com/warder`; forms sent from any other address are refused. Behind a proxy that serves TLS, set `LISTEN_ADDR` too, such as `127.0.0.1:3000`. With an `https` address and no `LISTEN_ADDR`, Warder serves TLS itself on ports 80 and 443, and asks Let's Encrypt for a certificate. To try that out, set `ACME_DIRECTORY` to an authority for tests. Channels reach only public addresses over TLS; to try one with a receiver on your own computer, list it, such as `CHANNEL_HOSTS=localhost:8000=127.0.0.1,::1,unencrypted`.
 
-CI runs these for every pull request that changes more than a document. They are its `check`. Run them before you commit:
+These are the **check**, which a pull request waits on: CI runs them in the one job `check` for every pull request that is not a draft and changes more than a document, after a scan of the history for secrets. Run them before you commit:
 
 ```sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 scripts/check-assets              # needs Python 3; contrast of the colours and size of the assets
-scripts/check-licences            # needs Python 3; downloads a pinned cargo-deny the first time
 ```
+
+The check should take 5 minutes, at the median. It has no limit on its time: let a slow run finish, and make the check smaller in a change of its own. It does not run again on `main`, nor for a version's tag.
+
+The **nightly** (`.github/workflows/nightly.yml`) runs on `main`, on a night when `main` moved, what takes too long for the check or needs Docker: the suites below, the kills of `tests/suite/crashes.rs` at every moment instead of half of them, the test that watches an idle server, and the scans of the dependencies' licences and known vulnerabilities. When it is red, fix that before other work, and tag no version until it is green. It also keeps the compiled dependencies that the check starts from.
+
+**Before a merge**, run `scripts/check-change` on your computer. It runs the check and those of the suites below that the files you changed need, as `scripts/suites` lists them, and says which passed; `scripts/check-change --all` runs them all. When a suite comes to depend on another file, add it to `scripts/suites`. Name what passed in the pull request, under "How it was tested". Merge only when that and the job `check` on the latest commit have passed. A run that failed, was cancelled or did not finish is no pass.
+
+**A version's tag** runs only what its commit has not passed (`.github/workflows/release.yml`): the release builds, one run of the installing suite with the binary for amd64, and the budget.
+
+## Which tests are written
+
+Write a test where a break would cost people money, data or trust, and always keep one for each of these:
+
+1. **Money:** what is counted for an Extension to bill by, and an Organisation's limits.
+2. **Signing in:** sessions, waiting after wrong passwords, 2FA, recovery, links and tokens.
+3. **Organisations apart:** none can read or change another's data. One test over every table or route is better than one for each.
+4. **Data:** what was answered `200` is there once, migrations, backups and restoring.
+5. **What others build on:** what SDKs send and are answered, webhooks, `Extension`, the settings, the installer and the image for ONCE.
+6. **A boundary of security:** the addresses that a Channel may reach, forged forms, rate limits, secrets that are stored.
+
+One level owns each behaviour, the cheapest that can show it: a browser only what a browser alone can show. Write no test of wording, markup, class names or the text of a log, none of a library or of the test tools, no second test of a behaviour at a dearer level, and no wait in real time where the test's clock will do. When you change a file with such a test, remove it. A change that touches none of the six needs no new test.
+
+## The suites
+
+After a change to a dependency, also run `scripts/check-licences` and `scripts/check-licences --vulnerabilities`. They need Python 3 and the network, and download a pinned cargo-deny the first time.
 
 While you work, run only the file of `tests/suite/` you are in: `cargo test --locked --test suite <file>::`, such as `emailing::`, takes a few seconds, where the whole of `cargo test --locked` takes about three minutes.
 
 To keep `target/` small, a `dev` build has only the files and lines of Warder's own code, which a backtrace shows, and nothing of its dependencies. A debugger then shows no variables. To see those of Warder's own code, build with `CARGO_PROFILE_DEV_DEBUG=full`.
 
-After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binary for amd64 that it built, and publishes nothing if one fails. A pull request does not run it, as it takes most of an hour on each processor; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs it for a branch on one processor, and `-f gate=both` on both.
+After a change that could cost memory, CPU or writes to disk, also measure the budget of ADR 0016, and the flood of ADR 0026, as `docs/budget.md` says. It needs Docker and about 15 minutes for each of its tests. It is the gate of every release: the release workflow runs all of `budget::` with the binary for amd64 that it built, and publishes nothing if one fails. Neither a pull request nor the nightly runs it, as it takes most of an hour on each processor; `gh workflow run release.yml --ref <branch> -f gate=arm64` runs it for a branch on one processor, and `-f gate=both` on both.
 
-After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker, and CI runs it too.
+After a change to what SDKs are answered, also run `cargo test --locked live::check -- --ignored`. It needs Docker.
 
-CI runs this and the three checks in Docker below only for a change to the files that they are about, which `scripts/suites` lists, and all of them for a version's tag. When one of them comes to depend on another file, add it there.
+After a change to a page, its template, `assets/`, the content security policy or where forms lead, also run `cargo test --locked browsers:: -- --ignored`. It needs Docker, and about 6 minutes. In Chromium, Firefox and WebKit, the engine of Safari, it sends a form, goes through a list of Issues with the keyboard shortcuts, and opens every page of `all_pages` as a phone and a computer, light and dark, with the Tab key, and with axe-core in Chromium. To look at the pages yourself, set `WARDER_SHOTS` to a directory, which gets a picture of each in each browser; `WARDER_ONLY=webkit-phone-light`, or another of the passes in `tests/browsers/pages.mjs`, runs only that one.
 
-**While only its makers can read this repository, CI runs `check` alone for a pull request, and you run the rest before it is merged.** `scripts/check-change` runs, on your computer, every check that the files you changed need, these four among them, and says which passed; `scripts/check-change --all` runs them all. Name them in the pull request, under "How it was tested". A pull request that changes how releases are made builds no release in CI either, so run it for those as well.
+After a change to TLS or certificates, also run `cargo test --locked certificates:: -- --ignored`. It needs Docker.
 
-After a change to a page, its template, `assets/`, the content security policy or where forms lead, also run `cargo test --locked browsers:: -- --ignored`. It needs Docker, and about 6 minutes. In Chromium, Firefox and WebKit, the engine of Safari, it sends a form, goes through a list of Issues with the keyboard shortcuts, and opens every page of `all_pages` as a phone and a computer, light and dark, with the Tab key, and with axe-core in Chromium. CI runs it too. To look at the pages yourself, set `WARDER_SHOTS` to a directory, which gets a picture of each in each browser; `WARDER_ONLY=webkit-phone-light`, or another of the passes in `tests/browsers/pages.mjs`, runs only that one.
+After a change to the installer, to the image for ONCE, to how releases are built, or to what the server needs of the system it runs on, also run `cargo test --locked --test suite -- --ignored installing:: updating:: once::`. It needs Docker, builds a release for Docker's processor first, which takes minutes the first time. After a change to `.github/workflows/release.yml`, run it by hand too, as `scripts/suites` does not ask for it.
 
-After a change to TLS or certificates, also run `cargo test --locked certificates:: -- --ignored`. It needs Docker, and CI runs it too.
-
-After a change to the installer, to the image for ONCE, to how releases are built, or to what the server needs of the system it runs on, also run `cargo test --locked --test suite -- --ignored installing:: updating:: once::`. It needs Docker, builds a release for Docker's processor first, which takes minutes the first time, and CI runs it too.
-
-`cargo test server::` runs only the tests over HTTP, and `cargo test process::` those that start the binary. One of the latter watches an idle server for 17 seconds, and only on Linux can it see whether the process wakes. `cargo test crashes::` kills the binary at many moments. Run it a few times after a change to what is written, or in which order.
+`cargo test server::` runs only the tests over HTTP, and `cargo test process::` those that start the binary. One of the latter watches an idle server for 17 seconds, so it runs only when asked: `cargo test --locked --test suite process:: -- --ignored`. Only on Linux can it see whether the process wakes. `cargo test crashes::` kills the binary at many moments, and at twice as many with `EVERY_MOMENT=1`. Run it a few times after a change to what is written, or in which order.
 
 ## How the code is laid out
 
@@ -230,7 +250,7 @@ What the tests need to run the server is in the library, in `src/testing/`, behi
 
 ## Rules for every change
 
-- Never commit secrets or the files that usually hold them: `.env` (except `.env.example`), `*.pem`, `*.key`, `master.key`. CI scans every push with gitleaks.
+- Never commit secrets or the files that usually hold them: `.env` (except `.env.example`), `*.pem`, `*.key`, `master.key`. CI scans every pull request with gitleaks.
 - Never commit customer data or screenshots of real accounts.
 - A CI job's `runs-on` is `${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}`, or `RUNNER_LONG` in its place for a job of five minutes or more. The variable is optional: without it the job runs on GitHub's runner. A job that needs GitHub's runner names it, with a comment that says why.
 - Sign off every commit (`git commit -s`) and keep the contributor grant in each pull request (`CONTRIBUTING.md`).

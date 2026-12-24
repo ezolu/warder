@@ -1,16 +1,14 @@
-# The checks that AGENTS.md lists, on Linux, which releases are built for. A pull request and a push to main run
-# those that the changed files need, as scripts/suites says: the tests for anything but a document, and each of the
-# checks in Docker for what AGENTS.md says to run it after. A version's tag runs them all, as does starting this by hand.
+# The one job that a pull request waits on: a scan for secrets, and then, for anything but a document, formatting,
+# lints, the tests and the assets. Anyone can run the same, as AGENTS.md says. What takes too long for it, or needs
+# Docker, runs in nightly.yml, and whoever merges runs what the change needs of that first, with scripts/check-change.
 #
-# While only its makers can read this repository, a pull request and a push to main run `check` alone, and whoever
-# merges runs the checks in Docker on a computer first, with scripts/check-change.
+# It does not run again on main, nor for a version's tag: the commit has passed it by then.
 name: ci
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   pull_request:
+    # The first three are GitHub's own choice. A draft runs nothing until it is ready.
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -21,169 +19,63 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# RUNNER_SHORT is an optional variable that names another runner for the jobs
-# below. Without it they run on GitHub's runner.
+env:
+  GITLEAKS_VERSION: 8.30.1
+
 jobs:
-  # Which of the checks below this change needs.
-  changes:
-    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      check: ${{ steps.suites.outputs.check }}
-      sdks: ${{ steps.suites.outputs.sdks }}
-      browsers: ${{ steps.suites.outputs.browsers }}
-      certificates: ${{ steps.suites.outputs.certificates }}
-      installing: ${{ steps.suites.outputs.installing }}
+  check:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04. It has no limit on its time, so that a slow run still says what fails.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
     steps:
+      # With all of the history, which the scan for secrets reads.
       - uses: actions/checkout@v4
         with:
+          fetch-depth: 0
           persist-credentials: false
-      # Without a list of the files, or with one that may not be whole, every check runs.
-      - name: The checks that the changed files need
+      - name: Install gitleaks
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          tarball="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSLO "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          sha256sum --check --ignore-missing "gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          tar -xzf "$tarball" gitleaks
+          sudo install gitleaks /usr/local/bin/gitleaks
+      # With gitleaks' default rules. Anyone can run the same scan: gitleaks git .
+      - name: Secrets
+        run: gitleaks git --no-banner --redact --exit-code 1 .
+      # A pull request is checked out as merged, so its changes are those since the first parent. Without a list of the
+      # files, everything runs.
+      - name: Whether anything but a document changed
         id: suites
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PULL_REQUEST: ${{ github.event.pull_request.number }}
-          BEFORE: ${{ github.event.before }}
-          # Whether only its makers can read the repository.
-          CLOSED: ${{ github.event.repository.private }}
         run: |
-          files() { jq -r '.[] | .filename, (.previous_filename // empty)'; }
-          case "$GITHUB_EVENT_NAME:$GITHUB_REF" in
-            pull_request:*)
-              gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PULL_REQUEST/files" | jq -s 'add' | files > changed ;;
-            push:refs/heads/*)
-              gh api "repos/$GITHUB_REPOSITORY/compare/$BEFORE...$GITHUB_SHA" > compared || echo '{"files": []}' > compared
-              # The answer has 300 files at most.
-              jq '(.files // []) | if length < 300 then . else [] end' compared | files > changed ;;
-            *)
-              : > changed
-              CLOSED=false ;;
-          esac
-          if [ "$CLOSED" = true ]; then
-            scripts/suites --check-alone < changed | tee -a "$GITHUB_OUTPUT"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            git diff --name-only --no-renames HEAD^1 HEAD > "$RUNNER_TEMP/changed"
           else
-            scripts/suites < changed | tee -a "$GITHUB_OUTPUT"
+            : > "$RUNNER_TEMP/changed"
           fi
-
-  check:
-    needs: changes
-    if: needs.changes.outputs.check == 'true'
-    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
-    # ubuntu-24.04.
-    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+          scripts/suites < "$RUNNER_TEMP/changed" | grep '^check=' | tee -a "$GITHUB_OUTPUT"
       - name: Install the Rust version of rust-toolchain.toml
+        if: steps.suites.outputs.check == 'true'
         run: rustup toolchain install
-      # What Warder is built on, as it was compiled before, so that only Warder itself is compiled again. All the
-      # checks share it, and this one keeps it.
+      # What Warder is built on, as nightly.yml compiled it on main, so that only Warder itself is compiled again.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: steps.suites.outputs.check == 'true'
         with:
           shared-key: ci
       - name: Formatting
+        if: steps.suites.outputs.check == 'true'
         run: cargo fmt --check
       - name: Lints
+        if: steps.suites.outputs.check == 'true'
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Tests
+        if: steps.suites.outputs.check == 'true'
         run: cargo test --locked
       - name: Contrast of the colours and size of the assets
+        if: steps.suites.outputs.check == 'true'
         run: scripts/check-assets
-      - name: Licences
-        run: scripts/check-licences
-
-  # Real SDKs in Docker, which send to Warder and must do what it answers.
-  sdks:
-    needs: changes
-    if: needs.changes.outputs.sdks == 'true'
-    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
-    # ubuntu-24.04.
-    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install the Rust version of rust-toolchain.toml
-        run: rustup toolchain install
-      # What Warder is built on, as `check` compiled it before.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci
-          save-if: false
-      - name: Live SDKs
-        run: cargo test --locked live::check -- --ignored
-
-  # In Chromium, Firefox and WebKit in Docker: a form on an Extension's page that leads to another site, the keyboard
-  # shortcuts of a list of Issues, and every page on a phone and a computer, light and dark, with the keyboard and
-  # axe-core.
-  browsers:
-    needs: changes
-    if: needs.changes.outputs.browsers == 'true'
-    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
-    # ubuntu-24.04.
-    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
-    timeout-minutes: 75
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install the Rust version of rust-toolchain.toml
-        run: rustup toolchain install
-      # What Warder is built on, as `check` compiled it before.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci
-          save-if: false
-      - name: Browsers
-        run: "cargo test --locked browsers:: -- --ignored"
-
-  # Warder's own TLS, with a certificate authority for tests in Docker.
-  certificates:
-    needs: changes
-    if: needs.changes.outputs.certificates == 'true'
-    runs-on: ${{ vars.RUNNER_SHORT || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install the Rust version of rust-toolchain.toml
-        run: rustup toolchain install
-      # What Warder is built on, as it was compiled before. This check runs on a runner of its own kind, which has a
-      # cache of its own, so it keeps what it compiled too.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci
-      - name: Certificates
-        run: "cargo test --locked certificates:: -- --ignored"
-
-  # The installer and the daily update, with a release built as releases are, on a clean Linux server with systemd in
-  # Docker, and the image for ONCE, built from that release, against ONCE's contract.
-  installing:
-    needs: changes
-    if: needs.changes.outputs.installing == 'true'
-    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
-    # ubuntu-24.04.
-    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Install the Rust version of rust-toolchain.toml
-        run: rustup toolchain install
-      # What Warder is built on, as `check` compiled it before.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          shared-key: ci
-          save-if: false
-      - name: Installing
-        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"

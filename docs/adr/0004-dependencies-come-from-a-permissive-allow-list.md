@@ -15,7 +15,7 @@ Warder's own code is under FSL-1.1-MIT. That licence covers Warder's code, not t
 
 - **Read for behaviour, never copied:** Sentry's server, Relay, sentry-cli and its developer docs, which are under FSL licences whatever an older version's licence became. Sentry's FSL crates (`sentry_protos`, `sentry-kafka-schemas`) are never taken. Warder implements the Sentry wire protocol itself.
 - **Usable directly:** the MIT Sentry SDK crates, `sentry-types`, `symbolic` and `sentry-conventions`, each checked with its whole tree.
-- CI runs a pinned, checksummed cargo-deny with a `deny.toml` that fails closed, and a test that checks the policy against fixture licences.
+- CI runs, each night and for a release, a pinned, checksummed cargo-deny with a `deny.toml` that fails closed, and a test that checks the policy against fixture licences.
 - Release artefacts carry a third-party notices file.
 - SPDX ids only: `BSL-1.0` is the Boost licence, which is permissive; the Business Source License is `BUSL-1.1`.
 

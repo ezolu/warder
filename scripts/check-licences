@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Checks the licence of every dependency against deny.toml, and deny.toml against examples.
 
+With `--vulnerabilities` it instead looks for known ones in the dependencies, in RustSec's list as it is now,
+which needs the network.
+
 Uses one exact cargo-deny, downloaded to target/tools and checked against the checksums below.
 """
 
@@ -135,9 +138,15 @@ def check_policy(deny):
 
 
 def main():
+    if sys.argv[1:] not in ([], ["--vulnerabilities"]):
+        sys.exit(f"usage: {sys.argv[0]} [--vulnerabilities]")
     deny = cargo_deny()
-    check_policy(deny)
-    command = [deny, "--locked", "check", "licenses", "sources"]
+    if sys.argv[1:]:
+        checks = ["advisories"]
+    else:
+        check_policy(deny)
+        checks = ["licenses", "sources"]
+    command = [deny, "--locked", "check", *checks]
     sys.exit(subprocess.run(command, cwd=REPO).returncode)
 
 

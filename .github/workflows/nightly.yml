@@ -1,0 +1,100 @@
+# What takes too long for the check of a pull request, or needs Docker, on main: every page in three browsers, real
+# SDKs, certificates, the installer with a release built as releases are, the tests that wait or repeat for long, and
+# the scans of the dependencies' licences and known vulnerabilities. It runs only on a night when main has moved since
+# the last nightly. Start it by hand to run it whether or not main moved:
+#
+#   gh workflow run nightly.yml
+#
+# It also keeps the compiled dependencies that the check of each pull request and a release start from, as they can
+# read only what main kept.
+name: nightly
+
+on:
+  schedule:
+    - cron: "43 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: nightly-${{ github.ref }}
+
+jobs:
+  nightly:
+    name: ${{ matrix.suite }}
+    strategy:
+      # Each runs to its end, so that one that fails does not hide what the other found.
+      fail-fast: false
+      matrix:
+        suite: [browsers, others]
+    # RUNNER_LONG is an optional variable that names another runner for this job. Without it the job runs on
+    # ubuntu-24.04.
+    runs-on: ${{ vars.RUNNER_LONG || 'ubuntu-24.04' }}
+    timeout-minutes: 75
+    steps:
+      # If main has not moved and the last nightly failed, this fails too, so that the failure stays in sight.
+      - name: Whether main moved since the last nightly
+        id: main
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          moved=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/nightly.yml/runs?branch=main&status=completed&per_page=1" \
+              --jq '.workflow_runs[0] | "\(.head_sha) \(.conclusion)"')
+            case "$last" in
+              "$GITHUB_SHA success") moved=false ;;
+              "$GITHUB_SHA failure") echo "main has not moved since the last nightly, which failed"; exit 1 ;;
+            esac
+          fi
+          echo "moved=$moved" | tee -a "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: steps.main.outputs.moved == 'true'
+        with:
+          persist-credentials: false
+      - name: Install the Rust version of rust-toolchain.toml
+        if: steps.main.outputs.moved == 'true'
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: cache
+        if: steps.main.outputs.moved == 'true'
+        with:
+          shared-key: ci
+          save-if: ${{ matrix.suite == 'others' }}
+          cache-on-failure: true
+      # The lints compile the dependencies in a way of their own, which the cache needs too when they changed.
+      - name: Compile the dependencies for the lints
+        if: steps.main.outputs.moved == 'true' && matrix.suite == 'others' && steps.cache.outputs.cache-hit != 'true'
+        run: cargo clippy --locked --all-targets
+
+      - name: Browsers
+        if: steps.main.outputs.moved == 'true' && matrix.suite == 'browsers'
+        run: "cargo test --locked browsers:: -- --ignored"
+
+      # Each of these runs even if one before it failed, so that a night says all that is wrong.
+      - name: Licences
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: scripts/check-licences
+      - name: Known vulnerabilities
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: scripts/check-licences --vulnerabilities
+      - name: Killed at every moment
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: "cargo test --locked --test suite crashes::"
+        env:
+          EVERY_MOMENT: 1
+      - name: An idle server
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: "cargo test --locked --test suite process:: -- --ignored"
+      - name: Live SDKs
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: cargo test --locked live::check -- --ignored
+      - name: Certificates
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: "cargo test --locked certificates:: -- --ignored"
+      - name: Installing
+        if: ${{ !cancelled() && steps.main.outputs.moved == 'true' && matrix.suite == 'others' }}
+        run: "cargo test --locked --test suite -- --ignored installing:: updating:: once::"
