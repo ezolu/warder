@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    env, fs,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
@@ -47,9 +47,14 @@ enum Moment {
     Recorded(usize),
 }
 
+/// Half of the rounds, from the first moment to the last, or all of them with `EVERY_MOMENT` set, as at night.
 fn moments() -> Vec<Moment> {
+    let rounds: &[u64] = match env::var_os("EVERY_MOMENT") {
+        Some(_) => &[0, 1, 2, 3, 4, 5, 6, 7],
+        None => &[0, 2, 5, 7],
+    };
     let mut moments = Vec::new();
-    for round in 0..8 {
+    for &round in rounds {
         moments.push(Moment::After(Duration::from_micros(500 + 7300 * round)));
         for path in [
             "backlog.sqlite3-wal",

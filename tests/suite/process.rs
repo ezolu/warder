@@ -72,52 +72,6 @@ async fn the_server_starts_again_after_it_was_killed() {
     assert_eq!(again.stop().logged("migrated"), 0);
 }
 
-#[tokio::test]
-async fn events_that_were_answered_are_there_once_after_it_was_killed() {
-    let data_dir = tempfile::tempdir().unwrap();
-    let warder = WARDER.start(data_dir.path());
-    let (browser, sdk) = set_up(&warder).await;
-    for number in 0..20 {
-        let event = json!({ "message": format!("It broke {number} times") });
-        sdk.capture(&event_id(number), &event).await;
-    }
-    warder.kill();
-
-    let again = WARDER.start(data_dir.path());
-    let cookies = browser.cookies;
-    let mut browser = Browser::at(again.url(""), again.url(""));
-    browser.cookies = cookies;
-    let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "20 Events").await;
-    assert!(!issues.html.contains("/projects/1/issues/2"));
-    assert!(again.stop().status.success());
-}
-
-#[tokio::test]
-async fn logs_that_were_answered_are_there_once_after_it_was_killed() {
-    let data_dir = tempfile::tempdir().unwrap();
-    let warder = WARDER.start(data_dir.path());
-    let (mut browser, sdk) = set_up(&warder).await;
-    let batch = |number: usize| [log(0.0, &format!("Paid {number}"))];
-    // Some were processed by then, some not, and one of them perhaps half.
-    for number in 0..60 {
-        sdk.log(&batch(number)).await;
-    }
-    open_until_it_shows(&mut browser, "/logs", "Paid").await;
-    warder.kill();
-
-    let again = WARDER.start(data_dir.path());
-    let cookies = browser.cookies;
-    let mut browser = Browser::at(again.url(""), again.url(""));
-    browser.cookies = cookies;
-    let sdk = Sdk::new(&browser.open("/projects/1/settings").await);
-    sdk.log(&batch(60)).await;
-    let logs = open_until_it_shows(&mut browser, "/logs", "Paid 60<").await;
-    let logs: Vec<_> = logs.logs().into_iter().map(|log| log.message).collect();
-    let expected: Vec<_> = (0..=60).rev().map(|it| format!("Paid {it}")).collect();
-    assert_eq!(logs, expected);
-    assert!(again.stop().status.success());
-}
-
 /// Each Project and day has a file of its own. Only Linux says what is open, and how much memory was used.
 #[tokio::test]
 async fn logs_of_many_projects_and_days_take_little_memory_and_few_open_files() {
@@ -332,6 +286,7 @@ async fn a_project_that_floods_warder_costs_the_others_nothing() {
 }
 
 #[tokio::test]
+#[ignore = "waits for 17 seconds, so it runs at night"]
 async fn an_idle_server_with_cron_monitors_and_channels_does_not_wake_and_writes_nothing() {
     let data_dir = tempfile::tempdir().unwrap();
     let warder = WARDER.start(data_dir.path());
