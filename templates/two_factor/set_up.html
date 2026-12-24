@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {%- if let Some(organisation) = requiring %}
 <p class="banner" data-variant="warning"><b>{{ organisation.name }} requires 2FA.</b> {% if visit.links.holds_many() %}Set it up to open its pages.{% else %}Set it up to continue.{% endif %}</p>
 {%- endif %}
@@ -6,7 +7,7 @@
 <summary class="btn" data-variant="secondary">Enter the key by hand</summary>
 <div>
 <p>For an app that cannot scan, or that is on this device.</p>
-<pre class="snippet wrap"><code>{{ self.by_hand() }}</code></pre>
+{% call parts::value(self.by_hand()) %}{% endcall %}
 </div>
 </details>
 <form class="stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">

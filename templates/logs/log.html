@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {%- macro facts(facts) %}
 <dl class="facts" data-columns="3">
 {%- for fact in facts %}
@@ -17,7 +18,7 @@
 </header>
 <section class="stack" aria-labelledby="message">
 <h2 id="message">Message</h2>
-<pre class="snippet wrap"><code>{{ log.message }}</code></pre>
+{% call parts::value(log.message) %}{% endcall %}
 {%- if let Some(add) = message %}
 <p><a href="{{ add }}" aria-label="Add to search: message">Add to search</a></p>
 {%- endif %}
@@ -55,7 +56,7 @@
 <h2 id="copy">Copy</h2>
 <p class="help">One click selects all of it.</p>
 <h3>Link to this Log</h3>
-<pre class="snippet wrap"><code>{{ address }}</code></pre>
+{% call parts::value(address) %}{% endcall %}
 <h3>Log as JSON</h3>
-<pre class="snippet" tabindex="0"><code>{{ json }}</code></pre>
+{% call parts::lines("Log as JSON", json) %}{% endcall %}
 </section>

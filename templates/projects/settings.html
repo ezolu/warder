@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {#- `runs_projects` and `may_change` only hide what the Role cannot do, or nobody can while the Project is archived. The
     routes refuse it. -#}
 <header class="page-header"><h1 class="ink-heading">{{ project.name }} settings</h1></header>
@@ -27,7 +28,7 @@
 </div>
 {%- if let Some(dsn) = dsn %}
 <div class="stack">
-<pre class="snippet" tabindex="0"><code>{{ dsn }}</code></pre>
+{% call parts::lines("DSN to copy", dsn) %}{% endcall %}
 <p class="help">Click it to select it all. Whoever has it can send data to this Project, but cannot read any.{% if project.archived.is_some() %} It is kept while the Project is archived, and whatever is sent to it is refused.{% endif %}</p>
 </div>
 {%- else %}
@@ -43,7 +44,7 @@
 <div class="choices" role="group" aria-label="Language">
 {%- for snippet in snippets %}
 <label><input type="radio" name="language"{% if loop.first %} checked{% endif %}>{{ snippet.language }}</label>
-<pre class="snippet" tabindex="0"><code>{{ snippet.code }}</code></pre>
+{% call parts::lines(snippet.language, snippet.code) %}{% endcall %}
 {%- endfor %}
 </div>
 </section>

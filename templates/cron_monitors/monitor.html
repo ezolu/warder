@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {#- `manages_cron_monitors` only hides what the Role cannot do. The routes refuse it. -#}
 {%- import "cron_monitors/marks.html" as marks -%}
 {%- macro start(action) %}
@@ -99,10 +100,10 @@
 <h2 id="without-sdk">Check in without an SDK</h2>
 {%- if let Some(without_sdk) = without_sdk %}
 <p>A job such as a shell script can call this address when it has succeeded.</p>
-<pre class="snippet wrap"><code>{{ without_sdk.address }}</code></pre>
+{% call parts::value(without_sdk.address) %}{% endcall %}
 <p class="help">The <b>status</b> is ok, error or in_progress. You can add an <b>environment</b>, the <b>duration</b> in seconds, and a <b>check_in_id</b>. The address holds the key of this Project’s DSN: whoever has it can send data to this Project, but cannot read any.</p>
 <h3>In a crontab</h3>
-<pre class="snippet wrap"><code>{{ without_sdk.crontab }}</code></pre>
+{% call parts::value(without_sdk.crontab) %}{% endcall %}
 <p class="help">This reports whether the job succeeded or failed. Put your own command in place of /path/to/job
 {%- match monitor.schedule %}
 {%- when Schedule::Crontab(_) %}. cron goes by the time zone of its server, and Warder by {{ monitor.time_zone }}.
@@ -112,7 +113,7 @@
 <summary class="btn" data-variant="secondary">Also report a run that takes too long</summary>
 <div>
 <p>In a script, say when the job starts, too.</p>
-<pre class="snippet wrap"><code>{{ without_sdk.script }}</code></pre>
+{% call parts::value(without_sdk.script) %}{% endcall %}
 <p class="help">If runs can overlap, add the same check_in_id to both calls, and a new one for each run, such as from uuidgen.</p>
 </div>
 </details>

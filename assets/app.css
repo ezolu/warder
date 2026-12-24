@@ -223,8 +223,12 @@
 
 .sheet-foot > .ink-link {
   padding-block: var(--ink-space-3);
+}
+
+/* The licences, at the foot of every frame. */
+:is(.sheet-foot, .plain-foot) > .ink-link {
   color: var(--ink-color-muted-foreground);
-  font-weight: 400;
+  font: 400 13px/20px var(--ink-font-body);
 }
 
 .banners:has(> .ink-banner) {
@@ -285,6 +289,8 @@
   border-block-end: 3px solid var(--ink-color-primary);
 }
 
+/* Where they scroll, Firefox gives the focus to the row, too. */
+.tabs:focus-visible,
 .tabs > a:focus-visible {
   outline: var(--ink-border-focus) solid var(--ink-color-ring);
   outline-offset: calc(-1 * var(--ink-border-focus));
@@ -601,10 +607,8 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   align-items: center;
   justify-content: center;
   gap: var(--ink-space-3) var(--ink-space-6);
-  color: var(--ink-color-muted-foreground);
 }
 .split-sheet > .plain-foot { padding: var(--ink-space-6) var(--ink-space-4); }
-.plain-foot > .ink-link { color: inherit; font: 400 13px/20px var(--ink-font-body); }
 
 /* A form on one line: a field and its button, which is level with the field, below the height of its label. */
 .form-row {

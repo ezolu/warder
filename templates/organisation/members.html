@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {#- `invites` only hides what the Role cannot do or see. The routes refuse it, and the Invitations are not even read. -#}
 <header class="page-header">
 <div>
@@ -33,7 +34,7 @@
 {%- if let Some((email, link)) = new_link %}
 <div class="banner stack" data-variant="success" role="status">
 <p><b>Invitation created for {{ email }}.</b> Send them this link privately: whoever has it can join. It works once, for 7 days, and is not shown again.</p>
-<pre class="snippet wrap"><code>{{ link }}</code></pre>
+{% call parts::value(link) %}{% endcall %}
 </div>
 {%- endif %}
 {%- if let Some(news) = self.news() %}

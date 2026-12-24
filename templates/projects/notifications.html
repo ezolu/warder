@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {#- Nothing here may come from a Channel's connection, but a secret that was just made. While the Project is archived,
     nothing is offered: the routes refuse it. -#}
 <header class="page-header"><h1 class="ink-heading">{{ project.name }} Notifications</h1></header>
@@ -6,7 +7,7 @@
 {%- when News::Secret with (secret, is_renewed) %}
 <div class="banner stack" data-variant="success" role="status">
 <p><b>{% if *is_renewed %}The Channel has a new signing secret.{% else %}The Channel was added.{% endif %}</b> Give this signing secret to the receiver, which checks with it that requests come from Warder. It is not shown again.</p>
-<pre class="snippet wrap"><code>{{ secret.reveal() }}</code></pre>
+{% call parts::value(secret.reveal()) %}{% endcall %}
 </div>
 {%- when News::Done with (Done::Added) %}
 <p class="banner" data-variant="success" role="status"><b>The Channel was added.</b> Send a test to see that it works.</p>

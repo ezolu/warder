@@ -433,7 +433,7 @@ pub const STYLESHEET: &str = ".plan { font-weight: 600; }\n";
 
 /// Its icons.
 pub const ICONS: &str = r#"<svg xmlns="http://www.w3.org/2000/svg">
-<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l4-2 4 2 4-2 4 2V2"/></symbol>
+<symbol id="receipt" viewBox="0 0 24 24"><path d="M4 2v20l4-2 4 2 4-2 4 2V2z"/></symbol>
 </svg>
 "#;
 
@@ -1127,7 +1127,7 @@ struct Heading<'a> {
 #[template(
     ext = "html",
     source = r#"<div class="ink-stack" data-gap="6">
-<h1 class="ink-heading">{{ request.own_icon("receipt") }}Billing</h1>
+<h1 class="ink-heading">{{ request.own_icon("receipt") }} Billing</h1>
 {{ request.tabs() }}
 {%- if let Some(chosen) = chosen %}
 <div class="ink-alert" role="status" data-status="success">{{ request.icon("circle-check") }}<div class="ink-alert-body"><div class="ink-alert-text">You chose the {{ chosen }} plan.</div></div></div>
