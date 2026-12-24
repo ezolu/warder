@@ -50,7 +50,8 @@
 }
 
 /* An edit or a confirmation that opens in its place: <details class="inline">, whose <summary> has the classes of a
-   button. One element follows it, such as a form, and is the box that opens. */
+   button. One element follows it, such as a form, and is the box that opens. Its fields are as wide as those of the
+   core's <form class="fields ink-stack" data-align="start">. */
 .inline { min-width: 0; }
 .inline > summary { width: fit-content; max-width: 100%; }
 .inline > :not(summary) {
@@ -66,7 +67,7 @@
   color: var(--ink-color-card-foreground);
 }
 .inline > :not(summary) > * { margin-block: 0; }
-.inline > :not(summary) > .ink-field { width: min(100%, 360px); }
+.inline > :not(summary) > .ink-field, .fields > .ink-field { width: min(100%, 360px); }
 .inline > :not(summary) > .ink-button { justify-self: start; }
 /* In a row of buttons, or beside the page's heading, what is open takes a line of its own. */
 .ink-stack[data-direction="row"] > .inline[open], .page-header > .inline[open] { flex-basis: 100%; }
@@ -449,26 +450,24 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .copied code { user-select: all; -webkit-user-select: all; }
 .copied[data-wraps] > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* An alert whose title says it all. */
+/* A message can hold a long name, or have a title that says it all. */
+.ink-alert-body, .ink-banner-body { grid-template-columns: minmax(0, 1fr); }
 .ink-alert-text:empty { display: none; }
-
-/* Several fields below each other, then their button: <form class="fields ink-stack" data-align="start">. */
-.fields > .ink-field { width: min(100%, 360px); }
 
 /* Records with what can be done with each: <ul class="ink-list records" role="list">. An item holds an
    ink-list-item-body and then a row of buttons, which goes below that where there is no room beside it, where a message
    has the whole line, or once one of them has opened something. */
-.records > .ink-list-item { flex-wrap: wrap; min-height: 0; padding-block: var(--ink-space-3); }
-.records > .ink-list-item:first-child { padding-block-start: 0; }
-.records > .ink-list-item:last-child { padding-block-end: 0; }
+.records > li { flex-wrap: wrap; min-height: 0; padding-block: var(--ink-space-3); }
+.records > li:first-child { padding-block-start: 0; }
+.records > li:last-child { padding-block-end: 0; }
 /* A line divides the last one from what adds another. */
-.records:not(:last-child) > .ink-list-item:last-child {
+.records:not(:last-child) > li:last-child {
   padding-block-end: var(--ink-space-3);
   border-block-end: var(--line);
 }
-.records > .ink-list-item > .ink-list-item-body { flex: 1 1 280px; gap: var(--ink-space-1); }
-.records > .ink-list-item > :is(.ink-list-item-body:has(> .ink-alert), .buttons:has(> .inline[open])) { flex-basis: 100%; }
-.records > .ink-list-item > .ink-text { min-width: 0; overflow-wrap: anywhere; }
+.records > li > .ink-list-item-body { flex: 1 1 280px; gap: var(--ink-space-1); }
+.records > li > :is(.ink-list-item-body:has(> .ink-alert), .buttons:has(> .inline[open])) { flex-basis: 100%; }
+.records > li > .ink-text { min-width: 0; overflow-wrap: anywhere; }
 .records .ink-list-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ink-space-1) var(--ink-space-2); }
 .records .ink-list-item-title b { font-weight: inherit; }
 .records .ink-list-item-title > code { font: 500 13px/20px var(--ink-font-code); }
@@ -477,8 +476,8 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* What an action does, in the box that asks to confirm it: <ul class="points ink-stack" data-gap="1">. */
 .points { padding-inline-start: var(--ink-space-5); list-style: disc; }
 
-/* Also with more than one line. */
-.ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; }
+/* Also with more than one line, or a long name. */
+.ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; overflow-wrap: anywhere; }
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 
