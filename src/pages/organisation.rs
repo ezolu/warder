@@ -1,4 +1,4 @@
-//! The area of the Organisation: one link in the side rail, and a tab for each of its pages. Where there are many
+//! The area of the Organisation: one link in the navigation, and a tab for each of its pages. Where there are many
 //! Organisations, the Operator's pages are in an area of their own, with tabs of their own (ADR 0019).
 
 use askama::{Template, filters::HtmlSafe};

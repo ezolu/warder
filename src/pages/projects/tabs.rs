@@ -1,4 +1,4 @@
-//! The tabs of a Project's settings, which have one link in the side rail.
+//! The tabs of a Project's settings, which have one link in the navigation.
 
 use askama::{Template, filters::HtmlSafe};
 

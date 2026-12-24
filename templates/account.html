@@ -1,7 +1,7 @@
 <header class="page-header">
 <div>
-<h1>Account</h1>
-<p class="muted">{% if let Some(place) = self.place() %}Your sign-in, and your place in {{ place.member.organisation.name }}.{% else %}Your sign-in, for every Organisation.{% endif %}</p>
+<h1 class="ink-heading">Account</h1>
+<p class="ink-text" data-tone="muted">{% if let Some(place) = self.place() %}Your sign-in, and your place in {{ place.member.organisation.name }}.{% else %}Your sign-in, for every Organisation.{% endif %}</p>
 </div>
 </header>
 {%- if news.changed == "name" %}

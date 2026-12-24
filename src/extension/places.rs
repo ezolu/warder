@@ -1,5 +1,5 @@
-//! What an Extension puts into five places of the core's own pages (ADR 0019): a menu at the top of the side rail, a
-//! banner, tabs, links, and the text on the page of a Closed Organisation (ADR 0018). It answers with data, never HTML:
+//! What an Extension puts into five places of the core's own pages (ADR 0019): a menu at the top of the
+//! navigation, a banner, tabs, links, and the text on the page of a Closed Organisation (ADR 0018). It answers with data, never HTML:
 //! the core draws it, escapes its text and builds its links.
 
 use std::{future::Future, pin::Pin, time::Duration};
@@ -37,7 +37,7 @@ pub struct Organisation {
 /// What goes into the places. By default, nothing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Places {
-    /// A menu at the top of the side rail. Its label takes the place of Warder's name beside the logo.
+    /// A menu at the top of the navigation. Its label takes the place of Warder's name beside the logo.
     pub menu: Option<Menu>,
     /// A banner above the content of every page.
     pub banner: Option<Banner>,
@@ -81,19 +81,29 @@ pub struct Banner {
 /// How a banner looks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
-    Info,
+    Information,
     Success,
     Warning,
-    Destructive,
+    Error,
 }
 
 impl Tone {
     pub(crate) fn name(self) -> &'static str {
         match self {
-            Self::Info => "info",
+            Self::Information => "information",
             Self::Success => "success",
             Self::Warning => "warning",
-            Self::Destructive => "destructive",
+            Self::Error => "error",
+        }
+    }
+
+    /// The icon of a banner of this tone, in the core's file.
+    pub(crate) fn icon(self) -> &'static str {
+        match self {
+            Self::Information => "info",
+            Self::Success => "circle-check",
+            Self::Warning => "triangle-alert",
+            Self::Error => "circle-x",
         }
     }
 }

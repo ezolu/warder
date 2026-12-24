@@ -26,7 +26,7 @@ fn role_of(page: &Page, email: &str) -> String {
     row_of(page, email).marks().remove(0)
 }
 
-/// The Role that the side rail shows to whoever uses `browser`.
+/// The Role that the navigation shows to whoever uses `browser`.
 async fn own_role(browser: &mut Browser) -> String {
     let dashboard = browser.open("/").await;
     let role = dashboard.role();

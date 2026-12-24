@@ -13,8 +13,8 @@
 {%- endmacro -%}
 <header class="page-header">
 <div>
-<h1>Dashboard</h1>
-<p class="muted">{{ member.organisation.name }} · From {{ self::date(period.start) }} until now</p>
+<h1 class="ink-heading">Dashboard</h1>
+<p class="ink-text" data-tone="muted">{{ member.organisation.name }} · From {{ self::date(period.start) }} until now</p>
 </div>
 <nav class="segmented" aria-label="The last">
 {%- for (shown, link, is_this) in self.ranges() %}
@@ -22,9 +22,6 @@
 {%- endfor %}
 </nav>
 </header>
-{%- if let Some(warning) = warning %}
-{{ warning }}
-{%- endif %}
 <div class="figures">
 {%- for (name, count, shown, had) in all.each() %}
 <a data-figure="{{ name }}" href="{{ self.list(None, *had) }}"><span>{{ shown }}</span> <b>{{ self::number(*count) }}</b></a>

@@ -1,5 +1,5 @@
-//! The two frames around a page's own middle: the signed-in one with the side rail, and the split
-//! one of the page to sign in. Both work without JavaScript.
+//! The frames around a page's own middle: the signed-in one with the navigation, the split one of the page to sign in,
+//! and the plain card. All work without JavaScript.
 
 use std::{convert::Infallible, fmt};
 
@@ -18,7 +18,7 @@ use super::{
     failure::Failure,
     members::PAGE as MEMBERS,
     projects::OpenProject,
-    self_health::PAGE as SELF_HEALTH,
+    self_health::{PAGE as SELF_HEALTH, Warning},
     theme::Theme,
     visit::{Area, Visit},
 };
@@ -27,7 +27,7 @@ use crate::{
     people::{Member, Role, User},
 };
 
-/// The link in the side rail that the page belongs to.
+/// The link in the navigation that the page belongs to.
 #[derive(Clone, Copy)]
 pub enum Section<'a> {
     Dashboard,
@@ -45,7 +45,7 @@ pub enum Section<'a> {
 }
 
 impl<'a> Section<'a> {
-    /// The Project that the page belongs to. The rail shows its links and the switcher.
+    /// The Project that the page belongs to. The navigation shows its links and the switcher.
     fn project(self) -> Option<&'a OpenProject> {
         match self {
             Self::Dashboard | Self::Projects | Self::Issues | Self::Logs | Self::Organisation => {
@@ -81,9 +81,129 @@ struct SignedIn<'a> {
     middle: &'a str,
     /// The Extension's, on its own pages.
     stylesheet: Option<&'a Link>,
+    /// For an Operator on the Dashboard, when self-health needs attention.
+    warning: Option<Warning>,
 }
 
+/// A link in the navigation.
+struct SectionLink {
+    icon: &'static str,
+    name: &'static str,
+    link: Link,
+    /// Whether the page belongs to it.
+    is_here: bool,
+}
+
+/// What the template uses. The navigation of a computer and that of a phone show the same links in different places.
 impl<'a> SignedIn<'a> {
+    fn new(
+        visit: &'a Visit,
+        user: &'a User,
+        member: Option<&'a Member>,
+        section: Option<Section<'a>>,
+        title: &'a str,
+        middle: &'a str,
+    ) -> Self {
+        Self {
+            visit,
+            user,
+            member,
+            section,
+            title,
+            middle,
+            stylesheet: None,
+            warning: None,
+        }
+    }
+
+    fn to(
+        &self,
+        member: &Member,
+        (icon, name, address): (&'static str, &'static str, &str),
+        is_here: bool,
+    ) -> SectionLink {
+        SectionLink {
+            icon,
+            name,
+            link: (self.visit.links).in_organisation(&member.organisation, address),
+            is_here,
+        }
+    }
+
+    fn dashboard(&self, member: &Member) -> SectionLink {
+        let is_here = matches!(self.section, Some(Section::Dashboard));
+        self.to(member, ("layout-dashboard", "Dashboard", "/"), is_here)
+    }
+
+    /// Those of the open Project. The dock has all but the last, its settings.
+    fn of_project(&self, member: &Member, open: &OpenProject) -> [SectionLink; 4] {
+        let to = |icon, name, page: &str, is_here| {
+            self.to(member, (icon, name, &open.project.address(page)), is_here)
+        };
+        let here = self.section;
+        [
+            to(
+                "triangle-alert",
+                "Issues",
+                "issues",
+                matches!(here, Some(Section::ProjectIssues(_))),
+            ),
+            to(
+                "scroll-text",
+                "Logs",
+                "logs",
+                matches!(here, Some(Section::ProjectLogs(_))),
+            ),
+            to(
+                "clock",
+                "Cron Monitors",
+                "cron-monitors",
+                matches!(here, Some(Section::ProjectCronMonitors(_))),
+            ),
+            to(
+                "settings",
+                "Settings",
+                "settings",
+                matches!(here, Some(Section::ProjectSettings(_))),
+            ),
+        ]
+    }
+
+    /// Those of every Project together.
+    fn of_all(&self, member: &Member) -> [SectionLink; 3] {
+        let here = self.section;
+        [
+            self.to(
+                member,
+                ("folder", "All Projects", "/projects"),
+                matches!(here, Some(Section::Projects)),
+            ),
+            self.to(
+                member,
+                ("triangle-alert", "All Issues", "/issues"),
+                matches!(here, Some(Section::Issues)),
+            ),
+            self.to(
+                member,
+                ("scroll-text", "All Logs", "/logs"),
+                matches!(here, Some(Section::Logs)),
+            ),
+        ]
+    }
+
+    fn organisation(&self, member: &Member) -> SectionLink {
+        let is_here = matches!(self.section, Some(Section::Organisation));
+        self.to(member, ("users", "Organisation", MEMBERS), is_here)
+    }
+
+    /// Whether the page belongs to a section that is not in the dock.
+    fn is_behind_more(&self) -> bool {
+        matches!(
+            self.section,
+            Some(Section::ProjectSettings(_) | Section::Organisation)
+        )
+    }
+
     fn open(&self) -> Option<&'a OpenProject> {
         self.section.and_then(Section::project)
     }
@@ -125,7 +245,7 @@ struct FailureText<'a> {
     heading: Option<(&'a str, &'a str)>,
 }
 
-/// A page for a Member, with the side rail. `middle` brings its own heading.
+/// A page for a Member, with the navigation. `middle` brings its own heading.
 pub fn signed_in(
     visit: &Visit,
     member: &Member,
@@ -145,19 +265,31 @@ pub fn signed_in_around(
     middle: &str,
     stylesheet: Option<&Link>,
 ) -> Result<Response, Failure> {
+    let shown = shown(visit, member);
     let page = SignedIn {
-        visit,
-        user: &member.user,
-        member: shown(visit, member),
-        section,
-        title,
-        middle,
         stylesheet,
+        ..SignedIn::new(visit, &member.user, shown, section, title, middle)
     };
     finish(visit, &page)
 }
 
-/// The same for a User outside any Organisation, where there are many: the side rail has only its top and the account
+/// The Dashboard, with the `warning` that self-health needs attention among its banners.
+pub fn dashboard(
+    visit: &Visit,
+    member: &Member,
+    warning: Option<Warning>,
+    middle: &impl Template,
+) -> Result<Response, Failure> {
+    let (shown, section) = (shown(visit, member), Some(Section::Dashboard));
+    let middle = &middle.render()?;
+    let page = SignedIn {
+        warning,
+        ..SignedIn::new(visit, &member.user, shown, section, "Dashboard", middle)
+    };
+    finish(visit, &page)
+}
+
+/// The same for a User outside any Organisation, where there are many: the navigation has only its top and the account
 /// menu.
 pub fn outside_around(
     visit: &Visit,
@@ -167,13 +299,8 @@ pub fn outside_around(
     stylesheet: Option<&Link>,
 ) -> Result<Response, Failure> {
     let page = SignedIn {
-        visit,
-        user,
-        member: None,
-        section: None,
-        title,
-        middle,
         stylesheet,
+        ..SignedIn::new(visit, user, None, None, title, middle)
     };
     finish(visit, &page)
 }
@@ -186,15 +313,9 @@ pub fn of_user(
     title: &str,
     middle: &impl Template,
 ) -> Result<Response, Failure> {
-    let page = SignedIn {
-        visit,
-        user,
-        member: visit.member().filter(|_| visit.area != Area::Outside),
-        section: None,
-        title,
-        middle: &middle.render()?,
-        stylesheet: None,
-    };
+    let member = visit.member().filter(|_| visit.area != Area::Outside);
+    let middle = &middle.render()?;
+    let page = SignedIn::new(visit, user, member, None, title, middle);
     finish(visit, &page)
 }
 
@@ -222,18 +343,11 @@ pub fn signed_in_with_last(
     last: impl Future<Output = String> + Send + 'static,
 ) -> Result<Response, Failure> {
     let middle = &middle.render()?;
-    let page = SignedIn {
-        visit,
-        user: &member.user,
-        member: shown(visit, member),
-        section,
-        title,
-        middle,
-        stylesheet: None,
-    };
+    let shown = shown(visit, member);
+    let page = SignedIn::new(visit, &member.user, shown, section, title, middle);
     let mut start = page.render()?;
-    // Nothing after it comes from a person or an SDK, and it is escaped in what does.
-    let end = start.rfind("</main>").expect("the frame has it");
+    // The end of what holds the middle. Nothing after it comes from a person or an SDK without being escaped.
+    let end = start.rfind("</div>\n</main>").expect("the frame has it");
     let end = start.split_off(end);
     let last = async move { last.await + &end };
     let parts = stream::iter([start]).chain(stream::once(last));
@@ -290,7 +404,7 @@ pub fn card(visit: &Visit, title: &str, middle: &impl Template) -> Result<Respon
 pub fn failure(visit: &Visit, failure: Failure) -> Response {
     let title = failure.title();
     let explanation = failure.explanation(visit.links.base().origin());
-    // Whoever still has to set up 2FA can open nothing in the rail.
+    // Whoever still has to set up 2FA can open nothing in the navigation.
     let member = visit.member().filter(|member| !member.must_set_up_2fa());
     let drawn = match member {
         Some(member) => {

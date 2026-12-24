@@ -1,0 +1,64 @@
+{#- The parts of the navigation. The frame shows most of them twice, for a computer and for a phone, so nothing here may
+    have an id. Link only to pages that exist and that the Member's Role may open. -#}
+
+{#- Links to `sections`, each with the class of where they are. -#}
+{%- macro links(sections, class) -%}
+{%- for it in sections %}
+<li><a class="{{ class }}" href="{{ it.link }}"{% if it.is_here %} aria-current="page"{% endif %}>{{ visit.icon(it.icon) }}{{ it.name }}</a></li>
+{%- endfor %}
+{%- endmacro -%}
+
+{#- Warder's logo and name. An Extension's menu takes the place of the name, and the logo stays (ADR 0019). -#}
+{%- macro top() -%}
+{%- if let Some(menu) = visit.places().menu.as_ref() %}
+<div class="logo-and-menu">
+<a class="ink-app-name" href="{{ visit.links.of_installation("/") }}"><span class="ink-app-name-logo" role="img" aria-label="Warder"></span></a>
+<details class="menu">
+<summary><span class="truncate">{{ menu.label }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
+<div class="menu-panel">
+{%- for item in menu.items %}
+{%- include "partials/place_item.html" %}
+{%- endfor %}
+</div>
+</details>
+</div>
+{%- else %}
+{% include "partials/brand.html" %}
+{%- endif %}
+{%- endmacro -%}
+
+{#- The open Project, which opens the others, each on the same kind of page. -#}
+{%- macro switcher(member, open, class) -%}
+<details class="{{ class }}">
+<summary aria-label="Project: {{ open.project.name }}. Switch Project"><span class="truncate">{{ open.project.name }}</span>{{ visit.icon("chevrons-up-down") }}</summary>
+<div class="menu-panel">
+{%- for project in open.all %}
+<a class="ink-menu-item" href="{{ visit.links.in_organisation(member.organisation, &project.address(self.same_page())) }}"{% if project.id == open.project.id %} aria-current="true"{% endif %}><span class="truncate">{{ project.name }}</span></a>
+{%- endfor %}
+</div>
+</details>
+{%- endmacro -%}
+
+{#- The User's own menu. In the bar of a phone only its icon is seen, and behind "More" the theme is beside it. -#}
+{%- macro account(class, name_class, has_theme) -%}
+<details class="{{ class }}">
+<summary>{{ visit.icon("user") }}<span class="{{ name_class }}">{{ user.name }}</span>{% if name_class == "truncate" %}{{ visit.icon("chevrons-up-down") }}{% endif %}</summary>
+<div class="menu-panel">
+<p class="menu-label"><span class="truncate">{{ user.email }}</span>{% if let Some(member) = self.member %}<span>{{ member.role.name() }}</span>{% endif %}</p>
+{%- if has_theme %}
+{% include "partials/theme.html" %}
+{%- endif %}
+<a class="ink-menu-item" href="{{ visit.links.of_installation(ACCOUNT) }}">{{ visit.icon("user") }}Account</a>
+{%- if visit.area != Area::One && visit.is_operator %}
+<a class="ink-menu-item" href="{{ visit.links.of_installation(SELF_HEALTH) }}">{{ visit.icon("settings") }}Operator area</a>
+{%- endif %}
+{%- for item in visit.places().account_links %}
+{%- include "partials/place_item.html" %}
+{%- endfor %}
+<form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
+{{ visit.form_token() }}
+<button class="ink-menu-item">{{ visit.icon("log-out") }}Sign out</button>
+</form>
+</div>
+</details>
+{%- endmacro -%}

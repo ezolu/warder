@@ -10,11 +10,11 @@
 <p><a href="{{ self.to(PAGE) }}">Back to Cron Monitors</a></p>
 <header class="page-header">
 <div>
-<h1>{{ monitor.name }}</h1>
-<p class="muted">{{ monitor.when() }}</p>
+<h1 class="ink-heading">{{ monitor.name }}</h1>
+<p class="ink-text" data-tone="muted">{{ monitor.when() }}</p>
 {%- if let Some((environment, _)) = open %}
 {%- if let Some(next) = environment.next_at %}
-<p class="muted">Next run expected {{ self::date(next) }}</p>
+<p class="ink-text" data-tone="muted">Next run expected {{ self::date(next) }}</p>
 {%- endif %}
 {%- endif %}
 </div>

@@ -1,8 +1,8 @@
 {%- import "cron_monitors/marks.html" as marks -%}
 <header class="page-header">
 <div>
-<h1>Cron Monitors</h1>
-<p class="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
+<h1 class="ink-heading">Cron Monitors</h1>
+<p class="ink-text" data-tone="muted">Scheduled jobs that {{ project.name }} expects to hear from.</p>
 </div>
 {%- if member.manages_cron_monitors(project) %}
 <a class="btn" href="{{ self.to(NEW) }}">{{ visit.icon("plus") }}New Cron Monitor</a>

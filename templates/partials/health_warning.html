@@ -1,1 +1,2 @@
-<p class="banner" data-variant="warning" role="status"><b>Self-health needs attention.</b>{% for one in attention %} {{ one.words() }}{% endfor %} <a href="{{ link }}">Open Self-health</a></p>
+<div class="ink-banner" data-status="warning" role="status">{{ icon }}
+<div class="ink-banner-body"><p class="ink-banner-text"><b>Self-health needs attention.</b>{% for one in attention %} {{ one.words() }}{% endfor %} <a class="ink-link" data-standalone href="{{ link }}">Open Self-health</a></p></div></div>

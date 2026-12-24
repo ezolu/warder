@@ -38,6 +38,401 @@
 
 /* ==== The signed-in frame, banners, tabs, menus, the theme switch ==== */
 
+/* Only for a screen reader. */
+.unseen {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* One line, cut off where its place ends. */
+.truncate {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The theme: InkFrame's own switch is made of radios, which would need a script. */
+.theme {
+  box-sizing: border-box;
+  display: flex;
+  gap: var(--ink-space-0-5);
+  padding: var(--ink-space-0-5);
+  border: var(--ink-border-fine) solid var(--ink-color-input);
+  border-radius: var(--ink-radius-input);
+}
+
+.theme > button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ink-size-touch);
+  min-height: var(--ink-size-default);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
+  background: transparent;
+  color: var(--ink-color-muted-foreground);
+  cursor: pointer;
+}
+
+.theme > button[aria-pressed="true"] {
+  background: var(--ink-color-foreground);
+  color: var(--ink-color-background);
+}
+
+.theme > button:focus-visible {
+  outline: var(--ink-border-focus) solid var(--ink-color-ring);
+  outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine));
+}
+
+@media (max-width: 767.98px), (pointer: coarse) {
+  .theme > button {
+    min-height: var(--ink-size-touch);
+  }
+}
+
+@media (forced-colors: active) {
+  .theme > button[aria-pressed="true"] {
+    background: SelectedItem;
+    color: SelectedItemText;
+    forced-color-adjust: none;
+  }
+}
+
+/* The sheet: banners from edge to edge at its top, then the page, with the same space between its parts. */
+.sheet-main {
+  outline: none;
+}
+
+.sheet-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ink-space-6);
+  font: 400 14px/20px var(--ink-font-body);
+}
+
+.sheet-foot {
+  margin-block-start: var(--ink-space-6);
+  text-align: center;
+}
+
+.sheet-foot > .ink-link {
+  padding-block: var(--ink-space-3);
+  color: var(--ink-color-muted-foreground);
+  font-weight: 400;
+}
+
+.banners:has(> .ink-banner) {
+  margin-block: calc(-1 * var(--ink-space-6)) var(--ink-space-6);
+}
+
+/* What the page is called, and what it offers at the end of the line. */
+.page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ink-space-3) var(--ink-space-6);
+  min-width: 0;
+}
+
+.page-header > div:first-child {
+  display: grid;
+  gap: var(--ink-space-1);
+  min-width: 0;
+}
+
+/* Links between pages in the look of InkFrame's tabs, which are for the parts of one page. */
+.tabs {
+  display: flex;
+  gap: var(--ink-space-1);
+  min-width: 0;
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+}
+
+.tabs > a {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ink-size-touch);
+  min-height: var(--ink-size-touch);
+  padding: var(--ink-space-2) var(--ink-space-3);
+  border-radius: var(--ink-space-2);
+  color: var(--ink-color-muted-foreground);
+  font: 600 14px/20px var(--ink-font-body);
+  text-decoration: none;
+}
+
+.tabs > a[aria-current] {
+  color: var(--ink-color-foreground);
+}
+
+.tabs > a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto var(--ink-space-3) 0;
+  border-block-end: 3px solid var(--ink-color-primary);
+}
+
+.tabs > a:focus-visible {
+  outline: var(--ink-border-focus) solid var(--ink-color-ring);
+  outline-offset: calc(-1 * var(--ink-border-focus));
+}
+
+/* A menu that opens without a script. What it opens has InkFrame's menu items. */
+.menu {
+  position: relative;
+  min-width: 0;
+}
+
+.menu > summary {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--ink-space-3);
+  min-width: var(--ink-size-touch);
+  min-height: var(--ink-size-touch);
+  padding: var(--ink-space-2) var(--ink-space-3);
+  border-radius: var(--ink-radius-input);
+  font: 600 14px/20px var(--ink-font-body);
+  list-style: none;
+  cursor: pointer;
+}
+
+.menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.menu > summary > .truncate + .ink-icon {
+  margin-inline-start: auto;
+}
+
+.menu > summary:focus-visible {
+  outline: var(--ink-border-focus) solid var(--ink-color-ring);
+  outline-offset: calc(-1 * var(--ink-border-focus));
+}
+
+.menu-panel {
+  --ink-color-ring: var(--ink-page-ring);
+
+  position: absolute;
+  z-index: 5;
+  inset-block-start: calc(100% + var(--ink-space-1));
+  inset-inline: 0;
+  box-sizing: border-box;
+  max-height: 60vh;
+  padding: var(--ink-space-1);
+  overflow-y: auto;
+  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border-radius: var(--ink-radius-card);
+  background: var(--ink-color-popover);
+  box-shadow: var(--ink-shadow-overlay);
+  color: var(--ink-color-popover-foreground);
+  font: 500 14px/20px var(--ink-font-body);
+  overflow-wrap: anywhere;
+}
+
+.menu.up > .menu-panel {
+  inset-block: auto calc(100% + var(--ink-space-1));
+}
+
+.menu.end > .menu-panel {
+  inset-inline: auto 0;
+  width: max-content;
+  min-width: 200px;
+  max-width: 280px;
+}
+
+.menu-panel > .ink-menu-item[aria-current] {
+  background: var(--ink-color-accent);
+  color: var(--ink-color-accent-foreground);
+  font-weight: 700;
+}
+
+.menu-panel .theme {
+  margin: var(--ink-space-1) var(--ink-space-2) var(--ink-space-2);
+}
+
+.menu-label {
+  display: grid;
+  margin: 0;
+  padding: var(--ink-space-2) var(--ink-space-3);
+  color: var(--ink-color-muted-foreground);
+  font: 400 13px/18px var(--ink-font-body);
+}
+
+/* The navigation, on ink. */
+.ink-app-frame > .ink-sidebar {
+  gap: var(--ink-space-4);
+}
+
+.ink-sidebar > :is(.menu, .logo-and-menu, form) {
+  margin-inline: 0;
+}
+
+:is(.ink-sidebar, .ink-top-bar) .menu > summary {
+  color: var(--ink-color-sidebar-accent-foreground);
+}
+
+@media (hover: hover) {
+  .tabs > a:hover {
+    color: var(--ink-color-foreground);
+  }
+
+  :is(.ink-sidebar, .ink-top-bar) .menu > summary:hover {
+    background: var(--ink-color-sidebar-accent);
+  }
+}
+
+.logo-and-menu {
+  display: flex;
+  align-items: center;
+  gap: var(--ink-space-1);
+  min-width: 0;
+}
+
+.logo-and-menu > .menu {
+  flex: 1;
+}
+
+.logo-and-menu > .menu > summary {
+  padding-inline: var(--ink-space-2);
+}
+
+.ink-sidebar > .logo-and-menu {
+  padding-inline-start: var(--ink-space-3);
+}
+
+.logo-and-menu > .ink-app-name {
+  flex: none;
+}
+
+/* In the bar of a phone, a long name of a Project gives way, and Warder's stays whole. */
+.ink-top-bar > .ink-app-name {
+  flex: none;
+}
+
+.ink-top-bar .menu > summary {
+  gap: var(--ink-space-1-5);
+  padding-inline: var(--ink-space-2);
+}
+
+.ink-top-bar .logo-and-menu .menu-panel {
+  inset-inline-end: auto;
+  width: 240px;
+}
+
+.sections > ul + ul {
+  margin-block-start: var(--ink-space-4);
+}
+
+.sections-label {
+  margin: var(--ink-space-4) var(--ink-space-3) var(--ink-space-1);
+  font: 600 12px/16px var(--ink-font-body);
+}
+
+/* The open Project, with its switcher as the heading. */
+.open-project {
+  margin-block: var(--ink-space-3);
+  padding-block: var(--ink-space-1);
+  border-block: var(--ink-border-fine) solid color-mix(in oklab, var(--ink-color-sidebar-foreground) 22%, transparent);
+}
+
+.open-project > ul {
+  display: grid;
+  gap: var(--ink-space-0-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.open-project > .menu > summary {
+  font-weight: 700;
+}
+
+/* Five sections on the smallest phone: each name gets all the room there is, and no word is cut in two. */
+.sections-dock .ink-dock-item {
+  padding-inline: 0;
+  overflow-wrap: normal;
+}
+
+/* What "More" opens on a phone: the browser's own popover, from below. */
+.more-sections {
+  inset: auto 0 0;
+  width: 100%;
+  max-height: 85vh;
+  max-height: 85dvh;
+  padding: var(--ink-space-4) var(--ink-space-3) max(var(--ink-space-5), env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
+}
+
+.more-sections:not(:popover-open) {
+  display: none;
+}
+
+.more-sections::backdrop {
+  background: var(--ink-color-scrim);
+}
+
+.more-sections > .ink-button {
+  align-self: flex-end;
+  margin: 0;
+}
+
+.more-sections .theme {
+  border-color: var(--ink-color-sidebar-foreground);
+}
+
+.more-sections > form button {
+  color: var(--ink-color-sidebar-foreground);
+}
+
+.more-sections > form button[aria-pressed="true"] {
+  background: var(--ink-color-sidebar-foreground);
+  color: var(--ink-color-sidebar);
+}
+
+/* In its place, as there is no room above it. */
+.more-sections > .menu > .menu-panel {
+  position: static;
+  max-height: none;
+  margin-block-start: var(--ink-space-1);
+}
+
+@media (min-width: 768px) {
+  .more-sections:popover-open {
+    display: none;
+  }
+
+  .banners:has(> .ink-banner) {
+    margin-block: calc(-1 * var(--ink-space-8)) var(--ink-space-8);
+  }
+
+  .banners > .ink-banner {
+    padding-inline: var(--ink-space-8);
+  }
+
+  .banners > .ink-banner:first-child {
+    border-start-start-radius: var(--ink-radius-sheet);
+    border-start-end-radius: var(--ink-radius-sheet);
+  }
+}
+
 /* ==== Signing in, the plain card, form controls ==== */
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
