@@ -32,7 +32,7 @@
 </div>
 <button class="ink-button">Search</button>
 </form>
-<div class="helps">
+<div class="helps ink-stack" data-direction="row" data-align="start">
 <details class="fold">
 <summary>{{ visit.icon("chevron-right") }}How to search</summary>
 <dl class="facts">
@@ -58,7 +58,7 @@
 </details>
 {%- endif %}
 </div>
-<div class="stack-header">
+<div class="part-header">
 {% call parts::segments("State") %}
 {%- for (shown, link, is_this) in self.states() %}
 <a href="{{ link }}"{% if is_this %} aria-current="true"{% endif %}>{{ shown }}</a>
@@ -77,9 +77,9 @@
 {#- On a small screen, a preview is there instead of the list. -#}
 <div class="issue-results" data-address="{{ self.to(&asked.address(page)) }}">
 <p class="unseen" role="status" data-said></p>
-<div class="issue-list">
+<div class="issue-list ink-stack" data-gap="3">
 {%- if let Some(selecting) = selecting %}
-<form method="post" action="{{ selecting.to }}" novalidate>
+<form class="ink-stack" data-gap="3" method="post" action="{{ selecting.to }}" novalidate>
 {#- Enter in a field or on a box presses the first button, which must not act on anything. Browsers pass over one that is
     disabled or not drawn. -#}
 <button class="unseen" name="action" value="{{ ASK }}" tabindex="-1" aria-hidden="true">Choose what to do</button>
@@ -105,7 +105,7 @@
 {%- endif %}
 <div class="ink-list-item-body">
 <p class="ink-list-item-title issue-title"><a class="ink-link" id="{{ self::row_of(issue) }}" href="{{ self.choose(issue) }}" data-preview{% if self.is_chosen(issue) %} aria-current="true"{% endif %}><b>{{ issue.title }}</b></a>
-{%- if !issue.labels.is_empty() %} <span class="labels">
+{%- if !issue.labels.is_empty() %} <span class="labels ink-chip-list">
 {%- for label in issue.labels %}<span class="ink-chip">{{ label.name }}</span> {% endfor -%}
 </span>{% endif %}</p>
 <p class="ink-list-item-description"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.status.state().shown() }}{% endif %}{% if issue.awaits_release() %} · Awaits the next Release{% endif %} · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>

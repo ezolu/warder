@@ -130,7 +130,7 @@
 <summary class="ink-button" data-variant="quiet">{{ visit.icon("archive") }}Archive</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("archive")) }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li>It takes no new Events, Logs or Check-ins, and sends no Notifications. Those that wait are dropped.</li>
 <li>It leaves the Dashboard and every list of all Projects. Everyone can still read it, and nobody can change it.</li>
 <li>Its Cron Monitors stop expecting runs, and their open Issues are resolved.</li>
@@ -151,7 +151,7 @@
 <summary class="ink-button" data-variant="quiet">{{ visit.icon("trash") }}Delete</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("delete")) }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li>Its pages close now for everyone, and it takes no new Events, Logs or Check-ins. Its Cron Monitors stop expecting runs, and what waits to be sent to its Channels is dropped.</li>
 <li>Any Owner can restore it as it was, with the same DSN, until <b>{{ self::date(purged_at) }}</b>. Then it is purged for good.</li>
 <li><b>Disk space is freed only by the Purge.</b> Backups keep it longer: each one made before the Purge holds it until the backup expires.</li>

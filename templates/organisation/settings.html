@@ -76,7 +76,7 @@
 {%- if let Some((retention, disk)) = keeping %}
 <section aria-labelledby="retention">
 {% call settings::about("retention", "Retention periods") %}How long this server keeps data before it expires. An Issue keeps its title, counts and status after its Events expire. Only the Operator, who runs the server, can change them.{% endcall %}
-<form class="fields" method="post" action="{{ visit.links.of_installation(RETENTION) }}">
+<form class="fields ink-stack" data-align="start" method="post" action="{{ visit.links.of_installation(RETENTION) }}">
 {{ visit.form_token() }}
 {%- for field in retention %}
 {{ field }}
@@ -86,7 +86,7 @@
 </section>
 <section aria-labelledby="disk">
 {% call settings::about("disk", "Disk") %}The limits that keep the server running when its disk fills up. Nothing is deleted early to make room. Only the Operator can change them.{% endcall %}
-<form class="fields" method="post" action="{{ visit.links.of_installation(DISK) }}">
+<form class="fields ink-stack" data-align="start" method="post" action="{{ visit.links.of_installation(DISK) }}">
 {{ visit.form_token() }}
 {%- for field in disk %}
 {{ field }}

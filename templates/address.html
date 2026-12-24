@@ -1,5 +1,5 @@
 <header class="page-header"><h1 class="ink-heading">Change your address</h1></header>
-<form class="fields" method="post" action="{{ address }}">
+<form class="fields ink-stack" data-align="start" method="post" action="{{ address }}">
 {{ visit.form_token() }}
 <p class="ink-text">Once you confirm, you sign in with <b>{{ change.to }}</b>, and Warder sends your email there. <b>{{ change.from }}</b> then stops working, and gets an email that says so.</p>
 <button class="ink-button">Use this address</button>

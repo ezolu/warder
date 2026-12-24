@@ -1,7 +1,7 @@
 {%- macro rows(group) %}
 <div>
 <h3 class="part-of-event truncate" title="{{ group.title }}">{{ group.title }}</h3>
-<ul role="list">
+<ul class="ink-list" role="list">
 {%- for row in group.rows %}
 {%- if let Some((link, is_added)) = row.add %}
 <li><a href="{{ link }}" title="{{ row.value }}"{% if *is_added %} aria-current="true"{% endif %}><span class="truncate">{{ row.value }}</span> <span>{{ row.logs }}</span></a></li>

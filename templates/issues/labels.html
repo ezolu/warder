@@ -8,7 +8,7 @@
 {%- if adding.is_some() || !labels.is_empty() %}
 <div class="issue-labels ink-stack" data-direction="row" data-gap="3" data-align="start" role="group" aria-label="Labels">
 {%- if !labels.is_empty() %}
-<ul class="labels" role="list">
+<ul class="labels ink-chip-list" role="list">
 {%- for (label, remove) in labels %}
 <li class="ink-chip">{{ label.name }}
 {%- if adding.is_some() -%}

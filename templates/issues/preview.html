@@ -2,7 +2,7 @@
 {%- import "partials/parts.html" as parts -%}
 {#- `assets/preview.js` puts this beside the list, and follows the link that closes it. -#}
 <aside class="preview ink-card" aria-labelledby="preview-title">
-<div class="stack-header">
+<div class="part-header">
 <a class="ink-button" data-variant="quiet" data-size="compact" href="{{ close }}" data-preview>Close preview</a>
 <a class="ink-button" data-size="compact" href="{{ page }}">Open Issue</a>
 </div>
@@ -40,10 +40,10 @@
 {%- if let Some(exception) = carried.stacks.exceptions.first() %}
 <section class="ink-stack" data-gap="2" aria-labelledby="stack">
 <h3 class="ink-heading" data-size="part" id="stack">Stack trace</h3>
-<div class="exception">
+<div class="exception ink-stack" data-gap="2">
 {%- call frames::thrown(exception) %}{% endcall %}
 {%- if !exception.frames.is_empty() %}
-<ol class="frames" role="list">
+<ol class="frames ink-list" role="list">
 {%- for frame in exception.newest_frames() %}
 <li>
 <div class="frame">{% call frames::head(frame) %}{% endcall %}</div>
