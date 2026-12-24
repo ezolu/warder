@@ -1,11 +1,24 @@
-{#- What the page of an Issue and the preview both show of a frame. -#}
+{#- An exception and its frames, on the page of an Issue and in its preview. The list of frames is an
+    ol with the class frames, and each is a li with what `head` draws in an element with the class frame: a div, or the
+    summary of a details if there is more to it. `source` comes after that. They take whatever width there is. -#}
+
+{#- What was thrown, and what it said. -#}
+{%- macro thrown(exception) %}
+{%- if let Some(kind) = exception.kind %}
+<h4 class="part-of-event">{{ kind }}{% if exception.is_unhandled %} <span class="ink-badge" data-status="error">Unhandled</span>{% endif %}</h4>
+{%- endif %}
+{%- if let Some(value) = exception.value %}
+<p class="value">{{ value }}</p>
+{%- endif %}
+{%- endmacro %}
+
 {%- macro head(frame) %}
 <span class="frame-function">{{ frame.function }}</span> <span class="frame-place">{{ frame.place }}</span>
-{%- if frame.is_own %} <span class="badge" data-variant="info">Own code</span>{% endif %}
+{%- if frame.is_own %} <span class="ink-badge" data-status="information">Own code</span>{% endif %}
 {%- endmacro %}
 
 {%- macro source(frame) %}
-<pre class="source" tabindex="0"><code>
+<pre class="source" role="group" aria-label="Source" tabindex="0"><code>
 {%- for line in frame.lines -%}
 {%- if line.is_current %}<mark>{% else %}<span>{% endif -%}
 <i>{% if let Some(number) = line.number %}{{ number }}{% endif %}</i>{{ line.text }}

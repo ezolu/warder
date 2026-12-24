@@ -695,6 +695,223 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 
+/* A small chart: bars alone on a line. The macro is in templates/issues/chart.html. */
+.small-chart {
+  display: block;
+  width: 100%;
+  height: 28px;
+  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  fill: var(--ink-color-primary);
+}
+.small-chart[data-of="failures"] { fill: var(--ink-color-error); }
+
+/* Labels, which people give to Issues: a list of chips, each with a button that takes it away for whoever may. */
+.labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ink-space-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+.labels > .ink-chip { padding: 0 var(--ink-space-2); font-size: 12px; line-height: 24px; overflow-wrap: anywhere; }
+.labels > .ink-chip > form { display: contents; }
+.label-remove {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 calc(-1 * var(--ink-space-1-5)) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--ink-radius-pill);
+  background: transparent;
+  color: var(--ink-color-muted-foreground);
+  cursor: pointer;
+}
+/* As much room for a finger as the next Label leaves. */
+.label-remove::before { content: ""; position: absolute; inset: calc(-1 * var(--ink-space-1)); }
+.label-remove > .ink-icon { width: var(--ink-size-icon-compact); height: var(--ink-size-icon-compact); }
+.label-remove:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
+@media (hover: hover) {
+  .label-remove:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
+}
+
+/* What has become of an Issue, and what to do about it. In a column as narrow as the one at the side, each button takes
+   all of its width. */
+.issue-actions { container-type: inline-size; overflow-wrap: anywhere; }
+.issue-actions form > .ink-button { align-self: start; }
+@container (max-width: 274.98px) {
+  .issue-actions > .buttons > *, .issue-actions .buttons .ink-button { width: 100%; }
+}
+.mute-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 224px)); align-items: start; gap: var(--ink-space-3); }
+/* Also while the button in it that opens the calendar has the focus. */
+.mute-fields .ink-input:focus-within { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
+@container (max-width: 274.98px) {
+  .mute-fields { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* The way to the parts of the page further down. */
+.issue-parts { display: flex; flex-wrap: wrap; gap: var(--ink-space-2) var(--ink-space-4); }
+
+/* The page of an Issue. From 1152 px on, what to do stands at the side, with what it happened to and the Logs of its
+   trace below that. The last of the rows takes what is left of the height. The Tags of all Events and the history come
+   after the Logs, which are the last in the page. */
+.event-header, .stack-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-3) var(--ink-space-4); }
+.event-header { padding-block-start: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.event-header > div { min-width: 0; }
+.issue-page, .event-main, .event-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
+.event-side { gap: var(--ink-space-4); }
+.event-side > * + * { padding-block-start: var(--ink-space-4); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.event-main, .event-side { overflow-wrap: anywhere; }
+.issue-page .facts { font-size: 13px; }
+.issue-page > :is(#breakdown, #history) { order: 1; padding-block-start: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+/* Nobody sees it once something follows. */
+.reading:has(+ *) { display: none; }
+@media (min-width: 1152px) {
+  .issue-page { grid-template: auto auto 1fr / minmax(0, 1fr) 304px; gap: var(--ink-space-6) var(--ink-space-8); }
+  .event-main { grid-area: 1 / 1 / span 3; }
+  .acting { grid-area: 1 / 2; }
+  .event-side { grid-area: 2 / 2; }
+  #trace-logs { grid-area: 3 / 2; }
+  /* For whoever may only read there can be nothing at the top of the side. */
+  .issue-page:not(:has(> .acting)) > .event-side { grid-row: 1; }
+  .issue-page:not(:has(> .acting)) > #trace-logs { grid-row: 2 / span 2; }
+  .issue-page > :is(#breakdown, #history) { grid-column: 1 / -1; }
+  /* Without an Event there is only one row above those. */
+  .issue-page:not(:has(> .event-side)) { grid-template-rows: auto; }
+  .issue-page:not(:has(> .event-side)) > .event-main { grid-row: 1; }
+}
+
+/* A heading within a section of an Event, below that of the section. */
+.part-of-event { margin: 0; font: 600 13px/18px var(--ink-font-body); overflow-wrap: anywhere; }
+
+/* What an SDK sent, with its spaces and lines. A long one scrolls by itself. */
+.value, .values > dd {
+  max-height: 384px;
+  margin: 0;
+  overflow-y: auto;
+  font: 400 13px/20px var(--ink-font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* An exception with its frames, each a line that opens if there is more to it. The macros are in
+   templates/issues/frame.html. */
+.exception { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-2); }
+.exception > .part-of-event { font-size: 14px; line-height: 20px; }
+.exception + .exception { padding-block-start: var(--ink-space-3); border-block-start: var(--ink-border-fine) dashed var(--ink-color-border); }
+.frames, .crumbs {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border-radius: var(--ink-radius-input);
+  background: var(--ink-color-card);
+  list-style: none;
+}
+:is(.frames, .crumbs) > li + li { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.frame {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--ink-space-2);
+  min-height: 34px;
+  padding: 5px var(--ink-space-3) 5px 36px;
+  font: 400 13px/20px var(--ink-font-code);
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .frame { min-height: var(--ink-size-touch); }
+}
+.frame > * { min-width: 0; }
+.frame > .ink-icon { flex: none; margin-inline-start: -24px; }
+.frame > .ink-badge { margin-inline-start: auto; }
+.frame-function { font-weight: 600; }
+.frame-place { color: var(--ink-color-muted-foreground); }
+summary.frame { cursor: pointer; }
+summary.frame::-webkit-details-marker { display: none; }
+[open] > summary.frame > .ink-icon { rotate: 90deg; }
+summary.frame:focus-visible, .source:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
+@media (hover: hover) {
+  summary.frame:hover { background: var(--ink-color-accent); }
+}
+.frames details > :not(summary, .source) { margin: var(--ink-space-2) var(--ink-space-3) var(--ink-space-3); }
+/* The lines of the source. The one that failed has a bar, too, for whoever does not see its colour. */
+.source {
+  margin: 0;
+  padding-block: var(--ink-space-2);
+  overflow-x: auto;
+  border-block: var(--ink-border-fine) solid var(--ink-color-border);
+  background: var(--ink-color-muted);
+  color: var(--ink-color-foreground);
+  font: 400 13px/20px var(--ink-font-code);
+  overflow-wrap: normal;
+}
+.source > code { display: grid; width: max-content; min-width: 100%; font: inherit; }
+.source :is(span, mark) { padding-inline-end: var(--ink-space-3); white-space: pre; }
+.source mark { background: var(--ink-color-warning-soft); box-shadow: inset 3px 0 0 var(--ink-color-warning); color: inherit; font-weight: 600; }
+.source i {
+  display: inline-block;
+  min-width: 44px;
+  padding-inline-end: var(--ink-space-3);
+  color: var(--ink-color-muted-foreground);
+  font-style: normal;
+  font-weight: 400;
+  text-align: end;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.source mark > i { color: inherit; }
+@media (forced-colors: active) {
+  .source mark { border-inline-start: 3px solid Highlight; }
+}
+.frames > li > details:last-child > .source:last-child, .frames > li:last-child > .source { border-block-end: 0; }
+
+/* Breadcrumbs: when, of what kind and how bad, and beside that what, where there is room. */
+.crumbs { container-type: inline-size; }
+.crumbs > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-0-5) var(--ink-space-3); padding: 7px var(--ink-space-3); }
+.crumb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--ink-space-2); margin: 0; color: var(--ink-color-muted-foreground); font: 400 13px/20px var(--ink-font-body); overflow-wrap: anywhere; }
+.crumb-head > time { font-family: var(--ink-font-code); }
+@container (min-width: 560px) {
+  .crumbs > li { grid-template-columns: 232px minmax(0, 1fr); }
+  .crumbs > li > * { grid-column: 2; }
+  .crumbs > li > .crumb-head { grid-column: 1; }
+}
+
+/* The Tags of all Events, each value with its share as a line below it. */
+.breakdown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: var(--ink-space-6) var(--ink-space-8); }
+.breakdown > div { min-width: 0; }
+.breakdown ul { margin: var(--ink-space-1) 0 0; padding: 0; list-style: none; }
+.breakdown li > * {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--ink-space-3);
+  min-height: var(--ink-size-compact);
+  margin-inline: calc(-1 * var(--ink-space-2));
+  padding: var(--ink-space-1) var(--ink-space-2);
+  border-radius: var(--ink-space-2);
+  color: var(--ink-color-foreground);
+  font: 400 13px/18px var(--ink-font-body);
+  text-decoration: none;
+}
+.breakdown li > div { color: var(--ink-color-muted-foreground); }
+@media (pointer: coarse), (max-width: 767.98px) {
+  .breakdown li > a { min-height: var(--ink-size-touch); }
+}
+@media (hover: hover) {
+  .breakdown li > a:hover { background: var(--ink-color-accent); }
+}
+.breakdown li > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); }
+.breakdown li span { min-width: 0; overflow-wrap: anywhere; }
+.breakdown li span + span { flex: none; color: var(--ink-color-muted-foreground); font-variant-numeric: tabular-nums; }
+.share { position: absolute; inset: auto var(--ink-space-2) 0; width: calc(100% - 2 * var(--ink-space-2)); height: 3px; background: var(--ink-color-border); fill: var(--ink-color-primary); }
+
+/* What happened to it, with who did it in the usual weight. */
+#history .ink-list-item-title { font-weight: 400; }
+#history .ink-list-item-title > b { font-weight: 600; }
+
 /* ==== The Dashboard and the lists of Issues ==== */
 
 /* ==== Logs ==== */

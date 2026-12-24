@@ -56,6 +56,11 @@ impl Adding {
 }
 
 impl Labels {
+    /// Whether it has none, and the Member may add none.
+    pub(super) fn is_empty(&self) -> bool {
+        self.labels.is_empty() && self.adding.is_none()
+    }
+
     pub async fn new(
         app: &App,
         visit: &Visit,

@@ -62,6 +62,7 @@
 {%- if let Some(had) = had %}
 <p>{{ had }}. <a href="{{ self.any_time() }}">Show any time</a></p>
 {%- endif %}
+{%- import "issues/chart.html" as charts -%}
 {%- if let Some(listed) = listed %}
 {#- On a small screen, a preview is there instead of the list. -#}
 <div class="issue-results" data-address="{{ self.to(&asked.address(page)) }}">
@@ -105,9 +106,7 @@
 </p>
 {%- endif %}
 </div>
-<svg class="sparkline" viewBox="0 0 240 100" preserveAspectRatio="none" role="img" aria-label="{% if issue.job.is_some() %}Failures{% else %}Events{% endif %} in each of 24 hours, up to {{ self::date(issue.last_seen_at) }}: {{ issue.hours.described() }}">
-{%- for (x, y, height) in self::bars(&issue.hours.counts()) %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
-</svg>
+{% call charts::small(self::bars(&issue.hours.counts()), 24, issue.hours_described(), issue.job.is_some()) %}{% endcall %}
 </li>
 {%- endfor %}
 </ul>

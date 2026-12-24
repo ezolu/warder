@@ -999,8 +999,12 @@ impl Page {
     pub fn issue_events(&self) -> Option<String> {
         let below = self.html.split_once("id=\"preview-title\"");
         let (_, below) = below.or_else(|| self.html.split_once("<h1"))?;
-        let (_, line) = below.split_once("<p class=\"muted\"><b>")?;
-        Some(unescape(line.split('<').next().unwrap()))
+        let lines = below.split("<p class=\"").skip(1);
+        let mut events = lines.filter_map(|it| {
+            let line = it.strip_prefix("ink-text\" data-tone=\"muted\"><b>");
+            line.or_else(|| it.strip_prefix("muted\"><b>"))
+        });
+        Some(unescape(events.next()?.split('<').next().unwrap()))
     }
 
     /// Fails the test unless the page opened and says that its Issue happened this often.
@@ -1158,7 +1162,9 @@ impl Page {
 
     /// The names of the groups that [`Page::counts`] reads.
     pub fn counted(&self) -> Vec<String> {
-        let counts = first(&self.html, "<aside class=\"counts\"").unwrap_or("");
+        let counts = first(&self.html, "<aside class=\"counts\"");
+        let counts = counts.or_else(|| first(&self.html, "<aside class=\"tag-counts ink-stack\""));
+        let counts = counts.unwrap_or("");
         elements(counts, "<h3").into_iter().map(flat).collect()
     }
 
@@ -1405,7 +1411,7 @@ impl Page {
 
     /// The Labels of the Issue that the page or its preview shows.
     pub fn labels(&self) -> Vec<String> {
-        let issue = self.html.split_once("class=\"issue-actions\"");
+        let issue = self.html.split_once("class=\"issue-actions ink-stack\"");
         labels(issue.map_or("", |(_, issue)| issue))
     }
 
@@ -1677,7 +1683,11 @@ fn drawn_runs(chart: &str) -> Vec<String> {
 
 /// The Labels in a part of a page.
 fn labels(html: &str) -> Vec<String> {
-    let labels = html.split("class=\"label\">").skip(1);
+    let texts = html.split("class=\"").skip(1);
+    let labels = texts.filter_map(|it| {
+        let label = it.strip_prefix("ink-chip\">");
+        label.or_else(|| it.strip_prefix("label\">"))
+    });
     labels
         .map(|rest| unescape(rest.split('<').next().unwrap()))
         .collect()

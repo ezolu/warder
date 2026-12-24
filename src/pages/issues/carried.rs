@@ -160,10 +160,10 @@ impl Breadcrumbs {
 }
 
 impl Breadcrumb {
-    /// The look of its level, if that stands out.
-    pub fn variant(&self) -> Option<&'static str> {
+    /// What its level means, if that stands out, as InkFrame calls it.
+    pub fn status(&self) -> Option<&'static str> {
         match self.level.as_deref() {
-            Some("fatal" | "critical" | "error") => Some("destructive"),
+            Some("fatal" | "critical" | "error") => Some("error"),
             Some("warning" | "warn") => Some("warning"),
             _ => None,
         }
