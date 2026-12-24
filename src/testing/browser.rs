@@ -490,8 +490,9 @@ impl Page {
 
     /// The words that mark something on the page: its state, its kind or a Role, such as "Paused".
     pub fn marks(&self) -> Vec<String> {
-        let marks = elements(&self.html, "<span class=\"badge\"");
-        marks.into_iter().map(Self::text_of).collect()
+        let starts = ["<span class=\"ink-badge\"", "<span class=\"badge\""];
+        let marks = starts.iter().flat_map(|it| elements(&self.html, it));
+        marks.map(Self::text_of).collect()
     }
 
     /// Whether something on the page is marked with exactly `word`.
@@ -1193,7 +1194,7 @@ impl Page {
 
     /// The keys in the settings of a Project, each with whether it is revoked.
     pub fn keys(&self) -> Vec<(String, bool)> {
-        let rows = elements(&self.html, "<li class=\"key\"").into_iter();
+        let rows = elements(&self.html, "<li class=\"ink-list-item key\"").into_iter();
         rows.map(|row| {
             let row = self.part(row);
             let is_revoked = row.is_marked("Revoked");

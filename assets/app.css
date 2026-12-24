@@ -920,4 +920,40 @@ summary.frame:focus-visible, .source:focus-visible { outline: var(--ink-border-f
 
 /* ==== Projects ==== */
 
+/* Records with what can be done with each: <ul class="ink-list records" role="list">, in InkFrame's list. An item holds an
+   ink-list-item-body with its name, its state and what there is to say, then a row of buttons, which goes below that
+   where there is no room beside it, where a message has the whole line, or once one of them has opened something. */
+.records > .ink-list-item { flex-wrap: wrap; min-height: 0; padding-block: var(--ink-space-3); }
+.records > .ink-list-item:first-child { padding-block-start: 0; }
+.records > .ink-list-item:last-child { padding-block-end: 0; }
+/* A line also divides the last one from what adds another, below the list. */
+.records:not(:last-child) > .ink-list-item:last-child {
+  padding-block-end: var(--ink-space-3);
+  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+}
+.records > .ink-list-item > .ink-list-item-body { flex: 1 1 280px; gap: var(--ink-space-1); }
+.records > .ink-list-item > :is(.ink-list-item-body:has(> .ink-alert), .buttons:has(> .inline[open])) { flex-basis: 100%; }
+.records .ink-list-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ink-space-1) var(--ink-space-2); }
+.records .ink-list-item-title b { font-weight: inherit; }
+.records .ink-list-item-title > code { font: 500 13px/20px var(--ink-font-code); }
+.records .ink-list-item-body > .ink-alert { margin-block: var(--ink-space-1); }
+
+/* What an action does, in the box that asks to confirm it: <ul class="points">. */
+.points {
+  display: grid;
+  gap: var(--ink-space-1);
+  margin: 0;
+  padding-inline-start: var(--ink-space-5);
+  font: 400 14px/20px var(--ink-font-body);
+  list-style: disc;
+}
+
+/* A form that opens at the end of the page's heading takes the whole line. */
+.page-header > .inline[open] { flex-basis: 100%; }
+
+/* Where there is nothing, a heading or text of more than one line is in the middle, too. The form for the
+   first Project is as elsewhere. */
+.ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; }
+.ink-empty-state .form-row { text-align: start; }
+
 /* ==== Organisation, Members, Account, Labels, 2FA ==== */
