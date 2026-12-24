@@ -1,7 +1,7 @@
 {#- Pages inside the Organisation. From 1024 px the rail stands at the side. Below that, a bar at the
     top opens the same rail as a drawer, with the browser's own popover. -#}
 <!doctype html>
-<html lang="en" class="{{ visit.theme.name() }}">
+<html lang="en"{% if let Some(appearance) = visit.theme.appearance() %} data-ink-appearance="{{ appearance }}"{% endif %}>
 <head>
 {% include "partials/head.html" %}
 </head>
@@ -31,7 +31,7 @@
 {%- endif %}{% endif %}
 {{ middle|safe }}
 </main>
-<footer class="container site-footer"><a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a></footer>
+<footer class="container site-footer"><a href="{{ visit.asset("licences.txt") }}">Licences</a></footer>
 </div>
 </div>
 </body>

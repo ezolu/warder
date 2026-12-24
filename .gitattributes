@@ -1,2 +1,4 @@
 # The exact bytes that SDKs sent.
 tests/sdks/*/captures/*.body binary
+# InkFrame's release, as it was unpacked: never edited, and replaced as a whole (ADR 0029).
+assets/inkframe/** -text linguist-vendored

@@ -23,6 +23,7 @@ allow = [
     "Unicode-3.0",
     "Zlib",
 ]
+# OFL-1.1 is allowed for font files only (ADR 0029), which are in assets/ and in no crate, so it is not here.
 # SQLite is in the public domain. The crate that compiles it in declares MIT, so it needs no entry.
 
 # Warder's own crate. Other vendors use the same licence, so it is never allowed for all.

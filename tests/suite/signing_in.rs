@@ -1326,8 +1326,8 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
     // Each file of icons, once: every icon of every page would be a connection, and a computer has only so many ports.
     let mut files = std::collections::HashMap::new();
     for page in all_pages(server, mail).await {
-        let policy = "default-src 'none'; style-src 'self'; img-src 'self'; form-action 'self'; \
-            frame-ancestors 'none'; base-uri 'none'";
+        let policy = "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; \
+            form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
         // The stream of Logs, and the lists of Issues for their preview and keyboard shortcuts.
         let script: Option<&[&str]> = match page.live() {
             Some(_) => Some(&["/assets/live."]),

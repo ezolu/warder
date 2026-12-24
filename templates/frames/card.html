@@ -1,7 +1,7 @@
 {#- Pages for whoever reads an email of Warder, who may not use it: one plain card, without what Warder is beside it
     (ADR 0023). -#}
 <!doctype html>
-<html lang="en" class="{{ visit.theme.name() }}">
+<html lang="en"{% if let Some(appearance) = visit.theme.appearance() %} data-ink-appearance="{{ appearance }}"{% endif %}>
 <head>
 {% include "partials/head.html" %}
 </head>
@@ -15,7 +15,7 @@
 </main>
 <footer class="split-foot">
 {% include "partials/theme.html" %}
-<a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a>
+<a href="{{ visit.asset("licences.txt") }}">Licences</a>
 </footer>
 </div>
 </body>

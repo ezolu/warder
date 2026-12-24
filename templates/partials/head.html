@@ -1,8 +1,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{ title }} · Warder</title>
-<link rel="icon" href="{{ visit.asset("logo.svg") }}" type="image/svg+xml">
-<link rel="stylesheet" href="{{ visit.asset("app.css") }}">
+<link rel="icon" href="{{ visit.asset("theme/logo.svg") }}" type="image/svg+xml">
+{%- for stylesheet in ["inkframe/inkframe.css", "inkframe/base.css", "theme/theme.css", "app.css"] %}
+<link rel="stylesheet" href="{{ visit.asset(stylesheet) }}">
+{%- endfor %}
 {%- if let Some(stylesheet) = stylesheet %}
 <link rel="stylesheet" href="{{ stylesheet }}">
 {%- endif %}

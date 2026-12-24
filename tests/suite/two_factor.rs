@@ -689,6 +689,7 @@ async fn until_they_have_set_it_up_they_can_do_nothing_else() {
     let for_anyone = [
         "/up",
         "/assets/{name}",
+        "/assets/{folder}/{*within}",
         "/api/{*address}",
         "/setup",
         "/sign-in",

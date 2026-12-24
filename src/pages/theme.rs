@@ -32,13 +32,19 @@ impl Theme {
         }
     }
 
-    /// The value in the cookie and the form, and the class of the whole page.
+    /// The value in the cookie and the form.
     pub fn name(self) -> &'static str {
         match self {
             Self::System => "system",
             Self::Light => "light",
             Self::Dark => "dark",
         }
+    }
+
+    /// The value of `data-ink-appearance` on the `html` element, by which InkFrame draws the page. Without the
+    /// attribute, it follows the device.
+    pub fn appearance(self) -> Option<&'static str> {
+        (self != Self::System).then(|| self.name())
     }
 }
 

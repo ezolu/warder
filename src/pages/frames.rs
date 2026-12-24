@@ -328,7 +328,7 @@ impl Markup {
     /// The icon `name` of the file of symbols at `file`. It says nothing to a screen reader, so words go beside it.
     pub fn icon(file: &crate::links::Link, name: &str) -> Self {
         Self(format!(
-            r##"<svg class="icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
+            r##"<svg class="ink-icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
         ))
     }
 }
@@ -357,9 +357,9 @@ impl Visit {
         ))
     }
 
-    /// The address of a file in `assets/`.
+    /// The address of a file of `assets/` that is in the binary, by its path there.
     pub fn asset(&self, file: &str) -> crate::links::Link {
-        self.links.of_installation(&assets::address(file))
+        self.links.of_installation(assets::address(file))
     }
 
     fn themes(&self) -> [(Theme, &'static str, &'static str); 3] {

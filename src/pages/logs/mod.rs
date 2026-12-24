@@ -381,7 +381,7 @@ async fn draw_list(
                 live: asked.goes_on(now).then_some(live),
                 reload: to(&asked.first()),
                 list: to(&asked.list()),
-                script: visit.links.of_installation(&assets::address("live.js")),
+                script: visit.links.of_installation(assets::address("live.js")),
                 is_search,
                 is_empty: logs.is_empty(),
                 period: asked.in_words(&period),

@@ -1,7 +1,7 @@
 {#- Pages outside the Organisation: what Warder is on one side, and the form on the other. Below
     860 px only the name stays, above the form. -#}
 <!doctype html>
-<html lang="en" class="{{ visit.theme.name() }}">
+<html lang="en"{% if let Some(appearance) = visit.theme.appearance() %} data-ink-appearance="{{ appearance }}"{% endif %}>
 <head>
 {% include "partials/head.html" %}
 </head>
@@ -32,7 +32,7 @@
 </main>
 <footer class="split-foot">
 {% include "partials/theme.html" %}
-<a href="{{ visit.asset("icons-licence.txt") }}">Icon licence</a>
+<a href="{{ visit.asset("licences.txt") }}">Licences</a>
 </footer>
 </div>
 </div>

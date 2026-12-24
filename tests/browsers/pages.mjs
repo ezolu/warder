@@ -231,7 +231,7 @@ async function check(context, pass, number, sent) {
       return {
         scrollsSideways: document.documentElement.scrollWidth > innerWidth,
         sticksOut,
-        theme: document.documentElement.className,
+        theme: document.documentElement.dataset.inkAppearance ?? "system",
         isDark: background[0] + background[1] + background[2] < 3 * 128,
       };
     });

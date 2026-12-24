@@ -665,7 +665,9 @@ impl Page {
 
     /// The theme that the page is drawn in: "system", "light" or "dark".
     pub fn theme(&self) -> String {
-        self.tags()[0].attributes["class"].clone()
+        let tags = self.tags();
+        let chosen = tags[0].attributes.get("data-ink-appearance");
+        chosen.map_or("system", String::as_str).to_owned()
     }
 
     /// The menu of whoever is signed in, at the side. A small screen has the same behind a button.

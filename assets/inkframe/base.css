@@ -1,0 +1,52 @@
+@layer theme, base, components, utilities;
+
+@layer base {
+  /* For an app that wants its page itself in InkFrame's colours and type. Nothing
+     else in InkFrame styles an element that does not ask for it by a class. */
+  :root {
+    color-scheme: light dark;
+  }
+
+  /* The browser's own parts, such as a scrollbar or a list of options. */
+  :root[data-ink-appearance="light"] {
+    color-scheme: light;
+  }
+
+  :root[data-ink-appearance="dark"] {
+    color-scheme: dark;
+  }
+
+  body {
+    background: var(--ink-color-background);
+    color: var(--ink-color-foreground);
+    font-family: var(--ink-font-body);
+  }
+
+  /* It is a whole page, up to the edges of the window. */
+  body:has(.ink-app-frame) {
+    margin: 0;
+    padding: 0;
+  }
+
+  /* What is past the ends of the page. */
+  :root:has(.ink-app-frame) {
+    background: var(--ink-color-sidebar);
+  }
+
+  /* It is a whole page, up to the edges of the window. */
+  body:has(.ink-auth-layout) {
+    margin: 0;
+    padding: 0;
+  }
+
+  /* What is past the ends of the page. */
+  :root:has(.ink-auth-layout) {
+    background: var(--ink-color-sidebar);
+  }
+
+  /* It is a whole page, up to the edges of the window. */
+  body:has(.ink-simple-layout) {
+    margin: 0;
+    padding: 0;
+  }
+}

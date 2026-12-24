@@ -1,0 +1,67 @@
+/* Made from the app's theme by InkFrame. Change the theme and make this again. */
+
+:root {
+  --ink-color-primary: #7c3aed;
+  --ink-color-primary-hover: #652ec2;
+  --ink-color-primary-active: #5224a1;
+  --ink-color-primary-foreground: #ffffff;
+  --ink-color-primary-soft: #eae6fc;
+  --ink-color-primary-soft-foreground: #382a5f;
+  --ink-color-link: #652ec2;
+  --ink-color-link-hover: #5526a5;
+  --ink-color-ring: #9569ff;
+  --ink-color-sidebar-primary: #ac93ff;
+  --ink-color-sidebar-primary-foreground: #151513;
+  --ink-color-sidebar-ring: #ac93ff;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-ink-appearance="light"]) {
+    --ink-color-primary: #ac93ff;
+    --ink-color-primary-hover: #baa8ff;
+    --ink-color-primary-active: #c6b8ff;
+    --ink-color-primary-foreground: #151513;
+    --ink-color-primary-soft: #312e3e;
+    --ink-color-primary-soft-foreground: #d5ccff;
+    --ink-color-link: #ac93ff;
+    --ink-color-link-hover: #b6a2ff;
+    --ink-color-ring: #ac93ff;
+    --ink-color-sidebar-primary: #ac93ff;
+    --ink-color-sidebar-primary-foreground: #151513;
+    --ink-color-sidebar-ring: #ac93ff;
+  }
+}
+
+:root[data-ink-appearance="dark"] {
+  --ink-color-primary: #ac93ff;
+  --ink-color-primary-hover: #baa8ff;
+  --ink-color-primary-active: #c6b8ff;
+  --ink-color-primary-foreground: #151513;
+  --ink-color-primary-soft: #312e3e;
+  --ink-color-primary-soft-foreground: #d5ccff;
+  --ink-color-link: #ac93ff;
+  --ink-color-link-hover: #b6a2ff;
+  --ink-color-ring: #ac93ff;
+  --ink-color-sidebar-primary: #ac93ff;
+  --ink-color-sidebar-primary-foreground: #151513;
+  --ink-color-sidebar-ring: #ac93ff;
+}
+
+.ink-app-name-logo {
+  display: inline-block;
+  background-image: url("logo.svg");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-ink-appearance="light"]) .ink-app-name-logo {
+    background-image: url("logo-dark.svg");
+  }
+}
+
+:root[data-ink-appearance="dark"] .ink-app-name-logo {
+  background-image: url("logo-dark.svg");
+}
+
+:root :is(.ink-sidebar, .ink-top-bar, .ink-top-navigation) .ink-app-name-logo {
+  background-image: url("logo-dark.svg");
+}

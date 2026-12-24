@@ -525,7 +525,7 @@ fn find<'a>(pairs: &'a [(String, String)], name: &str) -> Option<&'a str> {
 
 fn icon(file: &links::Link, name: &str) -> Markup {
     Markup(format!(
-        r##"<svg class="icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
+        r##"<svg class="ink-icon" aria-hidden="true"><use href="{file}#{name}"/></svg>"##
     ))
 }
 

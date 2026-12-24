@@ -254,8 +254,9 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
     let logs = open_until_it_shows(owner, "/projects/1/logs", "The card was").await;
     open_until_it_shows(owner, "/projects/1/issues", "It broke").await;
     let event = format!("{ISSUE}/events/{}", event_id(1));
-    let stylesheet = logs.tags().into_iter().find(|tag| tag.name == "link");
-    let stylesheet = stylesheet.unwrap().attributes["href"].clone();
+    let linked = logs.tags().into_iter().filter(|tag| tag.name == "link");
+    let linked: Vec<_> = linked.map(|tag| tag.attributes["href"].clone()).collect();
+    let file = |start: &str| linked.iter().find(|it| it.starts_with(start)).unwrap().clone();
     let password = recovery_link(server.data_dir(), "amira@example.com").await;
     let password = password.strip_prefix(server.origin()).unwrap().to_owned();
     let invited = invite(owner, "hana@example.com", "viewer").await;
@@ -264,7 +265,8 @@ async fn pages(server: &TestServer, owner: &mut Browser) -> Vec<(&'static str, W
     let live = owner.open("/projects/1/logs?view=stream").await.live().unwrap();
     vec![
         ("GET /up", Who::Anyone, "/up".to_owned()),
-        ("GET /assets/{name}", Who::Anyone, stylesheet),
+        ("GET /assets/{name}", Who::Anyone, file("/assets/app.")),
+        ("GET /assets/{folder}/{*within}", Who::Anyone, file("/assets/inkframe.")),
         ("GET /setup", Who::Anyone, "/setup".to_owned()),
         ("GET /sign-in", Who::Anyone, "/sign-in".to_owned()),
         ("GET /password", Who::Anyone, "/password".to_owned()),
