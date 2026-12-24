@@ -17,7 +17,7 @@
 </div>
 </header>
 <div class="one-log">
-<div class="event-main">
+<div class="event-main ink-stack" data-gap="6">
 <section class="ink-stack" data-gap="3" aria-labelledby="message">
 <h2 class="ink-heading" data-size="part" id="message">Message</h2>
 {% call parts::value(log.message) %}{% endcall %}
@@ -40,7 +40,7 @@
 {% call parts::lines("Log as JSON", json) %}{% endcall %}
 </section>
 </div>
-<div class="event-side ink-card">
+<div class="event-side ink-card ink-stack">
 <section class="log-facts" aria-label="Details">
 {%- call facts(facts) %}{% endcall %}
 </section>

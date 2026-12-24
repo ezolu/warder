@@ -80,7 +80,7 @@
 {%- for listed in members %}
 <li class="ink-list-item">
 <div class="ink-list-item-body">
-<p class="ink-list-item-title"><b>{{ listed.user.name }}</b>{% if self.is_own(listed) %} <span class="own">(you)</span>{% endif %} <span class="ink-badge">{{ listed.role.name() }}</span>
+<p class="ink-list-item-title"><b>{{ listed.user.name }}</b>{% if self.is_own(listed) %} <span class="ink-text" data-tone="muted">(you)</span>{% endif %} <span class="ink-badge">{{ listed.role.name() }}</span>
 {%- if self.sees_2fa() %} {% if listed.user.uses_2fa %}<span class="ink-badge" data-status="success">2FA on</span>{% else %}<span class="ink-badge" data-status="warning">No 2FA</span>{% endif %}{% endif %}</p>
 <p class="ink-list-item-description">{{ listed.user.email }}</p>
 {%- if self.is_own(listed) && self.is_only_owner(listed) %}
@@ -147,7 +147,7 @@
 <summary class="ink-button" data-variant="quiet" aria-label="Remove {{ listed.user.name }}">{{ visit.icon("x") }}Remove</summary>
 <form method="post" action="{{ self.manage(listed, "remove") }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li><b>{% if visit.links.holds_many() %}{{ listed.user.name }} loses access to {{ member.organisation.name }} at once. Their sign-in and their other Organisations stay.{% else %}{{ listed.user.name }} is signed out everywhere at once, and their sign-in is deleted.{% endif %}</b></li>
 <li>Their name stays on what they did, marked as a former Member.</li>
 <li>To come back, they need a new Invitation.</li>

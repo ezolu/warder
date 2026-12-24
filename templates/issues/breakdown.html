@@ -1,5 +1,5 @@
 {%- macro rows(rows) %}
-<ul role="list">
+<ul class="ink-list" role="list">
 {%- for row in rows.iter() %}
 <li>{% if let Some(link) = row.link %}<a href="{{ link }}">{% else %}<div>{% endif -%}
 <span>{{ row.shown() }}</span> <span>{{ row.events }}</span>

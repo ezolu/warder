@@ -31,7 +31,7 @@
 <section class="events-chart ink-stack" data-gap="3" aria-labelledby="events">
 <h2 class="ink-heading" id="events">Events in each {{ range.bar }}</h2>
 {% call chart(all) %}{% endcall %}
-<p class="ink-text" data-size="small" data-tone="muted"><span>{{ self::date(period.start) }}</span> <span>Now</span></p>
+<p class="ink-text ink-stack" data-direction="row" data-justify="between" data-gap="1" data-size="small" data-tone="muted"><span>{{ self::date(period.start) }}</span> <span>Now</span></p>
 </section>
 <div class="attention">
 <section class="ink-stack" data-gap="1" aria-labelledby="regressions">

@@ -14,7 +14,7 @@ The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class=
 <header class="page-header">
 <div>
 <p class="ink-text"><a class="ink-link" data-standalone href="{{ self.to(PAGE) }}">Back to Cron Monitors</a></p>
-<h1 class="ink-heading cron-name">{{ monitor.name }}</h1>
+<h1 class="ink-heading">{{ monitor.name }}</h1>
 <p class="ink-text" data-tone="muted">{{ monitor.when() }}</p>
 {%- if let Some((environment, _)) = open %}
 {%- if let Some(next) = environment.next_at %}
@@ -27,13 +27,11 @@ The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class=
 {% call parts::note("warning") %}<b>Your code sets this now</b>, so nothing was changed. The job sent it with its last run. Change it there, or stop sending it.{% endcall %}
 {%- endif %}
 {%- if environments.len() > 1 %}
-<div class="cron-name">
 {% call parts::segments("Environment") %}
 {%- for environment in environments %}
 <a href="{{ self.runs_in(environment, "") }}"{% if self.is_open(environment) %} aria-current="true"{% endif %}>{% if environment.has_failures %}<span class="ink-badge" data-status="error">Failures</span>{% endif %}{{ environment.name }}</a>
 {%- endfor %}
 {% endcall %}
-</div>
 {%- endif %}
 {%- if let Some((environment, _)) = open %}
 {%- if let Some((at, actor)) = environment.stopped %}
@@ -140,7 +138,7 @@ The Issue of this job in {{ environment.name }} is {{ state.name() }}. <a class=
 <dl class="cron-settings ink-stack" data-gap="1">
 {%- for setting in self.settings() %}
 <dt class="ink-text" data-size="small" data-tone="muted">{{ setting.name }}</dt>
-<dd class="cron-name ink-stack" data-direction="row" data-justify="between" data-gap="1">{{ setting.value }}{% if setting.is_set_by_code %} <span class="ink-badge">Set by your code</span>{% endif %}
+<dd class="ink-stack" data-direction="row" data-justify="between" data-gap="1">{{ setting.value }}{% if setting.is_set_by_code %} <span class="ink-badge">Set by your code</span>{% endif %}
 {%- if let Some(form) = setting.form %}
 <details class="inline"{% if form.is_open %} open{% endif %}>
 <summary class="ink-button" data-variant="quiet" data-size="compact" aria-label="Edit {{ form.called }}">Edit</summary>

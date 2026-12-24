@@ -12,7 +12,9 @@
    For text, use a pair of colours that InkFrame lists in inkframe/generated/pairs.js. For any other, work out the
    contrast and write it beside the rule: text needs 4.5:1 with what is behind it, and a line that carries meaning 3:1.
 
-   Each part has its section below. Keep them in this order. */
+   What many parts share is in the section "Fonts, and what the whole page needs": lines, the ring of what has the
+   focus, what a pointer is on, and the height of what a finger presses. Each part has its section below. Keep them in
+   this order. */
 
 /* ==== For an Extension too: names with values, rows of settings, sections that open, figures ====
    The pages of an Extension may use the classes of this section, and of no other (ADR 0030). This section is the list:
@@ -25,7 +27,7 @@
   gap: var(--ink-space-1-5) var(--ink-space-4);
   min-width: 0;
   margin: 0;
-  font: 400 14px/20px var(--ink-font-body);
+  font: var(--text);
   overflow-wrap: anywhere;
 }
 .facts > dt { color: var(--ink-color-muted-foreground); }
@@ -42,7 +44,7 @@
   padding-block: var(--ink-space-6);
 }
 .settings > section:first-child { padding-block-start: 0; }
-.settings > section + section { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.settings > section + section { border-block-start: var(--line); }
 @container (min-width: 660px) {
   .settings > section { grid-template-columns: 272px minmax(0, 1fr); }
 }
@@ -50,8 +52,7 @@
 /* An edit or a confirmation that opens in its place: <details class="inline">, whose <summary> has the classes of a
    button. One element follows it, such as a form, and is the box that opens. */
 .inline { min-width: 0; }
-.inline > summary { width: fit-content; max-width: 100%; list-style: none; }
-.inline > summary::-webkit-details-marker { display: none; }
+.inline > summary { width: fit-content; max-width: 100%; }
 .inline > :not(summary) {
   box-sizing: border-box;
   display: grid;
@@ -59,7 +60,7 @@
   gap: var(--ink-space-4);
   margin-block-start: var(--ink-space-3);
   padding: var(--ink-space-4);
-  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border: var(--line);
   border-radius: var(--ink-radius-card);
   background: var(--ink-color-card);
   color: var(--ink-color-card-foreground);
@@ -67,8 +68,8 @@
 .inline > :not(summary) > * { margin-block: 0; }
 .inline > :not(summary) > .ink-field { width: min(100%, 360px); }
 .inline > :not(summary) > .ink-button { justify-self: start; }
-/* In a row of buttons, what is open takes a line of its own. */
-.ink-stack[data-direction="row"] > .inline[open] { flex-basis: 100%; }
+/* In a row of buttons, or beside the page's heading, what is open takes a line of its own. */
+.ink-stack[data-direction="row"] > .inline[open], .page-header > .inline[open] { flex-basis: 100%; }
 
 /* More to read, which opens under its own words: <details class="fold">. Its <summary> starts with the icon
    chevron-right. */
@@ -80,14 +81,9 @@
   max-width: 100%;
   min-height: var(--ink-size-touch);
   border-radius: var(--ink-space-1);
+  outline-offset: var(--ink-border-focus);
   font: 600 14px/20px var(--ink-font-body);
-  list-style: none;
-  cursor: pointer;
 }
-.fold > summary::-webkit-details-marker { display: none; }
-.fold > summary > .ink-icon { flex: none; }
-.fold[open] > summary > .ink-icon { rotate: 90deg; }
-.fold > summary:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
 .fold > :not(summary) { margin-block: var(--ink-space-2) 0; }
 
 /* Figures beside each other: <div class="figures">, with an <a> or a <div> for each. In that, a <span> with the class
@@ -98,64 +94,74 @@
   align-content: start;
   gap: var(--ink-space-0-5);
   min-width: 0;
-  padding: var(--ink-space-3) var(--ink-space-2);
+  padding: var(--ink-space-3) var(--ink-space-4);
   color: inherit;
   text-decoration: none;
 }
-.figures > * + * { border-inline-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.figures > * + * { border-inline-start: var(--line); }
 .figures > a > .ink-stat-card-label { text-decoration: underline 1px; text-underline-offset: 3px; }
-.figures > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
-@media (hover: hover) {
-  .figures > a:hover { background: var(--ink-color-accent); }
-}
 @media (max-width: 767.98px) {
+  .figures > * { padding-inline: var(--ink-space-2); }
   .figures .ink-stat-card-value { font-size: 20px; line-height: 28px; }
-}
-@media (min-width: 768px) {
-  .figures > * { padding-inline: var(--ink-space-4); }
 }
 
 /* ==== Fonts, and what the whole page needs ==== */
 
-/* InkFrame's three families without its Arabic font, which is not in the binary: a browser would ask for it wherever a
-   page has Arabic text. The system's font shows that. */
 :root {
+  /* InkFrame's three families without its Arabic font, which is not in the binary: a browser would ask for it wherever
+     a page has Arabic text. The system's font shows that. */
   --ink-font-heading: "Bricolage Grotesque", system-ui, sans-serif;
   --ink-font-body: "Instrument Sans", system-ui, sans-serif;
   --ink-font-code: "Geist Mono", ui-monospace, monospace;
+
+  --text: 400 14px/20px var(--ink-font-body);
+  --code: 400 13px/20px var(--ink-font-code);
+  --line: var(--ink-border-fine) solid var(--ink-color-border);
+}
+
+/* The height of what a finger presses, where one may: min-height: var(--finger, 30px) says how high it is elsewhere. */
+@media (pointer: coarse), (max-width: 767.98px) {
+  :root { --finger: var(--ink-size-touch); }
+}
+
+/* Whatever has the focus has a ring, inside its edge unless it has an outline-offset of its own. In this layer it gives
+   way to the rings of InkFrame's components. */
+@layer base {
+  :focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
+}
+
+/* InkFrame gives a display to much that a page or a script hides. */
+[hidden] { display: none; }
+
+/* What looks at its own width, not at the window's. */
+.issue-actions, .crumbs, .dashboard, .logs, .log-results, .log-patterns, .log-facts, .timelines, .durations, .runs, .invite { container-type: inline-size; }
+
+/* What opens has no triangle of the browser's. The icon in front of some turns instead. */
+:is(.inline, .fold, .menu, .frames details) > summary { list-style: none; cursor: pointer; }
+:is(.inline, .fold, .menu, .frames details) > summary::-webkit-details-marker { display: none; }
+:is(.fold, .frames details)[open] > summary > .ink-icon { rotate: 90deg; }
+
+@media (hover: hover) {
+  :is(.figures > a, .segments > a, .choices > label, .label-remove, summary.frame, .breakdown a, .logs a):hover {
+    background: var(--ink-color-accent);
+    color: var(--ink-color-accent-foreground);
+  }
 }
 
 /* How the symbols of icons.svg are drawn. InkFrame's own icons say it in attributes, and its class gives the size. */
-.ink-icon {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
+.ink-icon { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ==== The signed-in frame, banners, tabs, menus, the theme switch ==== */
 
 /* Only for a screen reader. */
-.unseen {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* One line, cut off where its place ends. */
-.truncate {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-/* The theme: InkFrame's own switch is made of radios, which would need a script. */
-.theme {
+/* The look of InkFrame's segmented control, which is made of radio buttons: for the theme, which would need a script
+   with them, for links between the views of a page (.segments), and for the parts of a form (.choices). */
+.theme, .segments {
   box-sizing: border-box;
   display: flex;
   gap: var(--ink-space-0-5);
@@ -163,93 +169,48 @@
   border: var(--ink-border-fine) solid var(--ink-color-input);
   border-radius: var(--ink-radius-input);
 }
-
-.theme > button {
+.theme > button, .segments > a, .choices > label, .tabs > a {
+  box-sizing: border-box;
   display: flex;
-  flex: 1;
   align-items: center;
   justify-content: center;
   min-width: var(--ink-size-touch);
-  min-height: var(--ink-size-default);
-  margin: 0;
-  padding: 0;
-  border: 0;
-  border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
-  background: transparent;
   color: var(--ink-color-muted-foreground);
-  cursor: pointer;
+  font: 500 14px/20px var(--ink-font-body);
+  text-decoration: none;
 }
-
-.theme > button[aria-pressed="true"] {
-  background: var(--ink-color-foreground);
-  color: var(--ink-color-background);
-}
-
-.theme > button:focus-visible {
-  outline: var(--ink-border-focus) solid var(--ink-color-ring);
+.theme > button, .segments > a {
+  border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
   outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine));
 }
-
-@media (max-width: 767.98px), (pointer: coarse) {
-  .theme > button {
-    min-height: var(--ink-size-touch);
-  }
+.theme > button[aria-pressed="true"], .segments > a[aria-current], .choices > label:has(:checked) {
+  background: var(--ink-color-foreground);
+  color: var(--ink-color-background);
+  font-weight: 600;
 }
-
 @media (forced-colors: active) {
-  .theme > button[aria-pressed="true"] {
+  .theme > button[aria-pressed="true"], .segments > a[aria-current], .choices > label:has(:checked) {
     background: SelectedItem;
     color: SelectedItemText;
     forced-color-adjust: none;
   }
 }
+.theme > button { flex: 1; min-height: var(--finger, var(--ink-size-default)); margin: 0; padding: 0; border: 0; background: transparent; cursor: pointer; }
 
 /* The sheet: banners from edge to edge at its top, then the page, with the same space between its parts. */
-.sheet-main {
-  outline: none;
-}
-
-.sheet-content {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--ink-space-6);
-  font: 400 14px/20px var(--ink-font-body);
-}
-
-.sheet-foot {
-  margin-block-start: var(--ink-space-6);
-  text-align: center;
-}
-
-.sheet-foot > .ink-link {
-  padding-block: var(--ink-space-3);
-}
-
+.sheet-main { outline: none; }
+.sheet-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); font: var(--text); }
+.sheet-foot { margin-block-start: var(--ink-space-6); text-align: center; }
+.sheet-foot > .ink-link { padding-block: var(--ink-space-3); }
 /* The licences, at the foot of every frame. */
-:is(.sheet-foot, .plain-foot) > .ink-link {
-  color: var(--ink-color-muted-foreground);
-  font: 400 13px/20px var(--ink-font-body);
-}
+:is(.sheet-foot, .plain-foot) > .ink-link { color: var(--ink-color-muted-foreground); font: 400 13px/20px var(--ink-font-body); }
+.banners:has(> .ink-banner) { margin-block: calc(-1 * var(--ink-space-6)) var(--ink-space-6); }
 
-.banners:has(> .ink-banner) {
-  margin-block: calc(-1 * var(--ink-space-6)) var(--ink-space-6);
-}
-
-/* What the page is called, and what it offers at the end of the line. */
-.page-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--ink-space-3) var(--ink-space-6);
-  min-width: 0;
-}
-
-.page-header > div:first-child {
-  display: grid;
-  gap: var(--ink-space-1);
-  min-width: 0;
-}
+/* What the page is called, and what it offers at the end of the line. And the same for a part of the page. */
+.page-header, .part-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-3) var(--ink-space-4); min-width: 0; }
+.page-header { column-gap: var(--ink-space-6); }
+.page-header > :first-child { min-width: 0; }
+.page-header > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-1); }
 
 /* Links between pages in the look of InkFrame's tabs, which are for the parts of one page. */
 .tabs {
@@ -259,29 +220,17 @@
   overflow: auto hidden;
   overscroll-behavior-x: contain;
   scrollbar-width: thin;
-  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  border-block-end: var(--line);
 }
-
 .tabs > a {
   position: relative;
-  box-sizing: border-box;
-  display: flex;
   flex: none;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--ink-size-touch);
   min-height: var(--ink-size-touch);
   padding: var(--ink-space-2) var(--ink-space-3);
   border-radius: var(--ink-space-2);
-  color: var(--ink-color-muted-foreground);
-  font: 600 14px/20px var(--ink-font-body);
-  text-decoration: none;
+  font-weight: 600;
 }
-
-.tabs > a[aria-current] {
-  color: var(--ink-color-foreground);
-}
-
+.tabs > a[aria-current] { color: var(--ink-color-foreground); }
 .tabs > a[aria-current]::after {
   content: "";
   position: absolute;
@@ -289,19 +238,8 @@
   border-block-end: 3px solid var(--ink-color-primary);
 }
 
-/* Where they scroll, Firefox gives the focus to the row, too. */
-.tabs:focus-visible,
-.tabs > a:focus-visible {
-  outline: var(--ink-border-focus) solid var(--ink-color-ring);
-  outline-offset: calc(-1 * var(--ink-border-focus));
-}
-
 /* A menu that opens without a script. What it opens has InkFrame's menu items. */
-.menu {
-  position: relative;
-  min-width: 0;
-}
-
+.menu { position: relative; min-width: 0; }
 .menu > summary {
   box-sizing: border-box;
   display: flex;
@@ -312,23 +250,8 @@
   padding: var(--ink-space-2) var(--ink-space-3);
   border-radius: var(--ink-radius-input);
   font: 600 14px/20px var(--ink-font-body);
-  list-style: none;
-  cursor: pointer;
 }
-
-.menu > summary::-webkit-details-marker {
-  display: none;
-}
-
-.menu > summary > .truncate + .ink-icon {
-  margin-inline-start: auto;
-}
-
-.menu > summary:focus-visible {
-  outline: var(--ink-border-focus) solid var(--ink-color-ring);
-  outline-offset: calc(-1 * var(--ink-border-focus));
-}
-
+.menu > summary > .truncate + .ink-icon { margin-inline-start: auto; }
 .menu-panel {
   --ink-color-ring: var(--ink-page-ring);
 
@@ -340,36 +263,17 @@
   max-height: 60vh;
   padding: var(--ink-space-1);
   overflow-y: auto;
-  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border: var(--line);
   border-radius: var(--ink-radius-card);
   background: var(--ink-color-popover);
   box-shadow: var(--ink-shadow-overlay);
   color: var(--ink-color-popover-foreground);
-  font: 500 14px/20px var(--ink-font-body);
   overflow-wrap: anywhere;
 }
-
-.menu.up > .menu-panel {
-  inset-block: auto calc(100% + var(--ink-space-1));
-}
-
-.menu.end > .menu-panel {
-  inset-inline: auto 0;
-  width: max-content;
-  min-width: 200px;
-  max-width: 280px;
-}
-
-.menu-panel > .ink-menu-item[aria-current] {
-  background: var(--ink-color-accent);
-  color: var(--ink-color-accent-foreground);
-  font-weight: 700;
-}
-
-.menu-panel .theme {
-  margin: var(--ink-space-1) var(--ink-space-2) var(--ink-space-2);
-}
-
+.menu.up > .menu-panel { inset-block: auto calc(100% + var(--ink-space-1)); }
+.menu.end > .menu-panel { inset-inline: auto 0; width: max-content; min-width: 200px; max-width: 280px; }
+.menu-panel > .ink-menu-item[aria-current] { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); font-weight: 700; }
+.menu-panel .theme { margin: var(--ink-space-1) var(--ink-space-2) var(--ink-space-2); }
 .menu-label {
   display: grid;
   margin: 0;
@@ -379,74 +283,23 @@
 }
 
 /* The navigation, on ink. */
-.ink-app-frame > .ink-sidebar {
-  gap: var(--ink-space-4);
-}
-
-.ink-sidebar > :is(.menu, .logo-and-menu, form) {
-  margin-inline: 0;
-}
-
-:is(.ink-sidebar, .ink-top-bar) .menu > summary {
-  color: var(--ink-color-sidebar-accent-foreground);
-}
-
+.ink-app-frame > .ink-sidebar { gap: var(--ink-space-4); }
+.ink-sidebar > :is(.menu, .logo-and-menu, form) { margin-inline: 0; }
+:is(.ink-sidebar, .ink-top-bar) .menu > summary { color: var(--ink-color-sidebar-accent-foreground); }
 @media (hover: hover) {
-  .tabs > a:hover {
-    color: var(--ink-color-foreground);
-  }
-
-  :is(.ink-sidebar, .ink-top-bar) .menu > summary:hover {
-    background: var(--ink-color-sidebar-accent);
-  }
+  .tabs > a:hover { color: var(--ink-color-foreground); }
+  :is(.ink-sidebar, .ink-top-bar) .menu > summary:hover { background: var(--ink-color-sidebar-accent); }
 }
-
-.logo-and-menu {
-  display: flex;
-  align-items: center;
-  gap: var(--ink-space-1);
-  min-width: 0;
-}
-
-.logo-and-menu > .menu {
-  flex: 1;
-}
-
-.logo-and-menu > .menu > summary {
-  padding-inline: var(--ink-space-2);
-}
-
-.ink-sidebar > .logo-and-menu {
-  padding-inline-start: var(--ink-space-3);
-}
-
-.logo-and-menu > .ink-app-name {
-  flex: none;
-}
-
+.logo-and-menu { display: flex; align-items: center; gap: var(--ink-space-1); min-width: 0; }
+.logo-and-menu > .menu { flex: 1; }
+.logo-and-menu > .menu > summary { padding-inline: var(--ink-space-2); }
+.ink-sidebar > .logo-and-menu { padding-inline-start: var(--ink-space-3); }
 /* In the bar of a phone, a long name of a Project gives way, and Warder's stays whole. */
-.ink-top-bar > .ink-app-name {
-  flex: none;
-}
-
-.ink-top-bar .menu > summary {
-  gap: var(--ink-space-1-5);
-  padding-inline: var(--ink-space-2);
-}
-
-.ink-top-bar .logo-and-menu .menu-panel {
-  inset-inline-end: auto;
-  width: 240px;
-}
-
-.sections > ul + ul {
-  margin-block-start: var(--ink-space-4);
-}
-
-.sections-label {
-  margin: var(--ink-space-4) var(--ink-space-3) var(--ink-space-1);
-  font: 600 12px/16px var(--ink-font-body);
-}
+:is(.logo-and-menu, .ink-top-bar) > .ink-app-name { flex: none; }
+.ink-top-bar .menu > summary { gap: var(--ink-space-1-5); padding-inline: var(--ink-space-2); }
+.ink-top-bar .logo-and-menu .menu-panel { inset-inline-end: auto; width: 240px; }
+.sections > ul + ul { margin-block-start: var(--ink-space-4); }
+.sections-label { margin: var(--ink-space-4) var(--ink-space-3) var(--ink-space-1); font: 600 12px/16px var(--ink-font-body); }
 
 /* The open Project, with its switcher as the heading. */
 .open-project {
@@ -454,24 +307,11 @@
   padding-block: var(--ink-space-1);
   border-block: var(--ink-border-fine) solid color-mix(in oklab, var(--ink-color-sidebar-foreground) 22%, transparent);
 }
-
-.open-project > ul {
-  display: grid;
-  gap: var(--ink-space-0-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.open-project > .menu > summary {
-  font-weight: 700;
-}
+.open-project > ul { display: grid; gap: var(--ink-space-0-5); }
+.open-project > .menu > summary { font-weight: 700; }
 
 /* Five sections on the smallest phone: each name gets all the room there is, and no word is cut in two. */
-.sections-dock .ink-dock-item {
-  padding-inline: 0;
-  overflow-wrap: normal;
-}
+.sections-dock .ink-dock-item { padding-inline: 0; overflow-wrap: normal; }
 
 /* What "More" opens on a phone: the browser's own popover, from below. */
 .more-sections {
@@ -484,65 +324,30 @@
   border: 0;
   border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
 }
-
-.more-sections:not(:popover-open) {
-  display: none;
+.more-sections:not(:popover-open) { display: none; }
+.more-sections::backdrop { background: var(--ink-color-scrim); }
+.more-sections > .ink-button { align-self: flex-end; margin: 0; }
+.more-sections > form {
+  --ink-color-input: var(--ink-color-sidebar-foreground);
+  --ink-color-muted-foreground: var(--ink-color-sidebar-foreground);
+  --ink-color-foreground: var(--ink-color-sidebar-foreground);
+  --ink-color-background: var(--ink-color-sidebar);
 }
-
-.more-sections::backdrop {
-  background: var(--ink-color-scrim);
-}
-
-.more-sections > .ink-button {
-  align-self: flex-end;
-  margin: 0;
-}
-
-.more-sections .theme {
-  border-color: var(--ink-color-sidebar-foreground);
-}
-
-.more-sections > form button {
-  color: var(--ink-color-sidebar-foreground);
-}
-
-.more-sections > form button[aria-pressed="true"] {
-  background: var(--ink-color-sidebar-foreground);
-  color: var(--ink-color-sidebar);
-}
-
 /* In its place, as there is no room above it. */
-.more-sections > .menu > .menu-panel {
-  position: static;
-  max-height: none;
-  margin-block-start: var(--ink-space-1);
-}
+.more-sections > .menu > .menu-panel { position: static; max-height: none; margin-block-start: var(--ink-space-1); }
 
 @media (min-width: 768px) {
-  .more-sections:popover-open {
-    display: none;
-  }
-
-  .banners:has(> .ink-banner) {
-    margin-block: calc(-1 * var(--ink-space-8)) var(--ink-space-8);
-  }
-
-  .banners > .ink-banner {
-    padding-inline: var(--ink-space-8);
-  }
-
-  .banners > .ink-banner:first-child {
-    border-start-start-radius: var(--ink-radius-sheet);
-    border-start-end-radius: var(--ink-radius-sheet);
-  }
+  .more-sections:popover-open { display: none; }
+  .banners:has(> .ink-banner) { margin-block: calc(-1 * var(--ink-space-8)) var(--ink-space-8); }
+  .banners > .ink-banner { padding-inline: var(--ink-space-8); }
+  .banners > .ink-banner:first-child { border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0; }
 }
 
 /* ==== Signing in, the plain card, form controls ==== */
 
-/* Both are whole pages, up to the edges of the window. */
 body:has(> :is(.split, .card-frame)) { margin: 0; }
 
-/* Signing in: what Warder is on ink, and the form on a sheet. In a narrow window only the name is on the ink, above. */
+/* Signing in: what Warder is on ink, and the form on a sheet. In a narrow window only the name stays, above. */
 .split {
   display: grid;
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
@@ -556,7 +361,6 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   min-width: 0;
-  /* What goes from edge to edge at its top, such as a banner, follows its corners. */
   overflow: clip;
   border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
   background: var(--ink-color-background);
@@ -574,9 +378,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
     padding: var(--ink-space-10) var(--ink-space-12);
   }
   .split-aside > .ink-top-bar { min-height: 0; padding: 0; }
-  .split-pitch { display: block; align-self: center; font: 400 14px/20px var(--ink-font-body); }
+  .split-pitch { display: block; align-self: center; font: var(--text); }
   .split-claim { margin: 0; color: var(--ink-color-sidebar-accent-foreground); font: 600 24px/32px var(--ink-font-heading); text-wrap: balance; }
-  .split-pitch > ul { display: grid; gap: var(--ink-space-6); max-width: 416px; margin: var(--ink-space-8) 0 0; padding: 0; list-style: none; }
+  .split-pitch > ul { max-width: 416px; margin-block-start: var(--ink-space-8); }
   .split-pitch li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ink-space-0-5) var(--ink-space-3); }
   .split-pitch li > .ink-icon { width: var(--ink-size-icon-comfortable); height: var(--ink-size-icon-comfortable); color: var(--ink-color-sidebar-primary); }
   .split-pitch li > b { color: var(--ink-color-sidebar-accent-foreground); }
@@ -610,140 +414,86 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 }
 .split-sheet > .plain-foot { padding: var(--ink-space-6) var(--ink-space-4); }
 
-/* A form on one line: a field and its button, which is level with the field, below the height of its label. */
-.form-row {
-  display: grid;
-  grid-template-columns: minmax(0, 320px) auto;
-  align-items: start;
-  gap: var(--ink-space-3);
-  justify-content: start;
-}
+/* A field and its button on one line: the button is as far down as the label is high. */
+.form-row { display: grid; grid-template-columns: minmax(0, 320px) auto; align-items: start; gap: var(--ink-space-3); justify-content: start; }
 .form-row > .ink-button { margin-block-start: 26px; }
 
-/* A field for a date keeps its outline while the button in it that opens the calendar has the focus. */
+/* Also while the button in a field for a date has the focus. */
 .ink-input:focus-within { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
 
 /* One of several parts to show: a <label> with a radio button, then what it shows, and so on. The labels stand together
-   in front, in the look of the segmented control, and only what follows the chosen one shows. */
+   in front, and only what follows the chosen one shows. */
 .choices { display: flex; flex-wrap: wrap; gap: var(--ink-space-3) var(--ink-space-1); min-width: 0; }
 .choices > label {
   position: relative;
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: var(--ink-size-touch);
   min-height: var(--ink-size-default);
   padding: 0 var(--ink-space-3);
   border: var(--ink-border-fine) solid var(--ink-color-input);
   border-radius: var(--ink-radius-input);
-  color: var(--ink-color-muted-foreground);
-  font: 500 14px/20px var(--ink-font-body);
   cursor: pointer;
 }
 .choices > label > input { position: absolute; inset: -5px 0; width: 100%; height: var(--ink-size-touch); margin: 0; opacity: 0; cursor: inherit; }
-@media (hover: hover) {
-  .choices > label:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
-}
-.choices > label:has(:checked) { border-color: var(--ink-color-foreground); background: var(--ink-color-foreground); color: var(--ink-color-background); font-weight: 600; }
+.choices > label:has(:checked) { border-color: var(--ink-color-foreground); }
 .choices > label:has(:focus-visible) { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
 .choices > :not(label) { display: none; order: 1; flex-basis: 100%; min-width: 0; }
 .choices > label:has(:checked) + * { display: block; }
 
-/* Links between the views of a page, in the look of InkFrame's segmented control, which is made of radio buttons. */
-.segments {
-  box-sizing: border-box;
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: var(--ink-space-0-5);
-  width: fit-content;
-  max-width: 100%;
-  padding: var(--ink-space-0-5);
-  border: var(--ink-border-fine) solid var(--ink-color-input);
-  border-radius: var(--ink-radius-input);
-  background: var(--ink-color-background);
-}
-.segments > a {
-  box-sizing: border-box;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--ink-space-1-5);
-  min-width: var(--ink-size-touch);
-  min-height: 30px;
-  padding: 0 var(--ink-space-3);
-  border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
-  color: var(--ink-color-muted-foreground);
-  font: 500 14px/20px var(--ink-font-body);
-  text-decoration: none;
-}
+/* Links between the views of a page. A name can be long, without a space. */
+.segments { flex-wrap: wrap; width: fit-content; max-width: 100%; background: var(--ink-color-background); overflow-wrap: anywhere; }
+.segments > a { gap: var(--ink-space-1-5); min-height: var(--finger, 30px); padding: 0 var(--ink-space-3); }
 @media (pointer: coarse), (max-width: 767.98px) {
-  .segments > a { min-height: var(--ink-size-touch); padding-inline: var(--ink-space-2-5); }
+  .segments > a { padding-inline: var(--ink-space-2-5); }
 }
-@media (hover: hover) {
-  .segments > a:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
-}
-.segments > a[aria-current] { background: var(--ink-color-foreground); color: var(--ink-color-background); font-weight: 600; }
-.segments > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine)); }
 
-/* Text to copy, in InkFrame's code block. One click selects all of it. */
+/* Text to copy, in InkFrame's code block. */
 .copied code { user-select: all; -webkit-user-select: all; }
 .copied[data-wraps] > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* An alert whose title says it all. */
 .ink-alert-text:empty { display: none; }
 
-/* A form of several fields below each other, then its button: <form class="fields">. */
-.fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-4); justify-items: start; }
+/* Several fields below each other, then their button: <form class="fields ink-stack" data-align="start">. */
 .fields > .ink-field { width: min(100%, 360px); }
 
-/* Records with what can be done with each: <ul class="ink-list records" role="list">, in InkFrame's list. An item holds an
-   ink-list-item-body with its name, its state and what there is to say, then a row of buttons, which goes below that
-   where there is no room beside it, where a message has the whole line, or once one of them has opened something. */
+/* Records with what can be done with each: <ul class="ink-list records" role="list">. An item holds an
+   ink-list-item-body and then a row of buttons, which goes below that where there is no room beside it, where a message
+   has the whole line, or once one of them has opened something. */
 .records > .ink-list-item { flex-wrap: wrap; min-height: 0; padding-block: var(--ink-space-3); }
 .records > .ink-list-item:first-child { padding-block-start: 0; }
 .records > .ink-list-item:last-child { padding-block-end: 0; }
-/* A line also divides the last one from what adds another, below the list. */
+/* A line divides the last one from what adds another. */
 .records:not(:last-child) > .ink-list-item:last-child {
   padding-block-end: var(--ink-space-3);
-  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  border-block-end: var(--line);
 }
 .records > .ink-list-item > .ink-list-item-body { flex: 1 1 280px; gap: var(--ink-space-1); }
 .records > .ink-list-item > :is(.ink-list-item-body:has(> .ink-alert), .buttons:has(> .inline[open])) { flex-basis: 100%; }
-/* One that is only a sentence. */
 .records > .ink-list-item > .ink-text { min-width: 0; overflow-wrap: anywhere; }
 .records .ink-list-item-title { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ink-space-1) var(--ink-space-2); }
 .records .ink-list-item-title b { font-weight: inherit; }
 .records .ink-list-item-title > code { font: 500 13px/20px var(--ink-font-code); }
 .records .ink-list-item-body > .ink-alert { margin-block: var(--ink-space-1); }
 
-/* What an action does, in the box that asks to confirm it: <ul class="points">. */
-.points {
-  display: grid;
-  gap: var(--ink-space-1);
-  margin: 0;
-  padding-inline-start: var(--ink-space-5);
-  font: 400 14px/20px var(--ink-font-body);
-  list-style: disc;
-}
+/* What an action does, in the box that asks to confirm it: <ul class="points ink-stack" data-gap="1">. */
+.points { padding-inline-start: var(--ink-space-5); list-style: disc; }
 
-/* Where there is nothing, a heading or text of more than one line is in the middle, too. */
+/* Also with more than one line. */
 .ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; }
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 
-/* A small chart: bars alone on a line. The macro is in templates/issues/chart.html. */
+/* Bars on a line, from templates/issues/chart.html. */
 .small-chart {
   display: block;
   width: 100%;
   height: 28px;
-  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  border-block-end: var(--line);
   fill: var(--ink-color-primary);
 }
 .small-chart[data-of="failures"] { fill: var(--ink-color-error); }
 
-/* Labels, which people give to Issues: a list of chips, each with a button that takes it away for whoever may. */
-.labels { display: flex; flex-wrap: wrap; align-items: center; gap: var(--ink-space-2); min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* Labels in InkFrame's list of chips, each with a button that takes it away for whoever may. */
+.labels { align-items: center; }
 .labels > .ink-chip { padding: 0 var(--ink-space-2); font-size: 12px; line-height: 24px; overflow-wrap: anywhere; }
 .labels > .ink-chip > form { display: contents; }
 .label-remove {
@@ -764,38 +514,28 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* As much room for a finger as the next Label leaves. */
 .label-remove::before { content: ""; position: absolute; inset: calc(-1 * var(--ink-space-1)); }
 .label-remove > .ink-icon { width: var(--ink-size-icon-compact); height: var(--ink-size-icon-compact); }
-.label-remove:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
-@media (hover: hover) {
-  .label-remove:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
-}
 
-/* What has become of an Issue, and what to do about it. In a column as narrow as the one at the side, each button takes
-   all of its width. */
-.issue-actions { container-type: inline-size; overflow-wrap: anywhere; }
+/* What to do about an Issue. In a column as narrow as the one at the side, each button takes all of its width. */
+.issue-actions { overflow-wrap: anywhere; }
 .issue-actions form > .ink-button { align-self: start; }
-@container (max-width: 274.98px) {
-  .issue-actions > .buttons > *, .issue-actions .buttons .ink-button { width: 100%; }
-}
 .mute-fields, .date-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(192px, 100%), 224px)); align-items: start; gap: var(--ink-space-3); }
 @container (max-width: 274.98px) {
+  .issue-actions > .buttons > *, .issue-actions .buttons .ink-button { width: 100%; }
   .mute-fields { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* The way to the parts of the page further down. */
-.issue-parts { display: flex; flex-wrap: wrap; gap: var(--ink-space-2) var(--ink-space-4); }
+.issue-parts { column-gap: var(--ink-space-4); }
 
-/* The page of an Issue. From 1152 px on, what to do stands at the side, with what it happened to and the Logs of its
-   trace below that. The last of the rows takes what is left of the height. The Tags of all Events and the history come
-   after the Logs, which are the last in the page. */
-.event-header, .stack-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--ink-space-3) var(--ink-space-4); }
-.event-header { padding-block-start: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+/* The page of an Issue, and that of a Log. From 1152 px on, what to do stands at the side, with what it happened to and
+   the Logs of its trace below that. The last row takes what is left of the height. The Tags of all Events and the
+   history are drawn after the Logs, which come last in the page. */
 .event-header > div { min-width: 0; }
-.issue-page, .event-main, .event-side, .one-log, .log-results > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
-.event-side { gap: var(--ink-space-4); }
-.event-side > * + * { padding-block-start: var(--ink-space-4); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.issue-page, .one-log, .log-results > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-6); align-items: start; }
+.event-side > * + * { padding-block-start: var(--ink-space-4); border-block-start: var(--line); }
 .event-main, .event-side { overflow-wrap: anywhere; }
+.issue-page > :is(#breakdown, #history) { order: 1; }
 .issue-page .facts { font-size: 13px; }
-.issue-page > :is(#breakdown, #history) { order: 1; padding-block-start: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.event-header, #breakdown, #history { padding-block-start: var(--ink-space-5); border-block-start: var(--line); }
 /* Nobody sees it once something follows. */
 .reading:has(+ *) { display: none; }
 @media (min-width: 1152px) {
@@ -815,7 +555,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   .issue-page:not(:has(> .event-side)) > .event-main { grid-row: 1; }
 }
 
-/* A heading within a section of an Event, below that of the section. */
+/* A heading within a section of an Event. */
 .part-of-event { margin: 0; font: 600 13px/18px var(--ink-font-body); overflow-wrap: anywhere; }
 
 /* What an SDK sent, with its spaces and lines. A long one scrolls by itself. */
@@ -823,64 +563,47 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
   max-height: 384px;
   margin: 0;
   overflow-y: auto;
-  font: 400 13px/20px var(--ink-font-code);
+  font: var(--code);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 
-/* An exception with its frames, each a line that opens if there is more to it. The macros are in
-   templates/issues/frame.html. */
-.exception { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-2); }
+/* An exception with its frames, from templates/issues/frame.html. Each is a line that opens if there is more to it. */
 .exception > .part-of-event { font-size: 14px; line-height: 20px; }
 .exception + .exception { padding-block-start: var(--ink-space-3); border-block-start: var(--ink-border-fine) dashed var(--ink-color-border); }
 .frames, .crumbs {
-  min-width: 0;
-  margin: 0;
-  padding: 0;
   overflow: hidden;
-  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border: var(--line);
   border-radius: var(--ink-radius-input);
   background: var(--ink-color-card);
-  list-style: none;
 }
-:is(.frames, .crumbs) > li + li { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+:is(.frames, .crumbs) > li + li { border-block-start: var(--line); }
 .frame {
   box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0 var(--ink-space-2);
-  min-height: 34px;
+  min-height: var(--finger, 34px);
   padding: 5px var(--ink-space-3) 5px 36px;
-  font: 400 13px/20px var(--ink-font-code);
+  font: var(--code);
   overflow-wrap: anywhere;
-  list-style: none;
-}
-@media (pointer: coarse), (max-width: 767.98px) {
-  .frame { min-height: var(--ink-size-touch); }
 }
 .frame > * { min-width: 0; }
-.frame > .ink-icon { flex: none; margin-inline-start: -24px; }
+.frame > .ink-icon { margin-inline-start: -24px; }
 .frame > .ink-badge { margin-inline-start: auto; }
 .frame-function { font-weight: 600; }
 .frame-place { color: var(--ink-color-muted-foreground); }
-summary.frame { cursor: pointer; }
-summary.frame::-webkit-details-marker { display: none; }
-[open] > summary.frame > .ink-icon { rotate: 90deg; }
-summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
-@media (hover: hover) {
-  summary.frame:hover, .logs a:hover { background: var(--ink-color-accent); }
-}
 .frames details > :not(summary, .source) { margin: var(--ink-space-2) var(--ink-space-3) var(--ink-space-3); }
 /* The lines of the source. The one that failed has a bar, too, for whoever does not see its colour. */
 .source {
   margin: 0;
   padding-block: var(--ink-space-2);
   overflow-x: auto;
-  border-block: var(--ink-border-fine) solid var(--ink-color-border);
+  border-block: var(--line);
   background: var(--ink-color-muted);
   color: var(--ink-color-foreground);
-  font: 400 13px/20px var(--ink-font-code);
+  font: var(--code);
   overflow-wrap: normal;
 }
 .source > code { display: grid; width: max-content; min-width: 100%; font: inherit; }
@@ -903,8 +626,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 }
 .frames > li > details:last-child > .source:last-child, .frames > li:last-child > .source { border-block-end: 0; }
 
-/* Breadcrumbs: when, of what kind and how bad, and beside that what, where there is room. */
-.crumbs { container-type: inline-size; }
+/* Breadcrumbs: when, of what kind and how bad, and what, beside that where there is room. */
 .crumbs > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-0-5) var(--ink-space-3); padding: 7px var(--ink-space-3); }
 .crumb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--ink-space-2); margin: 0; color: var(--ink-color-muted-foreground); font: 400 13px/20px var(--ink-font-body); overflow-wrap: anywhere; }
 .crumb-head > time { font-family: var(--ink-font-code); }
@@ -917,7 +639,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 /* The Tags of all Events, each value with its share as a line below it. */
 .breakdown { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: var(--ink-space-6) var(--ink-space-8); }
 .breakdown > div { min-width: 0; }
-.breakdown ul { margin: var(--ink-space-1) 0 0; padding: 0; list-style: none; }
+.breakdown ul { margin-block-start: var(--ink-space-1); }
 .breakdown li > * {
   position: relative;
   box-sizing: border-box;
@@ -930,41 +652,30 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   padding: var(--ink-space-1) var(--ink-space-2);
   border-radius: var(--ink-space-2);
   color: var(--ink-color-foreground);
+  outline-offset: 0;
   font: 400 13px/18px var(--ink-font-body);
   text-decoration: none;
 }
+.breakdown li > a { min-height: var(--finger, var(--ink-size-compact)); }
 .breakdown li > div { color: var(--ink-color-muted-foreground); }
-@media (pointer: coarse), (max-width: 767.98px) {
-  .breakdown li > a { min-height: var(--ink-size-touch); }
-}
-@media (hover: hover) {
-  .breakdown li > a:hover { background: var(--ink-color-accent); }
-}
-.breakdown li > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); }
 .breakdown li span { min-width: 0; overflow-wrap: anywhere; }
 .breakdown li span + span { flex: none; color: var(--ink-color-muted-foreground); font-variant-numeric: tabular-nums; }
 .share { position: absolute; inset: auto var(--ink-space-2) 0; width: calc(100% - 2 * var(--ink-space-2)); height: 3px; background: var(--ink-color-border); fill: var(--ink-color-primary); }
 
-/* What happened to it, with who did it in the usual weight. */
 #history .ink-list-item-title { font-weight: 400; }
 #history .ink-list-item-title > b { font-weight: 600; }
 
 /* ==== The Dashboard and the lists of Issues ==== */
 
-/* Links in the colour of the text, where there are many below each other. */
-.issue-title > .ink-link { color: inherit; }
+.issue-title > .ink-link, .log-patterns .ink-link { color: inherit; }
 .issue-title b { font-weight: inherit; }
 
 /* The Dashboard. In a narrow place each Project is a block, with the names of its figures. */
-.dashboard { container-type: inline-size; }
-.dashboard > * { padding-block: var(--ink-space-5); border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.dashboard > * { padding-block: var(--ink-space-5); border-block-start: var(--line); }
 .dashboard > .figures { padding-block: 0; }
 .events-chart > .small-chart { height: 112px; }
-.events-chart > p { display: flex; justify-content: space-between; }
 .attention { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--ink-space-6) var(--ink-space-10); }
 .projects td > a { display: inline-flex; align-items: center; justify-content: end; gap: var(--ink-space-1); min-width: 24px; min-height: var(--ink-size-compact); color: inherit; }
-/* Firefox gives the focus to what scrolls, too. */
-:is(.projects td > a, .preview, .selecting):focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
 @container (min-width: 620px) {
   .projects .small-chart { width: 150px; }
   .projects td span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -973,7 +684,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   .projects thead { display: none; }
   .projects, .projects :is(tbody, th, td) { display: block; }
   .projects tr { display: flex; flex-wrap: wrap; gap: var(--ink-space-1) var(--ink-space-4); padding: var(--ink-space-3) var(--ink-space-4); }
-  .projects tr + tr { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+  .projects tr + tr { border-block-start: var(--line); }
   .projects tr > * { height: auto; padding: 0; border: 0; }
   .projects tr > :not([data-numeric]) { flex-basis: 100%; }
 }
@@ -990,14 +701,14 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   .issue-search { grid-template-columns: minmax(0, 1fr) repeat(3, minmax(0, 136px)) auto; }
   .issue-search > .ink-field:first-of-type { grid-column: auto; }
 }
-.helps { display: flex; flex-wrap: wrap; gap: 0 var(--ink-space-6); margin-block: calc(-1 * var(--ink-space-2)); }
+.helps { gap: 0 var(--ink-space-6); margin-block: calc(-1 * var(--ink-space-2)); }
 .helps > [open] { flex-basis: 100%; }
 
 /* The list, and the preview beside it from 1152 px on, as in preview.js, or in its place. */
-.issue-results, .issue-list, .issue-list > form, .preview, .selected-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-3); align-items: start; }
+.issue-results, .preview, .selected-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-3); align-items: start; }
 /* Only with rows: Chromium fades in the button of an empty list, if that is in a container. */
 .issue-list:has(.issues) { container-type: inline-size; }
-.issues { border-block: var(--ink-border-fine) solid var(--ink-color-border); }
+.issues { border-block: var(--line); }
 .issues > li { padding: 7px var(--ink-space-2); }
 .issues .small-chart { flex: none; width: 72px; }
 @container (min-width: 560px) {
@@ -1015,7 +726,7 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 .preview { gap: var(--ink-space-5); padding: var(--ink-space-4); overflow-wrap: anywhere; }
 @media (max-width: 1151.98px) {
   .sheet-content:has(.preview) > :not(.issue-results, .page-header), .sheet-content:has(.preview) :is(.page-header > a, .issue-list) { display: none; }
-  /* Still the heading of the page for screen readers. */
+  /* For screen readers. */
   .sheet-content:has(.preview) > .page-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @media (min-width: 1152px) {
@@ -1023,13 +734,13 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
   .preview { position: sticky; inset-block-start: var(--ink-space-4); max-height: calc(100vh - 2 * var(--ink-space-4)); overflow-y: auto; }
 }
 
-/* What to do with the selected ones, and what came of it. A container keeps its counters to itself. */
+/* What to do with the selected ones. The form counts them, as a container keeps its counters to itself. */
 .issue-list > form { counter-reset: selected; }
 [name="issue"]:checked { counter-increment: selected; }
 .selecting { position: sticky; z-index: 3; inset-block-end: var(--ink-space-3); max-height: 45vh; overflow-y: auto; border-radius: var(--ink-radius-card); }
 .results { padding-block: 0; }
 .results > .ink-icon { margin-block-start: 14px; }
-/* A bar on ink, with InkFrame's quiet buttons: that of the selected Issues, and that of the Stream of Logs. */
+/* The bars on ink, with InkFrame's quiet buttons: for the selected Issues, and for the Stream of Logs. */
 .selected-bar, .bar-on-ink {
   --ink-color-ring: var(--ink-color-sidebar-ring);
   --ink-color-secondary: var(--ink-color-sidebar-accent);
@@ -1071,7 +782,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 
 /* Logs, also beside an Event: <ul class="logs">, with the rows of templates/logs/rows.html. The edge has the colour of
    the level. In a narrow place the message goes below. */
-.logs { container-type: inline-size; margin: 0; padding: 0; border-block: var(--ink-border-fine) solid var(--ink-color-border); list-style: none; }
+.logs { margin: 0; padding: 0; border-block: var(--line); list-style: none; }
 .logs > li { border-inline-start: 3px solid var(--level, var(--ink-color-border)); }
 [data-level="info"] { --level: var(--ink-color-information); }
 [data-level="warn"] { --level: var(--ink-color-warning); }
@@ -1082,14 +793,11 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   flex-wrap: wrap;
   align-items: center;
   gap: 2px var(--ink-space-3);
-  min-height: 26px;
+  min-height: var(--finger, 26px);
   padding: 3px var(--ink-space-3);
   color: var(--ink-color-foreground);
-  font: 400 13px/20px var(--ink-font-code);
+  font: var(--code);
   text-decoration: none;
-}
-@media (pointer: coarse), (max-width: 767.98px) {
-  .logs > li > * { min-height: var(--ink-size-touch); }
 }
 .logs > .log-moment > div { background: var(--ink-color-muted); font-weight: 600; }
 .logs time, .log-project { color: var(--ink-color-muted-foreground); }
@@ -1103,7 +811,6 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 }
 
 /* The counts are at the end where there is room, in the look of the Tags of an Issue. */
-.log-results { container-type: inline-size; }
 .counts [aria-current] { background: var(--ink-color-accent); font-weight: 700; }
 @container (min-width: 760px) {
   .log-results > div { grid-template-columns: minmax(0, 1fr) 216px; }
@@ -1111,9 +818,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 }
 
 /* Log patterns. In a narrow place each is a block, and says what its numbers are. */
-.log-patterns { container-type: inline-size; }
-.log-patterns tbody th { font: 400 13px/20px var(--ink-font-code); overflow-wrap: anywhere; }
-.log-patterns .ink-link { color: inherit; }
+.log-patterns tbody th { font: var(--code); overflow-wrap: anywhere; }
 .log-patterns small { display: none; font: inherit; }
 @container (max-width: 559.98px) {
   .log-patterns thead { display: none; }
@@ -1125,7 +830,6 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .log-patterns th + td { padding-inline-start: var(--ink-space-4); text-align: start; }
 }
 
-/* The bar of the Stream, which stays in sight. */
 .bar-on-ink {
   position: sticky;
   z-index: 1;
@@ -1136,23 +840,19 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   gap: var(--ink-space-2) var(--ink-space-3);
   padding: 6px var(--ink-space-2);
   border-radius: var(--ink-radius-card);
-  font: 400 14px/20px var(--ink-font-body);
 }
 .bar-on-ink > p { margin: 0; }
 @media (min-width: 768px) {
   .bar-on-ink { inset-block-start: var(--ink-space-4); }
 }
-/* Hidden until the script shows it, although InkFrame gives it a display. */
-.bar-on-ink > [hidden] { display: none; }
 /* The dot of the Stream, and room below the bar for the row with the focus. */
 [data-is-live]::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--ink-space-2); border-radius: 50%; background: var(--ink-color-sidebar-primary); }
 [data-live] .logs a { scroll-margin-block-start: 64px; }
 
 /* What is known of one Log, with links that add it to the search. */
-.log-facts { container-type: inline-size; }
 .log-facts > .facts { grid-template-columns: minmax(0, 1fr) max-content; }
 .log-facts dt { grid-column: 1 / -1; margin-block-end: -4px; }
-.log-facts dt + dd { font: 400 13px/20px var(--ink-font-code); }
+.log-facts dt + dd { font: var(--code); }
 @container (min-width: 480px) {
   .log-facts > .facts { grid-template-columns: fit-content(40%) minmax(0, 1fr) max-content; }
   .log-facts dt { grid-column: 1; margin: 0; }
@@ -1173,9 +873,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 .run-legend > li { display: flex; align-items: center; gap: var(--ink-space-1-5); }
 .run-legend svg { width: 12px; height: 36px; }
 
-/* The list. With less room the name goes above the Environments, and then the timeline below. There is a line every 6
-   hours, whose times stay in sight. */
-.timelines { container-type: inline-size; }
+/* The list. With less room the name goes above the Environments, and then the timeline below. The times stay in sight. */
 :is(.monitors, .lanes) > li, .timeline-axis { display: grid; grid-template-columns: minmax(0, 1fr); align-items: center; gap: var(--ink-space-1) var(--ink-space-6); }
 .timeline-axis {
   position: sticky;
@@ -1183,7 +881,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   /* Below the ink around the sheet, or the bar of a phone. */
   inset-block-start: var(--ink-space-2);
   padding-block: var(--ink-space-1);
-  border-block-end: var(--ink-border-fine) solid var(--ink-color-border);
+  border-block-end: var(--line);
   background: var(--ink-color-background);
 }
 @media (max-width: 767.98px) {
@@ -1204,7 +902,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 }
 
 /* How long runs took: a bar for each, with its shape below, and beside them the limit. */
-.durations { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: var(--ink-space-2); }
+.durations { display: grid; grid-template-columns: minmax(0, 1fr) 72px; gap: var(--ink-space-2); }
 .durations > svg { width: 100%; height: 224px; }
 :is(.timeline, .durations svg) { overflow: visible; }
 .durations > svg + svg { fill: var(--ink-color-muted-foreground); font-size: 12px; }
@@ -1216,20 +914,19 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .duration { stroke-width: 12px; }
 }
 
-/* One Cron Monitor: its settings are beside its runs from 880 px together. A name can be long, without a space. */
-.cron-name { overflow-wrap: anywhere; }
+/* One Cron Monitor: its settings are beside its runs from 880 px on. */
 .cron-main { flex: 999 1 560px; }
 .cron-side { flex: 1 1 288px; }
 /* Where there is less room, a run takes two lines, and so do the headings. */
-.runs { container-type: inline-size; }
 .runs td { height: 36px; font-variant-numeric: tabular-nums; }
 @container (max-width: 559.98px) {
   .runs :is(table, thead, tbody) { display: block; }
   .runs tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: var(--ink-space-1-5) var(--ink-space-4); }
-  .runs tr + tr, .runs tbody { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+  .runs tr + tr, .runs tbody { border-block-start: var(--line); }
   .runs tr > :is(th, td) { height: auto; padding: 1px 0; border: 0; }
   .runs tr > :nth-child(even) { text-align: end; }
 }
+.cron-settings > dd { overflow-wrap: anywhere; }
 .cron-settings > dd + dt { margin-block-start: var(--ink-space-2); }
 
 /* Fields beside each other where there is room. Those without a heading stand below the others. */
@@ -1238,16 +935,11 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 
 /* ==== Projects ==== */
 
-/* A form that opens at the end of the page's heading takes the whole line. */
-.page-header > .inline[open] { flex-basis: 100%; }
-
-/* The form for the first Project is as elsewhere, although nothing else is there. */
 .ink-empty-state .form-row { text-align: start; }
 
 /* ==== Organisation, Members, Account, Labels, 2FA ==== */
 
 /* Inviting someone: the address, the Role and the button on one line, or below each other where there is less room. */
-.settings > section > .invite { container-type: inline-size; }
 .invite > .form-row { grid-template-columns: minmax(0, 320px); }
 .invite > .form-row > .ink-button { justify-self: start; margin-block-start: 0; }
 @container (min-width: 520px) {
@@ -1255,12 +947,9 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .invite > .form-row > .ink-button { margin-block-start: 26px; }
 }
 
-/* Which of the Members is oneself. */
-.own { color: var(--ink-color-muted-foreground); font-weight: 400; }
-
-/* A User's Organisations, on their Account: a table whose rows are a grid, so that the form to leave one can open on a
-   line of its own. Where there is less room, each is a block, and says itself what the columns are called. */
-.places, .places > :is(thead, tbody) { display: block; font: 400 14px/20px var(--ink-font-body); }
+/* A User's Organisations: a table whose rows are a grid, so that the form to leave one can open on a line of its own.
+   Where there is less room, each is a block, and says itself what the columns are called. */
+.places, .places > :is(thead, tbody) { display: block; }
 .places tr {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -1269,14 +958,13 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   padding-block: var(--ink-space-3);
 }
 .places > tbody > tr:last-child { padding-block-end: 0; }
-.places > tbody > tr + tr { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.places > tbody > tr + tr { border-block-start: var(--line); }
 .places :is(th, td) { min-width: 0; padding: 0; text-align: start; overflow-wrap: anywhere; }
 .places th { color: var(--ink-color-muted-foreground); font: 600 13px/18px var(--ink-font-body); }
 .places td:first-child { font-weight: 600; }
 .places td > form { display: flex; align-items: center; gap: var(--ink-space-1); }
 /* As much room for a finger as anything else to press. */
 .places td[data-name] label { display: grid; flex: none; place-items: center; width: var(--ink-size-touch); height: var(--ink-size-touch); margin-inline-start: calc((20px - var(--ink-size-touch)) / 2); cursor: pointer; }
-.places .only { color: var(--ink-color-muted-foreground); }
 @container (max-width: 559.98px) {
   .places > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .places > tbody > tr:first-child { padding-block-start: 0; }
@@ -1286,7 +974,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
 @container (min-width: 560px) {
   .places tr { grid-template-columns: minmax(0, 1fr) 88px 128px 112px; }
   .places > thead > tr { align-items: end; padding-block-start: 0; }
-  .places > thead { border-block-end: var(--ink-border-fine) solid var(--ink-color-border); }
+  .places > thead { border-block-end: var(--line); }
   .places td:has(> .inline[open]) { grid-column: 1 / -1; }
 }
 
@@ -1298,7 +986,7 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   display: block;
   box-sizing: border-box;
   width: min(100%, 224px);
-  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border: var(--line);
   border-radius: var(--ink-radius-input);
   background: var(--qr);
   fill: var(--qr-dark);

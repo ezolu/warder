@@ -20,7 +20,7 @@
 {%- if let Some(open) = self.open() %}
 <div class="open-project">
 {% call navigation::switcher(member, open, "menu") %}{% endcall %}
-<ul role="list">
+<ul class="ink-list" role="list">
 {%- call navigation::links(self.of_project(member, open), "ink-sidebar-item") %}{% endcall %}
 </ul>
 </div>

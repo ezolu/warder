@@ -41,7 +41,7 @@
 <summary class="ink-button" data-variant="quiet">{{ visit.icon("trash") }}Delete permanently now</summary>
 <form method="post" action="{{ visit.links.in_organisation(member.organisation, &project.address("purge")) }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li>It is purged now, with everything it holds, and cannot be restored.</li>
 <li>Its DSN stops working for good, and its disk space is freed.</li>
 <li>Backups made before keep it until they expire.</li>

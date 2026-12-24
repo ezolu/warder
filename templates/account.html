@@ -69,7 +69,7 @@
 {%- if let Some(place) = self.place() %}
 <section aria-labelledby="notification-emails">
 {% call settings::about("notification-emails", "Notification emails") %}Whether the email Channels of {{ place.member.organisation.name }} send to you. Not emails about your sign-in or the Organisation itself.{% endcall %}
-<form class="fields" method="post" action="{{ visit.links.in_organisation(place.member.organisation, NOTIFICATIONS) }}">
+<form class="fields ink-stack" data-align="start" method="post" action="{{ visit.links.in_organisation(place.member.organisation, NOTIFICATIONS) }}">
 {{ visit.form_token() }}
 <div class="ink-field">
 <label class="ink-field-label" for="emails">Email me the Notifications of {{ place.member.organisation.name }}</label>
@@ -103,13 +103,13 @@
 </td>
 <td role="cell">
 {%- if place.is_last_owner %}
-<span class="only">The only Owner, so you cannot leave</span>
+<span class="ink-text" data-tone="muted">The only Owner, so you cannot leave</span>
 {%- else %}
 <details class="inline"{% if self.is_leaving(place) %} open{% endif %}>
 <summary class="ink-button" data-variant="quiet" aria-label="Leave {{ place.member.organisation.name }}">{{ visit.icon("log-out") }}Leave</summary>
 <form method="post" action="{{ visit.links.in_organisation(place.member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li><b>You lose access to {{ place.member.organisation.name }} at once.</b> Your sign-in and your other Organisations stay.</li>
 <li>Your name stays on what you did, marked as a former Member.</li>
 <li>To come back, you need a new Invitation.</li>
@@ -134,7 +134,7 @@
 {%- endif %}
 <section aria-labelledby="password">
 {% call settings::about("password", "Password") %}Changing it signs you out everywhere else.{% endcall %}
-<form class="fields" method="post" action="{{ visit.links.of_installation(PASSWORD) }}">
+<form class="fields ink-stack" data-align="start" method="post" action="{{ visit.links.of_installation(PASSWORD) }}">
 {{ visit.form_token() }}
 {%- for field in self.passwords() %}
 {{ field }}
@@ -189,7 +189,7 @@
 <summary class="ink-button" data-variant="quiet">{{ visit.icon("log-out") }}Leave</summary>
 <form method="post" action="{{ visit.links.in_organisation(place.member.organisation, LEAVE) }}">
 {{ visit.form_token() }}
-<ul class="points">
+<ul class="points ink-stack" data-gap="1">
 <li><b>You are signed out everywhere, and your sign-in is deleted.</b></li>
 <li>Your name stays on what you did, marked as a former Member.</li>
 <li>To come back, you need a new Invitation.</li>

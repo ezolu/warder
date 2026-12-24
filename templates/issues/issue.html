@@ -33,7 +33,7 @@
 {%- endmacro %}
 
 {%- macro crumbs(crumbs) %}
-<ol class="crumbs" role="list">
+<ol class="crumbs ink-list" role="list">
 {%- for crumb in crumbs.iter() %}
 <li>
 <p class="crumb-head">
@@ -54,12 +54,12 @@
 <p class="ink-text"><a class="ink-link" data-standalone href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}">{{ project.name }} Issues</a></p>
 <h1 class="ink-heading">{{ issue.title }}</h1>
 <p class="ink-text" data-tone="muted"><b>{{ issue.events() }}</b> · <span class="issue-state">{{ issue.status.state().shown() }}</span> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
-<p class="issue-parts ink-text">{% if breakdown.is_some() %}<a class="ink-link" href="#breakdown">Tags of all Events</a> {% endif %}<a class="ink-link" href="#history">History</a>{% if self.has_trace() %} <a class="ink-link" href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
+<p class="issue-parts ink-text ink-stack" data-direction="row" data-gap="2">{% if breakdown.is_some() %}<a class="ink-link" href="#breakdown">Tags of all Events</a> {% endif %}<a class="ink-link" href="#history">History</a>{% if self.has_trace() %} <a class="ink-link" href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
 </div>
 </header>
 {%- if let Some(open) = open %}
 {%- let event = open.event %}
-<header class="event-header">
+<header class="event-header part-header">
 <div>
 <h2 class="ink-heading">{% if is_latest %}Latest Event{% else %}Event{% endif %}</h2>
 <p class="ink-text truncate" data-tone="muted">{{ self::date(event.happened_at) }}{% if let Some(environment) = event.environment %} · {{ environment }}{% endif %}{% if let Some(release) = event.release %} · {{ release }}{% endif %}</p>
@@ -85,13 +85,13 @@
 </div>
 {%- endif %}
 {%- if let Some(about) = about %}
-<div class="event-main">
+<div class="event-main ink-stack" data-gap="6">
 {{ about }}
 </div>
 {%- endif %}
 {%- if let Some(open) = open %}
 {%- let event = open.event %}
-<div class="event-main">
+<div class="event-main ink-stack" data-gap="6">
 {%- if let Some(carried) = carried %}
 {%- if let Some(message) = carried.message %}
 <section class="ink-stack" data-gap="3" aria-labelledby="message">
@@ -102,7 +102,7 @@
 {%- let stacks = carried.stacks %}
 {%- if !stacks.exceptions.is_empty() %}
 <section class="ink-stack" data-gap="3" aria-labelledby="stack">
-<div class="stack-header">
+<div class="part-header">
 <h3 class="ink-heading" data-size="part" id="stack">Stack trace</h3>
 {%- if stacks.is_mixed || !asked.frames.is_empty() %}
 {% call parts::segments("Frames") %}
@@ -112,7 +112,7 @@
 {%- endif %}
 </div>
 {%- for exception in stacks.exceptions %}
-<div class="exception">
+<div class="exception ink-stack" data-gap="2">
 {%- if let Some(relation) = exception.relation %}
 <p class="ink-text" data-size="small" data-tone="muted">{{ relation }}</p>
 {%- endif %}
@@ -121,7 +121,7 @@
 <p class="ink-text" data-size="small" data-tone="muted">None of its frames is in the application’s own code.</p>
 {%- endif %}
 {%- if !exception.frames.is_empty() %}
-<ol class="frames" role="list">
+<ol class="frames ink-list" role="list">
 {%- for frame in exception.frames %}
 <li>
 {%- if frame.has_more() %}
@@ -177,7 +177,7 @@
 {% call parts::note("warning") %}The file with the rest of this Event cannot be read. The server’s log says why.{% endcall %}
 {%- endif %}
 </div>
-<div class="event-side ink-card">
+<div class="event-side ink-card ink-stack">
 <section class="ink-stack" data-gap="3" aria-labelledby="details">
 <h3 class="ink-heading" data-size="part" id="details">Details</h3>
 <dl class="facts">
