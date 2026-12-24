@@ -153,6 +153,8 @@ async function tabThrough(page, problem, panel = null) {
   for (let presses = 0; presses < 2 * total + 20; presses++) {
     await page.keyboard.press("Tab");
     let now = await page.evaluate(() => window.__checks.focused());
+    // Past the last of the panel, which may cover what comes next.
+    if (panel && now?.index === -1) break;
     // Some browsers scroll to it a few frames later.
     for (let frames = 0; now && !now.left && (!now.inSight || now.covered) && frames < 60; frames++) {
       now = await page.evaluate(async () => {
@@ -169,8 +171,6 @@ async function tabThrough(page, problem, panel = null) {
       });
     }
     if (now?.left && reached.size) break;
-    // Past the last of the panel.
-    if (panel && now?.index === -1) break;
     if (!now || now.left) continue;
     // A field for a date and time keeps it for each of its parts, but not for ten presses.
     stuck = now.index === last ? stuck + 1 : 0;
