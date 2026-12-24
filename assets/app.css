@@ -589,19 +589,18 @@ details > .crumbs { margin-top: .5rem; }
 
 .split { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; min-height: 100vh; }
 .split-aside { padding: .75rem 1rem; border-bottom: 1px solid var(--border); background: var(--muted); }
-.split-pitch, .split-note { display: none; }
+.split-pitch { display: none; }
 .split-main { display: grid; align-content: start; justify-items: center; gap: 1.5rem; padding: 1.5rem 1rem 3rem; }
 .split-main > main { display: grid; gap: 1.25rem; width: 100%; max-width: 22rem; }
 .split-foot { display: grid; justify-items: center; gap: .75rem; }
 @media (min-width: 860px) {
   .split { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: stretch; }
   .split-aside { display: flex; flex-direction: column; justify-content: space-between; gap: 2rem; padding: 2.5rem; border-right: 1px solid var(--border); border-bottom: 0; }
-  .split-pitch, .split-note { display: block; }
+  .split-pitch { display: block; margin-block: auto; }
   .split-pitch > p { font-size: 1.25rem; font-weight: 600; letter-spacing: -.01em; }
   .split-pitch > ul { display: grid; gap: 1rem; max-width: 26rem; margin-top: 1.5rem; padding: 0; list-style: none; }
   .split-pitch li { display: grid; grid-template-columns: auto 1fr; gap: .25rem .75rem; }
   .split-pitch li > .icon { margin-top: .2rem; color: var(--link); }
   .split-pitch li > span { grid-column: 2; color: var(--muted-foreground); font-size: var(--small); }
-  .split-note { color: var(--muted-foreground); font-size: .75rem; }
   .split-main { align-content: center; padding: 2rem 1.5rem; }
 }

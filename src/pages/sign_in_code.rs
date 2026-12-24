@@ -14,7 +14,7 @@ use super::{
     failure::Failure,
     field::{Field, focus_on_problem},
     frames, redirect, sign_in,
-    visit::{Visit, start_session},
+    visit::{Area, Visit, start_session},
 };
 use crate::{
     links::{Link, Links},
