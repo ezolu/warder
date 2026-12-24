@@ -734,9 +734,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* A form that opens at the end of the page's heading takes the whole line. */
 .page-header > .inline[open] { flex-basis: 100%; }
 
-/* Where there is nothing, text of more than one line is in the middle, too. The form for the first Project is as
-   elsewhere. */
-.ink-empty-state > .ink-text { text-align: center; }
+/* Where there is nothing, a heading or text of more than one line is in the middle, too. The form for the
+   first Project is as elsewhere. */
+.ink-empty-state > :is(.ink-heading, .ink-text) { text-align: center; }
 .ink-empty-state .form-row { text-align: start; }
 
 /* ==== Organisation, Members, Account, Labels, 2FA ==== */
