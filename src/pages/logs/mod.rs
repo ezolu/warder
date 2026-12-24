@@ -76,8 +76,8 @@ struct List<'a> {
     view: View,
     /// All are `None` if what was typed has a mistake. Otherwise there is the one for the view.
     result: Option<&'a Shown>,
-    patterns: Option<&'a Counted>,
-    stream: Option<&'a Streamed>,
+    patterns: Option<&'a Counted<'a>>,
+    stream: Option<&'a Streamed<'a>>,
 }
 
 /// What a search came to.
@@ -187,13 +187,13 @@ fn to_the_second(time: &Timestamp) -> String {
 }
 
 impl Severity {
-    /// Which colours its badge has.
-    fn variant(self) -> &'static str {
+    /// Which colours its badge has, as InkFrame calls them. `None` if it is neutral.
+    fn status(self) -> Option<&'static str> {
         match self.name() {
-            "info" => "info",
-            "warn" => "warning",
-            "error" | "fatal" => "destructive",
-            _ => "muted",
+            "info" => Some("information"),
+            "warn" => Some("warning"),
+            "error" | "fatal" => Some("error"),
+            _ => None,
         }
     }
 }
@@ -357,6 +357,7 @@ async fn draw_list(
                 (shown, link, is_newest == newest_first)
             };
             patterns = Some(Counted {
+                visit,
                 orders: [order("Most Logs", false), order("Newest", true)],
                 period: asked.in_words(&period),
                 counts,
@@ -378,6 +379,7 @@ async fn draw_list(
             let live = asked.first().address(&live::address(&page));
             let live = visit.links.in_organisation(&member.organisation, &live);
             stream = Some(Streamed {
+                visit,
                 live: asked.goes_on(now).then_some(live),
                 reload: to(&asked.first()),
                 list: to(&asked.list()),

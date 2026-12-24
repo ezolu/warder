@@ -165,7 +165,7 @@ impl Beside {
         let around = match around {
             Some(around) if self.staying.is_allowed().await => around,
             _ => {
-                return "\n<p class=\"help\">Open this page again to see them.</p>".to_owned();
+                return "\n<p class=\"ink-text\" data-size=\"small\" data-tone=\"muted\">Open this page again to see them.</p>".to_owned();
             }
         };
         let around = around.inspect_err(|error| tracing::error!(%error, "Logs cannot be read"));

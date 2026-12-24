@@ -1,13 +1,13 @@
 {#- Part of the list. `saves_searches` only hides what the Role cannot do. The routes refuse it. -#}
 <details class="inline"{% if name_is_refused %} open{% endif %}>
-<summary class="btn" data-variant="secondary">Saved searches</summary>
+<summary class="ink-button" data-variant="quiet">Saved searches</summary>
 <div>
 {%- if saved.is_empty() %}
-<p class="muted">None yet.{% if !member.saves_searches() %} Owners, Admins and Contributors can save a search for everyone.{% endif %}</p>
+<p class="ink-text" data-tone="muted">None yet.{% if !member.saves_searches() %} Owners, Admins and Contributors can save a search for everyone.{% endif %}</p>
 {%- else %}
-<ul class="saved">
+<ul class="ink-list saved" data-density="compact" role="list">
 {%- for saved in saved %}
-<li><a href="{{ self.open(saved) }}"{% if self.is_open(saved) %} aria-current="true"{% endif %}>{{ saved.name }}</a></li>
+<li class="ink-list-item"><a class="ink-link" data-standalone href="{{ self.open(saved) }}"{% if self.is_open(saved) %} aria-current="true"{% endif %}>{{ saved.name }}</a></li>
 {%- endfor %}
 </ul>
 {%- endif %}
@@ -17,7 +17,7 @@
 {%- for field in name %}
 {{ field }}
 {%- endfor %}
-<button data-variant="secondary">Save search</button>
+<button class="ink-button" data-variant="quiet">Save search</button>
 </form>
 {%- endif %}
 </div>

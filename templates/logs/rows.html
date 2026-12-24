@@ -1,10 +1,11 @@
+{#- Each says its level as a word, and app.css gives the row an edge in the colour of `data-level`. -#}
 {%- for log in logs %}
-<li><a href="{{ self.link(log) }}"{% if is_stream %} data-position="{{ self.sortable(log) }}"{% endif %}>
+<li data-level="{{ log.severity.name() }}"><a href="{{ self.link(log) }}"{% if is_stream %} data-position="{{ self.sortable(log) }}"{% endif %}>
 <time datetime="{{ log.happened_at }}" title="{{ super::date(log.happened_at) }}">{{ self.time(log) }}</time>
-<span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span>
+<span class="log-level">{{ log.severity.name() }}</span>
 <span class="log-message">{{ log.message }}</span>
 {%- if project.is_none() %}
-<span class="help truncate">{{ self.project_name(log) }}</span>
+<span class="log-project truncate">{{ self.project_name(log) }}</span>
 {%- endif %}
 </a></li>
 {%- endfor %}

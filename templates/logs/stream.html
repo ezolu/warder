@@ -1,21 +1,24 @@
+{%- import "partials/parts.html" as parts -%}
 {#- `assets/live.js` finds its parts by their `data-` names. What is hidden here needs it. -#}
-<div class="stack stream"{% if let Some(live) = live %} data-live="{{ live }}"{% endif %}>
-<div class="stream-state">
-<button type="button" data-variant="secondary" data-pause hidden>Pause</button>
-<a class="btn" data-variant="secondary" href="{{ reload }}" data-reload>Reload</a>
-<p class="muted" role="status" data-status>{% if live.is_some() %}Reload the page to see newer Logs.{% else %}These dates are over, so no new Logs show here.{% endif %}</p>
+<div class="ink-stack" data-gap="3"{% if let Some(live) = live %} data-live="{{ live }}"{% endif %}>
+<div class="bar-on-ink">
+<button type="button" class="ink-button" data-variant="quiet" data-size="compact" data-pause hidden>Pause</button>
+<a class="ink-button" data-variant="quiet" data-size="compact" href="{{ reload }}" data-reload>Reload</a>
+<p role="status" data-status>{% if live.is_some() %}Reload the page to see newer Logs.{% else %}These dates are over, so no new Logs show here.{% endif %}</p>
 </div>
-<p class="banner" data-variant="warning" data-note hidden><span></span> <a href="{{ list }}">Open the list</a></p>
-<section class="empty" aria-labelledby="empty"{% if !is_empty %} hidden{% endif %}>
-<h2 id="empty">{% if searched_to.is_some() %}No Logs found yet{% else %}No Logs{% if is_search %} match{% endif %} in {{ period }}{% endif %}</h2>
-</section>
-<ul class="logs"{% if is_empty %} hidden{% endif %}>
+<div data-note hidden>
+{% call parts::note("warning") %}<span></span> <a class="ink-link" href="{{ list }}">Open the list</a>{% endcall %}
+</div>
+<div data-empty{% if !is_empty %} hidden{% endif %}>
+{% call parts::nothing(self.kind(), "empty", self.nothing()) %}{% endcall %}
+</div>
+<ul class="logs" role="list" data-logs{% if is_empty %} hidden{% endif %}>
 {{- rows|safe }}
 </ul>
 {%- if let Some(time) = searched_to %}
-<p class="banner" data-variant="info">Searched back to {{ super::to_the_second(time) }}. There may be more before that.</p>
+{% call parts::note("information") %}Searched back to {{ super::to_the_second(time) }}. There may be more before that.{% endcall %}
 {%- endif %}
-<p class="help">Only the newest Logs stay here. The list has all of them.</p>
+<p class="ink-text" data-size="small" data-tone="muted">Only the newest Logs stay here. The list has all of them.</p>
 </div>
 {%- if live.is_some() %}
 <script type="module" src="{{ script }}"></script>
