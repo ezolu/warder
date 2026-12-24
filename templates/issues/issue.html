@@ -51,7 +51,7 @@
 <p><a href="{{ visit.links.in_organisation(member.organisation, &project.address("issues")) }}">{{ project.name }} Issues</a></p>
 <header class="page-header">
 <div>
-<h1>{{ issue.title }}</h1>
+<h1 class="ink-heading">{{ issue.title }}</h1>
 <p class="muted"><b>{{ issue.events() }}</b> · <span class="issue-state">{{ issue.status.state().shown() }}</span> · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}{% if breakdown.is_some() %} · <a href="#breakdown">Tags of all Events</a>{% endif %} · <a href="#history">History</a>{% if self.has_trace() %} · <a href="#trace-logs">Logs of the same trace</a>{% endif %}</p>
 </div>
 </header>

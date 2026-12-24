@@ -670,9 +670,10 @@ impl Page {
         chosen.map_or("system", String::as_str).to_owned()
     }
 
-    /// The menu of whoever is signed in, at the side. A small screen has the same behind a button.
+    /// The menu of whoever is signed in, at the side. A small screen has the same in its bar, its dock and behind
+    /// "More".
     fn menu(&self) -> Option<&str> {
-        first(&self.html, "<header class=\"app-rail\"")
+        first(&self.html, "<header class=\"ink-sidebar\"")
     }
 
     /// Whether the page stands beside the menu of whoever is signed in.
@@ -698,14 +699,12 @@ impl Page {
 
     /// Whether Warder's logo is in the menu.
     pub fn menu_has_logo(&self) -> bool {
-        let tags = tags(self.menu().expect("it has a menu"));
-        let mut images = tags.iter().filter(|tag| tag.name == "img");
-        images.any(|it| it.attributes["src"].contains("logo."))
+        first(self.menu().expect("it has a menu"), LOGO).is_some()
     }
 
     /// The bar at the top of a small screen.
     pub fn top_bar(&self) -> Page {
-        let bar = first(&self.html, "<header class=\"app-bar\"");
+        let bar = first(&self.html, "<header class=\"ink-top-bar\"");
         self.part(bar.expect("it has a bar"))
     }
 
@@ -747,16 +746,20 @@ impl Page {
     /// The Extension's banner above the content.
     pub fn banner(&self) -> Option<Banner> {
         let above = self.above_heading().html;
-        let banner = first(&above, "<p class=\"banner\"")?;
+        let mut banners = elements(&above, BANNER).into_iter();
+        // The core's own start with words in bold, which an Extension cannot write.
+        let banner = banners.find(|it| !it.contains("<b>"))?;
         Some(Banner {
             text: Self::text_of(banner),
-            tone: tags(banner)[0].attributes["data-variant"].clone(),
+            tone: tags(banner)[0].attributes["data-status"].clone(),
         })
     }
 
     /// Why Self-health needs attention, on its own page or on another that warns of it: "Processing is stuck."
     pub fn attention(&self) -> Option<String> {
-        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let banners = elements(&self.html, BANNER).into_iter();
+        // On its own page it is no banner of the frame.
+        let banners = banners.chain(elements(&self.html, "<p class=\"banner\""));
         let mut texts = banners.map(|it| Self::text_of(it.split("<a ").next().unwrap()));
         texts.find_map(|text| {
             let why = text.strip_prefix("Self-health needs attention.");
@@ -774,7 +777,7 @@ impl Page {
 
     /// What was refused of the Project in the last 24 hours, if anything was: "1 Event too large."
     pub fn refused(&self) -> Option<String> {
-        let banners = elements(&self.html, "<p class=\"banner\"").into_iter();
+        let banners = elements(&self.html, BANNER).into_iter();
         let mut texts = banners.map(|it| flat(it).trim().to_owned());
         texts.find_map(|text| {
             let refused = text.strip_prefix("Refused in the last 24 hours:")?;
@@ -1337,7 +1340,7 @@ impl Page {
         assert!(self.link(text).is_some(), "no {text:?} in {}", self.html);
     }
 
-    /// The same as [`Page::link`] for a link of the side rail, which has an icon in front.
+    /// The same as [`Page::link`] for a link of the menu at the side, which has an icon in front.
     pub fn link_in_rail(&self, text: &str) -> Option<String> {
         self.link(&format!("</svg>{text}"))
     }
@@ -1523,6 +1526,11 @@ fn starts(html: &str, start: &str) -> bool {
     let is_whole = |rest: &str| rest.starts_with([' ', '>', '/', '\n']);
     rest.is_some_and(|rest| start.ends_with(['>', '=']) || is_whole(rest))
 }
+
+const LOGO: &str = "<span class=\"ink-app-name-logo\"";
+
+/// How a banner of the frame starts.
+const BANNER: &str = "<div class=\"ink-banner\"";
 
 /// The element that `html` starts with, to its end.
 fn element(html: &str) -> &str {

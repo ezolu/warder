@@ -1,7 +1,7 @@
 {#- What every address of a Closed Organisation shows (ADR 0018). Nothing else of it is drawn. -#}
 <section class="empty" aria-labelledby="closed">
 {{ visit.icon("users") }}
-<h1 id="closed">{{ member.organisation.name }} is closed</h1>
+<h1 class="ink-heading" id="closed">{{ member.organisation.name }} is closed</h1>
 <p>Its pages are shut, and it takes no data until it is opened again.</p>
 {%- if let Some(closed) = visit.places().closed_organisation.as_ref() %}
 <p>{{ closed.text }}{% if let Some(link) = closed.link %} <a href="{{ link.href }}">{{ link.label }}</a>{% endif %}</p>

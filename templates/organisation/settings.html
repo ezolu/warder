@@ -1,7 +1,7 @@
 <header class="page-header">
 <div>
-<h1>Settings</h1>
-<p class="muted">{% if visit.area == Area::Outside %}For this server, and every Organisation on it.{% else %}For all of {{ member.organisation.name }}.{% if is_owner %} Only Owners can change those of the Organisation.{% endif %}{% endif %}</p>
+<h1 class="ink-heading">Settings</h1>
+<p class="ink-text" data-tone="muted">{% if visit.area == Area::Outside %}For this server, and every Organisation on it.{% else %}For all of {{ member.organisation.name }}.{% if is_owner %} Only Owners can change those of the Organisation.{% endif %}{% endif %}</p>
 </div>
 </header>
 {{ tabs }}

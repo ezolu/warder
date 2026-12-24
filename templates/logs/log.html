@@ -11,8 +11,8 @@
 <p><a href="{{ list.0 }}">Back to {{ list.1 }}</a></p>
 <header class="page-header">
 <div>
-<h1>Log</h1>
-<p class="muted"><span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
+<h1 class="ink-heading">Log</h1>
+<p class="ink-text" data-tone="muted"><span class="badge" data-variant="{{ log.severity.variant() }}">{{ log.severity.name() }}</span> {{ self::exact(log.happened_at) }}</p>
 </div>
 </header>
 <section class="stack" aria-labelledby="message">

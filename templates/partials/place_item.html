@@ -1,10 +1,10 @@
-{#- A link or a button that an Extension put into a menu (ADR 0019). The rail is shown twice, so nothing here may have
+{#- A link or a button that an Extension put into a menu (ADR 0019). The menus are shown twice, so nothing here may have
     an id. -#}
 {%- if item.is_button %}
 <form method="post" action="{{ item.href }}">
 {{ visit.form_token() }}
-<button>{{ item.icon }}{{ item.label }}</button>
+<button class="ink-menu-item">{{ item.icon }}{{ item.label }}</button>
 </form>
 {%- else %}
-<a href="{{ item.href }}"{% if item.is_here %} aria-current="page"{% endif %}>{{ item.icon }}{{ item.label }}</a>
+<a class="ink-menu-item" href="{{ item.href }}"{% if item.is_here %} aria-current="page"{% endif %}>{{ item.icon }}{{ item.label }}</a>
 {%- endif %}
