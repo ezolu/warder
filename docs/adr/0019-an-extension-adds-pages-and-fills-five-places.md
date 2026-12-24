@@ -1,5 +1,7 @@
 # An Extension adds pages, and fills five places in the core's own
 
+Superseded in part by ADR 0030: of the core's styles, an Extension's pages may use InkFrame's and a named part of `app.css`, and two of a banner's tones have new names.
+
 A binary built on the core (ADR 0017) can add pages that look and behave like Warder's, without copying a template, and can add to the core's pages in five places. It can only add: it never replaces or changes a core page. Warder's own binary adds nothing, and its pages and addresses are the plain ones.
 
 **Whole pages.** An Extension renders only the middle of its page, with its own templates. A function of the core puts the frame around it. There are two frames: the signed-in one, with the side rail, tabs and footer, and the split one of the sign-in page.
