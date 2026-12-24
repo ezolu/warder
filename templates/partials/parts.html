@@ -1,0 +1,56 @@
+{#- The parts that many pages share. Import them with `import "partials/parts.html" as parts`, and call one with
+    `call parts::name(...)`: what stands between that and `endcall` goes into it, as it is. -#}
+
+{#- Only for the two below. -#}
+{%- macro start_of_alert(status) -%}
+<div class="ink-alert" role="{% if status == "success" || status == "information" %}status{% else %}alert{% endif %}" data-status="{{ status }}">
+{%- if status == "success" %}{{ visit.icon("circle-check") }}
+{%- else if status == "warning" %}{{ visit.icon("triangle-alert") }}
+{%- else if status == "error" %}{{ visit.icon("circle-x") }}
+{%- else %}{{ visit.icon("info") }}{% endif -%}
+{%- endmacro -%}
+
+{#- A message about one part of the page, beside it. `status` is "success", "information", "warning" or "error".
+    `title` says what happened, and the text what more there is to say. -#}
+{%- macro alert(status, title) -%}
+{%- call start_of_alert(status) %}{% endcall -%}
+<div class="ink-alert-body"><p class="ink-alert-title">{{ title }}</p> <div class="ink-alert-text">{{ caller() }}</div></div></div>
+{%- endmacro -%}
+
+{#- The same with only the text. -#}
+{%- macro note(status) -%}
+{%- call start_of_alert(status) %}{% endcall -%}
+<div class="ink-alert-body"><div class="ink-alert-text">{{ caller() }}</div></div></div>
+{%- endmacro -%}
+
+{#- Buttons beside each other, and what opens in its place. They wrap with 12 px between them. -#}
+{%- macro buttons() -%}
+<div class="buttons ink-stack" data-direction="row" data-gap="3" data-align="start">{{ caller() }}</div>
+{%- endmacro -%}
+
+{#- Links between the views of a page, in the look of InkFrame's segmented control. Between them go plain links, the one
+    that is open with aria-current="true". `label` says what they choose. -#}
+{%- macro segments(label) -%}
+<nav class="segments" aria-label="{{ label }}">{{ caller() }}</nav>
+{%- endmacro -%}
+
+{#- Lines to copy. One click selects all of them, and long ones scroll. `label` says what they are, and no other part of
+    the page has the same. -#}
+{%- macro lines(label, text) -%}
+<div class="ink-code-block copied"><pre role="region" aria-label="{{ label }}" tabindex="0"><code>{{ text }}</code></pre></div>
+{%- endmacro -%}
+
+{#- One long value to copy, such as an address or a secret. It wraps, so that all of it is in sight. -#}
+{%- macro value(text) -%}
+<div class="ink-code-block copied" data-wraps><pre><code>{{ text }}</code></pre></div>
+{%- endmacro -%}
+
+{#- What stands in the place of a list with nothing in it. `kind` is "empty", or "no-results" where a search or a filter
+    leaves nothing. `id` is that of its heading. Its text is a p with the class ink-text, and what to do next goes into
+    a div with the class ink-empty-state-actions. -#}
+{%- macro nothing(kind, id, title) -%}
+<section class="empty ink-empty-state" data-kind="{{ kind }}" aria-labelledby="{{ id }}">
+{%- if kind == "empty" %}{{ visit.icon("inbox") }}{% else %}{{ visit.icon("search-x") }}{% endif %}
+<h2 class="ink-heading" data-size="section" id="{{ id }}">{{ title }}</h2>
+{{ caller() }}</section>
+{%- endmacro -%}

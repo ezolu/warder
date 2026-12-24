@@ -14,7 +14,7 @@ use serde::Deserialize;
 use super::{
     App, date,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, comfortable, focus_on_problem},
     frames, redirect, sign_in,
     visit::{Visit, start_session},
 };
@@ -131,7 +131,7 @@ async fn draw(
     });
     let fields = match with_user {
         Some(_) => Vec::new(),
-        None => focus_on_problem(vec![
+        None => focus_on_problem(comfortable(vec![
             Field::new("Email", "email", "email", "username")
                 .value(&offer.email)
                 .fixed(),
@@ -143,7 +143,7 @@ async fn draw(
                 .shortest(SHORTEST_PASSWORD)
                 .help("At least 12 characters.")
                 .problem(problems.password),
-        ]),
+        ])),
     };
     let form = JoinForm {
         visit,

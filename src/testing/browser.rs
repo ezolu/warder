@@ -574,7 +574,8 @@ impl Page {
     pub fn rows_below(&self, title: &str) -> Vec<String> {
         let rows = elements(self.below(title).unwrap_or(""), "<li");
         let rows = rows.into_iter().map(|row| {
-            let actions = row.find("<div class=\"key-actions\"");
+            let actions = row.find("<div class=\"buttons ");
+            let actions = actions.or_else(|| row.find("<div class=\"key-actions\""));
             Self::text_of(&row[..actions.unwrap_or(row.len())])
         });
         rows.collect()
@@ -880,14 +881,21 @@ impl Page {
     pub fn problem(&self, name: &str) -> Option<String> {
         let mut wrong = self.wrong(name)?;
         let note = format!("id=\"{}\"", wrong.attributes.remove("aria-describedby")?);
-        let mut problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        let mut problems = self.field_errors().into_iter();
         problems.find(|it| it.contains(&note)).map(Self::text_of)
     }
 
     /// Everything that the page says is wrong with one of its fields.
     pub fn problems(&self) -> Vec<String> {
-        let problems = elements(&self.html, "<p class=\"field-error\"").into_iter();
+        let problems = self.field_errors().into_iter();
         problems.map(Self::text_of).collect()
+    }
+    fn field_errors(&self) -> Vec<&str> {
+        let texts = elements(&self.html, "<p").into_iter();
+        let starts = ["<p class=\"ink-field-error\"", "<p class=\"field-error\""];
+        texts
+            .filter(|it| starts.iter().any(|start| self::starts(it, start)))
+            .collect()
     }
 
     fn wrong(&self, name: &str) -> Option<Tag> {

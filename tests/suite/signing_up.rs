@@ -277,8 +277,8 @@ async fn an_operator_finds_organisations_and_users_with_their_owners_projects_an
 
     for asked in ["ACM", &acme.organisation_id.to_string(), &acme.public_id] {
         let page = amira.open(&format!("/installation/people?q={asked}")).await;
-        let found = page.html.split("<h2>Users</h2>").next().unwrap();
-        assert!(found.contains("<h3>Acme</h3>"), "{asked}: {found}");
+        let found = page.html.split(">Users</h2>").next().unwrap();
+        assert!(found.contains(">Acme</h3>"), "{asked}: {found}");
         assert!(!found.contains("Globex"), "{asked}");
         assert!(found.contains("Owners: amira@example.com</p>"), "{asked}");
         assert!(
@@ -293,8 +293,8 @@ async fn an_operator_finds_organisations_and_users_with_their_owners_projects_an
     let globex_id = globex.organisation_id.to_string();
     for asked in ["lind", "BO@example.com", &globex.user_id.to_string()] {
         let page = amira.open(&format!("/installation/people?q={asked}")).await;
-        let users = page.html.split("<h2>Users</h2>").nth(1).unwrap();
-        assert!(users.contains("<h3>Bo Lind</h3>"), "{asked}: {users}");
+        let users = page.html.split(">Users</h2>").nth(1).unwrap();
+        assert!(users.contains(">Bo Lind</h3>"), "{asked}: {users}");
         assert!(
             users.contains("Organisations: Globex as Owner</p>"),
             "{asked}"
@@ -304,10 +304,10 @@ async fn an_operator_finds_organisations_and_users_with_their_owners_projects_an
     let page = amira
         .open(&format!("/installation/people?q={globex_id}"))
         .await;
-    page.shows("<h3>Globex</h3>");
+    page.shows(">Globex</h3>");
     // Text that a search would take as more than itself finds only itself.
     let page = amira.open("/installation/people?q=%25").await;
-    assert!(!page.html.contains("<h3>"));
+    assert!(!page.html.contains("</h3>"));
 }
 
 #[tokio::test]
