@@ -15,7 +15,105 @@
    Each part has its section below. Keep them in this order. */
 
 /* ==== For an Extension too: names with values, rows of settings, sections that open, figures ====
-   The pages of an Extension may use the classes of this section, and of no other (ADR 0030). */
+   The pages of an Extension may use the classes of this section, and of no other (ADR 0030). This section is the list:
+   a class that is moved in here is offered to them, and one that changes here is named in the notes of the release. */
+
+/* Names with their values: <dl class="facts">, with a <dt> and a <dd> for each. */
+.facts {
+  display: grid;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: var(--ink-space-1-5) var(--ink-space-4);
+  min-width: 0;
+  margin: 0;
+  font: 400 14px/20px var(--ink-font-body);
+  overflow-wrap: anywhere;
+}
+.facts > dt { color: var(--ink-color-muted-foreground); }
+.facts > dd { min-width: 0; margin: 0; }
+
+/* Rows of settings: <div class="settings">, with a <section> for each. A section has two parts: a <div> with its heading
+   and what it is, and what it holds. They are beside each other where there is room. */
+.settings { container-type: inline-size; }
+.settings > section {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ink-space-4) var(--ink-space-10);
+  align-items: start;
+  padding-block: var(--ink-space-6);
+}
+.settings > section:first-child { padding-block-start: 0; }
+.settings > section + section { border-block-start: var(--ink-border-fine) solid var(--ink-color-border); }
+@container (min-width: 660px) {
+  .settings > section { grid-template-columns: 272px minmax(0, 1fr); }
+}
+
+/* An edit or a confirmation that opens in its place: <details class="inline">, whose <summary> has the classes of a
+   button. One element follows it, such as a form, and is the box that opens. */
+.inline { min-width: 0; }
+.inline > summary { width: fit-content; max-width: 100%; list-style: none; }
+.inline > summary::-webkit-details-marker { display: none; }
+.inline > :not(summary) {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ink-space-4);
+  margin-block-start: var(--ink-space-3);
+  padding: var(--ink-space-4);
+  border: var(--ink-border-fine) solid var(--ink-color-border);
+  border-radius: var(--ink-radius-card);
+  background: var(--ink-color-card);
+  color: var(--ink-color-card-foreground);
+}
+.inline > :not(summary) > * { margin-block: 0; }
+.inline > :not(summary) > .ink-field { width: min(100%, 360px); }
+.inline > :not(summary) > .ink-button { justify-self: start; }
+/* In a row of buttons, what is open takes a line of its own. */
+.ink-stack[data-direction="row"] > .inline[open] { flex-basis: 100%; }
+
+/* More to read, which opens under its own words: <details class="fold">. Its <summary> starts with the icon
+   chevron-right. */
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--ink-space-2);
+  width: fit-content;
+  max-width: 100%;
+  min-height: var(--ink-size-touch);
+  border-radius: var(--ink-space-1);
+  font: 600 14px/20px var(--ink-font-body);
+  list-style: none;
+  cursor: pointer;
+}
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary > .ink-icon { flex: none; }
+.fold[open] > summary > .ink-icon { rotate: 90deg; }
+.fold > summary:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
+.fold > :not(summary) { margin-block: var(--ink-space-2) 0; }
+
+/* Figures beside each other: <div class="figures">, with an <a> or a <div> for each. In that, a <span> with the class
+   ink-stat-card-label says what is counted, and a <b> with ink-stat-card-value how many. */
+.figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); }
+.figures > * {
+  display: grid;
+  align-content: start;
+  gap: var(--ink-space-0-5);
+  min-width: 0;
+  padding: var(--ink-space-3) var(--ink-space-2);
+  color: inherit;
+  text-decoration: none;
+}
+.figures > * + * { border-inline-start: var(--ink-border-fine) solid var(--ink-color-border); }
+.figures > a > .ink-stat-card-label { text-decoration: underline 1px; text-underline-offset: 3px; }
+.figures > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(-1 * var(--ink-border-focus)); }
+@media (hover: hover) {
+  .figures > a:hover { background: var(--ink-color-accent); }
+}
+@media (max-width: 767.98px) {
+  .figures .ink-stat-card-value { font-size: 20px; line-height: 28px; }
+}
+@media (min-width: 768px) {
+  .figures > * { padding-inline: var(--ink-space-4); }
+}
 
 /* ==== Fonts, and what the whole page needs ==== */
 
@@ -434,6 +532,162 @@
 }
 
 /* ==== Signing in, the plain card, form controls ==== */
+
+/* Both are whole pages, up to the edges of the window. */
+body:has(> :is(.split, .card-frame)) { margin: 0; }
+
+/* Signing in: what Warder is on ink, and the form on a sheet. In a narrow window only the name is on the ink, above. */
+.split {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: var(--ink-color-sidebar);
+}
+.split-aside { min-width: 0; color: var(--ink-color-sidebar-foreground); }
+.split-pitch { display: none; }
+.split-sheet {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-width: 0;
+  /* What goes from edge to edge at its top, such as a banner, follows its corners. */
+  overflow: clip;
+  border-radius: var(--ink-radius-sheet) var(--ink-radius-sheet) 0 0;
+  background: var(--ink-color-background);
+  color: var(--ink-color-foreground);
+}
+.split-main { display: flex; flex-direction: column; min-width: 0; outline: none; }
+.split-middle { width: min(100%, 408px); margin: 0 auto; padding: var(--ink-space-8) var(--ink-space-4); }
+@media (min-width: 860px) {
+  .split { grid-template: minmax(0, 1fr) / minmax(0, 5fr) minmax(0, 7fr); }
+  .split-aside {
+    box-sizing: border-box;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: var(--ink-space-8);
+    padding: var(--ink-space-10) var(--ink-space-12);
+  }
+  .split-aside > .ink-top-bar { min-height: 0; padding: 0; }
+  .split-pitch { display: block; align-self: center; font: 400 14px/20px var(--ink-font-body); }
+  .split-claim { margin: 0; color: var(--ink-color-sidebar-accent-foreground); font: 600 24px/32px var(--ink-font-heading); text-wrap: balance; }
+  .split-pitch > ul { display: grid; gap: var(--ink-space-6); max-width: 416px; margin: var(--ink-space-8) 0 0; padding: 0; list-style: none; }
+  .split-pitch li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--ink-space-0-5) var(--ink-space-3); }
+  .split-pitch li > .ink-icon { width: var(--ink-size-icon-comfortable); height: var(--ink-size-icon-comfortable); color: var(--ink-color-sidebar-primary); }
+  .split-pitch li > b { color: var(--ink-color-sidebar-accent-foreground); }
+  .split-pitch li > span { grid-column: 2; }
+  .split-sheet { margin: var(--ink-space-2) var(--ink-space-2) var(--ink-space-2) 0; border-radius: var(--ink-radius-sheet); }
+  .split-middle { margin-block: auto; }
+}
+
+/* The plain card, for readers of an email who may not use Warder (ADR 0023). */
+.card-frame {
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 480px);
+  align-content: center;
+  justify-content: center;
+  gap: var(--ink-space-6);
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: var(--ink-space-6) var(--ink-space-4);
+}
+.card-frame > header { justify-self: center; }
+.card-frame > main { outline: none; overflow-wrap: anywhere; }
+
+/* The foot of both: the theme and the licences. */
+.plain-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ink-space-3) var(--ink-space-6);
+  color: var(--ink-color-muted-foreground);
+}
+.split-sheet > .plain-foot { padding: var(--ink-space-6) var(--ink-space-4); }
+.plain-foot > .ink-link { color: inherit; font: 400 13px/20px var(--ink-font-body); }
+
+/* A form on one line: a field and its button, which is level with the field, below the height of its label. */
+.form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) auto;
+  align-items: start;
+  gap: var(--ink-space-3);
+  justify-content: start;
+}
+.form-row > .ink-button { margin-block-start: 26px; }
+
+/* One of several parts to show: a <label> with a radio button, then what it shows, and so on. The labels stand together
+   in front, in the look of the segmented control, and only what follows the chosen one shows. */
+.choices { display: flex; flex-wrap: wrap; gap: var(--ink-space-3) var(--ink-space-1); min-width: 0; }
+.choices > label {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--ink-size-touch);
+  min-height: var(--ink-size-default);
+  padding: 0 var(--ink-space-3);
+  border: var(--ink-border-fine) solid var(--ink-color-input);
+  border-radius: var(--ink-radius-input);
+  color: var(--ink-color-muted-foreground);
+  font: 500 14px/20px var(--ink-font-body);
+  cursor: pointer;
+}
+.choices > label > input { position: absolute; inset: -5px 0; width: 100%; height: var(--ink-size-touch); margin: 0; opacity: 0; cursor: inherit; }
+@media (hover: hover) {
+  .choices > label:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
+}
+.choices > label:has(:checked) { border-color: var(--ink-color-foreground); background: var(--ink-color-foreground); color: var(--ink-color-background); font-weight: 600; }
+.choices > label:has(:focus-visible) { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: var(--ink-border-focus); }
+.choices > :not(label) { display: none; order: 1; flex-basis: 100%; min-width: 0; }
+.choices > label:has(:checked) + * { display: block; }
+
+/* Links between the views of a page, in the look of InkFrame's segmented control, which is made of radio buttons. */
+.segments {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--ink-space-0-5);
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--ink-space-0-5);
+  border: var(--ink-border-fine) solid var(--ink-color-input);
+  border-radius: var(--ink-radius-input);
+  background: var(--ink-color-background);
+}
+.segments > a {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--ink-space-1-5);
+  min-width: var(--ink-size-touch);
+  min-height: 30px;
+  padding: 0 var(--ink-space-3);
+  border-radius: calc(var(--ink-radius-input) - var(--ink-space-0-5));
+  color: var(--ink-color-muted-foreground);
+  font: 500 14px/20px var(--ink-font-body);
+  text-decoration: none;
+}
+@media (pointer: coarse), (max-width: 767.98px) {
+  .segments > a { min-height: var(--ink-size-touch); padding-inline: var(--ink-space-2-5); }
+}
+@media (hover: hover) {
+  .segments > a:hover { background: var(--ink-color-accent); color: var(--ink-color-accent-foreground); }
+}
+.segments > a[aria-current] { background: var(--ink-color-foreground); color: var(--ink-color-background); font-weight: 600; }
+.segments > a:focus-visible { outline: var(--ink-border-focus) solid var(--ink-color-ring); outline-offset: calc(var(--ink-space-0-5) + var(--ink-border-fine)); }
+
+/* Text to copy, in InkFrame's code block. One click selects all of it. */
+.copied code { user-select: all; -webkit-user-select: all; }
+.copied[data-wraps] > pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* An alert whose title says it all. */
+.ink-alert-text:empty { display: none; }
+
+/* What is not there until a script shows it, although InkFrame gives it a display. */
+.empty[hidden] { display: none; }
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 

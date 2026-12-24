@@ -11,7 +11,7 @@ use url::form_urlencoded;
 use super::{
     App,
     failure::Failure,
-    field::{Field, focus_on_problem},
+    field::{Field, comfortable, focus_on_problem},
     frames, redirect, sign_in_code,
     visit::{Visit, end_session, replace_token, start_session},
 };
@@ -181,10 +181,10 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
         after_leaving: why == Why::Left,
         is_again: why == Why::Again,
         can_reset: app.mailer.is_some(),
-        fields: focus_on_problem([
+        fields: focus_on_problem(comfortable([
             Field::new("Email", "email", "email", "username").value(&typed.email),
             Field::new("Password", "password", "password", "current-password").problem(problem),
-        ]),
+        ])),
     };
     let page = frames::split(visit, "Sign in", &intro, &form)?;
     Ok((status, page).into_response())
