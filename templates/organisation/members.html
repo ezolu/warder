@@ -124,7 +124,7 @@
 <div class="buttons ink-stack" data-direction="row" data-gap="3" data-align="start">
 {%- if self.may_make_owner(listed) %}
 <details class="inline">
-<summary class="ink-button" data-variant="quiet" aria-label="Make {{ listed.user.name }} an Owner">Make an Owner</summary>
+<summary class="ink-button" data-variant="quiet" aria-label="Make an Owner: {{ listed.user.name }}">Make an Owner</summary>
 <form method="post" action="{{ self.manage(listed, "role") }}">
 {{ visit.form_token() }}
 <input type="hidden" name="role" value="{{ Role::Owner.stored() }}">
@@ -135,7 +135,7 @@
 {%- endif %}
 {%- if self.may_turn_off_2fa(listed) %}
 <details class="inline">
-<summary class="ink-button" data-variant="quiet" aria-label="Turn off the 2FA of {{ listed.user.name }}">Turn off 2FA</summary>
+<summary class="ink-button" data-variant="quiet" aria-label="Turn off 2FA of {{ listed.user.name }}">Turn off 2FA</summary>
 <form method="post" action="{{ self.manage(listed, "2fa/off") }}">
 {{ visit.form_token() }}
 <p class="ink-text"><b>They sign in with only their password until they set it up again.</b> Do this when they have lost their device and their recovery codes, and make sure that it is really them who asks.</p>
