@@ -995,7 +995,8 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 
 /* The list, and the preview beside it from 1152 px on, as in preview.js, or in its place. */
 .issue-results, .issue-list, .issue-list > form, .preview, .selected-bar { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-3); align-items: start; }
-.issue-list { container-type: inline-size; }
+/* Only with rows: Chromium fades in the button of an empty list, if that is in a container. */
+.issue-list:has(.issues) { container-type: inline-size; }
 .issues { border-block: var(--ink-border-fine) solid var(--ink-color-border); }
 .issues > li { padding: 7px var(--ink-space-2); }
 .issues .small-chart { flex: none; width: 72px; }
@@ -1028,16 +1029,17 @@ summary.frame:focus-visible, .source:focus-visible, .logs a:focus-visible { outl
 .selecting { position: sticky; z-index: 3; inset-block-end: var(--ink-space-3); max-height: 45vh; overflow-y: auto; border-radius: var(--ink-radius-card); }
 .results { padding-block: 0; }
 .results > .ink-icon { margin-block-start: 14px; }
-.selected-bar {
+/* A bar on ink, with InkFrame's quiet buttons: that of the selected Issues, and that of the Stream of Logs. */
+.selected-bar, .bar-on-ink {
   --ink-color-ring: var(--ink-color-sidebar-ring);
   --ink-color-secondary: var(--ink-color-sidebar-accent);
   --ink-color-secondary-hover: var(--ink-color-sidebar);
   --ink-color-secondary-active: var(--ink-color-sidebar);
   --ink-color-secondary-foreground: var(--ink-color-sidebar-accent-foreground);
-  padding: var(--ink-space-3) var(--ink-space-4);
   background: var(--ink-color-sidebar);
   color: var(--ink-color-sidebar-accent-foreground);
 }
+.selected-bar { padding: var(--ink-space-3) var(--ink-space-4); }
 .issue-list:not(:has([name="issue"]:checked)) .selected-bar:not(:has(> .ink-alert)) { display: none; }
 .selected-bar > .buttons { align-items: center; }
 .selected-bar > .buttons::before { content: counter(selected) " selected"; flex: 1 0 100px; font-weight: 600; }
@@ -1123,14 +1125,8 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   .log-patterns th + td { padding-inline-start: var(--ink-space-4); text-align: start; }
 }
 
-/* A bar on ink that stays in sight, with InkFrame's quiet buttons. */
+/* The bar of the Stream, which stays in sight. */
 .bar-on-ink {
-  --ink-color-ring: var(--ink-color-sidebar-ring);
-  --ink-color-secondary: var(--ink-color-sidebar-accent);
-  --ink-color-secondary-hover: var(--ink-color-sidebar);
-  --ink-color-secondary-active: var(--ink-color-sidebar);
-  --ink-color-secondary-foreground: var(--ink-color-sidebar-accent-foreground);
-
   position: sticky;
   z-index: 1;
   inset-block-start: calc(72px + env(safe-area-inset-top, 0px));
@@ -1140,8 +1136,6 @@ html:has([name="issue"]:checked, .results) { scroll-padding-block-end: calc(45vh
   gap: var(--ink-space-2) var(--ink-space-3);
   padding: 6px var(--ink-space-2);
   border-radius: var(--ink-radius-card);
-  background: var(--ink-color-sidebar);
-  color: var(--ink-color-sidebar-accent-foreground);
   font: 400 14px/20px var(--ink-font-body);
 }
 .bar-on-ink > p { margin: 0; }
