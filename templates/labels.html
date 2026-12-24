@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {#- `works_issues` only hides what the Role cannot do. The routes refuse it. -#}
 <header class="page-header">
 <div>
@@ -6,37 +7,39 @@
 </div>
 </header>
 {%- if rows.is_empty() %}
-<section class="empty" aria-labelledby="empty">
-<h2 id="empty">No Labels yet</h2>
-<p>{% if member.works_issues() %}Open an Issue and add one there.{% else %}Owners, Admins and Contributors can add one to an Issue.{% endif %}</p>
-<a class="btn" data-variant="secondary" href="{{ self.to("/issues") }}">Open the Issues</a>
-</section>
+{% call parts::nothing("empty", "empty", "No Labels yet") %}
+<p class="ink-text">{% if member.works_issues() %}Open an Issue and add one there.{% else %}Owners, Admins and Contributors can add one to an Issue.{% endif %}</p>
+<div class="ink-empty-state-actions"><a class="ink-button" data-variant="quiet" href="{{ self.to("/issues") }}">Open the Issues</a></div>
+{% endcall %}
 {%- else %}
-<ul class="rows">
+<ul class="ink-list records" role="list">
 {%- for row in rows %}
-<li class="managed-label">
-<p class="labels"><a href="{{ self.issues(row.label) }}"><span class="label">{{ row.label.name }}</span></a> <span class="help">{{ row.issues }}{% if let Some(archived) = row.archived %}, and {{ archived }}{% endif %}</span></p>
+<li class="ink-list-item managed-label">
+<div class="ink-list-item-body">
+<p class="ink-list-item-title"><a class="ink-link" data-standalone href="{{ self.issues(row.label) }}"><span class="ink-chip">{{ row.label.name }}</span></a></p>
+<p class="ink-list-item-description">{{ row.issues }}{% if let Some(archived) = row.archived %}, and {{ archived }}{% endif %}</p>
+</div>
 {%- if member.works_issues() %}
-<div class="key-actions">
+{% call parts::buttons() %}
 <details class="inline"{% if row.refused.is_some() %} open{% endif %}>
-<summary class="btn" data-variant="secondary" aria-label="Rename {{ row.label.name }}">Rename</summary>
-<form class="form-row" method="post" action="{{ self.rename(row.label) }}">
+<summary class="ink-button" data-variant="quiet" aria-label="Rename {{ row.label.name }}">Rename</summary>
+<form method="post" action="{{ self.rename(row.label) }}">
 {{ visit.form_token() }}
 {%- for field in row.name() %}
 {{ field }}
 {%- endfor %}
-<button>Save name</button>
+<button class="ink-button">Save name</button>
 </form>
 </details>
 <details class="inline">
-<summary class="btn" data-variant="secondary" aria-label="Delete {{ row.label.name }}">Delete</summary>
+<summary class="ink-button" data-variant="quiet" aria-label="Delete {{ row.label.name }}">Delete</summary>
 <form method="post" action="{{ self.delete(row.label) }}">
 {{ visit.form_token() }}
-<p>{% if row.is_used %}<b>It will be taken off {{ row.issues }}.</b>{% else if row.archived.is_none() %}<b>No Issue has it.</b>{% endif %}{% if let Some(archived) = row.archived %} It stays on {{ archived }}, which nobody can change, until that is unarchived.{% endif %} Nobody can undo this.</p>
-<div><button data-variant="destructive">Delete Label</button></div>
+<p class="ink-text">{% if row.is_used %}<b>It will be taken off {{ row.issues }}.</b>{% else if row.archived.is_none() %}<b>No Issue has it.</b>{% endif %}{% if let Some(archived) = row.archived %} It stays on {{ archived }}, which nobody can change, until that is unarchived.{% endif %} Nobody can undo this.</p>
+<button class="ink-button" data-variant="destructive">Delete Label</button>
 </form>
 </details>
-</div>
+{% endcall %}
 {%- endif %}
 </li>
 {%- endfor %}

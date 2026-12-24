@@ -1,30 +1,30 @@
 {%- import "partials/parts.html" as parts -%}
 {%- if let Some(organisation) = requiring %}
-<p class="banner" data-variant="warning"><b>{{ organisation.name }} requires 2FA.</b> {% if visit.links.holds_many() %}Set it up to open its pages.{% else %}Set it up to continue.{% endif %}</p>
+{% call parts::alert("warning", format!("{} requires 2FA.", organisation.name)) %}{% if visit.links.holds_many() %}Set it up to open its pages.{% else %}Set it up to continue.{% endif %}{% endcall %}
 {%- endif %}
 <svg class="qr" viewBox="0 0 {{ qr.size }} {{ qr.size }}" role="img" aria-label="QR code for your authenticator app" shape-rendering="crispEdges"><path d="{{ qr.dark }}"/></svg>
 <details class="inline">
-<summary class="btn" data-variant="secondary">Enter the key by hand</summary>
+<summary class="ink-button" data-variant="quiet">Enter the key by hand</summary>
 <div>
-<p>For an app that cannot scan, or that is on this device.</p>
+<p class="ink-text">For an app that cannot scan, or that is on this device.</p>
 {% call parts::value(self.by_hand()) %}{% endcall %}
 </div>
 </details>
-<form class="stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">
+<form class="ink-stack" method="post" action="{{ visit.links.of_installation(PAGE) }}">
 {{ visit.form_token() }}
 <input type="hidden" name="next" value="{{ next }}">
 <input type="hidden" name="key" value="{{ key }}">
 {%- for field in fields %}
 {{ field }}
 {%- endfor %}
-<button>Turn on 2FA</button>
+<button class="ink-button" data-size="comfortable">Turn on 2FA</button>
 </form>
-<p class="help">This signs you out everywhere else.</p>
+<p class="ink-text" data-tone="muted">This signs you out everywhere else.</p>
 {%- if requiring.is_some() && !visit.links.holds_many() %}
 <form method="post" action="{{ visit.links.of_installation("/sign-out") }}">
 {{ visit.form_token() }}
-<button data-variant="secondary">Sign out</button>
+<button class="ink-button" data-variant="quiet" data-size="comfortable">Sign out</button>
 </form>
 {%- else %}
-<p class="help"><a href="{{ visit.links.of_installation(ACCOUNT) }}">Cancel</a></p>
+<p class="ink-text"><a class="ink-link" data-standalone href="{{ visit.links.of_installation(ACCOUNT) }}">Cancel</a></p>
 {%- endif %}
