@@ -174,7 +174,7 @@ An Extension's commands are not in `Command`: it lists them in `Extension::comma
 3. If someone has to know whether it was sent, use `Mailer::send_then`. What it is given runs once the mail server has taken the email, and is dropped if that does not happen.
 4. Build the links with `Links`, as on a page, and then `Links::with_origin`. The text is plain, with each link on a line of its own.
 5. An Extension's email that must neither be lost nor sent twice, or one of many, goes through `Change::send_email`, which keeps it with the Extension's change and sends it behind the core's own (ADR 0028). It is stored as it is, so it never holds a link that lets someone in.
-6. Test it with `MailServer` in `src/testing/mail.rs` and `TestServer::start_with_mail`. `next()` waits for an email, `hang` and `reply` make the server fail at a step, and `start_with` gives one with TLS, for which Warder has to be a process. `tests/suite/resetting.rs` shows how. No test sends to any other mail server.
+6. Test it with `MailServer` in `src/testing/mail.rs` and `TestServer::start_with_mail`. `next()` waits for an email, `hang` and `reply` make the server fail at a step, `until_hanging` waits until an email is stuck there, which a test that hangs at `.` needs before it calls `recover`, and `start_with` gives one with TLS, for which Warder has to be a process. `tests/suite/resetting.rs` shows how. No test sends to any other mail server.
 
 ## Tests
 

@@ -276,6 +276,7 @@ async fn many_emails_wait_behind_the_cores_own_and_none_is_dropped() {
     mail.hang(".");
     ask_for_a_link(&server).await;
     soon(server.clock.until_sleeping_until(started + 10 * SECOND)).await;
+    mail.until_hanging().await;
     let kept = note(&extension, "announcement", |change| {
         for owner in 0..MANY {
             let to = format!("owner-{owner}@example.com");
