@@ -99,6 +99,7 @@ const MEMBER_GONE: &str = "This Member is no longer one. Choose another.";
 #[derive(Template)]
 #[template(path = "projects/email_fields.html")]
 struct EmailFields<'a> {
+    visit: &'a Visit,
     suffix: String,
     ids: [String; 3],
     name: &'a str,
@@ -241,6 +242,14 @@ impl Notifications<'_> {
         self.to(&format!("channels/{}/{action}", channel.id))
     }
 
+    /// What happened when a secret was made.
+    fn made_a_secret(is_renewed: bool) -> &'static str {
+        match is_renewed {
+            true => "The Channel has a new signing secret.",
+            false => "The Channel was added.",
+        }
+    }
+
     /// The form for a new Channel if `channel` is `None`, when it was not accepted.
     fn refused(&self, channel: Option<i64>) -> Option<&Refused> {
         match &self.news {
@@ -315,6 +324,7 @@ impl Notifications<'_> {
             problem(|it| it.smtp),
         ];
         EmailFields {
+            visit: self.visit,
             ids: ["name", "email", "smtp"].map(|field| format!("{field}{suffix}")),
             suffix: suffix.to_owned(),
             name,

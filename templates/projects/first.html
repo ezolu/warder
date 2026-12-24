@@ -1,9 +1,9 @@
-<section class="empty" aria-labelledby="first-project">
-<h2 id="first-project">Create your first Project</h2>
-<p>A Project is one application, or one part of one, such as its front end. It gets a DSN to put into the application’s Sentry SDK.</p>
+{%- import "partials/parts.html" as parts -%}
+{% call parts::nothing("empty", "first-project", "Create your first Project") %}
+<p class="ink-text">A Project is one application, or one part of one, such as its front end. It gets a DSN to put into the application’s Sentry SDK.</p>
 {%- if member.runs_projects() %}
-{% include "projects/create.html" %}
+<div class="ink-empty-state-actions">{% include "projects/create.html" %}</div>
 {%- else %}
-<p>An Owner or Admin creates the first one.</p>
+<p class="ink-text">An Owner or Admin creates the first one.</p>
 {%- endif %}
-</section>
+{% endcall %}
