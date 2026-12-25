@@ -450,9 +450,11 @@ fn installing_another_release_over_an_installation_is_an_update_that_can_go_back
     let failed = install();
     assert!(!failed.succeeded, "{}", failed.stdout);
     assert!(
-        failed
-            .stdout
-            .contains("updating warder 0.1.0 to warder 9.0.0"),
+        failed.stdout.contains(concat!(
+            "updating warder ",
+            env!("CARGO_PKG_VERSION"),
+            " to warder 9.0.0"
+        )),
         "{}",
         failed.stdout
     );
