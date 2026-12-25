@@ -218,19 +218,19 @@
 .page-header > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ink-space-1); }
 .page-header > .inline[open] { flex-basis: 100%; }
 
-/* Links between pages in the look of InkFrame's tabs, which are for the parts of one page. */
+/* Links between pages in the look of InkFrame's tabs, which are for the parts of one page. They wrap, so
+   that all are in sight. */
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--ink-space-1);
   min-width: 0;
-  overflow: auto hidden;
-  overscroll-behavior-x: contain;
-  scrollbar-width: thin;
   border-block-end: var(--line);
 }
 .tabs > a {
   position: relative;
   flex: none;
+  max-width: 100%;
   min-height: var(--ink-size-touch);
   padding: var(--ink-space-2) var(--ink-space-3);
   border-radius: var(--ink-space-2);
