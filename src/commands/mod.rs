@@ -31,6 +31,8 @@ pub enum Command {
     /// Say whether the server runs and is well, as /up does: whether processing gets on with what waits in the
     /// Backlog. It fails if not.
     Status,
+    /// Print the code that first-run setup asks for, while the server waits to be set up.
+    SetupCode,
     /// Print a link through which a User who cannot sign in sets a new password. It works once, for one
     /// hour.
     Recover {
@@ -109,6 +111,8 @@ pub enum Error {
         "processing is stuck: nothing has left the Backlog for a minute. Self-health says more"
     )]
     Stuck,
+    #[error("Warder is already set up, so there is no setup code")]
+    AlreadySetUp,
     /// The running server's own words.
     #[error("{0}")]
     Refused(String),
@@ -123,6 +127,15 @@ impl Command {
                 Some(_) => Ok("Warder runs, and processing gets on.".to_owned()),
                 None => Err(Error::NotRunning("the data directory".to_owned())),
             },
+            Self::SetupCode => {
+                let code = context.people.setup_code().await?;
+                let code = code.ok_or(Error::AlreadySetUp)?;
+                let setup = context.links.of_installation("/setup");
+                let setup = context.links.with_origin(&setup);
+                Ok(format!(
+                    "Open {setup} and enter this setup code to create your Organisation.\n{code}"
+                ))
+            }
             Self::Recover { email } => {
                 let link = context
                     .people
@@ -192,7 +205,7 @@ pub async fn run(command: Command, config: Config) -> Result<String, Error> {
         Some(answer) => answer.map_err(Error::Refused),
         None if matches!(
             command,
-            Command::Status | Command::HandOver | Command::Extension { .. }
+            Command::Status | Command::SetupCode | Command::HandOver | Command::Extension { .. }
         ) =>
         {
             Err(Error::NotRunning(config.data_dir.display().to_string()))

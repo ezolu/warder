@@ -41,7 +41,7 @@ use crate::{
     notifications::{Channels, Notifying},
     outbound::Outbound,
     pages::{self, App},
-    people::People,
+    people::{People, SetupCode},
     processing::Processing,
     projects::{Projects, Purging},
     storage::{self, Storage},
@@ -66,6 +66,9 @@ pub struct Config {
     pub base_url: Option<BaseUrl>,
     /// The mail server to send email through. Without one, Warder sends none.
     pub smtp: Option<Smtp>,
+    /// The code that first-run setup asks for. Without one, the server makes one up at each start, which
+    /// `warder setup-code` shows (ADR 0032).
+    pub setup_code: Option<SetupCode>,
     /// Where Channels may lead.
     pub outbound: Outbound,
     /// The proxies in front whose `X-Forwarded-For` names the client, where requests are plain HTTP.
@@ -197,6 +200,10 @@ impl Server {
             return Err(StartError::WithoutAny(without_any));
         }
         let people = People::new(storage.clone(), clock.clone(), config.extension.clone());
+        let people = match config.setup_code {
+            Some(code) => people.with_setup_code(code),
+            None => people,
+        };
         let projects = Projects::load(storage.clone(), clock.clone()).await?;
         let data_dir = config.data_dir.clone();
         let disk = config.disk.clone();

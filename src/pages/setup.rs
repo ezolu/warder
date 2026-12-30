@@ -21,6 +21,7 @@ use crate::people::{LONGEST_NAME, SHORTEST_PASSWORD, Setup, SetupError, SetupPro
 #[derive(Default, Deserialize)]
 #[serde(default)]
 pub struct Fields {
+    setup_code: String,
     organisation: String,
     name: String,
     email: String,
@@ -31,7 +32,7 @@ pub struct Fields {
 #[template(path = "setup.html")]
 struct SetupForm<'a> {
     visit: &'a Visit,
-    fields: [Field<'a>; 4],
+    fields: [Field<'a>; 5],
 }
 
 pub async fn page(State(app): State<App>, visit: Visit) -> Result<Response, Failure> {
@@ -54,6 +55,7 @@ pub async fn submit(
         return Err(Failure::NotFound);
     }
     let setup = Setup {
+        code: fields.setup_code.clone(),
         organisation: fields.organisation.clone(),
         name: fields.name.clone(),
         email: fields.email.clone(),
@@ -76,6 +78,12 @@ pub async fn submit(
 
 fn draw(visit: &Visit, typed: &Fields, problems: SetupProblems) -> Result<Response, Failure> {
     let fields = of_sign_in([
+        Field::new("Setup code", "setup_code", "text", "off")
+            .value(&typed.setup_code)
+            .help(
+                "The installer showed it. To see it again, run “warder setup-code” on the server.",
+            )
+            .problem(problems.code),
         Field::new("Organisation name", "organisation", "text", "organization")
             .value(&typed.organisation)
             .longest(LONGEST_NAME)

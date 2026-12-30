@@ -18,15 +18,15 @@ use tokio::{
 };
 
 use crate::{
-    AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, InvalidSmtp, Outbound,
-    Server, Smtp, StartError, SystemDisk, Tls, TrustedProxies,
+    AcmeDirectory, BackupSettings, BaseUrl, ChannelHosts, Clock, Config, Outbound, Server, Smtp,
+    StartError, SystemDisk, Tls, TrustedProxies,
     commands::{self, Command},
     extension::{Extension, NoExtension},
     storage::{self, Turn},
 };
 
-/// These are never arguments, because others on the server can see those, and one is a password.
-const EMAIL_SETTINGS: &str = "\
+/// These are never arguments, because others on the server can see those, and some are secrets.
+const SECRET_SETTINGS: &str = "\
 Settings for email, only from the environment. Without them, Warder sends none:
   SMTP_ADDRESS         The mail server's host, such as smtp.example.com
   SMTP_PORT            Its port [default: 587]
@@ -34,14 +34,18 @@ Settings for email, only from the environment. Without them, Warder sends none:
                        [default: tls on port 465, otherwise starttls]
   SMTP_USERNAME        Who to sign in as, if the mail server asks for it
   SMTP_PASSWORD        The password for that
-  MAILER_FROM_ADDRESS  The address to send from, such as warder@example.com";
+  MAILER_FROM_ADDRESS  The address to send from, such as warder@example.com
+
+The code that first-run setup asks for, also only from the environment:
+  SETUP_CODE           At least 16 letters and digits [default: one made up at each start,
+                       which `warder setup-code` shows]";
 
 /// Where plain HTTP requests are taken if nothing else is set.
 const PLAIN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000);
 
 /// Error tracking for applications that use Sentry's SDKs. Without a command, it runs the server.
 #[derive(Parser)]
-#[command(name = "warder", version, after_help = EMAIL_SETTINGS)]
+#[command(name = "warder", version, after_help = SECRET_SETTINGS)]
 struct Arguments {
     #[command(subcommand)]
     command: Option<Command>,
@@ -276,8 +280,9 @@ fn config(arguments: &Arguments, data_dir: &Path, extension: &Arc<dyn Extension>
         listen,
         tls,
         base_url: arguments.base_url.clone(),
-        // Only the server sends email, and reads the settings for it.
+        // Only the server sends email and is set up, and reads the settings for both.
         smtp: None,
+        setup_code: None,
         outbound: Outbound {
             hosts: arguments.channel_hosts.clone(),
             only_listed: arguments.only_channel_hosts,
@@ -333,24 +338,26 @@ fn run_server(config: impl Fn() -> Config, take_over: bool) -> ExitCode {
 type Failure = Box<dyn std::error::Error>;
 
 async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failure> {
-    let with_smtp = || -> Result<Config, InvalidSmtp> {
+    let with_secrets = || -> Result<Config, Failure> {
         let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
         let mut config = config();
         config.smtp = Smtp::from_settings(setting)?;
+        let code = setting("SETUP_CODE").filter(|code| !code.is_empty());
+        config.setup_code = code.map(|code| code.parse()).transpose()?;
         Ok(config)
     };
-    with_smtp()?;
+    with_secrets()?;
     let data_dir = config().data_dir;
 
     // Listen for signals first, so that one sent during the start still stops it cleanly.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
 
-    let mut server = match Server::start(with_smtp()?, Clock::system()).await {
+    let mut server = match Server::start(with_secrets()?, Clock::system()).await {
         Err(StartError::Storage(storage::Error::InUse(_))) if take_over => {
             tracing::info!("taking the data directory over from the server that runs on it");
             tokio::select! {
-                taken = take_over_from_another(&data_dir, &with_smtp) => taken?,
+                taken = take_over_from_another(&data_dir, &with_secrets) => taken?,
                 _ = terminate.recv() => return Ok(()),
                 _ = interrupt.recv() => return Ok(()),
             }
@@ -375,7 +382,7 @@ async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failu
         server.stop().await;
         tracing::info!("handed over");
         server = tokio::select! {
-            taken = take_back(&data_dir, &with_smtp) => taken?,
+            taken = take_back(&data_dir, &with_secrets) => taken?,
             _ = terminate.recv() => return Ok(()),
             _ = interrupt.recv() => return Ok(()),
         };
@@ -386,7 +393,7 @@ async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failu
 /// Has the server that runs on the data directory hand it over, and starts on it.
 async fn take_over_from_another(
     data_dir: &Path,
-    config: &impl Fn() -> Result<Config, InvalidSmtp>,
+    config: &impl Fn() -> Result<Config, Failure>,
 ) -> Result<Server, Failure> {
     let turn = blocking(data_dir, Turn::take).await?;
     loop {
@@ -407,7 +414,7 @@ async fn take_over_from_another(
 /// Waits until the server that the data directory was handed to has it, and starts on it again if that one stops.
 async fn take_back(
     data_dir: &Path,
-    config: &impl Fn() -> Result<Config, InvalidSmtp>,
+    config: &impl Fn() -> Result<Config, Failure>,
 ) -> Result<Server, Failure> {
     // The other server has the turn until it has started.
     let turn = blocking(data_dir, Turn::take).await?;

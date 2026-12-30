@@ -5,9 +5,12 @@ use super::{
     server::TestServer,
 };
 
+pub use warder::testing::SETUP_CODE;
+
 pub const PASSWORD: &str = "correct horse battery";
 /// What Amira types to set Warder up.
-pub const AMIRA: [(&str, &str); 4] = [
+pub const AMIRA: [(&str, &str); 5] = [
+    ("setup_code", SETUP_CODE),
     ("organisation", "Acme & Sons"),
     ("name", "Amira Khan"),
     ("email", "Amira@Example.com"),

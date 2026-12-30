@@ -26,6 +26,7 @@ mod organisations;
 mod password;
 mod password_links;
 mod sending;
+mod setup_code;
 mod token;
 mod two_factor;
 
@@ -44,6 +45,7 @@ pub use self::{
     organisations::{CreateError, Created, NewUser, Owner},
     password_links::{Purpose, SetPasswordError},
     sending::Delivery,
+    setup_code::{InvalidSetupCode, SetupCode},
     token::{Token, hex},
     two_factor::{CodeError, Key, RECOVERY_CODES, TwoFactor},
 };
@@ -166,6 +168,8 @@ pub struct Session {
 
 /// What first-run setup asks for.
 pub struct Setup {
+    /// The [`SetupCode`], as it was typed.
+    pub code: String,
     pub organisation: String,
     pub name: String,
     pub email: String,
@@ -175,6 +179,7 @@ pub struct Setup {
 /// What is wrong with each part of a [`Setup`], in words for the person who typed it.
 #[derive(Clone, Copy, Default, PartialEq)]
 pub struct SetupProblems {
+    pub code: Option<&'static str>,
     pub organisation: Option<&'static str>,
     pub name: Option<&'static str>,
     pub email: Option<&'static str>,
@@ -214,6 +219,7 @@ pub struct People {
     /// Wrong passwords, for each email address that someone tried to sign in with.
     wrong_passwords: Guesses<Address>,
     extension: Arc<dyn Extension>,
+    setup_code: SetupCode,
 }
 
 /// What came of an attempt to sign in.
@@ -270,7 +276,14 @@ impl People {
             guesses: Guesses::new(&CODES),
             wrong_passwords: Guesses::new(&PASSWORDS),
             extension,
+            setup_code: SetupCode::random(),
         }
+    }
+
+    /// Has first-run setup ask for `code`, which the Operator set, and not for one that is made up at each start.
+    pub fn with_setup_code(self, code: SetupCode) -> Self {
+        let setup_code = code;
+        Self { setup_code, ..self }
     }
 
     /// Whether `member` is an Operator, who runs the installation (ADR 0018). Everything that is the Operator's asks this,
@@ -323,11 +336,19 @@ impl People {
         self.storage.read(organisation).await
     }
 
+    /// The code that first-run setup asks for, or `None` once there is nothing to set up.
+    pub async fn setup_code(&self) -> Result<Option<&str>, storage::Error> {
+        let is_set_up = self.holds_many() || self.organisation().await?.is_some();
+        Ok((!is_set_up).then(|| self.setup_code.shown()))
+    }
+
     /// Creates the Organisation and its first Owner, and signs them in. It works once.
     ///
     /// `previous` is the browser's token until now, and the returned one takes its place.
     pub async fn set_up(&self, setup: Setup, previous: &Token) -> Result<Token, SetupError> {
-        let setup = setup.checked().map_err(SetupError::Problems)?;
+        let setup = setup
+            .checked(&self.setup_code)
+            .map_err(SetupError::Problems)?;
         // Asked again below, where nobody can come in between. This saves hashing for nothing.
         if self.organisation().await?.is_some() {
             return Err(SetupError::Closed);
@@ -507,14 +528,17 @@ impl People {
 
 impl Setup {
     /// What to store, or what is wrong with it.
-    fn checked(self) -> Result<Self, SetupProblems> {
+    fn checked(self, code: &SetupCode) -> Result<Self, SetupProblems> {
         let checked = Self {
+            code: self.code,
             organisation: self.organisation.trim().to_owned(),
             name: self.name.trim().to_owned(),
             email: normal_email(&self.email),
             password: self.password,
         };
+        let is_right = code.is(&checked.code);
         let problems = SetupProblems {
+            code: (!is_right).then_some("This is not the setup code of this server."),
             organisation: name_problem(&checked.organisation),
             name: name_problem(&checked.name),
             email: email_problem(&checked.email),

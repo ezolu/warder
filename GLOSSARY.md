@@ -206,6 +206,10 @@ _Avoid_: MFA, two-step verification, OTP
 One of ten codes that a User keeps for when they have lost their authenticator app. Each works once.
 _Avoid_: backup code (a backup is of the server), recovery link (that is from `warder recover`)
 
+**Setup code**:
+What first-run setup asks for, so that only the Operator can create the Organisation. `warder setup-code` shows it until then.
+_Avoid_: set-up token, invitation (that is for a Member)
+
 **Member**:
 A User's place in the Organisation, with one Role.
 _Avoid_: user (for the membership), seat

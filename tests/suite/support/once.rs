@@ -17,6 +17,7 @@ use std::{
 use super::{
     container::docker,
     linux::{arch, release},
+    people::SETUP_CODE,
 };
 
 /// The name of the host that ONCE serves Warder at.
@@ -73,6 +74,7 @@ impl Settings {
             false => "https",
         };
         env.push(format!("BASE_URL={scheme}://{HOST}"));
+        env.push(format!("SETUP_CODE={SETUP_CODE}"));
         if let Some([server, port, username, password, from]) = &self.smtp {
             env.push(format!("SMTP_ADDRESS={server}"));
             env.push(format!("SMTP_PORT={port}"));

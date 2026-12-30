@@ -21,6 +21,9 @@ pub mod server;
 
 use std::time::Duration;
 
+/// The setup code of every server that a test starts here, which first-run setup asks for.
+pub const SETUP_CODE: &str = "setup-code-of-the-tests";
+
 /// How long a test waits for something that should happen at once, before it fails.
 pub const PATIENCE: Duration = Duration::from_secs(20);
 

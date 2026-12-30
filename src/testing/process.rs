@@ -13,7 +13,7 @@ use std::{
 use rustix::process::{Pid, Signal, kill_process};
 use serde_json::Value;
 
-use super::{PATIENCE, soon};
+use super::{PATIENCE, SETUP_CODE, soon};
 
 /// A built binary: `warder`, or one built on the core. A test of the same package finds it with
 /// `env!("CARGO_BIN_EXE_<name>")`.
@@ -89,6 +89,7 @@ impl WarderProcess {
         }
         let mut child = command
             .env("DATA_DIR", data_dir)
+            .env("SETUP_CODE", SETUP_CODE)
             .envs(settings.iter().copied())
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

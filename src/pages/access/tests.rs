@@ -199,7 +199,9 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let visitor = Token::random();
     assert_eq!(open_with(server, &visitor).await, ["/anyone"]);
 
+    let code = people.setup_code().await.unwrap().unwrap();
     let setup = Setup {
+        code: code.to_owned(),
         organisation: "Acme".to_owned(),
         name: "Amira".to_owned(),
         email: "amira@example.com".to_owned(),

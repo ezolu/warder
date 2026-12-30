@@ -25,7 +25,8 @@ set -eu
 
 # Every setting that `warder --help` lists, but the data directory, which is the service's.
 SETTINGS="LISTEN_ADDR TRUSTED_PROXIES BASE_URL TLS_LISTEN_ADDR REDIRECT_LISTEN_ADDR ACME_DIRECTORY CHANNEL_HOSTS ONLY_CHANNEL_HOSTS
-DAILY_BACKUPS BACKUP_SPEED SMTP_ADDRESS SMTP_PORT SMTP_SECURITY SMTP_USERNAME SMTP_PASSWORD MAILER_FROM_ADDRESS"
+DAILY_BACKUPS BACKUP_SPEED SMTP_ADDRESS SMTP_PORT SMTP_SECURITY SMTP_USERNAME SMTP_PASSWORD MAILER_FROM_ADDRESS
+SETUP_CODE"
 
 LIB=/usr/local/lib/warder
 COMMAND=/usr/local/bin/warder
@@ -355,7 +356,7 @@ if ! as_root test -e "$SETTINGS_FILE"; then
     [ -n "${BASE_URL:-}" ] || fail "set BASE_URL to the address people will open, such as:
   curl -fsSL $releases/latest/download/install.sh | BASE_URL=https://errors.example.com sh"
     {
-        echo "# Warder's settings, which 'warder --help' and the guide in its README explain. After a change, run:"
+        echo "# Warder's settings, which 'warder --help' and docs/self-hosting/README.md in its repository explain. After a change, run:"
         echo "#   sudo systemctl restart warder"
         for name in $SETTINGS; do
             eval "given=\${$name+yes} value=\${$name-}"
@@ -407,7 +408,7 @@ cat >"$work/unit" <<'EOF'
 # Written by Warder's installer, which writes it again each time. Change settings in /etc/warder/warder.env.
 [Unit]
 Description=Warder, error tracking for applications that use Sentry's SDKs
-Documentation=https://github.com/ezolu/warder#self-hosting
+Documentation=https://github.com/ezolu/warder/blob/main/docs/self-hosting/README.md
 Wants=network-online.target
 Requires=warder-recovery.service
 After=network-online.target warder-recovery.service
@@ -460,7 +461,7 @@ cat >"$work/update-unit" <<'EOF'
 # Written by Warder's installer. Its timer starts it every day.
 [Unit]
 Description=Warder's daily update, which goes back to the version before if the new one fails
-Documentation=https://github.com/ezolu/warder#updates
+Documentation=https://github.com/ezolu/warder/blob/main/docs/self-hosting/README.md#updates
 Wants=network-online.target
 After=network-online.target warder-recovery.service
 
@@ -475,7 +476,7 @@ cat >"$work/timer" <<'EOF'
 # Written by Warder's installer. To stop the daily updates: sudo systemctl disable --now warder-update.timer
 [Unit]
 Description=Warder's daily update
-Documentation=https://github.com/ezolu/warder#updates
+Documentation=https://github.com/ezolu/warder/blob/main/docs/self-hosting/README.md#updates
 
 [Timer]
 OnCalendar=daily
@@ -491,7 +492,7 @@ cat >"$work/recovery-unit" <<'EOF'
 # off, as by a loss of power.
 [Unit]
 Description=Warder's recovery from an update that was cut off
-Documentation=https://github.com/ezolu/warder#updates
+Documentation=https://github.com/ezolu/warder/blob/main/docs/self-hosting/README.md#updates
 Before=warder.service
 
 [Service]
@@ -541,5 +542,10 @@ until_it_listens || fail "the service did not start. 'journalctl -u warder' says
 
 say "$installing runs, as the service warder. Its data is in $DATA, and its settings in $SETTINGS_FILE."
 if [ "$first" = yes ]; then
-    say "Open ${BASE_URL} to create your Organisation."
+    # A release from before v0.3.0 has no such command, and data that was kept may be set up already.
+    if code=$(as_root "$COMMAND" setup-code 2>/dev/null); then
+        say "Open ${BASE_URL} to create your Organisation, with this setup code: $(printf '%s\n' "$code" | tail -n 1)"
+    else
+        say "Open ${BASE_URL} to create your Organisation."
+    fi
 fi
