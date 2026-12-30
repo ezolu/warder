@@ -1331,9 +1331,13 @@ async fn has_what_every_page_needs(server: &TestServer, mail: Option<&mut MailSe
         // The stream of Logs, and the lists of Issues for their preview and keyboard shortcuts.
         let script: Option<&[&str]> = match page.live() {
             Some(_) => Some(&["/assets/live."]),
+            None if page.has_issue_list() => {
+                Some(&["/assets/preview.", "/assets/keys.", "/assets/charts."])
+            }
             None => page
-                .has_issue_list()
-                .then_some(&["/assets/preview.", "/assets/keys."]),
+                .html
+                .contains("class=\"events-chart ")
+                .then_some(&["/assets/charts."]),
         };
         let policy = match script.is_some() {
             true => format!("{policy}; script-src 'self'; connect-src 'self'"),

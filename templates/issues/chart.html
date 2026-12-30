@@ -1,7 +1,21 @@
-{#- A small chart: bars alone on a line, as wide as its place. `drawn` is what `bars` returns for the counts, of which
-    there are `places`. `described` says in words what it shows. Set `are_failures` for those of a Cron Monitor. -#}
-{%- macro small(drawn, places, described, are_failures) -%}
-<svg class="small-chart" viewBox="0 0 {{ places * 10 }} 100" preserveAspectRatio="none" role="img" aria-label="{{ described }}"{% if are_failures %} data-of="failures"{% endif %}>
-{%- for (x, y, height) in drawn %}<rect x="{{ x }}" y="{{ y }}" width="8" height="{{ height }}"/>{% endfor -%}
-</svg>
+{%- macro script() -%}
+<script type="module" src="{{ visit.asset("charts.js") }}" data-charts="{{ visit.asset("inkframe/bar-chart.js") }}"></script>
+{%- endmacro -%}
+
+{%- macro chart(period, counts, described, compact, failures) -%}
+<div class="ink-bar-chart"{% if compact %} data-compact{% endif %}{% if failures %} data-of="failures"{% endif %}>
+{%- if !compact %}
+<button class="ink-button" type="button" data-variant="quiet" aria-expanded="false"><span>Show table</span><span>Hide table</span></button>
+{%- endif %}
+<div class="ink-bar-chart-data"{% if compact %} tabindex="0"{% endif %}>
+<table class="ink-table">
+<caption>{{ described }}</caption>
+<tbody>
+{%- for (label, count, formatted) in self::readings(period, counts) %}
+<tr><th scope="row">{{ label }}</th><td data-value="{{ count }}">{{ formatted }} {% if failures %}failure{% else %}Event{% endif %}{% if count != 1 %}s{% endif %}</td></tr>
+{%- endfor %}
+</tbody>
+</table>
+</div>
+</div>
 {%- endmacro -%}

@@ -1,9 +1,10 @@
 {
   "format": 1,
-  "inkframe": "1.0.0",
+  "inkframe": "1.1.1",
   "components": [
     {
       "name": "alert",
+      "category": "Feedback",
       "use": "Says what happened in one part of a page, beside what it is about, and what to do next.",
       "properties": [
         {
@@ -223,6 +224,8 @@
     },
     {
       "name": "app-frame",
+      "showcase": "Application navigation",
+      "category": "Layout",
       "use": "Puts an app's navigation on ink around a sheet that holds the page: a column on a wide screen, a top bar and a dock on a phone.",
       "properties": [
         {
@@ -658,6 +661,7 @@
     },
     {
       "name": "app-name",
+      "category": "Navigation",
       "use": "Says which app this is: its name, beside the logo of its theme.",
       "properties": [
         {
@@ -803,6 +807,7 @@
     },
     {
       "name": "appearance-switch",
+      "category": "Utilities",
       "use": "Lets a person see the whole app in Light, in Dark, or as their system has it.",
       "properties": [
         {
@@ -1065,6 +1070,8 @@
     },
     {
       "name": "auth-layout",
+      "showcase": "Sign in",
+      "category": "Layout",
       "use": "Arranges a page for coming in to an app: signing in, getting back in, or the first steps. One form on a sheet, at the middle of the ink.",
       "properties": [
         {
@@ -1332,6 +1339,8 @@
     },
     {
       "name": "avatar",
+      "category": "Data",
+      "featured": 3,
       "use": "Who a record belongs to, at a glance: their picture, or their initials when there is none.",
       "properties": [
         {
@@ -1471,6 +1480,8 @@
     },
     {
       "name": "badge",
+      "category": "Data",
+      "featured": 5,
       "use": "A word or two on the state of a record, such as whether it is paid, in one of the shared status meanings.",
       "properties": [
         {
@@ -1634,6 +1645,7 @@
     },
     {
       "name": "banner",
+      "category": "Feedback",
       "use": "Says what concerns the whole app, such as a trial that ends, across the top of the page.",
       "properties": [
         {
@@ -1819,7 +1831,399 @@
       ]
     },
     {
+      "name": "bar-chart",
+      "category": "Data",
+      "use": "Compare a sequence of readings from zero and inspect any exact value.",
+      "properties": [
+        {
+          "name": "tableToggle",
+          "type": "{show:string, hide:string}",
+          "use": "Optional pair of translated button labels. Without them the table is for screen readers alone",
+          "html": "A quiet button with aria-expanded and two spans before .ink-bar-chart-data"
+        },
+        {
+          "name": "empty",
+          "type": "string",
+          "use": "Shown for an empty array",
+          "html": "A paragraph inside .ink-bar-chart, shown only when the table has no readings or is absent"
+        },
+        {
+          "name": "compact",
+          "type": "boolean",
+          "default": "false",
+          "use": "A short plot without guides or scale",
+          "html": "data-compact on .ink-bar-chart"
+        },
+        {
+          "name": "label",
+          "type": "string",
+          "use": "Names the plot and table",
+          "html": "caption"
+        },
+        {
+          "name": "readings",
+          "type": "{label:string, value:number, formatted:string}[]",
+          "use": "Each interval, its nonnegative value and the formatted amount with unit",
+          "html": "A row per interval with a row header and a cell containing the amount and data-value"
+        }
+      ],
+      "events": [
+        {
+          "when": "Toggle the table",
+          "html": "click"
+        }
+      ],
+      "states": [
+        {
+          "name": "compact",
+          "example": "compact",
+          "means": "A row with the two end labels"
+        },
+        {
+          "name": "zero",
+          "example": "zero",
+          "means": "Intervals with zero amounts are still available"
+        },
+        {
+          "name": "empty",
+          "example": "empty",
+          "means": "Only the app’s empty message",
+          "kind": "empty"
+        },
+        {
+          "name": "rest",
+          "means": "The highest reading",
+          "kind": "default"
+        },
+        {
+          "name": "hover",
+          "means": "Read a column, including a zero, by pointing anywhere along it",
+          "do": [
+            {
+              "hover": {
+                "role": "slider",
+                "name": "Daily water use"
+              }
+            }
+          ],
+          "kind": "hover"
+        },
+        {
+          "name": "table",
+          "means": "Every reading is visible",
+          "do": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Show table"
+              }
+            }
+          ]
+        },
+        {
+          "name": "focus",
+          "means": "Inspect a column",
+          "do": [
+            {
+              "focus": {
+                "role": "slider",
+                "name": "Daily water use"
+              }
+            }
+          ],
+          "kind": "focus"
+        }
+      ],
+      "keyboard": [
+        {
+          "keys": "Tab",
+          "does": "Focuses the plot. Horizontal arrows follow the reading direction, Up advances and Down goes back. Home and End jump to the first and last readings.",
+          "then": {
+            "focus": {
+              "role": "slider",
+              "name": "Daily water use"
+            }
+          }
+        },
+        {
+          "keys": "Tab",
+          "from": {
+            "role": "slider",
+            "name": "Daily water use"
+          },
+          "does": "Moves directly to the optional table button",
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Show table"
+            }
+          }
+        },
+        {
+          "keys": "Enter",
+          "from": {
+            "role": "button",
+            "name": "Show table"
+          },
+          "does": "Shows the table",
+          "then": {
+            "tree": "- button \"Hide table\" [expanded]"
+          }
+        },
+        {
+          "keys": "Space",
+          "from": {
+            "role": "button",
+            "name": "Hide table"
+          },
+          "after": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Show table"
+              }
+            }
+          ],
+          "does": "Hides the table without removing it from the reading order",
+          "then": {
+            "tree": "- button \"Show table\"\n- table \"Daily water use\""
+          }
+        }
+      ],
+      "pointer": [
+        {
+          "click": {
+            "role": "button",
+            "name": "Show table"
+          },
+          "does": "Shows the table",
+          "then": {
+            "tree": "- button \"Hide table\" [expanded]"
+          }
+        }
+      ],
+      "accessibility": [
+        "Use a specific caption and include units in each formatted reading. The plot announces the current interval and amount. The same table stays available to screen readers when closed.",
+        "Include the table button when people need to compare precise amounts, especially if the columns are narrow. Without the HTML script, the table stays visible."
+      ],
+      "recommended": [
+        "Use the overview for daily counts with a scale. Use compact for an hourly series in a list or table cell. Keep totals and other summaries alongside the chart.",
+        "Hover or tap anywhere in a column. The first highest reading is shown until someone inspects another.",
+        "Pass zero for a measured zero and an empty list for no readings. The chart preserves the order you supply."
+      ],
+      "mistakes": [
+        "Mixing units, multiple series or negative values.",
+        "Treating a missing reading as a measured zero."
+      ],
+      "examples": [
+        {
+          "id": "example",
+          "shows": "Water used each day",
+          "tree": "- slider \"Daily water use\"\n- button \"Show table\"\n- table \"Daily water use\":\n  - caption: Daily water use\n  - rowgroup:\n    - row \"1 June 12 L\":\n      - rowheader \"1 June\"\n      - cell \"12 L\"\n    - row \"2 June 0 L\":\n      - rowheader \"2 June\"\n      - cell \"0 L\"\n    - row \"3 June 6 L\":\n      - rowheader \"3 June\"\n      - cell \"6 L\"\n    - row \"4 June 16 L\":\n      - rowheader \"4 June\"\n      - cell \"16 L\"\n    - row \"5 June 14 L\":\n      - rowheader \"5 June\"\n      - cell \"14 L\"\n    - row \"6 June 20 L\":\n      - rowheader \"6 June\"\n      - cell \"20 L\"\n    - row \"7 June 8 L\":\n      - rowheader \"7 June\"\n      - cell \"8 L\"",
+          "html": "<div class=\"ink-bar-chart\">\n  <p>No readings yet</p>\n  <button class=\"ink-button\" type=\"button\" data-variant=\"quiet\" aria-expanded=\"false\">\n    <span>Show table</span><span>Hide table</span>\n  </button>\n  <div class=\"ink-bar-chart-data\">\n    <table class=\"ink-table\">\n      <caption>\n        Daily water use\n      </caption>\n      <tbody>\n        <tr>\n          <th scope=\"row\">1 June</th>\n          <td data-value=\"12\">12 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">2 June</th>\n          <td data-value=\"0\">0 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">3 June</th>\n          <td data-value=\"6\">6 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">4 June</th>\n          <td data-value=\"16\">16 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">5 June</th>\n          <td data-value=\"14\">14 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">6 June</th>\n          <td data-value=\"20\">20 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">7 June</th>\n          <td data-value=\"8\">8 L</td>\n        </tr>\n      </tbody>\n    </table>\n  </div>\n</div>\n",
+          "react": "import { BarChart } from \"@ezolu/inkframe-react\";\nexport default function Example() {\n  return (\n    <BarChart\n      empty=\"No readings yet\"\n      label=\"Daily water use\"\n      tableToggle={{ show: \"Show table\", hide: \"Hide table\" }}\n      readings={[\n        { label: \"1 June\", value: 12, formatted: \"12 L\" },\n        { label: \"2 June\", value: 0, formatted: \"0 L\" },\n        { label: \"3 June\", value: 6, formatted: \"6 L\" },\n        { label: \"4 June\", value: 16, formatted: \"16 L\" },\n        { label: \"5 June\", value: 14, formatted: \"14 L\" },\n        { label: \"6 June\", value: 20, formatted: \"20 L\" },\n        { label: \"7 June\", value: 8, formatted: \"8 L\" },\n      ]}\n    />\n  );\n}\n"
+        },
+        {
+          "id": "compact",
+          "shows": "Hourly readings in a short row without a table button",
+          "tree": "- slider \"Hourly water use\"\n- table \"Hourly water use\":\n  - caption: Hourly water use\n  - rowgroup:\n    - row \"08:00 0 L\":\n      - rowheader \"08:00\"\n      - cell \"0 L\"\n    - row \"09:00 6 L\":\n      - rowheader \"09:00\"\n      - cell \"6 L\"\n    - row \"10:00 14 L\":\n      - rowheader \"10:00\"\n      - cell \"14 L\"\n    - row \"11:00 8 L\":\n      - rowheader \"11:00\"\n      - cell \"8 L\"\n    - row \"12:00 12 L\":\n      - rowheader \"12:00\"\n      - cell \"12 L\"\n    - row \"13:00 0 L\":\n      - rowheader \"13:00\"\n      - cell \"0 L\"",
+          "html": "<div style=\"max-width: 320px\">\n  <div class=\"ink-bar-chart\" data-compact>\n    <p>No readings yet</p>\n    <div class=\"ink-bar-chart-data\">\n      <table class=\"ink-table\">\n        <caption>\n          Hourly water use\n        </caption>\n        <tbody>\n          <tr>\n            <th scope=\"row\">08:00</th>\n            <td data-value=\"0\">0 L</td>\n          </tr>\n          <tr>\n            <th scope=\"row\">09:00</th>\n            <td data-value=\"6\">6 L</td>\n          </tr>\n          <tr>\n            <th scope=\"row\">10:00</th>\n            <td data-value=\"14\">14 L</td>\n          </tr>\n          <tr>\n            <th scope=\"row\">11:00</th>\n            <td data-value=\"8\">8 L</td>\n          </tr>\n          <tr>\n            <th scope=\"row\">12:00</th>\n            <td data-value=\"12\">12 L</td>\n          </tr>\n          <tr>\n            <th scope=\"row\">13:00</th>\n            <td data-value=\"0\">0 L</td>\n          </tr>\n        </tbody>\n      </table>\n    </div>\n  </div>\n</div>\n",
+          "react": "import { BarChart } from \"@ezolu/inkframe-react\";\nexport default function Example() {\n  return (\n    <div style={{ maxWidth: 320 }}>\n      <BarChart\n        empty=\"No readings yet\"\n        compact\n        label=\"Hourly water use\"\n        readings={[\n          { label: \"08:00\", value: 0, formatted: \"0 L\" },\n          { label: \"09:00\", value: 6, formatted: \"6 L\" },\n          { label: \"10:00\", value: 14, formatted: \"14 L\" },\n          { label: \"11:00\", value: 8, formatted: \"8 L\" },\n          { label: \"12:00\", value: 12, formatted: \"12 L\" },\n          { label: \"13:00\", value: 0, formatted: \"0 L\" },\n        ]}\n      />\n    </div>\n  );\n}\n"
+        },
+        {
+          "id": "zero",
+          "shows": "All recorded values are zero",
+          "tree": "- slider \"Hourly water use\"\n- table \"Hourly water use\":\n  - caption: Hourly water use\n  - rowgroup:\n    - row \"08:00 0 L\":\n      - rowheader \"08:00\"\n      - cell \"0 L\"\n    - row \"09:00 0 L\":\n      - rowheader \"09:00\"\n      - cell \"0 L\"\n    - row \"10:00 0 L\":\n      - rowheader \"10:00\"\n      - cell \"0 L\"",
+          "html": "<div class=\"ink-bar-chart\">\n  <p>No readings yet</p>\n  <div class=\"ink-bar-chart-data\">\n    <table class=\"ink-table\">\n      <caption>\n        Hourly water use\n      </caption>\n      <tbody>\n        <tr>\n          <th scope=\"row\">08:00</th>\n          <td data-value=\"0\">0 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">09:00</th>\n          <td data-value=\"0\">0 L</td>\n        </tr>\n        <tr>\n          <th scope=\"row\">10:00</th>\n          <td data-value=\"0\">0 L</td>\n        </tr>\n      </tbody>\n    </table>\n  </div>\n</div>\n",
+          "react": "import { BarChart } from \"@ezolu/inkframe-react\";\nexport default function Example() {\n  return (\n    <BarChart\n      empty=\"No readings yet\"\n      label=\"Hourly water use\"\n      readings={[\n        { label: \"08:00\", value: 0, formatted: \"0 L\" },\n        { label: \"09:00\", value: 0, formatted: \"0 L\" },\n        { label: \"10:00\", value: 0, formatted: \"0 L\" },\n      ]}\n    />\n  );\n}\n"
+        },
+        {
+          "id": "empty",
+          "shows": "No readings have arrived",
+          "tree": "- paragraph: No readings yet",
+          "html": "<div class=\"ink-bar-chart\"><p>No readings yet</p></div>\n",
+          "react": "import { BarChart } from \"@ezolu/inkframe-react\";\nexport default function Example() {\n  return <BarChart label=\"Daily water use\" empty=\"No readings yet\" readings={[]} />;\n}\n"
+        }
+      ],
+      "text": {
+        "6 June · 20 L": {
+          "ar": "٦ يونيو · ٢٠ لتر",
+          "ur": "6 جون · 20 لیٹر"
+        },
+        "٦ يونيو · ٢٠ لتر": {
+          "ar": "٦ يونيو · ٢٠ لتر",
+          "ur": "6 جون · 20 لیٹر"
+        },
+        "6 جون · 20 لیٹر": {
+          "ar": "٦ يونيو · ٢٠ لتر",
+          "ur": "6 جون · 20 لیٹر"
+        },
+        "10:00 · 14 L": {
+          "ar": "10:00 · ١٤ لتر",
+          "ur": "10:00 · 14 لیٹر"
+        },
+        "10:00 · ١٤ لتر": {
+          "ar": "10:00 · ١٤ لتر",
+          "ur": "10:00 · 14 لیٹر"
+        },
+        "10:00 · 14 لیٹر": {
+          "ar": "10:00 · ١٤ لتر",
+          "ur": "10:00 · 14 لیٹر"
+        },
+        "08:00 · 0 L": {
+          "ar": "08:00 · ٠ لتر",
+          "ur": "08:00 · 0 لیٹر"
+        },
+        "08:00 · ٠ لتر": {
+          "ar": "08:00 · ٠ لتر",
+          "ur": "08:00 · 0 لیٹر"
+        },
+        "08:00 · 0 لیٹر": {
+          "ar": "08:00 · ٠ لتر",
+          "ur": "08:00 · 0 لیٹر"
+        },
+        "Hourly water use": {
+          "ar": "استهلاك المياه بالساعة",
+          "ur": "فی گھنٹہ پانی کا استعمال"
+        },
+        "No readings yet": {
+          "ar": "لا توجد قراءات بعد",
+          "ur": "ابھی کوئی پیمائش نہیں ہوئی"
+        },
+        "Show table": {
+          "ar": "عرض الجدول",
+          "ur": "جدول دکھائیں"
+        },
+        "Hide table": {
+          "ar": "إخفاء الجدول",
+          "ur": "جدول چھپائیں"
+        },
+        "Daily water use": {
+          "ar": "استهلاك المياه اليومي",
+          "ur": "روزانہ پانی کا استعمال",
+          "long": {
+            "en": "Daily water use in the kitchen garden",
+            "ar": "استهلاك المياه اليومي في حديقة المطبخ",
+            "ur": "سبزیوں کے باغ میں روزانہ پانی کا استعمال"
+          }
+        },
+        "1 June": {
+          "ar": "١ يونيو",
+          "ur": "1 جون",
+          "long": {
+            "en": "Monday, 1 June 2026",
+            "ar": "الاثنين، ١ يونيو ٢٠٢٦",
+            "ur": "پیر، 1 جون 2026"
+          }
+        },
+        "2 June": {
+          "ar": "٢ يونيو",
+          "ur": "2 جون"
+        },
+        "3 June": {
+          "ar": "٣ يونيو",
+          "ur": "3 جون"
+        },
+        "4 June": {
+          "ar": "٤ يونيو",
+          "ur": "4 جون"
+        },
+        "5 June": {
+          "ar": "٥ يونيو",
+          "ur": "5 جون"
+        },
+        "6 June": {
+          "ar": "٦ يونيو",
+          "ur": "6 جون"
+        },
+        "7 June": {
+          "ar": "٧ يونيو",
+          "ur": "7 جون",
+          "long": {
+            "en": "Sunday, 7 June 2026",
+            "ar": "الأحد، ٧ يونيو ٢٠٢٦",
+            "ur": "اتوار، 7 جون 2026"
+          }
+        },
+        "12 L": {
+          "ar": "١٢ لتر",
+          "ur": "12 لیٹر"
+        },
+        "0 L": {
+          "ar": "٠ لتر",
+          "ur": "0 لیٹر"
+        },
+        "6 L": {
+          "ar": "٦ لتر",
+          "ur": "6 لیٹر"
+        },
+        "16 L": {
+          "ar": "١٦ لتر",
+          "ur": "16 لیٹر"
+        },
+        "14 L": {
+          "ar": "١٤ لتر",
+          "ur": "14 لیٹر"
+        },
+        "20 L": {
+          "ar": "٢٠ لتر",
+          "ur": "20 لیٹر"
+        },
+        "8 L": {
+          "ar": "٨ لتر",
+          "ur": "8 لیٹر"
+        }
+      },
+      "variables": [
+        {
+          "name": "--ink-border-focus",
+          "use": "The outline of what has focus, and the gap before it"
+        },
+        {
+          "name": "--ink-color-border",
+          "use": "A fine line that only decorates. What marks a control is input"
+        },
+        {
+          "name": "--ink-color-foreground",
+          "use": "Text on the page"
+        },
+        {
+          "name": "--ink-color-input",
+          "use": "The outline of a field or an unfilled control"
+        },
+        {
+          "name": "--ink-color-muted-foreground",
+          "use": "Less important text, on any surface"
+        },
+        {
+          "name": "--ink-color-primary",
+          "use": "The main action"
+        },
+        {
+          "name": "--ink-color-primary-soft",
+          "use": "A soft wash of the app's colour: what is selected, a highlight"
+        },
+        {
+          "name": "--ink-color-ring",
+          "use": "The outline of what has focus"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-size-touch",
+          "use": "The least a finger can hit, either way"
+        },
+        {
+          "name": "--ink-space-3",
+          "use": "The space of Tailwind's p-3"
+        }
+      ]
+    },
+    {
       "name": "breadcrumbs",
+      "category": "Navigation",
       "use": "Says where a page is in the app, and leads back to each page above it.",
       "properties": [
         {
@@ -2031,6 +2435,8 @@
     },
     {
       "name": "button",
+      "category": "Actions",
+      "featured": 1,
       "use": "Does something on this page, such as saving a form.",
       "properties": [
         {
@@ -2529,6 +2935,7 @@
     },
     {
       "name": "button-group",
+      "category": "Actions",
       "use": "Joins a few buttons that do something to the same thing.",
       "properties": [
         {
@@ -2743,6 +3150,7 @@
     },
     {
       "name": "card",
+      "category": "Layout",
       "use": "A surface that holds what belongs together, such as one thing out of several.",
       "properties": [
         {
@@ -2858,6 +3266,8 @@
     },
     {
       "name": "checkbox",
+      "category": "Forms",
+      "featured": 9,
       "use": "Says that something is so, or is wanted. It takes effect when the form is sent.",
       "properties": [
         {
@@ -3224,6 +3634,7 @@
     },
     {
       "name": "chip",
+      "category": "Data",
       "use": "A label that a record carries, such as a topic or a group, which says nothing of its state.",
       "properties": [
         {
@@ -3344,6 +3755,7 @@
     },
     {
       "name": "choice-group",
+      "category": "Forms",
       "use": "Gives several choices one label, one help and one error. In React it is RadioGroup, where a person picks one, or CheckboxGroup, where they pick as many as they like.",
       "properties": [
         {
@@ -3703,6 +4115,7 @@
     },
     {
       "name": "code",
+      "category": "Content",
       "use": "Sets a name, a value or a command apart in a sentence, as it has to be typed.",
       "properties": [
         {
@@ -3796,6 +4209,7 @@
     },
     {
       "name": "code-block",
+      "category": "Content",
       "use": "Shows lines of code, such as a command or a file, to read and copy as they are.",
       "properties": [
         {
@@ -3986,6 +4400,7 @@
     },
     {
       "name": "combobox",
+      "category": "Forms",
       "use": "Takes one of many options, which a person finds by typing a few of its letters.",
       "properties": [
         {
@@ -4530,6 +4945,7 @@
     },
     {
       "name": "command-palette",
+      "category": "Overlays",
       "use": "Finds an action of the product by its name and does it, from anywhere, without the mouse.",
       "properties": [
         {
@@ -4878,6 +5294,7 @@
     },
     {
       "name": "container",
+      "category": "Layout",
       "use": "Keeps what a page holds to a width that is easy to read, at the middle of its place.",
       "properties": [
         {
@@ -4998,6 +5415,7 @@
     },
     {
       "name": "copy-button",
+      "category": "Actions",
       "use": "Copies a value, such as a key or a command, so that nobody has to select it by hand.",
       "properties": [
         {
@@ -5121,6 +5539,7 @@
     },
     {
       "name": "date-picker",
+      "category": "Forms",
       "use": "Takes one date, which a person types in their own language or picks from a calendar.",
       "properties": [
         {
@@ -5485,6 +5904,9 @@
     },
     {
       "name": "dialog",
+      "showcase": "Rename an item",
+      "category": "Overlays",
+      "featured": 7,
       "use": "Asks for one task over the page, such as a choice, a confirmation or a short form, and brings the person back to where they were. A drawer and a bottom sheet are dialogs at a side or at the bottom.",
       "properties": [
         {
@@ -6026,7 +6448,325 @@
       }
     },
     {
+      "name": "disclosure",
+      "category": "Layout",
+      "use": "Show optional fields or details in place while the rest of the page stays available.",
+      "properties": [
+        {
+          "name": "label",
+          "type": "string",
+          "use": "What the section contains, even when closed",
+          "html": "Text in summary after the decorative icon"
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "use": "The contents that stay mounted when hidden",
+          "html": "A div after summary"
+        },
+        {
+          "name": "defaultOpen",
+          "type": "boolean",
+          "default": "false",
+          "use": "Start with the contents visible",
+          "html": "open on details"
+        },
+        {
+          "name": "card",
+          "type": "boolean",
+          "default": "false",
+          "use": "Give the section its own card",
+          "html": "Add ink-card to details"
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "use": "Classes for the section",
+          "html": "class, after ink-disclosure"
+        }
+      ],
+      "variables": [
+        {
+          "name": "--ink-border-focus",
+          "use": "The outline of what has focus, and the gap before it"
+        },
+        {
+          "name": "--ink-color-link",
+          "use": "A link in text, on any surface"
+        },
+        {
+          "name": "--ink-color-link-hover",
+          "use": "A link under the pointer"
+        },
+        {
+          "name": "--ink-color-ring",
+          "use": "The outline of what has focus"
+        },
+        {
+          "name": "--ink-disclosure-edge",
+          "use": "The inset of a disclosure that forms its own card"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-motion-feedback",
+          "use": "A control answering the pointer"
+        },
+        {
+          "name": "--ink-radius-card",
+          "use": "Cards"
+        },
+        {
+          "name": "--ink-radius-input",
+          "use": "Fields"
+        },
+        {
+          "name": "--ink-size-icon-comfortable",
+          "use": "An icon in a comfortable control"
+        },
+        {
+          "name": "--ink-size-touch",
+          "use": "The least a finger can hit, either way"
+        },
+        {
+          "name": "--ink-space-1",
+          "use": "The space of Tailwind's p-1"
+        },
+        {
+          "name": "--ink-space-2",
+          "use": "The space of Tailwind's p-2"
+        },
+        {
+          "name": "--ink-space-3",
+          "use": "The space of Tailwind's p-3"
+        },
+        {
+          "name": "--ink-space-4",
+          "use": "The space of Tailwind's p-4"
+        },
+        {
+          "name": "--ink-space-6",
+          "use": "The space of Tailwind's p-6"
+        }
+      ],
+      "events": [
+        {
+          "when": "The section opens or closes",
+          "html": "toggle on details",
+          "react": "onToggle (read event.currentTarget.open)"
+        }
+      ],
+      "states": [
+        {
+          "name": "rest",
+          "means": "Gift options is closed and Delivery notes is open",
+          "kind": "default"
+        },
+        {
+          "name": "hover",
+          "means": "The pointer is over the summary",
+          "do": [
+            {
+              "hover": {
+                "role": "button",
+                "name": "Gift options"
+              }
+            }
+          ],
+          "kind": "hover"
+        },
+        {
+          "name": "active",
+          "means": "The summary is pressed",
+          "do": [
+            {
+              "hold": {
+                "role": "button",
+                "name": "Gift options"
+              }
+            }
+          ],
+          "kind": "active"
+        },
+        {
+          "name": "focus",
+          "means": "The summary has keyboard focus",
+          "do": [
+            {
+              "press": "Tab"
+            }
+          ],
+          "kind": "focus"
+        },
+        {
+          "name": "open",
+          "means": "Both sections are open",
+          "do": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Gift options"
+              }
+            }
+          ]
+        },
+        {
+          "name": "closed",
+          "means": "Both sections are closed",
+          "do": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Delivery notes"
+              }
+            }
+          ]
+        }
+      ],
+      "keyboard": [
+        {
+          "keys": "Tab",
+          "does": "Skips the hidden field and moves to the next summary",
+          "from": {
+            "role": "button",
+            "name": "Gift options"
+          },
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Delivery notes"
+            }
+          }
+        },
+        {
+          "keys": "Enter",
+          "does": "Opens the section and stays on its summary",
+          "from": {
+            "role": "button",
+            "name": "Gift options"
+          },
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Gift options"
+            },
+            "event": "toggle",
+            "tree": "- textbox \"Gift message\""
+          }
+        },
+        {
+          "keys": "Space",
+          "does": "Closes the section and stays on its summary",
+          "from": {
+            "role": "button",
+            "name": "Delivery notes"
+          },
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Delivery notes"
+            },
+            "event": "toggle",
+            "tree": "- group: Delivery notes"
+          }
+        },
+        {
+          "keys": "Tab",
+          "does": "Moves into the open section",
+          "from": {
+            "role": "button",
+            "name": "Delivery notes"
+          },
+          "then": {
+            "focus": {
+              "role": "textbox",
+              "name": "Delivery instructions"
+            }
+          }
+        },
+        {
+          "keys": "Shift+Tab",
+          "does": "Returns to the summary",
+          "from": {
+            "role": "textbox",
+            "name": "Delivery instructions"
+          },
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Delivery notes"
+            }
+          }
+        }
+      ],
+      "pointer": [
+        {
+          "click": {
+            "role": "button",
+            "name": "Gift options"
+          },
+          "does": "Opens this section",
+          "then": {
+            "event": "toggle",
+            "tree": "- textbox \"Gift message\""
+          }
+        }
+      ],
+      "accessibility": [
+        "Keep the same label in both states. The browser announces whether the section is expanded. Leave the chevron hidden from screen readers.",
+        "Keep links and controls in the body, outside the summary."
+      ],
+      "recommended": [
+        "For optional details in a card, or a whole card that can close. Several can stay open together.",
+        "Use tabs for peer views shown one at a time. Use a dialog for a separate task that needs to hold focus."
+      ],
+      "mistakes": [
+        "Hiding a required step or an error. Open the section before focusing a field that needs attention.",
+        "Assuming a closed field is left out of a form. Its value is still sent."
+      ],
+      "examples": [
+        {
+          "id": "example",
+          "shows": "Gift options in a card and delivery notes as a card",
+          "tree": "\n- group: Gift options\n- group:\n  - text: Delivery notes Delivery instructions\n  - textbox \"Delivery instructions\"",
+          "html": "<div class=\"ink-stack\" style=\"max-width: 400px\">\n  <div class=\"ink-card\">\n    <details class=\"ink-disclosure\">\n      <summary>\n        <svg\n          class=\"ink-icon\"\n          data-size=\"comfortable\"\n          data-directional=\"\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"20\"\n          height=\"20\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path d=\"m9 18 6-6-6-6\" /></svg\n        >Gift options\n      </summary>\n      <div>\n        <div class=\"ink-field\">\n          <label class=\"ink-field-label\" for=\"message\">Gift message</label\n          ><input class=\"ink-input\" id=\"message\" name=\"message\" />\n        </div>\n      </div>\n    </details>\n  </div>\n  <details class=\"ink-disclosure ink-card\" id=\"notes\" open>\n    <summary>\n      <svg\n        class=\"ink-icon\"\n        data-size=\"comfortable\"\n        data-directional=\"\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"20\"\n        height=\"20\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"m9 18 6-6-6-6\" /></svg\n      >Delivery notes\n    </summary>\n    <div>\n      <div class=\"ink-field\">\n        <label class=\"ink-field-label\" for=\"instructions\">Delivery instructions</label\n        ><input class=\"ink-input\" id=\"instructions\" name=\"instructions\" />\n      </div>\n    </div>\n  </details>\n</div>\n<script type=\"module\">\n  const notes = document.getElementById(\"notes\");\n  notes.addEventListener(\"toggle\", () => console.info(\"Delivery notes\", notes.open));\n</script>\n",
+          "react": "import { Card, Disclosure, Field, Input, Stack } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  return (\n    <Stack style={{ maxWidth: 400 }}>\n      <Card>\n        <Disclosure label=\"Gift options\">\n          <Field label=\"Gift message\">\n            <Input name=\"message\" />\n          </Field>\n        </Disclosure>\n      </Card>\n      <Disclosure\n        card\n        label=\"Delivery notes\"\n        defaultOpen\n        onToggle={(event) => console.info(\"Delivery notes\", event.currentTarget.open)}\n      >\n        <Field label=\"Delivery instructions\">\n          <Input name=\"instructions\" />\n        </Field>\n      </Disclosure>\n    </Stack>\n  );\n}\n"
+        }
+      ],
+      "text": {
+        "Gift options": {
+          "ar": "خيارات الهدية",
+          "ur": "تحفے کے اختیارات",
+          "long": {
+            "en": "Gift wrap and a personal message for the recipient",
+            "ar": "تغليف الهدية وإضافة رسالة شخصية للمستلم",
+            "ur": "تحفے کی پیکنگ اور وصول کرنے والے کے لیے ذاتی پیغام"
+          }
+        },
+        "Gift message": {
+          "ar": "رسالة الهدية",
+          "ur": "تحفے کا پیغام"
+        },
+        "Delivery notes": {
+          "ar": "ملاحظات التوصيل",
+          "ur": "ترسیل کے نوٹس",
+          "long": {
+            "en": "Special delivery notes for the person bringing your parcel",
+            "ar": "ملاحظات توصيل خاصة بمن يحضر طردك",
+            "ur": "آپ کا پارسل پہنچانے والے کے لیے خاص ہدایات"
+          }
+        },
+        "Delivery instructions": {
+          "ar": "تعليمات التوصيل",
+          "ur": "ترسیل کی ہدایات"
+        }
+      }
+    },
+    {
       "name": "divider",
+      "category": "Layout",
       "use": "A fine line between two parts that space alone does not tell apart.",
       "properties": [
         {
@@ -6131,6 +6871,7 @@
     },
     {
       "name": "dock",
+      "category": "Navigation",
       "use": "Leads to the main sections of an app from a bar that floats at the bottom of a phone.",
       "properties": [
         {
@@ -6440,6 +7181,7 @@
     },
     {
       "name": "empty-state",
+      "category": "Feedback",
       "use": "Takes the place of a list with nothing in it, says why, and offers what to do next.",
       "properties": [
         {
@@ -6600,6 +7342,7 @@
     },
     {
       "name": "error-state",
+      "category": "Feedback",
       "use": "Takes the place of a list that could not be loaded, says what happened, and offers to try again.",
       "properties": [
         {
@@ -6740,6 +7483,7 @@
     },
     {
       "name": "field",
+      "category": "Forms",
       "use": "Gives a control its label, its help, and what is wrong with it.",
       "properties": [
         {
@@ -7047,6 +7791,7 @@
     },
     {
       "name": "file-upload",
+      "category": "Forms",
       "use": "Lets a person choose files to send, and shows how each one's upload goes, with a way to remove a file or try a failed one again.",
       "properties": [
         {
@@ -7368,6 +8113,8 @@
     },
     {
       "name": "filter-pill",
+      "showcase": "Filter records",
+      "category": "Utilities",
       "use": "Shows what a list is filtered by, and opens the choices of that filter: beside it on a wide screen, and as a sheet from the bottom on a phone.",
       "properties": [
         {
@@ -7712,6 +8459,7 @@
     },
     {
       "name": "grid",
+      "category": "Layout",
       "use": "Lines up parts of one kind in as many columns as its place has room for.",
       "properties": [
         {
@@ -7920,6 +8668,7 @@
     },
     {
       "name": "heading",
+      "category": "Content",
       "use": "Names a page, or a part of one, so that people find their way by eye and by screen reader.",
       "properties": [
         {
@@ -8043,6 +8792,7 @@
     },
     {
       "name": "icon",
+      "category": "Content",
       "use": "Says at a glance what a control does or what state something is in.",
       "properties": [
         {
@@ -8179,6 +8929,7 @@
     },
     {
       "name": "icon-button",
+      "category": "Actions",
       "use": "Does something that its icon alone says, where a label has no room.",
       "properties": [
         {
@@ -8440,6 +9191,8 @@
     },
     {
       "name": "input",
+      "category": "Forms",
+      "featured": 4,
       "use": "Takes one line of text, such as a name, an email address or a password.",
       "properties": [
         {
@@ -8783,6 +9536,7 @@
     },
     {
       "name": "link",
+      "category": "Content",
       "use": "Goes to another page, or to another place on this one.",
       "properties": [
         {
@@ -9013,6 +9767,7 @@
     },
     {
       "name": "list",
+      "category": "Data",
       "use": "Records one under another, each on a row that says what it is, with its state and its actions at the end.",
       "properties": [
         {
@@ -9233,6 +9988,7 @@
     },
     {
       "name": "menu",
+      "category": "Navigation",
       "use": "Gives a few actions on one thing, in a list that opens from a button, so that they take no room until they are needed.",
       "properties": [
         {
@@ -9756,7 +10512,434 @@
       }
     },
     {
+      "name": "message-bubble",
+      "category": "Content",
+      "use": "Shows one message and its sender in a conversation.",
+      "properties": [
+        {
+          "name": "sender",
+          "type": "string",
+          "use": "The sender on every article, visible at the start of each run",
+          "html": "aria-label and the first strong element"
+        },
+        {
+          "name": "outgoing",
+          "type": "boolean",
+          "default": "false",
+          "use": "Align to the reading end",
+          "html": "data-outgoing"
+        },
+        {
+          "name": "continuation",
+          "type": "boolean",
+          "default": "false",
+          "use": "Follow a message by the same sender without repeating the name or picture",
+          "html": "data-continuation and omit the visible sender and avatar"
+        },
+        {
+          "name": "avatar",
+          "type": "ReactNode",
+          "use": "Optional compact portrait at the start of a run",
+          "html": "ink-message-avatar"
+        },
+        {
+          "name": "time",
+          "type": "string",
+          "use": "The displayed time of this message",
+          "html": "the time element"
+        },
+        {
+          "name": "dateTime",
+          "type": "string",
+          "use": "Machine-readable timestamp when the display is localised",
+          "html": "datetime"
+        },
+        {
+          "name": "edited",
+          "type": "string",
+          "use": "Localised edit marker",
+          "html": "a span before the time"
+        },
+        {
+          "name": "delivery",
+          "type": "{ state: \"sending\" | \"sent\" | \"failed\" | \"read\"; label: string }",
+          "use": "A delivery symbol and the words for it in this language",
+          "html": "role=status with data-delivery"
+        },
+        {
+          "name": "deleted",
+          "type": "string",
+          "use": "A localised placeholder that replaces the content, actions, edit and delivery details",
+          "html": "only an em in the body and the time in the details"
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "use": "What the sender wrote",
+          "html": "a div with dir=\"auto\" inside ink-message-body"
+        },
+        {
+          "name": "quote",
+          "type": "ReactNode",
+          "use": "An excerpt before the reply",
+          "html": "ink-message-quote"
+        },
+        {
+          "name": "attachment",
+          "type": "ReactNode",
+          "use": "An attachment supplied by the application",
+          "html": "ink-message-attachment"
+        },
+        {
+          "name": "actions",
+          "type": "ReactNode",
+          "use": "Reaction counts and controls such as retry",
+          "html": "ink-message-actions"
+        }
+      ],
+      "events": [
+        {
+          "when": "The reader activates a quote, reaction or retry",
+          "html": "click on the supplied button",
+          "react": "onClick on the supplied button"
+        }
+      ],
+      "states": [
+        {
+          "name": "failed",
+          "kind": "error",
+          "example": "delivery",
+          "means": "A failed message offers Retry"
+        },
+        {
+          "name": "sending",
+          "kind": "loading",
+          "example": "delivery",
+          "means": "A message is still sending"
+        },
+        {
+          "name": "read",
+          "kind": "success",
+          "example": "delivery",
+          "means": "A read receipt was supplied"
+        },
+        {
+          "name": "deleted",
+          "kind": "empty",
+          "example": "delivery",
+          "means": "Only a placeholder remains"
+        },
+        {
+          "name": "sent",
+          "kind": "success",
+          "example": "delivery",
+          "means": "The retry succeeded",
+          "do": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Retry"
+              }
+            }
+          ]
+        },
+        {
+          "name": "rest",
+          "means": "Two messages from one person followed by a reply.",
+          "kind": "default"
+        },
+        {
+          "name": "focus",
+          "means": "The quote has keyboard focus",
+          "do": [
+            {
+              "press": "Tab"
+            }
+          ],
+          "kind": "focus"
+        },
+        {
+          "name": "selected",
+          "means": "You have added a heart",
+          "do": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Like 2"
+              }
+            }
+          ],
+          "kind": "selected"
+        }
+      ],
+      "keyboard": [
+        {
+          "example": "delivery",
+          "keys": "Enter",
+          "from": {
+            "role": "button",
+            "name": "Retry"
+          },
+          "does": "Retries delivery",
+          "then": {
+            "tree": "- status: Sent"
+          }
+        },
+        {
+          "keys": "Tab",
+          "does": "Moves to the quoted message control",
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Mina Meet at بوابة 3?"
+            }
+          }
+        },
+        {
+          "keys": "Space",
+          "from": {
+            "role": "button",
+            "name": "Like 2"
+          },
+          "does": "Adds your reaction",
+          "then": {
+            "tree": "- button \"Like 3\" [pressed]"
+          }
+        },
+        {
+          "keys": "Enter",
+          "from": {
+            "role": "button",
+            "name": "Like 3"
+          },
+          "after": [
+            {
+              "click": {
+                "role": "button",
+                "name": "Like 2"
+              }
+            }
+          ],
+          "does": "Removes your reaction",
+          "then": {
+            "tree": "- button \"Like 2\" [pressed=false]"
+          }
+        }
+      ],
+      "pointer": [
+        {
+          "example": "delivery",
+          "click": {
+            "role": "button",
+            "name": "Retry"
+          },
+          "does": "Retries delivery",
+          "then": {
+            "tree": "- status: Sent"
+          }
+        },
+        {
+          "click": {
+            "role": "button",
+            "name": "Like 2"
+          },
+          "does": "Adds your reaction",
+          "then": {
+            "tree": "- button \"Like 3\" [pressed]"
+          }
+        }
+      ],
+      "accessibility": [
+        "Name every article with the sender. Keep the original order when the reading direction changes.",
+        "Give the quote a description of the jump and move focus to its source. Keep the article out of the Tab order with tabindex=-1.",
+        "Include the reaction count in the button name and expose selection with aria-pressed. Pair delivery symbols with localised text.",
+        "Isolate names and excerpts with bdi. Give times and Latin filenames their own left-to-right direction."
+      ],
+      "recommended": [
+        "Group and order messages in the application. It also supplies attachments, permissions, delivery updates and handlers.",
+        "Use a compact decorative avatar. The name stays visible when the portrait is hidden in narrow spaces."
+      ],
+      "mistakes": [
+        "Leaving deleted content or its actions in the page, even when hidden. Remove the original data from the application as well.",
+        "Inferring a read receipt from elapsed time or showing actions that require hovering."
+      ],
+      "examples": [
+        {
+          "id": "example",
+          "shows": "An incoming pair and an outgoing reply",
+          "tree": "\n- article \"Mina\":\n  - strong: Mina\n  - text: Meet at بوابة 3?\n  - time: 09:12\n- article \"Mina\":\n  - text: Here is the map. garden-3.pdf Edited\n  - time: 09:13\n- article \"You\":\n  - strong: You\n  - button \"Mina Meet at بوابة 3?\":\n    - strong: Mina\n    - text: Meet at بوابة 3?\n  - text: See you there!\n  - time: 09:14\n  - status: Sent\n  - button \"Like 2\"",
+          "html": "<article class=\"ink-message-bubble\" id=\"gate\" aria-label=\"Mina\" tabindex=\"-1\">\n  <div class=\"ink-message-avatar\" aria-hidden=\"true\">\n    <span class=\"ink-avatar\" data-size=\"compact\" aria-hidden=\"true\"><span>M</span></span>\n  </div>\n  <div class=\"ink-message-piece\">\n    <strong><bdi>Mina</bdi></strong>\n    <div class=\"ink-message-body\"><div dir=\"auto\">Meet at بوابة 3?</div></div>\n    <div class=\"ink-message-details\"><time dir=\"ltr\">09:12</time></div>\n  </div>\n</article>\n<article class=\"ink-message-bubble\" aria-label=\"Mina\" tabindex=\"-1\" data-continuation>\n  <div class=\"ink-message-piece\">\n    <div class=\"ink-message-body\">\n      <div dir=\"auto\">Here is the map.</div>\n      <div class=\"ink-message-attachment\"><bdi dir=\"ltr\">garden-3.pdf</bdi></div>\n    </div>\n    <div class=\"ink-message-details\"><span>Edited</span><time dir=\"ltr\">09:13</time></div>\n  </div>\n</article>\n<article class=\"ink-message-bubble\" aria-label=\"You\" tabindex=\"-1\" data-outgoing>\n  <div class=\"ink-message-piece\">\n    <strong><bdi>You</bdi></strong>\n    <div class=\"ink-message-body\">\n      <button\n        type=\"button\"\n        id=\"quote\"\n        class=\"ink-message-quote\"\n        aria-description=\"Jump to message from Mina\"\n      >\n        <strong><bdi>Mina</bdi></strong\n        ><bdi>Meet at بوابة 3?</bdi>\n      </button>\n      <div dir=\"auto\">See you there!</div>\n    </div>\n    <div class=\"ink-message-details\">\n      <time dir=\"ltr\">09:14</time\n      ><span role=\"status\" data-delivery=\"sent\"\n        ><span aria-hidden=\"true\">✓</span><bdi>Sent</bdi></span\n      >\n    </div>\n  </div>\n  <div class=\"ink-message-actions\">\n    <button type=\"button\" id=\"like\" aria-pressed=\"false\">\n      <span aria-hidden=\"true\">♥</span> Like <span id=\"count\">2</span>\n    </button>\n  </div>\n</article>\n<script type=\"module\">\n  document\n    .getElementById(\"quote\")\n    .addEventListener(\"click\", () => document.getElementById(\"gate\").focus());\n  const like = document.getElementById(\"like\");\n  like.addEventListener(\"click\", () => {\n    const liked = like.getAttribute(\"aria-pressed\") !== \"true\";\n    like.setAttribute(\"aria-pressed\", String(liked));\n    document.getElementById(\"count\").textContent = liked ? \"3\" : \"2\";\n  });\n</script>\n",
+          "react": "import { useState } from \"react\";\nimport { Avatar, MessageBubble } from \"@ezolu/inkframe-react\";\nexport default function Example() {\n  const [liked, setLiked] = useState(false);\n  return (\n    <>\n      <MessageBubble\n        id=\"gate\"\n        sender=\"Mina\"\n        avatar={<Avatar name=\"Mina\" decorative size=\"compact\" />}\n        time=\"09:12\"\n      >\n        Meet at بوابة 3?\n      </MessageBubble>\n      <MessageBubble\n        sender=\"Mina\"\n        continuation\n        time=\"09:13\"\n        edited=\"Edited\"\n        attachment={<bdi dir=\"ltr\">garden-3.pdf</bdi>}\n      >\n        Here is the map.\n      </MessageBubble>\n      <MessageBubble\n        sender=\"You\"\n        outgoing\n        time=\"09:14\"\n        delivery={{ state: \"sent\", label: \"Sent\" }}\n        quote={\n          <button\n            type=\"button\"\n            className=\"ink-message-quote\"\n            aria-description=\"Jump to message from Mina\"\n            onClick={() => document.getElementById(\"gate\")?.focus()}\n          >\n            <strong>\n              <bdi>Mina</bdi>\n            </strong>\n            <bdi>Meet at بوابة 3?</bdi>\n          </button>\n        }\n        actions={\n          <button type=\"button\" aria-pressed={liked} onClick={() => setLiked(!liked)}>\n            <span aria-hidden=\"true\">♥</span> Like {liked ? 3 : 2}\n          </button>\n        }\n      >\n        See you there!\n      </MessageBubble>\n    </>\n  );\n}\n"
+        },
+        {
+          "id": "delivery",
+          "shows": "Delivery updates and a deleted message",
+          "tree": "\n- article \"Mina\":\n  - strong: Mina\n  - emphasis: Message deleted\n  - time: 10:21\n- article \"You\":\n  - strong: You\n  - text: I found the gate.\n  - time: 10:22\n  - status: Read\n- article \"You\":\n  - text: Come inside.\n  - time: 10:23\n  - status: Failed\n  - button \"Retry\"\n- article \"You\":\n  - text: By the pond.\n  - time: 10:24\n  - status: Sending",
+          "html": "<article class=\"ink-message-bubble\" aria-label=\"Mina\" tabindex=\"-1\">\n  <div class=\"ink-message-piece\">\n    <strong><bdi>Mina</bdi></strong>\n    <div class=\"ink-message-body\"><em>Message deleted</em></div>\n    <div class=\"ink-message-details\"><time dir=\"ltr\">10:21</time></div>\n  </div>\n</article>\n<article class=\"ink-message-bubble\" aria-label=\"You\" tabindex=\"-1\" data-outgoing>\n  <div class=\"ink-message-piece\">\n    <strong><bdi>You</bdi></strong>\n    <div class=\"ink-message-body\"><div dir=\"auto\">I found the gate.</div></div>\n    <div class=\"ink-message-details\">\n      <time dir=\"ltr\">10:22</time\n      ><span role=\"status\" data-delivery=\"read\"\n        ><span aria-hidden=\"true\">✓✓</span><bdi>Read</bdi></span\n      >\n    </div>\n  </div>\n</article>\n<article\n  class=\"ink-message-bubble\"\n  aria-label=\"You\"\n  tabindex=\"-1\"\n  data-outgoing\n  data-continuation\n  id=\"invitation\"\n>\n  <div class=\"ink-message-piece\">\n    <div class=\"ink-message-body\"><div dir=\"auto\">Come inside.</div></div>\n    <div class=\"ink-message-details\">\n      <time dir=\"ltr\">10:23</time\n      ><span id=\"state\" role=\"status\" data-delivery=\"failed\"\n        ><span aria-hidden=\"true\">!</span><bdi>Failed</bdi></span\n      >\n    </div>\n  </div>\n  <div class=\"ink-message-actions\"><button type=\"button\" id=\"retry\">Retry</button></div>\n</article>\n<article class=\"ink-message-bubble\" aria-label=\"You\" tabindex=\"-1\" data-outgoing data-continuation>\n  <div class=\"ink-message-piece\">\n    <div class=\"ink-message-body\"><div dir=\"auto\">By the pond.</div></div>\n    <div class=\"ink-message-details\">\n      <time dir=\"ltr\">10:24</time\n      ><span role=\"status\" data-delivery=\"sending\"\n        ><span aria-hidden=\"true\">…</span><bdi>Sending</bdi></span\n      >\n    </div>\n  </div>\n</article>\n<script type=\"module\">\n  const retry = document.getElementById(\"retry\");\n  retry.addEventListener(\"click\", () => {\n    document.getElementById(\"invitation\").focus();\n    const status = document.getElementById(\"state\");\n    status.dataset.delivery = \"sent\";\n    status.querySelector(\"span\").textContent = \"✓\";\n    status.querySelector(\"bdi\").textContent = \"Sent\";\n    retry.parentElement.remove();\n  });\n</script>\n",
+          "react": "import { useState } from \"react\";\nimport { MessageBubble } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  const [sent, setSent] = useState(false);\n  function retry() {\n    document.getElementById(\"invitation\")?.focus();\n    setSent(true);\n  }\n  return (\n    <>\n      <MessageBubble\n        sender=\"Mina\"\n        time=\"10:21\"\n        deleted=\"Message deleted\"\n        actions={<button type=\"button\">Like</button>}\n      >\n        Original text\n      </MessageBubble>\n      <MessageBubble sender=\"You\" outgoing time=\"10:22\" delivery={{ state: \"read\", label: \"Read\" }}>\n        I found the gate.\n      </MessageBubble>\n      <MessageBubble\n        sender=\"You\"\n        outgoing\n        continuation\n        time=\"10:23\"\n        id=\"invitation\"\n        delivery={sent ? { state: \"sent\", label: \"Sent\" } : { state: \"failed\", label: \"Failed\" }}\n        actions={\n          !sent && (\n            <button type=\"button\" onClick={retry}>\n              Retry\n            </button>\n          )\n        }\n      >\n        Come inside.\n      </MessageBubble>\n      <MessageBubble\n        sender=\"You\"\n        outgoing\n        continuation\n        time=\"10:24\"\n        delivery={{ state: \"sending\", label: \"Sending\" }}\n      >\n        By the pond.\n      </MessageBubble>\n    </>\n  );\n}\n"
+        }
+      ],
+      "text": {
+        "Message deleted": {
+          "ar": "حُذفت الرسالة",
+          "ur": "پیغام حذف ہو گیا"
+        },
+        "I found the gate.": {
+          "ar": "وجدت البوابة.",
+          "ur": "دروازہ مل گیا۔"
+        },
+        "Come inside.": {
+          "ar": "ادخل.",
+          "ur": "اندر آئیں۔"
+        },
+        "By the pond.": {
+          "ar": "بجانب البركة.",
+          "ur": "تالاب کے پاس۔"
+        },
+        "Sending": {
+          "ar": "جارٍ الإرسال",
+          "ur": "بھیجا جا رہا ہے"
+        },
+        "Read": {
+          "ar": "قُرئت",
+          "ur": "پڑھ لیا گیا"
+        },
+        "Failed": {
+          "ar": "فشل الإرسال",
+          "ur": "بھیجنے میں ناکامی"
+        },
+        "Retry": {
+          "ar": "أعد المحاولة",
+          "ur": "دوبارہ کوشش کریں"
+        },
+        "M": {
+          "ar": "م",
+          "ur": "م"
+        },
+        "garden-3.pdf": {
+          "ar": "garden-3.pdf",
+          "ur": "garden-3.pdf"
+        },
+        "Jump to message from Mina": {
+          "ar": "انتقل إلى رسالة مينا",
+          "ur": "مینا کا پیغام دیکھیں"
+        },
+        "Like": {
+          "ar": "إعجاب",
+          "ur": "پسند"
+        },
+        "Like 2": {
+          "ar": "إعجاب 2",
+          "ur": "پسند 2"
+        },
+        "Like 3": {
+          "ar": "إعجاب 3",
+          "ur": "پسند 3"
+        },
+        "Sent": {
+          "ar": "أُرسلت",
+          "ur": "بھیج دیا گیا"
+        },
+        "Mina": {
+          "ar": "مينا",
+          "ur": "مینا"
+        },
+        "You": {
+          "ar": "أنت",
+          "ur": "آپ"
+        },
+        "Meet at بوابة 3?": {
+          "ar": "نلتقي عند Gate 3؟",
+          "ur": "Gate 3 پر ملیں؟"
+        },
+        "Here is the map.": {
+          "ar": "إليك الخريطة.",
+          "ur": "یہ رہا نقشہ۔",
+          "long": {
+            "en": "Here is the map of the garden with the paths to every entrance and the new greenhouse beside the pond.",
+            "ar": "إليك خريطة الحديقة مع الممرات المؤدية إلى جميع المداخل والدفيئة الجديدة بجانب البركة.",
+            "ur": "یہ رہا باغ کا نقشہ جس میں ہر دروازے تک جانے والے راستے اور تالاب کے پاس نیا گرین ہاؤس دکھایا گیا ہے۔"
+          }
+        },
+        "Edited": {
+          "ar": "معدّلة",
+          "ur": "ترمیم شدہ"
+        },
+        "See you there!": {
+          "ar": "أراك هناك!",
+          "ur": "وہیں ملیں گے!"
+        }
+      },
+      "variables": [
+        {
+          "name": "--ink-border-fine",
+          "use": "The line round a card or a field"
+        },
+        {
+          "name": "--ink-border-focus",
+          "use": "The outline of what has focus, and the gap before it"
+        },
+        {
+          "name": "--ink-color-border",
+          "use": "A fine line that only decorates. What marks a control is input"
+        },
+        {
+          "name": "--ink-color-card",
+          "use": "A card on the page"
+        },
+        {
+          "name": "--ink-color-card-foreground",
+          "use": "Text on a card"
+        },
+        {
+          "name": "--ink-color-destructive",
+          "use": "An action that deletes"
+        },
+        {
+          "name": "--ink-color-foreground",
+          "use": "Text on the page"
+        },
+        {
+          "name": "--ink-color-link",
+          "use": "A link in text, on any surface"
+        },
+        {
+          "name": "--ink-color-muted",
+          "use": "A quiet area: a table's head, a track, a placeholder"
+        },
+        {
+          "name": "--ink-color-muted-foreground",
+          "use": "Less important text, on any surface"
+        },
+        {
+          "name": "--ink-color-primary",
+          "use": "The main action"
+        },
+        {
+          "name": "--ink-color-primary-foreground",
+          "use": "Text on the main action"
+        },
+        {
+          "name": "--ink-color-ring",
+          "use": "The outline of what has focus"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-radius-pill",
+          "use": "Buttons"
+        },
+        {
+          "name": "--ink-size-touch",
+          "use": "The least a finger can hit, either way"
+        }
+      ]
+    },
+    {
       "name": "meter",
+      "category": "Data",
       "use": "Shows an amount within a known range, such as the storage or the seats an account has used.",
       "properties": [
         {
@@ -9930,7 +11113,303 @@
       }
     },
     {
+      "name": "page-navigation",
+      "category": "Navigation",
+      "use": "Links the pages about one thing, such as a garden bed. The open page has a line under its name.",
+      "properties": [
+        {
+          "name": "aria-label",
+          "type": "string",
+          "use": "On PageNavigation, name the thing these pages describe in the reader's language. Alternatively, point aria-labelledby at its heading",
+          "html": "aria-label or aria-labelledby on the nav"
+        },
+        {
+          "name": "children",
+          "type": "ReactNode",
+          "use": "Give PageNavigation two to six PageNavigationLinks. Each takes a translated name with an optional decorative Icon before it",
+          "html": "A list with one link per item. Put an optional aria-hidden SVG before the text"
+        },
+        {
+          "name": "href",
+          "type": "string",
+          "use": "The page a PageNavigationLink leads to",
+          "html": "href on the anchor"
+        },
+        {
+          "name": "current",
+          "type": "boolean",
+          "default": "false",
+          "use": "Set on exactly one PageNavigationLink, the one for the open page",
+          "html": "aria-current=\"page\" on the anchor"
+        },
+        {
+          "name": "render",
+          "type": "ReactElement",
+          "default": "<a />",
+          "use": "A router link that renders an anchor and supplies its destination"
+        },
+        {
+          "name": "className",
+          "type": "string",
+          "use": "Extra classes on the navigation or a link",
+          "html": "class after ink-page-navigation or ink-page-navigation-link"
+        }
+      ],
+      "events": [
+        {
+          "when": "A reader clicks, taps or follows a link with Enter",
+          "html": "click",
+          "react": "onClick on PageNavigationLink"
+        }
+      ],
+      "states": [
+        {
+          "name": "rest",
+          "means": "The open page has heavier text and an underline",
+          "kind": "default"
+        },
+        {
+          "name": "hover",
+          "means": "The pointer is over another page",
+          "do": [
+            {
+              "hover": {
+                "role": "link",
+                "name": "Overview"
+              }
+            }
+          ],
+          "kind": "hover"
+        },
+        {
+          "name": "active",
+          "means": "A link is pressed",
+          "do": [
+            {
+              "hold": {
+                "role": "link",
+                "name": "Overview"
+              }
+            }
+          ],
+          "kind": "active"
+        },
+        {
+          "name": "focus",
+          "means": "The open page also has keyboard focus",
+          "do": [
+            {
+              "focus": {
+                "role": "link",
+                "name": "Gardeners"
+              }
+            },
+            {
+              "press": "Shift"
+            }
+          ],
+          "kind": "focus"
+        },
+        {
+          "name": "pair",
+          "example": "pair",
+          "means": "Two pages with text alone"
+        }
+      ],
+      "keyboard": [
+        {
+          "keys": "Tab",
+          "does": "Moves to the first page link",
+          "then": {
+            "focus": {
+              "role": "link",
+              "name": "Overview"
+            }
+          }
+        },
+        {
+          "keys": "Tab",
+          "from": {
+            "role": "link",
+            "name": "Tasks"
+          },
+          "does": "Moves to the next link, including the open page",
+          "then": {
+            "focus": {
+              "role": "link",
+              "name": "Gardeners"
+            }
+          }
+        },
+        {
+          "keys": "Shift+Tab",
+          "from": {
+            "role": "link",
+            "name": "Gardeners"
+          },
+          "does": "Moves to the previous link",
+          "then": {
+            "focus": {
+              "role": "link",
+              "name": "Tasks"
+            }
+          }
+        },
+        {
+          "keys": "Enter",
+          "from": {
+            "role": "link",
+            "name": "Overview"
+          },
+          "does": "Follows the link",
+          "then": {
+            "event": "click"
+          }
+        }
+      ],
+      "pointer": [
+        {
+          "click": {
+            "role": "link",
+            "name": "Overview"
+          },
+          "does": "Follows the link",
+          "then": {
+            "event": "click"
+          }
+        }
+      ],
+      "accessibility": [
+        "Give each navigation on the page a distinct name. Keep the links in the same order on every page.",
+        "Keep the current page a link so readers can open it in another tab. The app marks it when the URL changes.",
+        "Let long names wrap. The keyboard follows the list across rows in reading order."
+      ],
+      "recommended": [
+        "Use separate URLs for pages that readers can bookmark or return to with Back."
+      ],
+      "mistakes": [
+        "Switching panels on one page. Use Tabs for that.",
+        "Listing the main sections of an app. Use TopNavigation.",
+        "Showing the path to an ancestor. Use Breadcrumbs."
+      ],
+      "examples": [
+        {
+          "id": "example",
+          "shows": "Six pages of one bed, each with an icon",
+          "tree": "\n- navigation \"Bed 12\":\n  - list:\n    - listitem:\n      - link \"Overview\":\n        - /url: \"#overview\"\n    - listitem:\n      - link \"Planting\":\n        - /url: \"#planting\"\n    - listitem:\n      - link \"Watering\":\n        - /url: \"#watering\"\n    - listitem:\n      - link \"Notes\":\n        - /url: \"#notes\"\n    - listitem:\n      - link \"Tasks\":\n        - /url: \"#tasks\"\n    - listitem:\n      - link \"Gardeners\":\n        - /url: \"#gardeners\"",
+          "html": "<nav class=\"ink-page-navigation\" aria-label=\"Bed 12\">\n  <ul role=\"list\">\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#overview\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <rect width=\"7\" height=\"7\" x=\"3\" y=\"3\" rx=\"1\" />\n          <rect width=\"7\" height=\"7\" x=\"14\" y=\"3\" rx=\"1\" />\n          <rect width=\"7\" height=\"7\" x=\"14\" y=\"14\" rx=\"1\" />\n          <rect width=\"7\" height=\"7\" x=\"3\" y=\"14\" rx=\"1\" /></svg\n        >Overview</a\n      >\n    </li>\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#planting\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path\n            d=\"M14 9.536V7a4 4 0 0 1 4-4h1.5a.5.5 0 0 1 .5.5V5a4 4 0 0 1-4 4 4 4 0 0 0-4 4c0 2 1 3 1 5a5 5 0 0 1-1 3\"\n          />\n          <path d=\"M4 9a5 5 0 0 1 8 4 5 5 0 0 1-8-4\" />\n          <path d=\"M5 21h14\" /></svg\n        >Planting</a\n      >\n    </li>\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#watering\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path\n            d=\"M7 16.3c2.2 0 4-1.83 4-4.05 0-1.16-.57-2.26-1.71-3.19S7.29 6.75 7 5.3c-.29 1.45-1.14 2.84-2.29 3.76S3 11.1 3 12.25c0 2.22 1.8 4.05 4 4.05\"\n          />\n          <path\n            d=\"M12.56 6.6A11 11 0 0 0 14 3.02c.5 2.5 2 4.9 4 6.5s3 3.5 3 5.5a6.98 6.98 0 0 1-11.91 4.97\"\n          /></svg\n        >Watering</a\n      >\n    </li>\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#notes\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path d=\"M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4\" />\n          <path d=\"M2 6h4\" />\n          <path d=\"M2 10h4\" />\n          <path d=\"M2 14h4\" />\n          <path d=\"M2 18h4\" />\n          <path\n            d=\"M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z\"\n          /></svg\n        >Notes</a\n      >\n    </li>\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#tasks\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path d=\"M13 5h8\" />\n          <path d=\"M13 12h8\" />\n          <path d=\"M13 19h8\" />\n          <path d=\"m3 17 2 2 4-4\" />\n          <path d=\"m3 7 2 2 4-4\" /></svg\n        >Tasks</a\n      >\n    </li>\n    <li>\n      <a class=\"ink-page-navigation-link\" href=\"#gardeners\" aria-current=\"page\"\n        ><svg\n          class=\"ink-icon\"\n          aria-hidden=\"true\"\n          xmlns=\"http://www.w3.org/2000/svg\"\n          viewBox=\"0 0 24 24\"\n          width=\"16\"\n          height=\"16\"\n          fill=\"none\"\n          stroke=\"currentColor\"\n          stroke-width=\"2\"\n          stroke-linecap=\"round\"\n          stroke-linejoin=\"round\"\n        >\n          <path d=\"M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2\" />\n          <path d=\"M16 3.128a4 4 0 0 1 0 7.744\" />\n          <path d=\"M22 21v-2a4 4 0 0 0-3-3.87\" />\n          <circle cx=\"9\" cy=\"7\" r=\"4\" /></svg\n        >Gardeners</a\n      >\n    </li>\n  </ul>\n</nav>\n",
+          "react": "import { PageNavigation, PageNavigationLink } from \"@ezolu/inkframe-react\";\nimport {\n  LayoutGridIcon,\n  SproutIcon,\n  DropletsIcon,\n  NotebookPenIcon,\n  ListChecksIcon,\n  UsersIcon,\n} from \"@ezolu/inkframe-react/icons\";\n\nexport default function Example() {\n  return (\n    <PageNavigation aria-label=\"Bed 12\">\n      <PageNavigationLink href=\"#overview\">\n        <LayoutGridIcon />\n        Overview\n      </PageNavigationLink>\n      <PageNavigationLink href=\"#planting\">\n        <SproutIcon />\n        Planting\n      </PageNavigationLink>\n      <PageNavigationLink href=\"#watering\">\n        <DropletsIcon />\n        Watering\n      </PageNavigationLink>\n      <PageNavigationLink href=\"#notes\">\n        <NotebookPenIcon />\n        Notes\n      </PageNavigationLink>\n      <PageNavigationLink href=\"#tasks\">\n        <ListChecksIcon />\n        Tasks\n      </PageNavigationLink>\n      <PageNavigationLink href=\"#gardeners\" current>\n        <UsersIcon />\n        Gardeners\n      </PageNavigationLink>\n    </PageNavigation>\n  );\n}\n"
+        },
+        {
+          "id": "pair",
+          "shows": "Two pages without icons",
+          "tree": "\n- navigation \"Bed 12\":\n  - list:\n    - listitem:\n      - link \"Overview\":\n        - /url: \"#overview\"\n    - listitem:\n      - link \"Gardeners\":\n        - /url: \"#gardeners\"",
+          "html": "<nav class=\"ink-page-navigation\" aria-label=\"Bed 12\">\n  <ul role=\"list\">\n    <li><a class=\"ink-page-navigation-link\" href=\"#overview\">Overview</a></li>\n    <li><a class=\"ink-page-navigation-link\" href=\"#gardeners\" aria-current=\"page\">Gardeners</a></li>\n  </ul>\n</nav>\n",
+          "react": "import { PageNavigation, PageNavigationLink } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  return (\n    <PageNavigation aria-label=\"Bed 12\">\n      <PageNavigationLink href=\"#overview\">Overview</PageNavigationLink>\n      <PageNavigationLink href=\"#gardeners\" current>\n        Gardeners\n      </PageNavigationLink>\n    </PageNavigation>\n  );\n}\n"
+        }
+      ],
+      "text": {
+        "Bed 12": {
+          "ar": "الحوض ١٢",
+          "ur": "کیاری ۱۲"
+        },
+        "Overview": {
+          "ar": "نظرة عامة",
+          "ur": "جائزہ"
+        },
+        "Planting": {
+          "ar": "الزراعة",
+          "ur": "کاشت",
+          "long": {
+            "en": "Planting calendar for the coming growing season",
+            "ar": "تقويم الزراعة لموسم النمو القادم",
+            "ur": "اگلے موسم کی کاشت کا کیلنڈر"
+          }
+        },
+        "Watering": {
+          "ar": "الري",
+          "ur": "آب پاشی"
+        },
+        "Notes": {
+          "ar": "ملاحظات",
+          "ur": "نوٹس"
+        },
+        "Tasks": {
+          "ar": "المهام",
+          "ur": "کام"
+        },
+        "Gardeners": {
+          "ar": "البستانيون",
+          "ur": "مالی",
+          "long": {
+            "en": "Gardeners looking after this bed",
+            "ar": "البستانيون الذين يعتنون بهذا الحوض",
+            "ur": "اس کیاری کی دیکھ بھال کرنے والے مالی"
+          }
+        }
+      },
+      "variables": [
+        {
+          "name": "--ink-border-focus",
+          "use": "The outline of what has focus, and the gap before it"
+        },
+        {
+          "name": "--ink-color-accent",
+          "use": "A row or a quiet control under the pointer"
+        },
+        {
+          "name": "--ink-color-border",
+          "use": "A fine line that only decorates. What marks a control is input"
+        },
+        {
+          "name": "--ink-color-foreground",
+          "use": "Text on the page"
+        },
+        {
+          "name": "--ink-color-link",
+          "use": "A link in text, on any surface"
+        },
+        {
+          "name": "--ink-color-primary",
+          "use": "The main action"
+        },
+        {
+          "name": "--ink-color-ring",
+          "use": "The outline of what has focus"
+        },
+        {
+          "name": "--ink-color-secondary-active",
+          "use": "A quiet action while pressed"
+        },
+        {
+          "name": "--ink-color-secondary-foreground",
+          "use": "Text on a quiet action"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-size-touch",
+          "use": "The least a finger can hit, either way"
+        },
+        {
+          "name": "--ink-space-1",
+          "use": "The space of Tailwind's p-1"
+        },
+        {
+          "name": "--ink-space-2",
+          "use": "The space of Tailwind's p-2"
+        },
+        {
+          "name": "--ink-space-4",
+          "use": "The space of Tailwind's p-4"
+        }
+      ]
+    },
+    {
       "name": "pagination",
+      "category": "Navigation",
       "use": "Moves through a list that is too long for one page.",
       "properties": [
         {
@@ -10268,6 +11747,7 @@
     },
     {
       "name": "popover",
+      "category": "Overlays",
       "use": "Shows a little more about something beside the button that opens it, while the page goes on being used.",
       "properties": [
         {
@@ -10519,6 +11999,8 @@
     },
     {
       "name": "progress",
+      "category": "Data",
+      "featured": 8,
       "use": "Shows how far a task has got, such as an import, with or without a known total.",
       "properties": [
         {
@@ -10651,6 +12133,7 @@
     },
     {
       "name": "radio",
+      "category": "Forms",
       "use": "Stands for one of several choices, of which a person picks one.",
       "properties": [
         {
@@ -10964,6 +12447,7 @@
     },
     {
       "name": "search-box",
+      "category": "Utilities",
       "use": "Lets a person narrow a list by what they type, as a field of a form that also works without a script.",
       "properties": [
         {
@@ -11128,6 +12612,7 @@
     },
     {
       "name": "segmented-control",
+      "category": "Utilities",
       "use": "Switches between a few views of the same list, side by side, one of them always chosen.",
       "properties": [
         {
@@ -11356,6 +12841,7 @@
     },
     {
       "name": "select",
+      "category": "Forms",
       "use": "Lets a person choose one thing from a list that is too long to show.",
       "properties": [
         {
@@ -11662,6 +13148,7 @@
     },
     {
       "name": "shortcut",
+      "category": "Utilities",
       "use": "Names keys to press together, as the person's own keyboard names them.",
       "properties": [
         {
@@ -11771,6 +13258,7 @@
     },
     {
       "name": "sidebar",
+      "category": "Navigation",
       "use": "Leads to the sections of an app from a column of ink, on a wide screen.",
       "properties": [
         {
@@ -12100,6 +13588,7 @@
     },
     {
       "name": "simple-layout",
+      "category": "Layout",
       "use": "Arranges a page of an app with few sections: the navigation at the top, and the content under it.",
       "properties": [
         {
@@ -12340,6 +13829,7 @@
     },
     {
       "name": "skeleton",
+      "category": "Feedback",
       "use": "Holds the place of what is loading, in its shape, so that the page does not jump when it comes.",
       "properties": [
         {
@@ -12437,6 +13927,7 @@
     },
     {
       "name": "spinner",
+      "category": "Feedback",
       "use": "Says that something is on its way when its shape is not known, as a loading button does.",
       "properties": [
         {
@@ -12513,6 +14004,7 @@
     },
     {
       "name": "split-button",
+      "category": "Actions",
       "use": "Does the usual thing with one half, and opens a menu of other ways to do it with the other.",
       "properties": [
         {
@@ -12773,6 +14265,8 @@
     },
     {
       "name": "split-panel",
+      "showcase": "Account settings",
+      "category": "Layout",
       "use": "Shows two panes side by side, and one under the other where there is no room for that.",
       "properties": [
         {
@@ -12977,6 +14471,7 @@
     },
     {
       "name": "stack",
+      "category": "Layout",
       "use": "Puts parts under each other, or in a row, with the same space between them.",
       "properties": [
         {
@@ -13159,6 +14654,8 @@
     },
     {
       "name": "stat-card",
+      "showcase": "Dashboard metrics",
+      "category": "Data",
       "use": "One number that matters, with what it is and how it has changed, at the top of a page of records.",
       "properties": [
         {
@@ -13280,7 +14777,287 @@
       ]
     },
     {
+      "name": "steps",
+      "category": "Feedback",
+      "use": "Show where a person is in a sequence and which steps they have finished.",
+      "properties": [
+        {
+          "name": "layout",
+          "type": "\"guide\" | \"track\"",
+          "default": "\"guide\"",
+          "use": "A guide with instructions or a short row of labels without bodies",
+          "html": "data-layout=\"track\" on ink-steps"
+        },
+        {
+          "name": "status",
+          "type": "string",
+          "use": "A visible state such as Skipped on a step. The current label takes precedence in a guide.",
+          "html": "A badge in ink-steps-title"
+        },
+        {
+          "name": "items",
+          "type": "readonly Step[]",
+          "use": "Steps in reading order, each with a unique id and a title",
+          "html": "One li per step in ol.ink-steps"
+        },
+        {
+          "name": "current",
+          "type": "{ id: string, label: string }",
+          "use": "The current step and the word shown beside its title in a guide. Omit before work starts or after it ends.",
+          "html": "aria-current=\"step\" on one li and a badge in a guide"
+        },
+        {
+          "name": "done",
+          "type": "boolean",
+          "use": "On a step, replace the number with a tick. Each step can finish independently.",
+          "html": "data-done on li and a tick in ink-steps-marker"
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "use": "On a step, its position and state in the page language",
+          "html": "ink-steps-description before the title"
+        },
+        {
+          "name": "body",
+          "type": "ReactNode",
+          "use": "Instructions or controls below a guide title",
+          "html": "After ink-steps-title"
+        }
+      ],
+      "events": [],
+      "states": [
+        {
+          "name": "rest",
+          "means": "A guide with one step in progress",
+          "kind": "default"
+        },
+        {
+          "name": "action-focus",
+          "means": "The guide's action has focus",
+          "do": [
+            {
+              "press": "Tab"
+            }
+          ],
+          "kind": "focus"
+        },
+        {
+          "name": "track",
+          "example": "track",
+          "means": "A short sequence with a skipped step"
+        },
+        {
+          "name": "complete",
+          "example": "complete",
+          "kind": "success",
+          "means": "Every step is done and none is current"
+        }
+      ],
+      "keyboard": [
+        {
+          "keys": "Tab",
+          "does": "Goes straight to the action",
+          "then": {
+            "focus": {
+              "role": "button",
+              "name": "Log sowing"
+            }
+          }
+        },
+        {
+          "keys": "Tab",
+          "from": {
+            "role": "button",
+            "name": "Log sowing"
+          },
+          "does": "Leaves the guide",
+          "then": {
+            "focus": "nothing"
+          }
+        }
+      ],
+      "accessibility": [
+        "Name the ordered list with aria-label or aria-labelledby. Keep role=list when removing the list markers.",
+        "Give every step its position, total and state in words. Hide the decorative marker and any badge repeating that state from screen readers."
+      ],
+      "recommended": [
+        "Use Steps when order matters and people need to see the tasks ahead.",
+        "Keep a track short enough to read on a phone. Switch to a guide for more steps or longer titles.",
+        "Let the app decide when work starts and ends, which steps are done and what each action does."
+      ],
+      "mistakes": [
+        "For independent records use List. For a quantity such as how much of a file has uploaded use Progress."
+      ],
+      "examples": [
+        {
+          "id": "example",
+          "shows": "Sowing a bed, with an action on the current step",
+          "tree": "\n- list \"Planting carrots\":\n  - listitem:\n    - text: Step 1 of 3, done. Prepare the bed\n    - paragraph: Remove stones and loosen the soil.\n  - listitem:\n    - text: Step 2 of 3, current. Sow the seeds\n    - paragraph: Sprinkle seeds along a shallow groove.\n    - button \"Log sowing\"\n  - listitem:\n    - text: Step 3 of 3, next. Water the bed\n    - paragraph: Use a fine spray.",
+          "html": "<ol role=\"list\" aria-label=\"Planting carrots\" class=\"ink-steps\" style=\"max-width: 560px\">\n  <li data-done>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\"\n      ><svg\n        class=\"ink-icon\"\n        data-size=\"compact\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"16\"\n        height=\"16\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"M20 6 9 17l-5-5\" /></svg\n    ></span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 1 of 3, done.</span> Prepare the bed\n      </div>\n      <p class=\"ink-text\" data-tone=\"muted\">Remove stones and loosen the soil.</p>\n    </div>\n  </li>\n  <li aria-current=\"step\">\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\">2</span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 2 of 3, current.</span> Sow the seeds<span\n          class=\"ink-badge\"\n          aria-hidden=\"true\"\n          >Current</span\n        >\n      </div>\n      <div class=\"ink-stack\" data-align=\"start\" data-gap=\"3\">\n        <p class=\"ink-text\">Sprinkle seeds along a shallow groove.</p>\n        <button type=\"button\" class=\"ink-button\">Log sowing</button>\n      </div>\n    </div>\n  </li>\n  <li>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\">3</span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 3 of 3, next.</span> Water the bed\n      </div>\n      <p class=\"ink-text\" data-tone=\"muted\">Use a fine spray.</p>\n    </div>\n  </li>\n</ol>\n",
+          "react": "import { Button, Stack, Steps, Text } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  return (\n    <Steps\n      aria-label=\"Planting carrots\"\n      style={{ maxWidth: 560 }}\n      current={{ id: \"sow\", label: \"Current\" }}\n      items={[\n        {\n          id: \"prepare\",\n          title: \"Prepare the bed\",\n          description: \"Step 1 of 3, done.\",\n          done: true,\n          body: <Text tone=\"muted\">Remove stones and loosen the soil.</Text>,\n        },\n        {\n          id: \"sow\",\n          title: \"Sow the seeds\",\n          description: \"Step 2 of 3, current.\",\n          body: (\n            <Stack align=\"start\" gap={3}>\n              <Text>Sprinkle seeds along a shallow groove.</Text>\n              <Button>Log sowing</Button>\n            </Stack>\n          ),\n        },\n        {\n          id: \"water\",\n          title: \"Water the bed\",\n          description: \"Step 3 of 3, next.\",\n          body: <Text tone=\"muted\">Use a fine spray.</Text>,\n        },\n      ]}\n    />\n  );\n}\n"
+        },
+        {
+          "id": "track",
+          "shows": "Watering after sowing in a bed that needed no preparation",
+          "tree": "\n- list \"Planting carrots\":\n  - listitem: Step 1 of 3, skipped. Prepare the bed\n  - listitem: Step 2 of 3, done. Sow the seeds\n  - listitem: Step 3 of 3, current. Water the bed",
+          "html": "<ol\n  class=\"ink-steps\"\n  role=\"list\"\n  aria-label=\"Planting carrots\"\n  data-layout=\"track\"\n  style=\"max-width: 560px\"\n>\n  <li>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\">1</span>\n    <div class=\"ink-steps-title\">\n      <span class=\"ink-steps-description\">Step 1 of 3, skipped.</span> Prepare the bed<span\n        class=\"ink-badge\"\n        aria-hidden=\"true\"\n        >Skipped</span\n      >\n    </div>\n  </li>\n  <li data-done>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\"\n      ><svg\n        class=\"ink-icon\"\n        data-size=\"compact\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"16\"\n        height=\"16\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"M20 6 9 17l-5-5\" /></svg\n    ></span>\n    <div class=\"ink-steps-title\">\n      <span class=\"ink-steps-description\">Step 2 of 3, done.</span> Sow the seeds\n    </div>\n  </li>\n  <li aria-current=\"step\">\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\">3</span>\n    <div class=\"ink-steps-title\">\n      <span class=\"ink-steps-description\">Step 3 of 3, current.</span> Water the bed\n    </div>\n  </li>\n</ol>\n",
+          "react": "import { Steps } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  return (\n    <Steps\n      layout=\"track\"\n      aria-label=\"Planting carrots\"\n      current={{ id: \"water\", label: \"Current\" }}\n      style={{ maxWidth: 560 }}\n      items={[\n        {\n          id: \"prepare\",\n          title: \"Prepare the bed\",\n          description: \"Step 1 of 3, skipped.\",\n          status: \"Skipped\",\n        },\n        { id: \"sow\", title: \"Sow the seeds\", description: \"Step 2 of 3, done.\", done: true },\n        { id: \"water\", title: \"Water the bed\", description: \"Step 3 of 3, current.\" },\n      ]}\n    />\n  );\n}\n"
+        },
+        {
+          "id": "complete",
+          "shows": "A finished guide with all its instructions still visible",
+          "tree": "\n- list \"Planting carrots\":\n  - listitem:\n    - text: Step 1 of 3, done. Prepare the bed\n    - paragraph: Remove stones and loosen the soil.\n  - listitem:\n    - text: Step 2 of 3, done. Sow the seeds\n    - paragraph: Sprinkle seeds along a shallow groove.\n  - listitem:\n    - text: Step 3 of 3, done. Water the bed\n    - paragraph: Use a fine spray.",
+          "html": "<ol role=\"list\" aria-label=\"Planting carrots\" class=\"ink-steps\" style=\"max-width: 560px\">\n  <li data-done>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\"\n      ><svg\n        class=\"ink-icon\"\n        data-size=\"compact\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"16\"\n        height=\"16\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"M20 6 9 17l-5-5\" /></svg\n    ></span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 1 of 3, done.</span> Prepare the bed\n      </div>\n      <p class=\"ink-text\" data-tone=\"muted\">Remove stones and loosen the soil.</p>\n    </div>\n  </li>\n  <li data-done>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\"\n      ><svg\n        class=\"ink-icon\"\n        data-size=\"compact\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"16\"\n        height=\"16\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"M20 6 9 17l-5-5\" /></svg\n    ></span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 2 of 3, done.</span> Sow the seeds\n      </div>\n      <p class=\"ink-text\" data-tone=\"muted\">Sprinkle seeds along a shallow groove.</p>\n    </div>\n  </li>\n  <li data-done>\n    <span class=\"ink-steps-marker\" aria-hidden=\"true\"\n      ><svg\n        class=\"ink-icon\"\n        data-size=\"compact\"\n        aria-hidden=\"true\"\n        xmlns=\"http://www.w3.org/2000/svg\"\n        viewBox=\"0 0 24 24\"\n        width=\"16\"\n        height=\"16\"\n        fill=\"none\"\n        stroke=\"currentColor\"\n        stroke-width=\"2\"\n        stroke-linecap=\"round\"\n        stroke-linejoin=\"round\"\n      >\n        <path d=\"M20 6 9 17l-5-5\" /></svg\n    ></span>\n    <div>\n      <div class=\"ink-steps-title\">\n        <span class=\"ink-steps-description\">Step 3 of 3, done.</span> Water the bed\n      </div>\n      <p class=\"ink-text\" data-tone=\"muted\">Use a fine spray.</p>\n    </div>\n  </li>\n</ol>\n",
+          "react": "import { Steps, Text } from \"@ezolu/inkframe-react\";\n\nexport default function Example() {\n  return (\n    <Steps\n      aria-label=\"Planting carrots\"\n      style={{ maxWidth: 560 }}\n      items={[\n        {\n          id: \"prepare\",\n          title: \"Prepare the bed\",\n          description: \"Step 1 of 3, done.\",\n          done: true,\n          body: <Text tone=\"muted\">Remove stones and loosen the soil.</Text>,\n        },\n        {\n          id: \"sow\",\n          title: \"Sow the seeds\",\n          description: \"Step 2 of 3, done.\",\n          done: true,\n          body: <Text tone=\"muted\">Sprinkle seeds along a shallow groove.</Text>,\n        },\n        {\n          id: \"water\",\n          title: \"Water the bed\",\n          description: \"Step 3 of 3, done.\",\n          done: true,\n          body: <Text tone=\"muted\">Use a fine spray.</Text>,\n        },\n      ]}\n    />\n  );\n}\n"
+        }
+      ],
+      "text": {
+        "Step 3 of 3, done.": {
+          "ar": "الخطوة ٣ من ٣، مكتملة.",
+          "ur": "۳ میں سے تیسرا مرحلہ، مکمل۔"
+        },
+        "Skipped": {
+          "ar": "تم التخطي",
+          "ur": "چھوڑ دیا"
+        },
+        "Step 1 of 3, skipped.": {
+          "ar": "الخطوة ١ من ٣، تم تخطيها.",
+          "ur": "۳ میں سے پہلا مرحلہ، چھوڑ دیا۔"
+        },
+        "Step 2 of 3, done.": {
+          "ar": "الخطوة ٢ من ٣، مكتملة.",
+          "ur": "۳ میں سے دوسرا مرحلہ، مکمل۔"
+        },
+        "Step 3 of 3, current.": {
+          "ar": "الخطوة ٣ من ٣، الحالية.",
+          "ur": "۳ میں سے تیسرا مرحلہ، جاری ہے۔"
+        },
+        "Planting carrots": {
+          "ar": "زراعة الجزر",
+          "ur": "گاجر کی کاشت"
+        },
+        "Prepare the bed": {
+          "ar": "جهّز الحوض",
+          "ur": "کیاری تیار کریں"
+        },
+        "Sow the seeds": {
+          "ar": "ازرع البذور",
+          "ur": "بیج بوئیں",
+          "long": {
+            "en": "Sow the seeds in evenly spaced rows across the bed",
+            "ar": "ازرع البذور في صفوف متساوية التباعد في الحوض",
+            "ur": "کیاری میں برابر فاصلے پر قطاروں میں بیج بوئیں"
+          }
+        },
+        "Water the bed": {
+          "ar": "اسقِ الحوض",
+          "ur": "کیاری کو پانی دیں"
+        },
+        "Remove stones and loosen the soil.": {
+          "ar": "أزل الحجارة وفكّك التربة.",
+          "ur": "پتھر نکالیں اور مٹی نرم کریں۔"
+        },
+        "Sprinkle seeds along a shallow groove.": {
+          "ar": "انثر البذور في أخدود ضحل.",
+          "ur": "اتھلی نالی میں بیج چھڑکیں۔"
+        },
+        "Use a fine spray.": {
+          "ar": "استخدم رذاذًا خفيفًا.",
+          "ur": "ہلکا چھڑکاؤ کریں۔"
+        },
+        "Log sowing": {
+          "ar": "سجّل الزراعة",
+          "ur": "بوائی درج کریں"
+        },
+        "Current": {
+          "ar": "الحالية",
+          "ur": "موجودہ"
+        },
+        "Step 1 of 3, done.": {
+          "ar": "الخطوة ١ من ٣، مكتملة.",
+          "ur": "۳ میں سے پہلا مرحلہ، مکمل۔"
+        },
+        "Step 2 of 3, current.": {
+          "ar": "الخطوة ٢ من ٣، الحالية.",
+          "ur": "۳ میں سے دوسرا مرحلہ، جاری ہے۔"
+        },
+        "Step 3 of 3, next.": {
+          "ar": "الخطوة ٣ من ٣، التالية.",
+          "ur": "۳ میں سے تیسرا مرحلہ، اگلا۔"
+        }
+      },
+      "variables": [
+        {
+          "name": "--ink-color-border",
+          "use": "A fine line that only decorates. What marks a control is input"
+        },
+        {
+          "name": "--ink-color-foreground",
+          "use": "Text on the page"
+        },
+        {
+          "name": "--ink-color-muted-foreground",
+          "use": "Less important text, on any surface"
+        },
+        {
+          "name": "--ink-color-primary",
+          "use": "The main action"
+        },
+        {
+          "name": "--ink-color-primary-foreground",
+          "use": "Text on the main action"
+        },
+        {
+          "name": "--ink-color-primary-soft",
+          "use": "A soft wash of the app's colour: what is selected, a highlight"
+        },
+        {
+          "name": "--ink-color-primary-soft-foreground",
+          "use": "Text on that wash"
+        },
+        {
+          "name": "--ink-color-success",
+          "use": "It worked: text, an icon or a fill"
+        },
+        {
+          "name": "--ink-color-success-soft",
+          "use": "The wash behind that text"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-font-heading",
+          "use": "Headings, and the app's name"
+        },
+        {
+          "name": "--ink-radius-pill",
+          "use": "Buttons"
+        },
+        {
+          "name": "--ink-space-1",
+          "use": "The space of Tailwind's p-1"
+        },
+        {
+          "name": "--ink-space-2",
+          "use": "The space of Tailwind's p-2"
+        },
+        {
+          "name": "--ink-space-3",
+          "use": "The space of Tailwind's p-3"
+        },
+        {
+          "name": "--ink-space-6",
+          "use": "The space of Tailwind's p-6"
+        }
+      ]
+    },
+    {
       "name": "switch",
+      "category": "Forms",
+      "featured": 2,
       "use": "Turns something on or off. It takes effect at once, with nothing to send.",
       "properties": [
         {
@@ -13620,6 +15397,8 @@
     },
     {
       "name": "table",
+      "showcase": "Managing members",
+      "category": "Data",
       "use": "Records in rows, with what each holds in columns, to compare and to pick some out.",
       "properties": [
         {
@@ -13910,6 +15689,8 @@
     },
     {
       "name": "tabs",
+      "category": "Navigation",
+      "featured": 6,
       "use": "Shows the parts of one thing one at a time, and lets a person move between them without leaving the page.",
       "properties": [
         {
@@ -14146,7 +15927,7 @@
         "Two to six tabs, the one that is needed most first."
       ],
       "mistakes": [
-        "Tabs that lead to other pages. Those are links: use a navigation.",
+        "Tabs that lead to separate URLs. Use PageNavigation for those pages.",
         "Steps that have to be done in order, or parts that a person has to compare. Put them under each other.",
         "One form over several panels without keepMounted on each TabPanel in React. What is not in the page is not sent.",
         "A panel that takes long to load. The arrow keys show every tab on their way."
@@ -14300,6 +16081,7 @@
     },
     {
       "name": "text",
+      "category": "Content",
       "use": "Sets a paragraph, or any other words that are no heading, label or control.",
       "properties": [
         {
@@ -14472,6 +16254,7 @@
     },
     {
       "name": "textarea",
+      "category": "Forms",
       "use": "Takes text of more than one line, such as a message or a description.",
       "properties": [
         {
@@ -14801,6 +16584,8 @@
     },
     {
       "name": "toast",
+      "showcase": "Action feedback",
+      "category": "Feedback",
       "use": "Gives brief news of what a person just did, such as a deleted page, in a corner of the screen.",
       "properties": [
         {
@@ -15130,6 +16915,7 @@
     },
     {
       "name": "tooltip",
+      "category": "Overlays",
       "use": "Says a little more about a control, over it, while the pointer or the keyboard is on it.",
       "properties": [
         {
@@ -15304,6 +17090,7 @@
     },
     {
       "name": "top-bar",
+      "category": "Navigation",
       "use": "Says which app or page this is at the top of a phone, with an action or two.",
       "properties": [
         {
@@ -15464,6 +17251,7 @@
     },
     {
       "name": "top-navigation",
+      "category": "Navigation",
       "use": "Leads to the few sections of an app, from the top of every page.",
       "properties": [
         {

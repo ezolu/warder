@@ -25,7 +25,7 @@ use crate::{
     links::Link,
     pages::{
         App, allow_script, assets,
-        bars::{bars, most},
+        bars::{most, readings},
         date,
         failure::Failure,
         field::{Field, focus_on_problem},
@@ -363,6 +363,10 @@ impl State {
             Self::Muted => "Muted",
         }
     }
+}
+
+fn issue_period(issue: &Issue) -> Period {
+    Period::last_hours(HOURS as i64, issue.last_seen_at).expect("an Issue has 24 hours")
 }
 
 impl Hours {

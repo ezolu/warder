@@ -1,7 +1,7 @@
 {%- import "issues/chart.html" as charts -%}
 {%- import "partials/parts.html" as parts -%}
-{%- macro chart(figures) -%}
-{% call charts::small(self::bars(&figures.counted.events), range.bars, figures.described(range), false) %}{% endcall %}
+{%- macro chart(figures, compact) -%}
+{% call charts::chart(period, figures.counted.events, figures.described(range), compact, false) %}{% endcall %}
 {%- endmacro -%}
 {%- macro issues(listed) -%}
 <ul class="ink-list" role="list">
@@ -30,8 +30,7 @@
 </div>
 <section class="events-chart ink-stack" data-gap="3" aria-labelledby="events">
 <h2 class="ink-heading" id="events">Events in each {{ range.bar }}</h2>
-{% call chart(all) %}{% endcall %}
-<p class="ink-text ink-stack" data-direction="row" data-justify="between" data-gap="1" data-size="small" data-tone="muted"><span>{{ self::date(period.start) }}</span> <span>Now</span></p>
+{% call chart(all, false) %}{% endcall %}
 </section>
 <div class="attention">
 <section class="ink-stack" data-gap="1" aria-labelledby="regressions">
@@ -62,7 +61,7 @@
 <tr role="row">
 <th role="rowheader" scope="row"><div class="link-row ink-stack"><div class="issue-title"><a class="ink-link" data-standalone href="{{ self.to(&project.address("issues")) }}">{{ project.name }}</a></div>
 {%- if !figures.counted.has_any %}<p class="ink-text" data-size="small" data-tone="muted">Waiting for the first Event. <a class="ink-link" data-standalone href="{{ self.to(&project.address("settings")) }}">Open the DSN</a></p>{% endif %}</div></th>
-<td role="cell">{% call chart(figures) %}{% endcall %}</td>
+<td role="cell">{% call chart(figures, true) %}{% endcall %}</td>
 {%- for (name, count, shown, had) in figures.each() %}
 <td role="cell" data-numeric><a data-figure="{{ name }}" href="{{ self.list(Some(project), *had) }}"><b>{{ self::number(*count) }}</b><span class="unseen"> {{ shown }}</span></a></td>
 {%- endfor %}
@@ -74,3 +73,4 @@
 </div>
 </section>
 </div>
+{% call charts::script() %}{% endcall %}
