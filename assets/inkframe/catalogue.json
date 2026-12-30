@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "inkframe": "1.1.1",
+  "inkframe": "1.1.2",
   "components": [
     {
       "name": "alert",
@@ -13307,6 +13307,88 @@
           "html": "class, after ink-sidebar"
         }
       ],
+      "variables": [
+        {
+          "name": "--ink-border-focus",
+          "use": "The outline of what has focus, and the gap before it"
+        },
+        {
+          "name": "--ink-color-scheme-on-ink",
+          "use": "The colour scheme of what is on it. base.css sets it in Light, so that a browser that forces dark mode leaves a menu here light"
+        },
+        {
+          "name": "--ink-color-sidebar",
+          "use": "The ink around the sheet: the navigation, the top bar, the dock"
+        },
+        {
+          "name": "--ink-color-sidebar-accent",
+          "use": "The current section, or one under the pointer"
+        },
+        {
+          "name": "--ink-color-sidebar-accent-foreground",
+          "use": "Text on that section"
+        },
+        {
+          "name": "--ink-color-sidebar-foreground",
+          "use": "Text on the ink"
+        },
+        {
+          "name": "--ink-color-sidebar-primary",
+          "use": "The main action on the ink"
+        },
+        {
+          "name": "--ink-color-sidebar-ring",
+          "use": "The outline of what has focus on the ink"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-motion-feedback",
+          "use": "A control answering the pointer"
+        },
+        {
+          "name": "--ink-radius-input",
+          "use": "Fields"
+        },
+        {
+          "name": "--ink-radius-pill",
+          "use": "Buttons"
+        },
+        {
+          "name": "--ink-size-icon-comfortable",
+          "use": "An icon in a comfortable control"
+        },
+        {
+          "name": "--ink-size-touch",
+          "use": "The least a finger can hit, either way"
+        },
+        {
+          "name": "--ink-space-0-5",
+          "use": "The space of Tailwind's p-0.5"
+        },
+        {
+          "name": "--ink-space-2-5",
+          "use": "The space of Tailwind's p-2.5"
+        },
+        {
+          "name": "--ink-space-3",
+          "use": "The space of Tailwind's p-3"
+        },
+        {
+          "name": "--ink-space-4",
+          "use": "The space of Tailwind's p-4"
+        },
+        {
+          "name": "--ink-space-5",
+          "use": "The space of Tailwind's p-5"
+        },
+        {
+          "name": "--ink-space-6",
+          "use": "The space of Tailwind's p-6"
+        }
+      ],
       "events": [
         {
           "when": "A section is clicked, tapped or followed with a key",
@@ -13506,85 +13588,7 @@
           "ar": "تسجيل الخروج",
           "ur": "سائن آؤٹ"
         }
-      },
-      "variables": [
-        {
-          "name": "--ink-border-focus",
-          "use": "The outline of what has focus, and the gap before it"
-        },
-        {
-          "name": "--ink-color-sidebar",
-          "use": "The ink around the sheet: the navigation, the top bar, the dock"
-        },
-        {
-          "name": "--ink-color-sidebar-accent",
-          "use": "The current section, or one under the pointer"
-        },
-        {
-          "name": "--ink-color-sidebar-accent-foreground",
-          "use": "Text on that section"
-        },
-        {
-          "name": "--ink-color-sidebar-foreground",
-          "use": "Text on the ink"
-        },
-        {
-          "name": "--ink-color-sidebar-primary",
-          "use": "The main action on the ink"
-        },
-        {
-          "name": "--ink-color-sidebar-ring",
-          "use": "The outline of what has focus on the ink"
-        },
-        {
-          "name": "--ink-font-body",
-          "use": "Text and controls"
-        },
-        {
-          "name": "--ink-motion-feedback",
-          "use": "A control answering the pointer"
-        },
-        {
-          "name": "--ink-radius-input",
-          "use": "Fields"
-        },
-        {
-          "name": "--ink-radius-pill",
-          "use": "Buttons"
-        },
-        {
-          "name": "--ink-size-icon-comfortable",
-          "use": "An icon in a comfortable control"
-        },
-        {
-          "name": "--ink-size-touch",
-          "use": "The least a finger can hit, either way"
-        },
-        {
-          "name": "--ink-space-0-5",
-          "use": "The space of Tailwind's p-0.5"
-        },
-        {
-          "name": "--ink-space-2-5",
-          "use": "The space of Tailwind's p-2.5"
-        },
-        {
-          "name": "--ink-space-3",
-          "use": "The space of Tailwind's p-3"
-        },
-        {
-          "name": "--ink-space-4",
-          "use": "The space of Tailwind's p-4"
-        },
-        {
-          "name": "--ink-space-5",
-          "use": "The space of Tailwind's p-5"
-        },
-        {
-          "name": "--ink-space-6",
-          "use": "The space of Tailwind's p-6"
-        }
-      ]
+      }
     },
     {
       "name": "simple-layout",
@@ -17113,6 +17117,36 @@
           "html": "class, after ink-top-bar"
         }
       ],
+      "variables": [
+        {
+          "name": "--ink-color-scheme-on-ink",
+          "use": "The colour scheme of what is on it. base.css sets it in Light, so that a browser that forces dark mode leaves a menu here light"
+        },
+        {
+          "name": "--ink-color-sidebar",
+          "use": "The ink around the sheet: the navigation, the top bar, the dock"
+        },
+        {
+          "name": "--ink-color-sidebar-accent-foreground",
+          "use": "Text on that section"
+        },
+        {
+          "name": "--ink-font-body",
+          "use": "Text and controls"
+        },
+        {
+          "name": "--ink-space-1-5",
+          "use": "The space of Tailwind's p-1.5"
+        },
+        {
+          "name": "--ink-space-2",
+          "use": "The space of Tailwind's p-2"
+        },
+        {
+          "name": "--ink-space-4",
+          "use": "The space of Tailwind's p-4"
+        }
+      ],
       "events": [],
       "states": [
         {
@@ -17221,33 +17255,7 @@
           "ar": "بحث",
           "ur": "تلاش"
         }
-      },
-      "variables": [
-        {
-          "name": "--ink-color-sidebar",
-          "use": "The ink around the sheet: the navigation, the top bar, the dock"
-        },
-        {
-          "name": "--ink-color-sidebar-accent-foreground",
-          "use": "Text on that section"
-        },
-        {
-          "name": "--ink-font-body",
-          "use": "Text and controls"
-        },
-        {
-          "name": "--ink-space-1-5",
-          "use": "The space of Tailwind's p-1.5"
-        },
-        {
-          "name": "--ink-space-2",
-          "use": "The space of Tailwind's p-2"
-        },
-        {
-          "name": "--ink-space-4",
-          "use": "The space of Tailwind's p-4"
-        }
-      ]
+      }
     },
     {
       "name": "top-navigation",
