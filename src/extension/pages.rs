@@ -647,7 +647,8 @@ impl Reply {
         Self(Replying::Failure(Failure::Internal), None)
     }
 
-    /// `body` as it is, such as an answer to an [`Access::OutsideCall`] or a file to download.
+    /// `body` as it is, such as an answer to an [`Access::OutsideCall`] or a file to download. Only
+    /// `text/html` for a browser gets a comment before and after it, which has Cloudflare leave email addresses alone.
     pub fn plain(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
         Self(
             Replying::Plain {

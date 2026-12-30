@@ -36,6 +36,16 @@ use crate::{
 /// The most that another server may send to one of the Extension's addresses, in bytes.
 const LARGEST_CALL: usize = 1024 * 1024;
 
+/// What the core's frames have around their body, for a whole page that the Extension draws itself: Cloudflare then leaves
+/// the email addresses between them as they are. Its script that shows them again is not allowed by the policy.
+const EMAIL_OFF: &[u8] = b"<!--email_off-->";
+const EMAIL_ON: &[u8] = b"<!--/email_off-->";
+
+fn is_html(content_type: &str) -> bool {
+    let media_type = content_type.split(';').next().unwrap_or_default();
+    media_type.trim().eq_ignore_ascii_case("text/html")
+}
+
 /// What the Extension adds of pages, ready to answer.
 pub struct Added {
     pages: Vec<Page>,
@@ -311,6 +321,10 @@ impl Added {
             } => {
                 let status = StatusCode::from_u16(status);
                 let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                let body = match !is_outside && is_html(content_type) {
+                    true => [EMAIL_OFF, &body, EMAIL_ON].concat(),
+                    false => body,
+                };
                 (status, [(header::CONTENT_TYPE, content_type)], body).into_response()
             }
         };
