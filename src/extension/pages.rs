@@ -647,7 +647,9 @@ impl Reply {
         Self(Replying::Failure(Failure::Internal), None)
     }
 
-    /// `body` as it is, such as an answer to an [`Access::OutsideCall`] or a file to download.
+    /// `body` as it is, such as an answer to an [`Access::OutsideCall`], a file to download or a part of a page. Only a
+    /// whole page of `text/html` for a browser, which starts with `<!doctype html` or `<html`, gets a comment before and
+    /// after it, which asks Cloudflare to leave email addresses alone.
     pub fn plain(status: u16, content_type: &'static str, body: impl Into<Vec<u8>>) -> Self {
         Self(
             Replying::Plain {

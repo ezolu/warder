@@ -23,6 +23,7 @@ LIMITS = {
     "theme/theme.css": 4,
     "theme/logo.svg": 1,
     "theme/logo-dark.svg": 1,
+    "theme/favicon.svg": 1,
 }
 # The most for all of InkFrame's files in the binary together. The rest of its release is only in the repo.
 INKFRAME = "inkframe/"

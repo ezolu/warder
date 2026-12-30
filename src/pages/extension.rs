@@ -36,6 +36,35 @@ use crate::{
 /// The most that another server may send to one of the Extension's addresses, in bytes.
 const LARGEST_CALL: usize = 1024 * 1024;
 
+/// What the core's frames have around their body, for a whole page that the Extension draws itself: Cloudflare then leaves
+/// the email addresses between them as they are. Its script that shows them again is not allowed by the policy.
+const EMAIL_OFF: &[u8] = b"<!--email_off-->";
+const EMAIL_ON: &[u8] = b"<!--/email_off-->";
+
+/// The `body` of a plain reply as it is sent: a whole page of HTML for a browser has those two around it, and everything
+/// else stays byte for byte.
+fn plain_body(access: pages::Access, content_type: &str, body: Vec<u8>) -> Vec<u8> {
+    if access == pages::Access::OutsideCall {
+        return body;
+    }
+    let media_type = content_type.split(';').next().unwrap_or_default();
+    // A byte order mark counts only as the very first thing, so it stays there.
+    let (mark, page) = match body.strip_prefix(b"\xef\xbb\xbf") {
+        Some(page) => (&body[..3], page),
+        None => (&body[..0], &body[..]),
+    };
+    let start = page.trim_ascii_start();
+    let is_whole = [&b"<!doctype html"[..], b"<html"].iter().any(|tag| {
+        start
+            .get(..tag.len())
+            .is_some_and(|it| it.eq_ignore_ascii_case(tag))
+    });
+    match is_whole && media_type.trim().eq_ignore_ascii_case("text/html") {
+        true => [mark, EMAIL_OFF, page, EMAIL_ON].concat(),
+        false => body,
+    }
+}
+
 /// What the Extension adds of pages, ready to answer.
 pub struct Added {
     pages: Vec<Page>,
@@ -311,6 +340,7 @@ impl Added {
             } => {
                 let status = StatusCode::from_u16(status);
                 let status = status.unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+                let body = plain_body(page.access, content_type, body);
                 (status, [(header::CONTENT_TYPE, content_type)], body).into_response()
             }
         };
@@ -335,5 +365,37 @@ impl Added {
         }
         let location = HeaderValue::try_from(url.as_str()).expect("an address is plain ASCII");
         (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{pages::Access, plain_body};
+
+    #[test]
+    fn only_a_whole_html_page_for_a_browser_is_changed() {
+        let html = "text/html; charset=utf-8";
+        let sent = |access, content_type, body: &str| {
+            String::from_utf8(plain_body(access, content_type, body.into())).unwrap()
+        };
+        for (mark, page) in [
+            ("", "<!DOCTYPE html><p>a@example.com"),
+            ("", "\n <HTML lang=en></HTML>\n"),
+            ("\u{feff}", "\n<!doctype html>"),
+        ] {
+            assert_eq!(
+                sent(Access::Anyone, html, &format!("{mark}{page}")),
+                format!("{mark}<!--email_off-->{page}<!--/email_off-->")
+            );
+        }
+        let page = "<!doctype html><p>a@example.com";
+        for (access, content_type, body) in [
+            (Access::Anyone, html, "<p>a@example.com</p>"),
+            (Access::Anyone, html, "\u{feff}"),
+            (Access::Anyone, "text/plain", page),
+            (Access::OutsideCall, html, page),
+        ] {
+            assert_eq!(sent(access, content_type, body), body);
+        }
     }
 }
