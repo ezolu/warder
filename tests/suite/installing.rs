@@ -147,17 +147,14 @@ fn one_command_installs_a_locked_down_service_that_serves_tls_and_running_it_aga
     let installed = server.install_with_tls();
     let said = installed.stdout;
     assert!(
-        said.contains(&format!("Open https://{HOST} to create")),
+        said.contains(&format!("Open https://{HOST}/setup and enter")),
         "{said}"
     );
 
     // Only the Operator is shown the code that the first page asks for, so nobody else can take the new server.
     let code = server.operator("sudo warder setup-code").stdout;
     let code = code.lines().last().unwrap();
-    assert!(
-        said.contains(&format!("with this setup code: {code}\n")),
-        "{said}"
-    );
+    assert!(said.lines().any(|line| line == code), "{said}");
 
     // With the system's certificate authorities, it got a certificate, which it serves on port 443, and it sends
     // plain requests on port 80 there.
@@ -236,6 +233,9 @@ fn one_command_installs_a_locked_down_service_that_serves_tls_and_running_it_aga
         "{}",
         again.stdout
     );
+    // Nobody has set it up yet, so it shows the code again.
+    let code = server.operator("sudo warder setup-code").stdout;
+    assert!(again.stdout.contains(&code), "{}", again.stdout);
     assert_eq!(server.main_pid(), pid);
     assert_eq!(server.must("cat /etc/warder/warder.env"), settings);
     assert_eq!(server.certificate(), certificate);

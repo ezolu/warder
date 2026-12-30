@@ -75,7 +75,7 @@ A new server asks for a setup code before it lets anyone create the Organisation
 sudo warder setup-code
 ```
 
-Warder makes up a new code each time it starts, until the Organisation exists, and keeps it out of its log. To choose the code yourself, as for a server that a script sets up, give the installer `SETUP_CODE`, with at least 16 letters and digits. Once the Organisation exists there is no code any more, and you can remove the setting.
+Warder makes up a new code each time it starts, so after a restart the one that the installer printed is no longer right. It does so until the Organisation exists, and keeps the code out of its log. To choose the code yourself, as for a server that a script sets up, give the installer `SETUP_CODE`, with at least 16 letters and digits. Once the Organisation exists there is no code any more, and you can remove the setting.
 
 ## Updates
 

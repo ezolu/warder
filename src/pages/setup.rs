@@ -81,7 +81,7 @@ fn draw(visit: &Visit, typed: &Fields, problems: SetupProblems) -> Result<Respon
         Field::new("Setup code", "setup_code", "text", "off")
             .value(&typed.setup_code)
             .help(
-                "The installer showed it. To see it again, run “warder setup-code” on the server.",
+                "To see it, run “sudo warder setup-code” on the server, or “warder setup-code” in its container.",
             )
             .problem(problems.code),
         Field::new("Organisation name", "organisation", "text", "organization")

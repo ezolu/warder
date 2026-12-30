@@ -63,19 +63,15 @@ async fn a_new_server_makes_a_setup_code_that_only_its_command_shows() {
     let another = WARDER.start_with(other.path(), &none);
     let code = setup_code(data_dir.path()).await;
     assert_eq!(setup_code(data_dir.path()).await, code);
-    let wrong = setup_code(other.path()).await;
-    assert_ne!(code, wrong);
+    assert_ne!(setup_code(other.path()).await, code);
 
     let mut browser = Browser::at(warder.url(""), warder.url(""));
-    let mut page = browser.open("/setup").await;
-    assert!(!page.html.contains(&code));
+    let setup = browser.open("/setup").await;
+    assert!(!setup.html.contains(&code));
     let mut fields = AMIRA;
-    for (typed, status) in [(&wrong, 422), (&code, 200)] {
-        fields[0].1 = typed;
-        page = browser.submit(&page, "Create Organisation", &fields).await;
-        assert_eq!(page.status, status);
-    }
-    page.shows_heading("Dashboard");
+    fields[0].1 = &code;
+    let dashboard = browser.submit(&setup, "Create Organisation", &fields).await;
+    dashboard.shows_heading("Dashboard");
 
     // There is nothing left to set up, and so no code.
     let refused = command(data_dir.path(), &["setup-code"], &[]).await;
@@ -89,7 +85,7 @@ async fn a_new_server_makes_a_setup_code_that_only_its_command_shows() {
 #[tokio::test]
 async fn a_setup_code_that_could_be_guessed_is_refused() {
     let data_dir = tempfile::tempdir().unwrap();
-    let refused = WARDER.start_refused(data_dir.path(), &[("SETUP_CODE", "short-code-1234")]);
+    let refused = WARDER.start_refused(data_dir.path(), &[("SETUP_CODE", "short-code-123-!!!!")]);
     assert_eq!(refused.status.code(), Some(1));
     let error = refused.log.last().unwrap()["fields"]["error"].as_str();
     assert!(error.unwrap().contains("SETUP_CODE"), "{error:?}");

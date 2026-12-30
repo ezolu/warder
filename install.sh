@@ -119,6 +119,13 @@ until_it_listens() {
     done
 }
 
+# Says where to create the Organisation and with which setup code, also when this runs again after a start that failed.
+# Fails if there is nothing to set up, or the release is from before v0.3.0, which has no such command.
+say_how_to_set_up() {
+    shown=$(as_root "$COMMAND" setup-code 2>/dev/null) || return 1
+    say "$shown"
+}
+
 # Takes the turn to update or to go back after an update, or says that another has it. It is held until this ends. A
 # lock needs no right to write, so an Operator who is not root takes it too.
 take_turn() {
@@ -535,17 +542,14 @@ as_root systemctl enable --quiet warder.service
 if [ "$timer_is_new" = yes ]; then as_root systemctl enable --now --quiet warder-update.timer; fi
 if [ "$restart" = no ] && as_root systemctl is-active --quiet warder.service; then
     say "$installing is installed and running already, so nothing was changed."
+    say_how_to_set_up || true
     exit 0
 fi
 as_root systemctl restart warder.service
 until_it_listens || fail "the service did not start. 'journalctl -u warder' says more, and the settings are in $SETTINGS_FILE"
 
 say "$installing runs, as the service warder. Its data is in $DATA, and its settings in $SETTINGS_FILE."
-if [ "$first" = yes ]; then
-    # A release from before v0.3.0 has no such command, and data that was kept may be set up already.
-    if code=$(as_root "$COMMAND" setup-code 2>/dev/null); then
-        say "Open ${BASE_URL} to create your Organisation, with this setup code: $(printf '%s\n' "$code" | tail -n 1)"
-    else
-        say "Open ${BASE_URL} to create your Organisation."
-    fi
+if ! say_how_to_set_up && [ "$first" = yes ]; then
+    # A release from before v0.3.0, which asks for no code, or data that was kept.
+    say "Open ${BASE_URL} to use it."
 fi

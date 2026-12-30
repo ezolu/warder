@@ -7,7 +7,7 @@ use subtle::ConstantTimeEq;
 
 use super::two_factor::{plain, random_letters};
 
-/// The shortest one that an Operator may set, in letters. Guesses are not limited, as a limit would let a stranger who
+/// How many letters and digits one that an Operator sets needs. Guesses are not limited, as a limit would let a stranger who
 /// keeps guessing shut the Operator out.
 const SHORTEST: usize = 16;
 
@@ -17,7 +17,7 @@ pub struct SetupCode(String);
 
 /// Why a [`SetupCode`] is refused. It does not repeat it.
 #[derive(Debug, thiserror::Error)]
-#[error("SETUP_CODE needs at least 16 letters and digits, so that nobody can guess it")]
+#[error("SETUP_CODE needs at least {SHORTEST} letters and digits, so that nobody can guess it")]
 pub struct InvalidSetupCode;
 
 impl FromStr for SetupCode {
@@ -25,7 +25,7 @@ impl FromStr for SetupCode {
 
     fn from_str(text: &str) -> Result<Self, InvalidSetupCode> {
         let text = text.trim();
-        if plain(text).chars().count() < SHORTEST {
+        if text.chars().filter(|it| it.is_alphanumeric()).count() < SHORTEST {
             return Err(InvalidSetupCode);
         }
         Ok(Self(text.to_owned()))

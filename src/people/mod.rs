@@ -280,9 +280,8 @@ impl People {
         }
     }
 
-    /// Has first-run setup ask for `code`, which the Operator set, and not for one that is made up at each start.
-    pub fn with_setup_code(self, code: SetupCode) -> Self {
-        let setup_code = code;
+    /// Has first-run setup ask for `setup_code`, which the Operator set, and not for one that is made up at each start.
+    pub fn with_setup_code(self, setup_code: SetupCode) -> Self {
         Self { setup_code, ..self }
     }
 
@@ -538,7 +537,10 @@ impl Setup {
         };
         let is_right = code.is(&checked.code);
         let problems = SetupProblems {
-            code: (!is_right).then_some("This is not the setup code of this server."),
+            code: (!is_right).then_some(
+                "This is not the setup code. A restart can change it: run “sudo warder setup-code” on the server to \
+                see it, or “warder setup-code” in its container.",
+            ),
             organisation: name_problem(&checked.organisation),
             name: name_problem(&checked.name),
             email: email_problem(&checked.email),

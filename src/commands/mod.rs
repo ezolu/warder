@@ -132,6 +132,7 @@ impl Command {
                 let code = code.ok_or(Error::AlreadySetUp)?;
                 let setup = context.links.of_installation("/setup");
                 let setup = context.links.with_origin(&setup);
+                // The installer prints this, and scripts take the code from the last line.
                 Ok(format!(
                     "Open {setup} and enter this setup code to create your Organisation.\n{code}"
                 ))

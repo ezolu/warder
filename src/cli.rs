@@ -26,7 +26,7 @@ use crate::{
 };
 
 /// These are never arguments, because others on the server can see those, and some are secrets.
-const SECRET_SETTINGS: &str = "\
+const ENVIRONMENT_SETTINGS: &str = "\
 Settings for email, only from the environment. Without them, Warder sends none:
   SMTP_ADDRESS         The mail server's host, such as smtp.example.com
   SMTP_PORT            Its port [default: 587]
@@ -45,7 +45,7 @@ const PLAIN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000)
 
 /// Error tracking for applications that use Sentry's SDKs. Without a command, it runs the server.
 #[derive(Parser)]
-#[command(name = "warder", version, after_help = SECRET_SETTINGS)]
+#[command(name = "warder", version, after_help = ENVIRONMENT_SETTINGS)]
 struct Arguments {
     #[command(subcommand)]
     command: Option<Command>,
@@ -338,7 +338,7 @@ fn run_server(config: impl Fn() -> Config, take_over: bool) -> ExitCode {
 type Failure = Box<dyn std::error::Error>;
 
 async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failure> {
-    let with_secrets = || -> Result<Config, Failure> {
+    let with_environment = || -> Result<Config, Failure> {
         let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
         let mut config = config();
         config.smtp = Smtp::from_settings(setting)?;
@@ -346,18 +346,18 @@ async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failu
         config.setup_code = code.map(|code| code.parse()).transpose()?;
         Ok(config)
     };
-    with_secrets()?;
+    with_environment()?;
     let data_dir = config().data_dir;
 
     // Listen for signals first, so that one sent during the start still stops it cleanly.
     let mut terminate = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;
 
-    let mut server = match Server::start(with_secrets()?, Clock::system()).await {
+    let mut server = match Server::start(with_environment()?, Clock::system()).await {
         Err(StartError::Storage(storage::Error::InUse(_))) if take_over => {
             tracing::info!("taking the data directory over from the server that runs on it");
             tokio::select! {
-                taken = take_over_from_another(&data_dir, &with_secrets) => taken?,
+                taken = take_over_from_another(&data_dir, &with_environment) => taken?,
                 _ = terminate.recv() => return Ok(()),
                 _ = interrupt.recv() => return Ok(()),
             }
@@ -382,7 +382,7 @@ async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failu
         server.stop().await;
         tracing::info!("handed over");
         server = tokio::select! {
-            taken = take_back(&data_dir, &with_secrets) => taken?,
+            taken = take_back(&data_dir, &with_environment) => taken?,
             _ = terminate.recv() => return Ok(()),
             _ = interrupt.recv() => return Ok(()),
         };
