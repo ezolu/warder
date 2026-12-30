@@ -14,7 +14,7 @@ use crate::support::{
     extension::{DOCS_SITE, PAY_SITE, PlacesRule, TestExtension, every_place},
     get,
     mail::MailServer,
-    people::{AMIRA, PASSWORD, invite, set_up, shown_link, sign_in},
+    people::{AMIRA, PASSWORD, SETUP_CODE, invite, set_up, shown_link, sign_in},
     process::recovery_link,
     sdk::{Sdk, event_id, log, made_from, open_until_it_shows, open_until_listed},
     server::TestServer,
@@ -46,6 +46,7 @@ async fn setup_says_what_is_wrong_and_keeps_what_was_typed_except_the_password()
     let mut browser = Browser::new(&server);
     let setup = browser.open("/setup").await;
     let wrong = [
+        ("setup_code", SETUP_CODE),
         ("organisation", "Acme \"&\" Sons"),
         ("name", "  "),
         ("email", "amira"),
@@ -55,7 +56,7 @@ async fn setup_says_what_is_wrong_and_keeps_what_was_typed_except_the_password()
     let page = browser.submit(&setup, "Create Organisation", &wrong).await;
 
     assert_eq!(page.status, 422);
-    assert_eq!(page.field("organisation").attributes["value"], wrong[0].1);
+    assert_eq!(page.field("organisation").attributes["value"], wrong[1].1);
     assert!(!page.is_wrong("organisation"));
     assert!(page.is_wrong("name") && page.html.contains("Enter a name."));
     assert!(page.field("name").attributes.contains_key("autofocus"));
@@ -68,6 +69,30 @@ async fn setup_says_what_is_wrong_and_keeps_what_was_typed_except_the_password()
     dashboard.shows_heading("Dashboard");
 }
 
+/// Whoever opens the address of a new server first, and is not its Operator, must not become its Owner.
+#[tokio::test]
+async fn setup_makes_nothing_without_the_setup_code() {
+    let server = TestServer::start().await;
+    let mut browser = Browser::new(&server);
+    let mut page = browser.open("/setup").await;
+
+    for wrong in ["", "a guess", &SETUP_CODE[1..]] {
+        let mut fields = AMIRA;
+        fields[0].1 = wrong;
+        page = browser.submit(&page, "Create Organisation", &fields).await;
+        assert_eq!(page.status, 422, "{wrong}");
+        assert!(page.is_wrong("setup_code"), "{wrong}");
+        assert_eq!(browser.open("/").await.address, "/setup");
+    }
+
+    // However it is written: people copy it from a terminal, or type it on a phone.
+    let mut fields = AMIRA;
+    let typed = format!(" {} ", SETUP_CODE.to_uppercase().replace('-', " "));
+    fields[0].1 = &typed;
+    let dashboard = browser.submit(&page, "Create Organisation", &fields).await;
+    dashboard.shows_heading("Dashboard");
+}
+
 #[tokio::test]
 async fn setup_closes_for_good() {
     let server = TestServer::start().await;
@@ -77,6 +102,7 @@ async fn setup_closes_for_good() {
 
     assert_eq!(late.open("/setup").await.address, "/sign-in");
     let mallory = [
+        ("setup_code", SETUP_CODE),
         ("organisation", "Mallory Ltd"),
         ("name", "Mallory"),
         ("email", "mallory@example.com"),
@@ -93,7 +119,7 @@ async fn setup_closes_for_good() {
     assert_eq!(refused.await.status, 409);
     let sign_in = late.open("/sign-in").await;
     sign_in.shows("Acme &#38; Sons");
-    let nobody = [("email", mallory[2].1), ("password", mallory[3].1)];
+    let nobody = [("email", mallory[3].1), ("password", mallory[4].1)];
     assert_eq!(late.submit(&sign_in, "Sign in", &nobody).await.status, 422);
 }
 
@@ -108,6 +134,7 @@ async fn only_one_of_many_who_set_up_at_once_gets_an_organisation() {
             let organisation = format!("Organisation {number}");
             let email = format!("person-{number}@example.com");
             let fields = [
+                ("setup_code", SETUP_CODE),
                 ("organisation", organisation.as_str()),
                 ("name", "Someone"),
                 ("email", email.as_str()),

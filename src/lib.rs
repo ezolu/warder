@@ -38,6 +38,7 @@ pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};
 pub use mailer::{InvalidSmtp, Smtp};
 pub use outbound::{ChannelHosts, InvalidChannelHosts, Network, Outbound};
+pub use people::{InvalidSetupCode, SetupCode};
 pub use server::{Config, Server, StartError};
 pub use tls::{AcmeDirectory, InvalidDirectory, Tls};
 pub use usage::Usage;

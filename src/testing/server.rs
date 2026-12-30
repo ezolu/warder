@@ -18,7 +18,7 @@ use crate::{
 };
 use tempfile::TempDir;
 
-use super::{internet::Internet, mail::MailServer, soon};
+use super::{SETUP_CODE, internet::Internet, mail::MailServer, soon};
 
 /// The real server over real HTTP, on a data directory of its own, with a clock the test moves.
 pub struct TestServer {
@@ -303,6 +303,7 @@ impl TestServer {
             tls: tls.clone(),
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
+            setup_code: Some(SETUP_CODE.parse().unwrap()),
             outbound: outbound.clone(),
             // Tests stand for clients behind a proxy on this computer by what they send in `X-Forwarded-For`.
             trusted_proxies: TrustedProxies::loopback(),

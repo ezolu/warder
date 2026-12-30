@@ -1,6 +1,6 @@
 [package]
 name = "warder"
-version = "0.2.0"
+version = "0.3.0"
 description = "Self-hosted error tracking for applications that use Sentry's SDKs"
 edition = "2024"
 rust-version = "1.100"

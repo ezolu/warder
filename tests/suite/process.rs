@@ -18,8 +18,8 @@ use crate::support::{
     browser::Browser,
     generated::{Random, shop_log},
     get,
-    people::set_up_in,
-    process::{WARDER, WarderProcess},
+    people::{AMIRA, set_up_in},
+    process::{WARDER, WarderProcess, command},
     sdk::{Sdk, create_project, envelope, event_id, log, open_until_it_shows},
     soon,
 };
@@ -43,6 +43,52 @@ async fn the_server_starts_on_an_empty_directory_answers_up_and_stops_cleanly() 
     let exited = warder.stop();
     assert!(exited.status.success(), "{}", exited.status);
     assert_eq!(exited.logged("stopped"), 1);
+}
+
+/// The code that `warder setup-code` prints on its last line, for the server on `data_dir`.
+async fn setup_code(data_dir: &Path) -> String {
+    let shown = command(data_dir, &["setup-code"], &[]).await;
+    assert!(shown.status.success(), "{shown:?}");
+    let printed = String::from_utf8(shown.stdout).unwrap();
+    printed.lines().last().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn a_new_server_makes_a_setup_code_that_only_its_command_shows() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    // An empty setting is none, so each makes its own.
+    let none = [("SETUP_CODE", "")];
+    let warder = WARDER.start_with(data_dir.path(), &none);
+    let another = WARDER.start_with(other.path(), &none);
+    let code = setup_code(data_dir.path()).await;
+    assert_eq!(setup_code(data_dir.path()).await, code);
+    assert_ne!(setup_code(other.path()).await, code);
+
+    let mut browser = Browser::at(warder.url(""), warder.url(""));
+    let setup = browser.open("/setup").await;
+    assert!(!setup.html.contains(&code));
+    let mut fields = AMIRA;
+    fields[0].1 = &code;
+    let dashboard = browser.submit(&setup, "Create Organisation", &fields).await;
+    dashboard.shows_heading("Dashboard");
+
+    // There is nothing left to set up, and so no code.
+    let refused = command(data_dir.path(), &["setup-code"], &[]).await;
+    assert!(!refused.status.success(), "{refused:?}");
+    drop(another);
+    for line in warder.stop().log {
+        assert!(!line.to_string().contains(&code), "{line}");
+    }
+}
+
+#[tokio::test]
+async fn a_setup_code_that_could_be_guessed_is_refused() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let refused = WARDER.start_refused(data_dir.path(), &[("SETUP_CODE", "short-code-123-!!!!")]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = refused.log.last().unwrap()["fields"]["error"].as_str();
+    assert!(error.unwrap().contains("SETUP_CODE"), "{error:?}");
 }
 
 #[tokio::test]

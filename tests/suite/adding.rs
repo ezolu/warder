@@ -120,7 +120,7 @@ async fn its_commands_are_in_the_help_and_need_the_running_server() {
     let help = warder::cli::run_command_with(extension.clone(), ["warder-plus", "--help"]).await;
     let help = help.unwrap();
     assert!(
-        help.contains("remind   Remind the Channels of a Project of something later"),
+        help.contains("remind      Remind the Channels of a Project of something later"),
         "{help}"
     );
     assert!(help.contains("recover"), "{help}");

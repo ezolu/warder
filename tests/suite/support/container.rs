@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-use super::soon;
+use super::{people::SETUP_CODE, soon};
 
 /// The address that people open. Nothing needs to find it: the tests know where the container is.
 pub const BASE_URL: &str = "http://warder.example.com";
@@ -135,6 +135,7 @@ impl Container {
             ]
         });
         let base_url = format!("--env=BASE_URL={BASE_URL}");
+        let setup_code = format!("--env=SETUP_CODE={SETUP_CODE}");
         let mount = format!("--volume={volume}:/storage");
         let mut arguments = vec![
             "run",
@@ -142,6 +143,7 @@ impl Container {
             "--env=DATA_DIR=/storage",
             "--env=LISTEN_ADDR=0.0.0.0:3000",
             &base_url,
+            &setup_code,
             &mount,
             "--publish=127.0.0.1::3000",
         ];

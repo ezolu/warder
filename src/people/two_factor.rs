@@ -34,7 +34,7 @@ const TIME_FOR_CODE: Duration = Duration::from_secs(10 * 60);
 /// How many recovery codes a User gets.
 pub const RECOVERY_CODES: usize = 10;
 
-/// What recovery codes are made of: 32 letters and digits that are not taken for each other.
+/// What recovery codes and setup codes are made of: 32 letters and digits that are not taken for each other.
 const LETTERS: &[u8; 32] = b"23456789abcdefghijkmnpqrstuvwxyz";
 
 /// How many of them one has. That makes 50 bits.
@@ -388,10 +388,7 @@ fn replace_codes(transaction: &Transaction<'_>, user: i64) -> rusqlite::Result<V
     let mut add =
         transaction.prepare("INSERT INTO recovery_codes (user_id, code_hash) VALUES (?1, ?2)")?;
     let codes = (0..RECOVERY_CODES).map(|_| {
-        let mut bytes = [0; RECOVERY_LENGTH];
-        getrandom::fill(&mut bytes).expect("the system has random bytes");
-        let letters = bytes.map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
-        let code: String = letters.into_iter().collect();
+        let code = random_letters::<RECOVERY_LENGTH>();
         add.execute((user, hash_of(&code)))?;
         let (start, end) = code.split_at(RECOVERY_LENGTH / 2);
         Ok(format!("{start}-{end}"))
@@ -399,12 +396,20 @@ fn replace_codes(transaction: &Transaction<'_>, user: i64) -> rusqlite::Result<V
     codes.collect()
 }
 
+/// `N` of [`LETTERS`], each with 5 bits.
+pub(super) fn random_letters<const N: usize>() -> String {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the system has random bytes");
+    let letters = bytes.map(|byte| char::from(LETTERS[usize::from(byte) % LETTERS.len()]));
+    letters.into_iter().collect()
+}
+
 fn hash_of(recovery_code: &str) -> [u8; 32] {
     Sha256::digest(format!("warder recovery code {recovery_code}")).into()
 }
 
 /// A code without spaces and dashes, and in lower case.
-fn plain(typed: &str) -> String {
+pub(super) fn plain(typed: &str) -> String {
     let letters = typed.chars().filter(|it| !it.is_whitespace() && *it != '-');
     letters.flat_map(char::to_lowercase).collect()
 }
