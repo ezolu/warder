@@ -120,9 +120,10 @@ until_it_listens() {
 }
 
 # Says where to create the Organisation and with which setup code, also when this runs again after a start that failed.
-# Fails if there is nothing to set up, or the release is from before v0.3.0, which has no such command.
+# Fails if there is nothing to set up, or the release is from before v0.3.0, which has no such command. A release that is
+# stuck gets 10 seconds, so that an update to it still goes back.
 say_how_to_set_up() {
-    shown=$(as_root "$COMMAND" setup-code 2>/dev/null) || return 1
+    shown=$(as_root timeout --kill-after 5 10 "$COMMAND" setup-code 2>/dev/null) || return 1
     say "$shown"
 }
 
