@@ -25,7 +25,7 @@ use crate::{
     links::Link,
     pages::{
         App, allow_script, assets,
-        bars::{bars, most},
+        bars::{Intervals, most},
         date,
         failure::Failure,
         field::{Field, focus_on_problem},

@@ -1,20 +1,8 @@
-/* What Warder's pages need and InkFrame lacks (ADR 0029), served as it is, after InkFrame's stylesheets and the theme.
-
-   Look in InkFrame first: inkframe/catalogue.json has each component, with its classes, its states and examples to
-   copy, and every token. Only what is not there is drawn here, with InkFrame's tokens: var(--ink-color-...),
-   var(--ink-space-...), var(--ink-font-...). A colour is never written here, but for those of a QR code, and
-   scripts/check-assets refuses one, as it does a token that does not exist and a file that grows too large.
-
-   Style classes of our own, and never a plain element such as button, input or a: InkFrame's rules are in cascade
-   layers, so every rule here wins over them, however weak its selector. Its own classes are styled by themselves only
-   to mend them on every page: .ink-icon, .ink-input, and long names in .ink-link, .ink-alert, .ink-banner and
-   .ink-empty-state.
-
-   For text, use a pair of colours that InkFrame lists in inkframe/generated/pairs.js. For any other, work out the
-   contrast and write it beside the rule: text needs 4.5:1 with what is behind it, and a line that carries meaning 3:1.
-
-   What many parts share, as lines, the ring of the focus and the height of what a finger presses, is in the section
-   "Fonts, and what the whole page needs". Each part has its section below. Keep them in this order. */
+/* Warder's additions to InkFrame (ADR 0029). Check inkframe/catalogue.json first. Use tokens, never literal
+   colours except in QR codes. scripts/check-assets checks colours, tokens and file sizes.
+   Style classes, never plain elements. These rules override InkFrame's layers, so only change a library class
+   alone for a fix that applies everywhere. Use pairs from inkframe/generated/pairs.js or record the contrast
+   beside the rule (4.5:1 for text, 3:1 for meaningful lines). Keep shared rules in the Fonts section. */
 
 /* ==== For an Extension too: names with values, rows of settings, sections that open, figures ====
    The pages of an Extension may use the classes of this section, and of no other (ADR 0030). This section is the list:
@@ -487,15 +475,18 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 
 /* ==== The page of an Issue: its stack trace, actions, Labels, the small bar chart ==== */
 
-/* Bars on a line, from templates/issues/chart.html. */
-.small-chart {
-  display: block;
-  width: 100%;
-  height: 28px;
-  border-block-end: var(--line);
-  fill: var(--ink-color-primary);
-}
-.small-chart[data-of="failures"] { fill: var(--ink-color-error); }
+/* A row shows the inspected interval in full above the plot. */
+.ink-bar-chart[data-compact] { gap: var(--ink-space-1); font-size: 12px; line-height: 16px; }
+[data-compact] .ink-bar-chart-drawing > bdi { grid-column: 1/-1; }
+[data-compact] .ink-bar-chart-ends { display: none; }
+[data-compact] .ink-bar-chart-plot { height: var(--ink-size-touch); }
+.ink-bar-chart[data-of="failures"] .ink-bar-chart-plot { --ink-color-primary: var(--ink-color-error); }
+.ink-bar-chart-plot > span:not([data-zero]) > i { min-height: 2px; }
+
+/* Before the script runs, keep each table within its row. */
+[data-compact] .ink-bar-chart-data[tabindex] { overflow: auto; max-height: 12rem; }
+.issues > li:has(.ink-bar-chart-data[tabindex]) { flex-wrap: wrap; }
+.issues .ink-bar-chart:has(.ink-bar-chart-data[tabindex]) { width: 100%; }
 
 /* Labels in InkFrame's list of chips, each with a button that takes it away for whoever may. */
 .labels { align-items: center; }
@@ -653,25 +644,25 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* ==== The Dashboard and the lists of Issues ==== */
 
 .issue-title > .ink-link { color: inherit; }
+.issues .issue-title > .ink-link { display: inline-block; min-height: 24px; max-width: 100%; }
 .issue-title b { font-weight: inherit; }
 
 /* The Dashboard. In a narrow place each Project is a block, with the names of its figures. */
 .dashboard > * { padding-block: var(--ink-space-5); border-block-start: var(--line); }
 .dashboard > .figures { padding-block: 0; }
-.events-chart > .small-chart { height: 112px; }
 .attention { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); gap: var(--ink-space-6) var(--ink-space-10); }
 .projects td > a { display: inline-flex; align-items: center; justify-content: end; gap: var(--ink-space-1); min-width: var(--finger, 24px); min-height: var(--finger, var(--ink-size-compact)); color: inherit; }
 @container (min-width: 620px) {
-  .projects .small-chart { width: 150px; }
+  .projects .ink-bar-chart { width: 150px; }
 }
 @container (max-width: 619.98px) {
   .projects thead { display: none; }
   .projects .unseen { all: unset; }
-  .projects, .projects :is(tbody, th, td) { display: block; }
-  .projects tr { display: flex; flex-wrap: wrap; gap: var(--ink-space-1) var(--ink-space-4); padding: var(--ink-space-3) var(--ink-space-4); }
-  .projects tr + tr { border-block-start: var(--line); }
-  .projects tr > * { height: auto; padding: 0; border: 0; }
-  .projects tr > :not([data-numeric]) { flex-basis: 100%; }
+  .projects, .projects > tbody, .projects > tbody > tr > :is(th, td) { display: block; }
+  .projects > tbody > tr { display: flex; flex-wrap: wrap; gap: var(--ink-space-1) var(--ink-space-4); padding: var(--ink-space-3) var(--ink-space-4); }
+  .projects > tbody > tr + tr { border-block-start: var(--line); }
+  .projects > tbody > tr > * { height: auto; padding: 0; border: 0; }
+  .projects > tbody > tr > :not([data-numeric]) { flex-basis: 100%; }
 }
 
 /* The search for Issues: two columns on a phone, then two lines, then one. */
@@ -695,9 +686,9 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 .issue-list:has(.issues) { container-type: inline-size; }
 .issues { border-block: var(--line); }
 .issues > li { padding: 7px var(--ink-space-2); }
-.issues .small-chart { flex: none; width: 72px; }
+.issues .ink-bar-chart { flex: none; width: 72px; }
 @container (min-width: 560px) {
-  .issues .small-chart { width: 144px; }
+  .issues .ink-bar-chart { width: 144px; }
 }
 .issues .labels { display: inline-flex; gap: var(--ink-space-1); margin-inline-start: var(--ink-space-1); vertical-align: top; }
 .issues .ink-chip { line-height: 18px; }

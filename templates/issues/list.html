@@ -110,7 +110,7 @@
 </span>{% endif %}</p>
 <p class="ink-list-item-description"><b>{{ issue.events() }}</b> · <span class="issue-project">{{ self.project_name(issue) }}</span>{% if state.is_none() %} · {{ issue.status.state().shown() }}{% endif %}{% if issue.awaits_release() %} · Awaits the next Release{% endif %} · First seen {{ self::date(issue.first_seen_at) }} · Last seen {{ self::date(issue.last_seen_at) }}</p>
 </div>
-{% call charts::small(self::bars(&issue.hours.counts()), 24, issue.hours_described(), issue.job.is_some()) %}{% endcall %}
+{% call charts::chart(self::Intervals::hours(issue.last_seen_at), issue.hours.counts(), issue.hours_described(), true, issue.job.is_some()) %}{% endcall %}
 </li>
 {%- endfor %}
 </ul>
@@ -166,5 +166,6 @@
 {%- endif %}
 </div>
 <script type="module" src="{{ script }}"></script>
+{% if !listed.issues.is_empty() %}{% call charts::script() %}{% endcall %}{% endif %}
 <script type="module" src="{{ keys }}"></script>
 {%- endif %}

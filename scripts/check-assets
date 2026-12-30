@@ -17,6 +17,7 @@ LIMITS = {
     "live.js": 6,
     "preview.js": 4,
     "keys.js": 2,
+    "charts.js": 1,
     "icons.svg": 20,
     "theme/theme.json": 1,
     "theme/theme.css": 4,

@@ -321,7 +321,7 @@ async fn it_is_in_the_lists_with_its_preview_and_can_be_found_and_labelled() {
         (&listed.title[..], &listed.events[..], &listed.project[..]),
         (TITLE, "3 failures", "Shop")
     );
-    assert_eq!(listed.hours[20..], [0, 100, 100, 100]);
+    assert_eq!(listed.hours[20..], [0, 1, 1, 1]);
     let described =
         "Failures in each of 24 hours, up to 1 Jan 2030, 03:00 UTC: 3 in all, at most 1 in an hour";
     assert_eq!(listed.described, described);

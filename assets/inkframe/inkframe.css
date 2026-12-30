@@ -961,6 +961,141 @@
 @layer theme, base, components, utilities;
 
 @layer components {
+  .ink-bar-chart {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) fit-content(50%);
+    gap: var(--ink-space-3);
+    align-items: center;
+    position: relative;
+    container-type: inline-size;
+    font: 500 14px/1.6 var(--ink-font-body);
+    color: var(--ink-color-foreground);
+    font-variant-numeric: tabular-nums;
+    overflow-wrap: anywhere;
+  }
+  .ink-bar-chart-plot {
+    display: flex;
+    box-sizing: border-box;
+    cursor: crosshair;
+    grid-column: 2/-1;
+    height: clamp(160px, 26cqi, 260px);
+    background: linear-gradient(var(--ink-color-border) 1px, transparent 1px) 0 0 / 100% 25%;
+    border-block-end: 1px solid var(--ink-color-input);
+  }
+  .ink-bar-chart-plot:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: 3px;
+  }
+  .ink-bar-chart-plot span {
+    flex: 1;
+    display: flex;
+    align-items: end;
+    justify-content: center;
+  }
+  .ink-bar-chart-plot i {
+    width: 74%;
+    background: var(--ink-color-primary);
+    border-start-start-radius: 3px;
+    border-start-end-radius: 3px;
+  }
+  .ink-bar-chart-plot [data-current] {
+    background: var(--ink-color-primary-soft);
+    box-shadow: inset 0 -3px var(--ink-color-foreground);
+  }
+  .ink-bar-chart-drawing {
+    display: contents;
+  }
+  .ink-bar-chart-drawing > bdi {
+    grid-area: 1/1/2/3;
+    font-weight: 600;
+  }
+  .ink-bar-chart-data {
+    grid-column: 1/-1;
+  }
+  .ink-bar-chart-data .ink-table :is(th, td) {
+    overflow-wrap: anywhere;
+  }
+  .ink-bar-chart-data:not(:has(tbody tr)),
+  .ink-bar-chart:has(tbody tr) > p {
+    display: none;
+  }
+  .ink-bar-chart > button {
+    grid-area: 1/3;
+  }
+  .ink-bar-chart:not(:has(.ink-bar-chart-drawing)) > button,
+  .ink-bar-chart > button[aria-expanded="false"] span:last-child,
+  .ink-bar-chart > button[aria-expanded="true"] span:first-child {
+    display: none;
+  }
+  /* Keep the whole table readable without scripts and in the accessibility tree. */
+  .ink-bar-chart-drawing ~ .ink-bar-chart-data:not(button[aria-expanded="true"] + *) {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .ink-bar-chart > p {
+    grid-column: 1/-1;
+    margin: 0;
+  }
+  .ink-bar-chart-ends,
+  .ink-bar-chart-scale {
+    color: var(--ink-color-muted-foreground);
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+  }
+  .ink-bar-chart-ends {
+    grid-column: 2/-1;
+    gap: var(--ink-space-3);
+  }
+  .ink-bar-chart-ends bdi:last-child {
+    text-align: end;
+  }
+  .ink-bar-chart-scale {
+    grid-area: 2/1;
+    align-self: stretch;
+    margin-block: -0.8em;
+    text-align: end;
+    flex-direction: column;
+  }
+  .ink-bar-chart-scale span:only-child {
+    margin-block-start: auto;
+  }
+  .ink-bar-chart-plot [data-zero][data-current] {
+    background: none;
+  }
+  /* Let a compact chart contribute its labels to a table column’s intrinsic width. */
+  .ink-bar-chart[data-compact] {
+    container-type: normal;
+    min-inline-size: var(--ink-size-touch);
+  }
+  .ink-bar-chart[data-compact] .ink-bar-chart-plot {
+    height: 76px;
+    background: none;
+  }
+  .ink-bar-chart[data-compact] .ink-bar-chart-scale {
+    display: none;
+  }
+  .ink-bar-chart[data-compact] :is(.ink-bar-chart-plot, .ink-bar-chart-ends) {
+    grid-column: 1/-1;
+  }
+  @media (forced-colors: active) {
+    .ink-bar-chart-plot i {
+      forced-color-adjust: none;
+      background: CanvasText;
+    }
+    .ink-bar-chart-plot [data-current] {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
   /* Where a page is, from the start of the app to the page itself. All of it is
      there in every place: a path too long for one line goes on in the next. */
   .ink-breadcrumbs {
@@ -2111,6 +2246,85 @@
   @media (forced-colors: active) {
     .ink-dialog {
       border: var(--ink-border-fine) solid CanvasText;
+    }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-disclosure > summary {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    min-block-size: var(--ink-size-touch);
+    border-radius: var(--ink-radius-input);
+    cursor: pointer;
+    font: 600 14px/1.5 var(--ink-font-body);
+    overflow-wrap: anywhere;
+    list-style: none;
+  }
+
+  .ink-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .ink-disclosure > summary:hover {
+    color: var(--ink-color-link);
+  }
+
+  .ink-disclosure > summary:active {
+    color: var(--ink-color-link-hover);
+  }
+
+  .ink-disclosure > summary:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
+  }
+
+  .ink-disclosure > summary > .ink-icon {
+    color: var(--ink-color-link);
+    transition: rotate var(--ink-motion-feedback);
+  }
+
+  /* The directional icon already points along the line when closed. */
+  .ink-disclosure[open] > summary > .ink-icon {
+    rotate: 90deg;
+  }
+
+  .ink-disclosure[open]
+    > summary
+    > .ink-icon:where([dir="rtl"] *):not(:where([dir="rtl"] [dir="ltr"] *)) {
+    rotate: -90deg;
+  }
+
+  .ink-disclosure > div {
+    padding-block: var(--ink-space-3);
+    padding-inline-start: calc(var(--ink-size-icon-comfortable) + var(--ink-space-2));
+  }
+
+  .ink-disclosure.ink-card {
+    --ink-disclosure-edge: clamp(var(--ink-space-4), (100% - 320px) * 999, var(--ink-space-6));
+    padding: 0;
+  }
+
+  .ink-disclosure.ink-card > summary {
+    padding: var(--ink-space-4) var(--ink-disclosure-edge);
+    border-radius: var(--ink-radius-card);
+  }
+
+  .ink-disclosure.ink-card > div {
+    margin-inline: var(--ink-disclosure-edge);
+    padding-block: var(--ink-space-1) var(--ink-disclosure-edge);
+  }
+
+  @media (forced-colors: active) {
+    .ink-disclosure > summary:is(:hover, :active) {
+      text-decoration: underline;
+    }
+    .ink-disclosure > summary:active {
+      text-decoration-style: double;
     }
   }
 }
@@ -3300,6 +3514,175 @@
 @layer theme, base, components, utilities;
 
 @layer components {
+  .ink-message-bubble {
+    display: flex;
+    align-items: start;
+    gap: 8px;
+    container-type: inline-size;
+    margin-block-start: 14px;
+
+    color: var(--ink-color-foreground);
+    font: 400 15px/1.5 var(--ink-font-body);
+    overflow-wrap: anywhere;
+    scroll-margin-block: 24px;
+    border-radius: 8px;
+  }
+  .ink-message-bubble[data-continuation] {
+    margin-block-start: 4px;
+  }
+  .ink-message-avatar {
+    inline-size: 32px;
+    flex: none;
+  }
+  .ink-message-piece {
+    display: flex;
+    flex-direction: column;
+    align-items: start;
+    min-inline-size: 0;
+    max-inline-size: min(75%, 48ch);
+    gap: 4px;
+  }
+  .ink-message-piece > strong {
+    color: var(--ink-color-link);
+    font-size: 14px;
+    padding-inline: 4px;
+  }
+  .ink-message-body {
+    box-sizing: border-box;
+    max-inline-size: 100%;
+    padding: 9px 14px;
+    background: var(--ink-color-card);
+    color: var(--ink-color-card-foreground);
+    border: var(--ink-border-fine) solid var(--ink-color-border);
+    border-radius: 20px;
+    border-end-start-radius: 5px;
+  }
+  .ink-message-body > [dir="auto"] {
+    white-space: pre-wrap;
+  }
+  .ink-message-bubble[data-continuation] .ink-message-body {
+    border-start-start-radius: 5px;
+  }
+  .ink-message-bubble[data-outgoing] {
+    flex-direction: row-reverse;
+  }
+  .ink-message-bubble[data-outgoing] .ink-message-piece {
+    align-items: end;
+  }
+  .ink-message-bubble[data-outgoing] .ink-message-body {
+    color: var(--ink-color-primary-foreground);
+    background: var(--ink-color-primary);
+    border-color: transparent;
+    border-end-start-radius: 20px;
+    border-end-end-radius: 5px;
+  }
+  .ink-message-bubble[data-outgoing][data-continuation] .ink-message-body {
+    border-start-start-radius: 20px;
+    border-start-end-radius: 5px;
+  }
+  .ink-message-details,
+  .ink-message-actions,
+  .ink-message-details [role="status"] {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    font-size: 13px;
+    color: var(--ink-color-muted-foreground);
+  }
+  .ink-message-details {
+    margin-inline: 4px;
+    column-gap: 8px;
+  }
+  .ink-message-details time {
+    font: inherit;
+  }
+  .ink-message-bubble[data-outgoing] .ink-message-details {
+    justify-content: end;
+  }
+  .ink-message-attachment {
+    margin-block-start: 6px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    font-size: 13px;
+    background: var(--ink-color-muted);
+    color: var(--ink-color-foreground);
+  }
+  .ink-message-actions {
+    align-self: center;
+    min-inline-size: 44px;
+    max-inline-size: 40%;
+  }
+  .ink-message-actions button,
+  .ink-message-quote {
+    box-sizing: border-box;
+    min-block-size: var(--ink-size-touch);
+    min-inline-size: var(--ink-size-touch);
+    max-inline-size: 100%;
+    padding: 6px;
+    border: 0;
+    border-radius: var(--ink-radius-pill);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+  }
+  .ink-message-actions [aria-pressed="true"] {
+    background: var(--ink-color-muted);
+    color: var(--ink-color-foreground);
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+  .ink-message-quote {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    inline-size: 100%;
+    text-align: start;
+    padding-inline: 10px;
+    margin-block-end: 6px;
+    border-inline-start: 3px solid;
+    border-radius: 6px;
+    background: color-mix(in srgb, currentColor 6%, transparent);
+    font-size: 13px;
+  }
+  .ink-message-bubble:focus,
+  .ink-message-actions button:focus-visible,
+  .ink-message-quote:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: 2px;
+  }
+  .ink-message-quote:focus-visible {
+    outline-color: currentColor;
+  }
+  @container (width <= 400px) {
+    .ink-message-avatar {
+      display: none;
+    }
+    .ink-message-actions {
+      flex-direction: column;
+    }
+  }
+
+  @container (width > 400px) {
+    .ink-message-bubble:not([data-outgoing]) > .ink-message-piece:first-child {
+      margin-inline-start: 40px;
+    }
+  }
+  .ink-message-details [data-delivery="failed"] {
+    color: var(--ink-color-destructive);
+    font-weight: 600;
+  }
+  .ink-message-actions button:not([aria-pressed]) {
+    color: var(--ink-color-link);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
   /* An amount within a known range, such as storage used. Its bar takes a status
      colour when the amount needs care, and its words say the same. */
   .ink-meter {
@@ -3370,6 +3753,76 @@
     .ink-meter-track::before {
       background: Highlight;
     }
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-page-navigation ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ink-space-1) var(--ink-space-4);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    border-block-end: 1px solid var(--ink-color-border);
+  }
+
+  .ink-page-navigation li {
+    display: flex;
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+  }
+
+  .ink-page-navigation-link {
+    position: relative;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: var(--ink-space-2);
+    min-width: var(--ink-size-touch);
+    min-height: var(--ink-size-touch);
+    padding: var(--ink-space-2) var(--ink-space-1);
+    border-radius: var(--ink-space-1);
+    color: var(--ink-color-link);
+    font: 600 14px/1.6 var(--ink-font-body);
+    letter-spacing: normal;
+    text-align: start;
+    text-decoration: none;
+    overflow-wrap: anywhere;
+  }
+
+  .ink-page-navigation-link[aria-current]:not([aria-current="false"]) {
+    font-weight: 700;
+    color: var(--ink-color-foreground);
+  }
+
+  /* Each row can have its own height. The mark travels with the link. */
+  .ink-page-navigation-link[aria-current]:not([aria-current="false"])::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--ink-color-primary);
+  }
+
+  @media (hover: hover) {
+    .ink-page-navigation-link:hover {
+      background: var(--ink-color-accent);
+      text-decoration: underline;
+      text-underline-offset: 0.25em;
+    }
+  }
+
+  .ink-page-navigation-link:active {
+    background: var(--ink-color-secondary-active);
+    color: var(--ink-color-secondary-foreground);
+  }
+
+  .ink-page-navigation-link:focus-visible {
+    outline: var(--ink-border-focus) solid var(--ink-color-ring);
+    outline-offset: var(--ink-border-focus);
   }
 }
 
@@ -4494,6 +4947,127 @@
 
   .ink-stat-card :is(.ink-stat-card-label, .ink-stat-card-detail):is(:lang(ar), :lang(ur)) {
     line-height: 22px;
+  }
+}
+
+@layer theme, base, components, utilities;
+
+@layer components {
+  .ink-steps {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    color: var(--ink-color-foreground);
+    overflow-wrap: anywhere;
+  }
+  .ink-steps > li {
+    position: relative;
+    display: grid;
+    grid-template-columns: 28px minmax(0, 1fr);
+    gap: var(--ink-space-3);
+    padding-block-start: 2px;
+  }
+  .ink-steps > li:not(:last-child) {
+    padding-block-end: var(--ink-space-6);
+  }
+  .ink-steps > li:not(:last-child)::after {
+    content: "";
+    position: absolute;
+    inset-block: 34px 2px;
+    inset-inline-start: 13px;
+    border-inline-start: 2px solid var(--ink-color-border);
+  }
+  .ink-steps-marker {
+    box-sizing: border-box;
+    display: grid;
+    place-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: var(--ink-radius-pill);
+    border: 1px solid currentColor;
+    color: var(--ink-color-muted-foreground);
+    font: 700 14px/1 var(--ink-font-body);
+  }
+  .ink-steps > li[data-done] > .ink-steps-marker {
+    background: var(--ink-color-success-soft);
+    color: var(--ink-color-success);
+    border-color: transparent;
+  }
+  .ink-steps > li[aria-current]:not([aria-current="false"]) > .ink-steps-marker {
+    background: var(--ink-color-primary);
+    color: var(--ink-color-primary-foreground);
+    border-color: transparent;
+  }
+  .ink-steps-title {
+    padding-block: 2px var(--ink-space-1);
+    font: 700 16px/24px var(--ink-font-heading);
+  }
+  .ink-steps-title > .ink-badge {
+    max-width: calc(100% - var(--ink-space-2));
+    margin-inline-start: var(--ink-space-2);
+    vertical-align: 2px;
+  }
+  .ink-steps > li[aria-current]:not([aria-current="false"]) > div > .ink-steps-title > .ink-badge {
+    background: var(--ink-color-primary-soft);
+    color: var(--ink-color-primary-soft-foreground);
+  }
+  .ink-steps-description {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  /* Each column owns the line from its marker to the next, in reading order. */
+  .ink-steps[data-layout="track"] {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--ink-space-2);
+  }
+  .ink-steps[data-layout="track"] > li {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ink-space-1);
+    padding: 0;
+    text-align: center;
+  }
+  .ink-steps[data-layout="track"] > li:not(:last-child)::after {
+    inset-block: 11px auto;
+    inset-inline-start: calc(50% + 18px);
+    width: calc(100% - 28px);
+    border-inline-start: 0;
+    border-block-start: 2px solid var(--ink-color-border);
+  }
+  .ink-steps > li[data-done]:not(:last-child)::after {
+    border-color: var(--ink-color-success);
+  }
+  .ink-steps[data-layout="track"] > li > .ink-steps-marker {
+    width: 24px;
+    height: 24px;
+    font-size: 13px;
+  }
+  .ink-steps[data-layout="track"] > li > .ink-steps-title {
+    padding: 0;
+    color: var(--ink-color-muted-foreground);
+    font: 500 14px/22px var(--ink-font-body);
+  }
+  .ink-steps[data-layout="track"] > li[aria-current]:not([aria-current="false"]) > .ink-steps-title {
+    font-weight: 700;
+    color: var(--ink-color-foreground);
+  }
+  .ink-steps[data-layout="track"] > li > .ink-steps-title > .ink-badge {
+    max-width: 100%;
+    display: flex;
+    width: fit-content;
+    margin-inline: auto;
+  }
+  @media (forced-colors: active) {
+    .ink-steps > li[aria-current]:not([aria-current="false"]) > .ink-steps-marker {
+      outline: 2px solid Highlight;
+    }
   }
 }
 

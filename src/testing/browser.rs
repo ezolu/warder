@@ -62,7 +62,7 @@ pub struct ListedIssue {
     pub project: String,
     pub first_seen: String,
     pub last_seen: String,
-    /// The height of each bar of the sparkline, from the left. The highest is 100.
+    /// The counts in the sparkline, earliest hour first.
     pub hours: Vec<u32>,
     /// What the sparkline says to whoever cannot see it.
     pub described: String,
@@ -1181,6 +1181,14 @@ impl Page {
         elements(counts, "<h3").into_iter().map(flat).collect()
     }
 
+    /// The intervals and amounts in each bar chart, in reading order.
+    pub fn readings(&self) -> Vec<Vec<(String, u64)>> {
+        elements(&self.html, "<div class=\"ink-bar-chart-data\"")
+            .into_iter()
+            .map(readings_in)
+            .collect()
+    }
+
     /// The numbers on the Dashboard, those of all Projects together first.
     pub fn figures(&self) -> Vec<Figure> {
         let read = |project: Option<String>, html| {
@@ -1389,14 +1397,12 @@ impl Page {
                 unescape(rest.split('<').next().unwrap())
             };
             let tags = tags(row);
+            let readings = readings_in(first(row, "<div class=\"ink-bar-chart-data\"").unwrap());
+            let hours = readings
+                .iter()
+                .map(|(_, count)| u32::try_from(*count).unwrap())
+                .collect();
             let first = |name| tags.iter().find(|tag| tag.name == name).unwrap();
-            let mut hours = vec![0; 24];
-            for bar in tags.iter().filter(|tag| tag.name == "rect") {
-                let number = |name: &str| bar.attributes[name].parse::<u32>().unwrap();
-                let height = number("height");
-                assert_eq!(number("y") + height, 100);
-                hours[number("x") as usize / 10] = height;
-            }
             let (_, after_title) = row.split_once("</a>").unwrap();
             ListedIssue {
                 link: first("a").attributes["href"].clone(),
@@ -1414,7 +1420,7 @@ impl Page {
                 first_seen: after("First seen ").split(" · ").next().unwrap().to_owned(),
                 last_seen: after("Last seen "),
                 hours,
-                described: first("svg").attributes["aria-label"].clone(),
+                described: after("<caption>"),
                 labels: labels(row),
                 select: tags
                     .iter()
@@ -1661,6 +1667,17 @@ fn facts(html: &str) -> Vec<(String, String)> {
 fn table_rows(html: &str) -> Vec<&str> {
     let tables = elements(html, "<tbody").into_iter();
     tables.flat_map(|it| elements(it, "<tr")).collect()
+}
+
+fn readings_in(chart: &str) -> Vec<(String, u64)> {
+    table_rows(chart)
+        .into_iter()
+        .map(|row| {
+            let cells = cells(row);
+            let count = tags(cells[1])[0].attributes["data-value"].parse().unwrap();
+            (flat(cells[0]), count)
+        })
+        .collect()
 }
 
 fn cells(row: &str) -> Vec<&str> {

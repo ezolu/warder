@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::{
     App,
-    bars::{bars, most},
+    bars::{Intervals, most},
     date,
     failure::Failure,
     frames,
@@ -220,7 +220,9 @@ pub async fn page(
         regressions,
         newest,
     };
-    frames::dashboard(&visit, &member, warning, &middle)
+    let mut response = frames::dashboard(&visit, &member, warning, &middle)?;
+    super::allow_script(&mut response);
+    Ok(response)
 }
 
 /// An Issue belongs to one Project, so it is in only one of `figures`.

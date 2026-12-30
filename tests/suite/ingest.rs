@@ -169,7 +169,11 @@ async fn an_item_that_is_too_large_does_not_cost_the_others() {
         .await;
     let issues = open_until_it_shows(&mut browser, "/projects/1/issues", "The last one").await;
     assert_eq!(
-        issues.html.matches("4 Events").count(),
+        issues
+            .issues()
+            .iter()
+            .filter(|issue| issue.events == "4 Events")
+            .count(),
         2,
         "Small and Large"
     );

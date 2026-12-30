@@ -81,16 +81,21 @@ async fn both_lists_show_what_each_issue_is_whose_it_is_and_how_often_and_when_i
         (&of_shop, "/projects/1/issues?preview=1#issue-1"),
     ] {
         let issues = page.issues();
-        let issue = issues.iter().find(|it| it.title == "Not paid").unwrap();
+        let position = issues.iter().position(|it| it.title == "Not paid").unwrap();
+        let issue = &issues[position];
         assert_eq!(issue.link, link);
         assert_eq!(issue.project, "Shop <1>");
         assert_eq!(issue.events, "5 Events");
         assert_eq!(issue.first_seen, "30 Dec 2029, 23:00 UTC");
         assert_eq!(issue.last_seen, "31 Dec 2029, 23:59 UTC");
-        // The last bar is the hour from 23:00. The highest is 100.
+        // The last bar is the hour from 23:00.
         let mut hours = vec![0; 24];
-        (hours[21], hours[22], hours[23]) = (50, 50, 100);
+        (hours[21], hours[22], hours[23]) = (1, 1, 2);
         assert_eq!(issue.hours, hours);
+        let readings = &page.readings()[position];
+        assert_eq!(readings[0].0, "31 Dec 2029, 00:00 UTC");
+        assert_eq!(readings[23].0, "31 Dec 2029, 23:00 UTC");
+        assert_eq!(readings[23].1, 2);
         assert_eq!(
             issue.described,
             "Events in each of 24 hours, up to 31 Dec 2029, 23:59 UTC: 4 in all, at most 2 in an hour"
@@ -106,11 +111,11 @@ async fn a_sparkline_moves_on_with_the_latest_event_and_takes_late_ones() {
     // At first the latest hour is that of 19:00 two days before. Then Events come from an
     // hour before it, from 24 hours before it, from 22 hours later, and from long after.
     let steps: [(i64, &[(usize, u32)]); 5] = [
-        (2 * 1440 + 300, &[(23, 100)]),
-        (2 * 1440 + 360, &[(22, 100), (23, 100)]),
-        (2 * 1440 + 360 + 23 * 60, &[(22, 100), (23, 100)]),
-        (2 * 1440 + 300 - 22 * 60, &[(0, 100), (1, 100), (23, 100)]),
-        (0, &[(23, 100)]),
+        (2 * 1440 + 300, &[(23, 1)]),
+        (2 * 1440 + 360, &[(22, 1), (23, 1)]),
+        (2 * 1440 + 360 + 23 * 60, &[(22, 1), (23, 1)]),
+        (2 * 1440 + 300 - 22 * 60, &[(0, 1), (1, 1), (23, 1)]),
+        (0, &[(23, 1)]),
     ];
     for (number, (minutes, expected)) in steps.into_iter().enumerate() {
         sdk.capture(&event_id(number), &event("Not paid", minutes))
@@ -123,14 +128,14 @@ async fn a_sparkline_moves_on_with_the_latest_event_and_takes_late_ones() {
         })
         .await;
         let mut hours = vec![0; 24];
-        for (hour, height) in expected {
-            hours[*hour] = *height;
+        for (hour, count) in expected {
+            hours[*hour] = *count;
         }
         assert_eq!(page.issues()[0].hours, hours, "after {number}");
     }
     server.clock.advance(Duration::from_secs(48 * 60 * 60));
     let page = browser.open("/issues").await;
-    assert_eq!(page.issues()[0].hours[23], 100);
+    assert_eq!(page.issues()[0].hours[23], 1);
 }
 
 /// The fields of a search, and the titles of the Issues that it finds.

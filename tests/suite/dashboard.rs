@@ -238,6 +238,15 @@ async fn a_member_chooses_the_time_range() {
         acme.check(&address, "All Projects", expected).await;
         page = acme.browser.open(&address).await;
         assert!(page.is_chosen(range), "{range}: {page}");
+        let readings = page.readings();
+        let (length, last) = match range {
+            "7 days" => (28, "31 Dec 2029, 19:00 UTC"),
+            "30 days" => (30, "31 Dec 2029, 01:00 UTC"),
+            _ => (24, "1 Jan 2030, 00:00 UTC"),
+        };
+        assert_eq!(readings[0].len(), length);
+        assert_eq!(readings[0][length - 1].0, last);
+        assert_eq!(readings[0], readings[1]);
     }
     assert_eq!(acme.browser.open("/?range=1y").await.status, 404);
 }
@@ -389,6 +398,17 @@ async fn what_needs_attention_comes_first_and_the_page_is_the_same_for_every_mem
     );
     let chart = "Events in each hour of the last 24 hours: 4 in all, at most 3 in one";
     page.shows(chart);
+    let readings = page.readings();
+    assert_eq!(readings.len(), 4);
+    for (series, last) in readings.iter().zip([1, 1, 0, 0]) {
+        assert_eq!(series.len(), 24);
+        assert_eq!(series[0].0, "31 Dec 2029, 01:00 UTC");
+        assert!(series[..22].iter().all(|(_, value)| *value == 0));
+        assert_eq!(series[23].0, "1 Jan 2030, 00:00 UTC");
+        assert_eq!(series[23].1, last);
+    }
+    assert_eq!(readings[0][22].1, 3);
+    assert_eq!(readings[2][22].1, 3);
 
     // The middle of the page, without what the frame says about who it is.
     let middle = |page: &Page| page.middle().html;

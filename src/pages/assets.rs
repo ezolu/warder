@@ -27,11 +27,13 @@ macro_rules! in_binary {
 }
 
 /// What a page can ask for, and no more. InkFrame's Arabic font is left out, and `app.css` names none that needs it.
-static FILES: [(&str, &[u8]); 18] = in_binary![
+static FILES: [(&str, &[u8]); 20] = in_binary![
     "app.css",
     "live.js",
     "preview.js",
     "keys.js",
+    "charts.js",
+    "inkframe/bar-chart.js",
     "icons.svg",
     "inkframe/inkframe.css",
     "inkframe/base.css",
