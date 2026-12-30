@@ -27,7 +27,7 @@ macro_rules! in_binary {
 }
 
 /// What a page can ask for, and no more. InkFrame's Arabic font is left out, and `app.css` names none that needs it.
-static FILES: [(&str, &[u8]); 20] = in_binary![
+static FILES: [(&str, &[u8]); 21] = in_binary![
     "app.css",
     "live.js",
     "preview.js",
@@ -48,6 +48,7 @@ static FILES: [(&str, &[u8]); 20] = in_binary![
     "theme/theme.css",
     "theme/logo.svg",
     "theme/logo-dark.svg",
+    "theme/favicon.svg",
 ];
 
 /// The licences of what comes from others in the files above, each as it came. It is called `licences.txt`.
@@ -61,7 +62,7 @@ const LICENCES: &str = concat!(
     include_str!("../../assets/inkframe/fonts/instrument-sans/LICENSE"),
     "\n=== The font Geist Mono ===\n\n",
     include_str!("../../assets/inkframe/fonts/geist-mono/LICENSE"),
-    "\n=== The icons, from Lucide, https://lucide.dev ===\n\n",
+    "\n=== The icons and the bug of the logo, from Lucide, https://lucide.dev ===\n\n",
     include_str!("../../assets/inkframe/icons/LICENSE"),
 );
 
