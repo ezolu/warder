@@ -481,6 +481,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 [data-compact] .ink-bar-chart-ends { display: none; }
 [data-compact] .ink-bar-chart-plot { height: var(--ink-size-touch); }
 .ink-bar-chart[data-of="failures"] .ink-bar-chart-plot { --ink-color-primary: var(--ink-color-error); }
+.ink-bar-chart-plot > span:not([data-zero]) > i { min-height: 2px; }
 
 /* Before the script runs, keep each table within its row. */
 [data-compact] .ink-bar-chart-data[tabindex] { overflow: auto; max-height: 12rem; }
@@ -643,6 +644,7 @@ body:has(> :is(.split, .card-frame)) { margin: 0; }
 /* ==== The Dashboard and the lists of Issues ==== */
 
 .issue-title > .ink-link { color: inherit; }
+.issues .issue-title > .ink-link { display: inline-block; min-height: 24px; max-width: 100%; }
 .issue-title b { font-weight: inherit; }
 
 /* The Dashboard. In a narrow place each Project is a block, with the names of its figures. */

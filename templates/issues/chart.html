@@ -2,7 +2,7 @@
 <script type="module" src="{{ visit.asset("charts.js") }}" data-charts="{{ visit.asset("inkframe/bar-chart.js") }}"></script>
 {%- endmacro -%}
 
-{%- macro chart(period, counts, described, compact, failures) -%}
+{%- macro chart(intervals, counts, described, compact, failures) -%}
 <div class="ink-bar-chart"{% if compact %} data-compact{% endif %}{% if failures %} data-of="failures"{% endif %}>
 {%- if !compact %}
 <button class="ink-button" type="button" data-variant="quiet" aria-expanded="false"><span>Show table</span><span>Hide table</span></button>
@@ -11,7 +11,7 @@
 <table class="ink-table">
 <caption>{{ described }}</caption>
 <tbody>
-{%- for (label, count, formatted) in self::readings(period, counts) %}
+{%- for (label, count, formatted) in intervals.readings(counts) %}
 <tr><th scope="row">{{ label }}</th><td data-value="{{ count }}">{{ formatted }} {% if failures %}failure{% else %}Event{% endif %}{% if count != 1 %}s{% endif %}</td></tr>
 {%- endfor %}
 </tbody>

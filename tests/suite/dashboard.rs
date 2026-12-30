@@ -400,18 +400,15 @@ async fn what_needs_attention_comes_first_and_the_page_is_the_same_for_every_mem
     page.shows(chart);
     let readings = page.readings();
     assert_eq!(readings.len(), 4);
-    for (series, last) in readings
-        .iter()
-        .zip(["1 Event", "1 Event", "0 Events", "0 Events"])
-    {
+    for (series, last) in readings.iter().zip([1, 1, 0, 0]) {
         assert_eq!(series.len(), 24);
         assert_eq!(series[0].0, "31 Dec 2029, 01:00 UTC");
-        assert!(series[..22].iter().all(|(_, value)| value == "0 Events"));
+        assert!(series[..22].iter().all(|(_, value)| *value == 0));
         assert_eq!(series[23].0, "1 Jan 2030, 00:00 UTC");
         assert_eq!(series[23].1, last);
     }
-    assert_eq!(readings[0][22].1, "3 Events");
-    assert_eq!(readings[2][22].1, "3 Events");
+    assert_eq!(readings[0][22].1, 3);
+    assert_eq!(readings[2][22].1, 3);
 
     // The middle of the page, without what the frame says about who it is.
     let middle = |page: &Page| page.middle().html;

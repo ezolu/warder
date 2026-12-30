@@ -1182,18 +1182,10 @@ impl Page {
     }
 
     /// The intervals and amounts in each bar chart, in reading order.
-    pub fn readings(&self) -> Vec<Vec<(String, String)>> {
+    pub fn readings(&self) -> Vec<Vec<(String, u64)>> {
         elements(&self.html, "<div class=\"ink-bar-chart-data\"")
             .into_iter()
-            .map(|chart| {
-                table_rows(chart)
-                    .into_iter()
-                    .map(|row| {
-                        let cells = cells(row);
-                        (flat(cells[0]), flat(cells[1]))
-                    })
-                    .collect()
-            })
+            .map(readings_in)
             .collect()
     }
 
@@ -1405,12 +1397,12 @@ impl Page {
                 unescape(rest.split('<').next().unwrap())
             };
             let tags = tags(row);
-            let first = |name| tags.iter().find(|tag| tag.name == name).unwrap();
-            let hours = tags
+            let readings = readings_in(first(row, "<div class=\"ink-bar-chart-data\"").unwrap());
+            let hours = readings
                 .iter()
-                .filter(|tag| tag.name == "td")
-                .map(|cell| cell.attributes["data-value"].parse().unwrap())
+                .map(|(_, count)| u32::try_from(*count).unwrap())
                 .collect();
+            let first = |name| tags.iter().find(|tag| tag.name == name).unwrap();
             let (_, after_title) = row.split_once("</a>").unwrap();
             ListedIssue {
                 link: first("a").attributes["href"].clone(),
@@ -1675,6 +1667,17 @@ fn facts(html: &str) -> Vec<(String, String)> {
 fn table_rows(html: &str) -> Vec<&str> {
     let tables = elements(html, "<tbody").into_iter();
     tables.flat_map(|it| elements(it, "<tr")).collect()
+}
+
+fn readings_in(chart: &str) -> Vec<(String, u64)> {
+    table_rows(chart)
+        .into_iter()
+        .map(|row| {
+            let cells = cells(row);
+            let count = tags(cells[1])[0].attributes["data-value"].parse().unwrap();
+            (flat(cells[0]), count)
+        })
+        .collect()
 }
 
 fn cells(row: &str) -> Vec<&str> {

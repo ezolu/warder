@@ -95,7 +95,7 @@ async fn both_lists_show_what_each_issue_is_whose_it_is_and_how_often_and_when_i
         let readings = &page.readings()[position];
         assert_eq!(readings[0].0, "31 Dec 2029, 00:00 UTC");
         assert_eq!(readings[23].0, "31 Dec 2029, 23:00 UTC");
-        assert_eq!(readings[23].1, "2 Events");
+        assert_eq!(readings[23].1, 2);
         assert_eq!(
             issue.described,
             "Events in each of 24 hours, up to 31 Dec 2029, 23:59 UTC: 4 in all, at most 2 in an hour"

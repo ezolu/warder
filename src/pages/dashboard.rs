@@ -13,7 +13,7 @@ use serde::Deserialize;
 
 use super::{
     App,
-    bars::{most, readings},
+    bars::{Intervals, most},
     date,
     failure::Failure,
     frames,
