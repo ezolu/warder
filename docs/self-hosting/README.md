@@ -102,13 +102,17 @@ Warder sends Invitations, password resets and Notifications through a mail serve
 
 **The environment wins, as a whole.** If any of those settings is there, all are taken from there, and Settings only shows them, without the password. What was saved on the page is kept but not used. Warder does not start while one that is needed is missing or wrong there, and says which. An empty one counts as not set.
 
+**To try it,** press "Send a test email" under Email in Settings, whichever way the mail server is set. The email goes to you, at the address that you sign in with. If it fails, the page says at which step, such as the sign-in, and with which codes the mail server answered, such as `535 5.7.8`. It leaves out what else the mail server said, as that can repeat the password. A mail server that has not taken the email after 10 seconds counts as failed.
+
+While email is off, Settings and the page with the Invitations say so and link to the form.
+
 The mail server may be on your own network: it does not have to be listed as those of Channels are. Warder sends a password only over an encrypted connection, so a mail server without encryption has to take email without one.
 
 **To move from the environment to the page:**
 
 1. Remove all the `SMTP_*` settings and `MAILER_FROM_ADDRESS` from the environment. On an installed server they are in `/etc/warder/warder.env`.
 2. Restart Warder: `sudo systemctl restart warder`. Email is off from now on.
-3. Enter the same values in Settings, and save.
+3. Enter the same values in Settings, save, and send a test email.
 
 **If the Installation key is lost or changed,** such as on a new server after a restore, the saved password cannot be read. Warder runs, but email is off, and Settings and Self-health say so. Enter the password again, or put the right key back and restart Warder.
 

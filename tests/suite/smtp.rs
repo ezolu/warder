@@ -8,11 +8,13 @@ use warder::extension::NoExtension;
 use crate::{
     backups::{back_up, files_in},
     organisations::new_owner,
+    resetting::keeps_the_password,
     support::{
         browser::{Browser, Page},
         extension::TestExtension,
-        mail::MailServer,
-        people::{set_up, sign_in},
+        mail::{self, Encryption, MailServer, SIGNS_IN},
+        people::{set_up, set_up_in, sign_in},
+        process::WARDER,
         sdk::{Sdk, create_project, event_id, open_until_it_shows},
         server::TestServer,
     },
@@ -101,7 +103,11 @@ async fn with_many_organisations_only_an_operator_sets_it_and_only_in_the_operat
     let own = bo.open(&format!("/o/{}{SETTINGS}", globex.public_id)).await;
     let (_, mut fields) = own.form("Require 2FA");
     fields.extend(TYPED.map(|(name, value)| (name.to_owned(), value.to_owned())));
-    for action in [action.clone(), format!("{action}/off")] {
+    for action in [
+        action.clone(),
+        format!("{action}/off"),
+        format!("{action}/test"),
+    ] {
         assert_eq!(bo.post(&action, &fields).await.status, 403, "{action}");
     }
     assert!(!core.can_email());
@@ -249,4 +255,63 @@ async fn after_a_start_with_another_key_or_none_everything_but_email_works() {
     let mut amira = amira.on(&server);
     about_email(&mut amira).await.shows_mark("On");
     assert_eq!(save(&mut amira, &[]).await.status, 200);
+}
+
+#[tokio::test]
+async fn a_test_email_signs_in_with_the_saved_password_which_no_answer_brings_to_the_page() {
+    let directory = tempfile::tempdir().unwrap();
+    // The fake one takes no email from anyone who does not sign in.
+    let mut server = MailServer::start_with(Encryption::StartTls);
+    let trusted = directory.path().join("trusted.pem");
+    fs::write(&trusted, &server.certificate).unwrap();
+    let key = key("k");
+    let settings = [
+        ("SECRET_KEY_BASE", &key[..]),
+        ("SSL_CERT_FILE", trusted.to_str().unwrap()),
+    ];
+    let warder = WARDER.start_with(&directory.path().join("data"), &settings);
+    let browser = Browser::at(warder.url(""), warder.url(""));
+    let (mut amira, _) = set_up_in(browser, "").await;
+    let port = server.address().port().to_string();
+    let typed = [
+        ("host", "127.0.0.1"),
+        ("port", &port),
+        ("security", "starttls"),
+        ("username", mail::USERNAME),
+        ("password", mail::PASSWORD),
+        ("from", "warder@example.com"),
+    ];
+    let saved = save(&mut amira, &typed).await;
+    let sent = amira.submit(&saved, "Send a test email", &[]).await;
+    sent.shows("amira@example.com");
+    assert_eq!(server.next().await.recipient, "amira@example.com");
+
+    let echo = format!("AUTH PLAIN {SIGNS_IN} {}", mail::PASSWORD);
+    for (command, reply, expected) in [
+        (
+            "AUTH",
+            format!("535 5.7.8 {echo}"),
+            "the sign-in: 535 5.7.8",
+        ),
+        (
+            "AUTH",
+            format!("535-{echo}\r\n535 {echo}"),
+            "the sign-in: 535.",
+        ),
+        ("AUTH", echo.clone(), "the sign-in"),
+        (
+            "RCPT",
+            format!("550 5.1.1 {echo}"),
+            "the recipient: 550 5.1.1",
+        ),
+        (".", format!("451 {echo}"), "the email: 451."),
+    ] {
+        server.recover();
+        server.reply(command, &reply);
+        let failed = amira.submit(&saved, "Send a test email", &[]).await;
+        failed.shows(expected);
+        let holds = |text: &str| failed.html.contains(text);
+        assert!(!holds(mail::PASSWORD) && !holds(SIGNS_IN), "{failed}");
+    }
+    keeps_the_password(&warder.stop());
 }

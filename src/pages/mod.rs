@@ -408,6 +408,7 @@ fn core(routes: Routes) -> Routes {
             runs_installation,
             settings::turn_off_email,
         )
+        .post(settings::SMTP_TEST, runs_installation, settings::test_email)
         .get(self_health::PAGE, runs_installation, self_health::page)
         .get(account::PAGE, own, account::page)
         .post(account::NAME, own, account::rename)

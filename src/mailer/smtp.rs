@@ -2,7 +2,9 @@
 
 use std::{
     error::Error as _,
+    fmt,
     net::IpAddr,
+    sync::Mutex,
     time::{Duration, SystemTime},
 };
 
@@ -189,20 +191,10 @@ impl Error {
     fn new(during: &'static str, error: &smtp::Error) -> Self {
         let text = error.source().map(ToString::to_string).unwrap_or_default();
         if let Some(code) = error.status() {
-            let mut codes = code.to_string();
-            // Such as 5.7.1, which says more than the first code (RFC 3463).
-            let is_code = |word: &&str| {
-                let mut parts = word.split('.');
-                let is_number = |part: &str| {
-                    (1..=3).contains(&part.len()) && part.bytes().all(|byte| byte.is_ascii_digit())
-                };
-                matches!(parts.next(), Some("4" | "5"))
-                    && parts.clone().count() == 2
-                    && parts.all(is_number)
+            let codes = match EnhancedCode::at_the_start_of(&text) {
+                Some(more) => format!("{code} {more}"),
+                None => code.to_string(),
             };
-            if let Some(more) = text.split_whitespace().next().filter(is_code) {
-                codes = format!("{codes} {more}");
-            }
             Self::Refused { during, codes }
         } else if error.is_response() {
             Self::NotUnderstood(during)
@@ -249,7 +241,7 @@ impl Sender {
     pub async fn send(&self, email: &Email, now: Timestamp) -> Result<AsyncSmtpConnection, Error> {
         let message = self.write(email, now)?;
         let mut connection = self
-            .connect()
+            .connect(&Reached::default())
             .await
             .map_err(|(step, error)| Error::new(step.during(), &error))?;
         let sent = connection
@@ -260,24 +252,25 @@ impl Sender {
     }
 
     /// Hands `email`, a Notification, to the server through a connection of its own, and says at which step that
-    /// failed if it did. Returns the connection that is still open.
+    /// failed if it did. Returns the connection that is still open. `reached` follows it.
     pub async fn send_notification(
         &self,
         email: &Email,
         now: Timestamp,
+        reached: &Reached,
     ) -> Result<AsyncSmtpConnection, Failure> {
         let message = message(&self.smtp.server.from, email, now);
         let message = message.map_err(|_| Failure::unusable(Step::Recipient))?;
         let mut connection = self
-            .connect()
+            .connect(reached)
             .await
             .map_err(|(step, error)| Failure::new(step, &error))?;
-        hand_over(&mut connection, &message).await?;
+        hand_over(&mut connection, &message, reached).await?;
         Ok(connection)
     }
 
     /// Connects, encrypts and signs in.
-    async fn connect(&self) -> Result<AsyncSmtpConnection, (Step, smtp::Error)> {
+    async fn connect(&self, reached: &Reached) -> Result<AsyncSmtpConnection, (Step, smtp::Error)> {
         let Smtp { server, password } = &self.smtp;
         let Server {
             host,
@@ -298,10 +291,12 @@ impl Sender {
             .await
             .map_err(|error| (Step::Connection, error))?;
         if let Some(tls) = later {
+            reached.set(Step::Encryption);
             let encrypted = connection.starttls(tls, &self.name).await;
             encrypted.map_err(|error| (Step::Encryption, error))?;
         }
         if let (Some(username), Some(password)) = (username, password) {
+            reached.set(Step::SignIn);
             let credentials = Credentials::new(username.clone(), password.clone());
             let signed_in = connection.auth(DEFAULT_MECHANISMS, &credentials).await;
             signed_in.map_err(|error| (Step::SignIn, error))?;
@@ -363,15 +358,71 @@ impl Step {
             Self::Sender | Self::Recipient | Self::Message => "the email",
         }
     }
+
+    /// What a mail server was asked at this step, as in "refused {}".
+    pub fn asked(self) -> &'static str {
+        match self {
+            Self::Connection => "the connection",
+            Self::Encryption => "to encrypt the connection",
+            Self::SignIn => "the sign-in",
+            Self::Sender => "the sender",
+            Self::Recipient => "the recipient",
+            Self::Message => "the email",
+        }
+    }
 }
 
-/// Why an email was not handed over: at which step, and the server's code if it gave one. Nothing else of its answer,
+/// The step that an attempt is at, for whoever ends one that takes too long.
+pub struct Reached(Mutex<Step>);
+
+impl Default for Reached {
+    fn default() -> Self {
+        Self(Mutex::new(Step::Connection))
+    }
+}
+
+impl Reached {
+    fn set(&self, step: Step) {
+        *self.0.lock().expect("nothing panics while it is held") = step;
+    }
+
+    pub fn step(&self) -> Step {
+        *self.0.lock().expect("nothing panics while it is held")
+    }
+}
+
+/// Such as 5.7.1, which says more than the first code of an answer (RFC 3463).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EnhancedCode(u16, u16, u16);
+
+impl EnhancedCode {
+    /// The one that `text` of an answer starts with. Only numbers are ever taken from it, as servers repeat what they
+    /// were sent.
+    fn at_the_start_of(text: &str) -> Option<Self> {
+        let mut parts = text.split_whitespace().next()?.split('.').map(|part| {
+            let is_number = part.len() <= 3 && part.bytes().all(|byte| byte.is_ascii_digit());
+            part.parse().ok().filter(|_| is_number)
+        });
+        let code = Self(parts.next()??, parts.next()??, parts.next()??);
+        (matches!(code.0, 4 | 5) && parts.next().is_none()).then_some(code)
+    }
+}
+
+impl fmt::Display for EnhancedCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{}.{}.{}", self.0, self.1, self.2)
+    }
+}
+
+/// Why an email was not handed over: at which step, and the server's codes if it gave any. Nothing else of its answer,
 /// as servers repeat what they were sent.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Failure {
     pub step: Step,
     /// `None` if the server did not answer, gave no answer that could be read, or offers nothing that Warder can use.
     pub code: Option<u16>,
+    /// What the server added to its code, if it did.
+    pub enhanced: Option<EnhancedCode>,
     /// Whether the server refused, with a code or by offering nothing that Warder can use. Otherwise its answer was
     /// missing or could not be read.
     pub refused: bool,
@@ -383,9 +434,12 @@ impl Failure {
             .status()
             .and_then(|code| code.to_string().parse().ok());
         let refused = code.is_some() || error.is_client();
+        let text = error.source().map(ToString::to_string);
+        let enhanced = text.filter(|_| code.is_some());
         Self {
             step,
             code,
+            enhanced: enhanced.and_then(|text| EnhancedCode::at_the_start_of(&text)),
             refused,
         }
     }
@@ -395,16 +449,18 @@ impl Failure {
         Self {
             step,
             code: None,
+            enhanced: None,
             refused: true,
         }
     }
 }
 
 /// Hands `message` over through `connection`, step by step, so that a refusal of its recipient can be told apart from
-/// any other.
+/// any other. `reached` follows it.
 pub async fn hand_over(
     connection: &mut AsyncSmtpConnection,
     message: &Message,
+    reached: &Reached,
 ) -> Result<(), Failure> {
     let envelope = message.envelope();
     let formatted = message.formatted();
@@ -426,18 +482,22 @@ pub async fn hand_over(
         }
         options.push(MailParameter::Body(MailBodyParameter::EightBitMime));
     }
+    reached.set(Step::Sender);
     let sender = Mail::new(envelope.from().cloned(), options);
     let said = connection.command(sender).await;
     said.map_err(|error| Failure::new(Step::Sender, &error))?;
+    reached.set(Step::Recipient);
     for to in envelope.to() {
         let said = connection.command(Rcpt::new(to.clone(), Vec::new())).await;
         said.map_err(|error| Failure::new(Step::Recipient, &error))?;
     }
+    reached.set(Step::Message);
     let said = connection.command(Data).await;
     let said = said.map_err(|error| Failure::new(Step::Message, &error))?;
     let unexpected = Failure {
         step: Step::Message,
         code: None,
+        enhanced: None,
         refused: false,
     };
     if said.code().severity != Severity::PositiveIntermediate {

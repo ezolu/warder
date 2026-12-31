@@ -22,6 +22,7 @@ use super::{
     organisation::{Tab, Tabs},
     projects::{InvitationId, MemberId},
     redirect,
+    settings::to_turn_on_email,
     visit::Visit,
     wait_to_see,
 };
@@ -72,6 +73,8 @@ struct Members<'a> {
     tabs: Tabs<'a>,
     members: Vec<Member>,
     by_email: bool,
+    /// For an Operator, where to turn email on.
+    to_turn_on_email: Option<Link>,
     /// For those who may invite.
     inviting: Option<Inviting<'a>>,
     /// The address that was just invited, and the link to pass on.
@@ -602,6 +605,7 @@ async fn draw(
         },
         members: app.people.members(&member.organisation).await?,
         by_email: app.mailer.is_on(),
+        to_turn_on_email: to_turn_on_email(app, visit, member),
         inviting,
         new_link,
         just_sent,

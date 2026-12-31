@@ -351,7 +351,7 @@ async fn ask_process(warder: &WarderProcess) {
 
 /// Fails the test if the log has the password for the mail server in any form.
 #[track_caller]
-fn keeps_the_password(exited: &Exited) {
+pub fn keeps_the_password(exited: &Exited) {
     let log = format!("{:?}", exited.log);
     assert!(
         !log.contains(mail::PASSWORD) && !log.contains(SIGNS_IN),

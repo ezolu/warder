@@ -32,7 +32,7 @@ pub(crate) use self::due::keep;
 use self::{due::Due, settings::Current, smtp::Sender};
 pub use self::{
     settings::{ChangeError, Problems, Settings, Trouble, Typed},
-    smtp::{Failure, InvalidSmtp, Security, Server, Smtp, Step, hand_over, message},
+    smtp::{Failure, InvalidSmtp, Reached, Security, Server, Smtp, Step, hand_over, message},
 };
 use crate::{
     BaseUrl, Clock, InstallationKey, StartError,
@@ -192,13 +192,60 @@ impl Mailer {
         now: Timestamp,
     ) -> Option<Result<(), Failure>> {
         let sender = self.current.borrow().sender.clone()?;
-        let mut connection = match sender.send_notification(email, now).await {
+        let mut connection = match sender
+            .send_notification(email, now, &Reached::default())
+            .await
+        {
             Ok(connection) => connection,
             Err(failure) => return Some(Err(failure)),
         };
         // Only to be polite, and the caller's time limit covers it.
         let _ = connection.quit().await;
         Some(Ok(()))
+    }
+}
+
+/// Why a test email was not sent.
+#[derive(Clone, Copy, Debug)]
+pub enum NotSent {
+    Failed(Failure),
+    /// The mail server took longer than 10 seconds, and was at this step then.
+    TimeIsUp(Step),
+}
+
+impl Mailer {
+    /// Hands `email`, a test for whoever asked for it, to the mail server at once, in the caller's place and within 10
+    /// seconds. Nothing pauses if it fails, and nothing that waits is sent sooner if it does not. Returns `None` if
+    /// email is off.
+    pub async fn send_test(&self, email: &Email) -> Option<Result<(), NotSent>> {
+        let sender = self.current.borrow().sender.clone()?;
+        let to = &email.to;
+        let (now, reached) = (self.clock.now(), Reached::default());
+        let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
+        tokio::pin!(time_is_up);
+        let sent = tokio::select! {
+            sent = sender.send_notification(email, now, &reached) => sent.map_err(NotSent::Failed),
+            () = &mut time_is_up => Err(NotSent::TimeIsUp(reached.step())),
+        };
+        Some(match sent {
+            Ok(mut connection) => {
+                tracing::info!(to, "sent a test email");
+                // Only to be polite, so it does not matter whether the server answers.
+                tokio::select! {
+                    _ = connection.quit() => {}
+                    () = time_is_up => {}
+                }
+                Ok(())
+            }
+            Err(why) => {
+                let (step, code) = match why {
+                    NotSent::Failed(failure) => (failure.step, failure.code),
+                    NotSent::TimeIsUp(step) => (step, None),
+                };
+                tracing::error!(to, ?step, code, "a test email was not sent");
+                Err(why)
+            }
+        })
     }
 }
 
@@ -395,10 +442,11 @@ impl Turns {
         }
         let (to, subject) = (&due.email.to, &due.email.subject);
         let now = self.clock.now();
+        let reached = Reached::default();
         let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
         tokio::pin!(time_is_up);
         let sent = tokio::select! {
-            sent = sender.send_notification(&due.email, now) => sent.map_err(Some),
+            sent = sender.send_notification(&due.email, now, &reached) => sent.map_err(Some),
             () = &mut time_is_up => Err(None),
         };
         match sent {

@@ -204,6 +204,9 @@ const KEEPING: [(&str, &str, Typed); 2] = [
 const SMTP: &str = "POST /organisation/smtp";
 const SMTP_OFF: &str = "POST /organisation/smtp/off";
 
+/// What [`only_an_operator_sends_a_test_email_and_only_to_themselves`] tries.
+const SMTP_TEST: &str = "POST /organisation/smtp/test";
+
 /// What forms are sent to that anyone may send: with which fields, and the answer, which is the same for everyone.
 #[rustfmt::skip]
 const FOR_ANYONE: &[(&str, &str, Typed, u16)] = &[
@@ -402,7 +405,7 @@ async fn each_role_may_open_and_do_what_the_decision_says_and_is_offered_nothing
         .chain(ALERT_RULES.map(|(route, ..)| (route, MANAGE_CHANNELS)))
         .chain([(MUTE_ALL, RUN_INSTALLATION), (PURGE, CHANGE_ORGANISATION)])
         .chain(KEEPING.map(|(route, ..)| (route, RUN_INSTALLATION)))
-        .chain([SMTP, SMTP_OFF].map(|route| (route, RUN_INSTALLATION)))
+        .chain([SMTP, SMTP_OFF, SMTP_TEST].map(|route| (route, RUN_INSTALLATION)))
         .collect();
     let answered: BTreeSet<_> = routes.iter().map(String::as_str).collect();
     let said: BTreeSet<_> = who.iter().map(|(route, _)| *route).collect();
@@ -976,6 +979,52 @@ async fn only_an_operator_sets_the_mail_server() {
             // So that the next is tried as if it had worked.
             amira.submit(&offered, button, typed).await;
         }
+    }
+}
+
+#[tokio::test]
+async fn only_an_operator_sends_a_test_email_and_only_to_themselves() {
+    let extension = TestExtension::new();
+    let server = TestServer::start_with_key(&"k".repeat(64), extension).await;
+    let (mut amira, _) = set_up(&server).await;
+    let mut visitor = Browser::new(&server);
+    let sign_in = visitor.open("/sign-in").await;
+    let mut others = Vec::new();
+    // Before there is a mail server, so that their Invitations show their links.
+    for role in ["Viewer", "Contributor", "Admin", "Owner"] {
+        let stored = role.to_lowercase();
+        let email = format!("{stored}@example.com");
+        let browser = join(&server, &mut amira, (role, &email), &stored).await;
+        others.push((role, email, browser));
+    }
+    let mut mail = MailServer::start();
+    let port = mail.address().port().to_string();
+    let typed = [
+        ("host", "127.0.0.1"),
+        ("port", &port),
+        ("security", "none"),
+        ("from", "warder@example.com"),
+    ];
+    let page = amira.open("/organisation/settings").await;
+    let offered = amira.submit(&page, "Save mail server", &typed).await;
+    let (action, mut form) = offered.form("Send a test email");
+    assert_eq!(route_of(server.routes(), "POST", &action), SMTP_TEST);
+    // Whatever a request says, nobody else gets one.
+    for name in ["to", "email", "recipient"] {
+        form.insert(name.to_owned(), "someone@example.com".to_owned());
+    }
+
+    let refused = send(&mut visitor, &sign_in, &action, form.clone()).await;
+    assert_eq!(refused.address, "/sign-in");
+    for (role, email, mut browser) in others {
+        let may = RUN_INSTALLATION.may(role);
+        let own = browser.open("/account").await;
+        let sent = send(&mut browser, &own, &action, form.clone()).await;
+        assert_eq!(sent.status, if may { 200 } else { 403 }, "{role}");
+        if may {
+            assert_eq!(mail.next().await.recipient, email);
+        }
+        assert!(mail.is_empty(), "{role}");
     }
 }
 

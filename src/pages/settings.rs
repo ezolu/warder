@@ -25,7 +25,10 @@ use super::{
 use crate::{
     keeping::Settings as KeepingSettings,
     links::Link,
-    mailer::{ChangeError, Problems, Security, Server, Settings as Smtp, Trouble, Typed},
+    mailer::{
+        self, ChangeError, NotSent, Problems, Security, Server, Settings as Smtp, Step, Trouble,
+        Typed,
+    },
     people::{Member, Role},
 };
 
@@ -47,6 +50,12 @@ pub const DISK: &str = "/organisation/disk";
 /// Where the Operator sets the mail server, and where they turn email off.
 pub const SMTP: &str = "/organisation/smtp";
 pub const SMTP_OFF: &str = "/organisation/smtp/off";
+
+/// Where an Operator has a test email sent to themselves.
+pub const SMTP_TEST: &str = "/organisation/smtp/test";
+
+/// The part about email on the page, with the form for the mail server.
+const EMAIL: &str = "/organisation/settings#email";
 
 const GIB: f64 = (1u64 << 30) as f64;
 
@@ -77,11 +86,14 @@ pub struct DiskFields {
     log_disk_cap: String,
 }
 
-/// What was typed into a form of the Operator and not saved, with what is wrong with each field.
-enum Refused<'a> {
+/// What the page shows once an Operator sent one of its forms.
+enum News<'a> {
+    /// What was typed into one and not saved, with what is wrong with each field.
     Retention(&'a RetentionFields, [Option<&'static str>; 2]),
     Disk(&'a DiskFields, [Option<&'static str>; 2]),
     Smtp(&'a Typed, Problems),
+    /// What became of a test email.
+    Tested(Result<(), NotSent>),
 }
 
 /// The mail server, for an Operator (ADR 0033).
@@ -113,6 +125,69 @@ impl Email<'_> {
     /// Whether there is something in Settings to delete.
     fn is_saved(&self) -> bool {
         matches!(&*self.settings, Smtp::Saved { .. })
+    }
+}
+
+/// Where `member` turns email on, if they are an Operator, for a page that says that it is off (ADR 0033).
+pub fn to_turn_on_email(app: &App, visit: &Visit, member: &Member) -> Option<Link> {
+    let is_operator = visit.is_operator || app.people.is_operator(member);
+    is_operator.then(|| visit.links.of_installation(EMAIL))
+}
+
+/// At which step a test email failed, with the codes of the mail server's answer. Never anything else of it, as it can
+/// repeat the password (ADR 0033).
+fn why_not_sent(why: &NotSent) -> String {
+    let failure = match why {
+        NotSent::TimeIsUp(Step::Connection) => {
+            return "The connection to the mail server took longer than 10 seconds.".to_owned();
+        }
+        NotSent::TimeIsUp(step) => {
+            return format!(
+                "The mail server took longer than 10 seconds, at {}.",
+                at(*step)
+            );
+        }
+        NotSent::Failed(failure) => failure,
+    };
+    let asked = failure.step.asked();
+    match (failure.code, failure.enhanced) {
+        (Some(code), Some(more)) => format!("The mail server refused {asked}: {code} {more}."),
+        (Some(code), None) => format!("The mail server refused {asked}: {code}."),
+        (None, _) if failure.refused => {
+            format!("The mail server offers nothing that Warder can use for {asked}.")
+        }
+        (None, _) if failure.step == Step::Connection => {
+            "Warder could not connect to the mail server.".to_owned()
+        }
+        (None, _) => format!(
+            "The mail server gave no answer that Warder could read, at {}.",
+            at(failure.step)
+        ),
+    }
+}
+
+/// `step`, as in "at {}".
+fn at(step: Step) -> &'static str {
+    match step {
+        Step::Encryption => "the encryption of the connection",
+        step => step.asked(),
+    }
+}
+
+/// What to look at once a test email failed.
+fn what_to_check(why: &NotSent) -> &'static str {
+    let (NotSent::TimeIsUp(step) | NotSent::Failed(mailer::Failure { step, .. })) = why;
+    match step {
+        Step::Connection => {
+            "Check the host, the port and the security, and that this server may connect to it."
+        }
+        Step::Encryption => {
+            "Check the security, and that the mail server’s certificate is valid for the host."
+        }
+        Step::SignIn => "Check the user name and the password.",
+        Step::Sender => "Check the sender, and that the mail server lets Warder send from it.",
+        Step::Recipient => "Check that the mail server may send to your address.",
+        Step::Message => "The mail server’s own log may say why.",
     }
 }
 
@@ -199,6 +274,11 @@ struct Settings<'a> {
     keeping: Option<([Field<'a>; 2], [Field<'a>; 2])>,
     /// For an Operator.
     email: Option<Email<'a>>,
+    is_email_on: bool,
+    /// For an Operator, where to turn email on.
+    to_turn_on_email: Option<Link>,
+    /// What became of the test email that was just sent.
+    tested: Option<Result<(), NotSent>>,
 }
 
 /// What the template uses.
@@ -240,7 +320,7 @@ async fn draw(
     app: &App,
     visit: &Visit,
     member: &Member,
-    refused: Option<Refused<'_>>,
+    news: Option<News<'_>>,
 ) -> Result<Response, Failure> {
     let kept = app.keeping.settings();
     let shown = [
@@ -249,14 +329,14 @@ async fn draw(
         in_gib(kept.free_space_floor),
         kept.log_disk_cap.map(in_gib).unwrap_or_default(),
     ];
-    let (retention, retention_problems) = match &refused {
-        Some(Refused::Retention(typed, problems)) => {
+    let (retention, retention_problems) = match &news {
+        Some(News::Retention(typed, problems)) => {
             ([&typed.event_days[..], &typed.log_days[..]], *problems)
         }
         _ => ([&shown[0][..], &shown[1][..]], [None; 2]),
     };
-    let (disk, disk_problems) = match &refused {
-        Some(Refused::Disk(typed, problems)) => (
+    let (disk, disk_problems) = match &news {
+        Some(News::Disk(typed, problems)) => (
             [&typed.free_space_floor[..], &typed.log_disk_cap[..]],
             *problems,
         ),
@@ -264,8 +344,8 @@ async fn draw(
     };
     let smtp = app.mailer.settings();
     let kept_smtp = shown_smtp(&smtp);
-    let (shown_smtp, smtp_problems) = match &refused {
-        Some(Refused::Smtp(typed, problems)) => (*typed, *problems),
+    let (shown_smtp, smtp_problems) = match &news {
+        Some(News::Smtp(typed, problems)) => (*typed, *problems),
         _ => (&kept_smtp, Problems::default()),
     };
     // Where there are many Organisations, the Owners' part is in each, and the Operator's in the Operator area.
@@ -325,12 +405,18 @@ async fn draw(
         muted_since: app.channels.muted_since(),
         keeping,
         email,
+        is_email_on: app.mailer.is_on(),
+        to_turn_on_email: to_turn_on_email(app, visit, member),
+        tested: match &news {
+            Some(News::Tested(tested)) => Some(*tested),
+            _ => None,
+        },
     };
     let section = Some(Section::Organisation);
     let page = frames::signed_in(visit, member, section, "Settings", &middle)?;
-    Ok(match refused {
+    Ok(match news {
+        None | Some(News::Tested(_)) => page,
         Some(_) => (StatusCode::UNPROCESSABLE_ENTITY, page).into_response(),
-        None => page,
     })
 }
 
@@ -370,8 +456,8 @@ pub async fn keep(
             event_days.is_none().then_some(WRONG),
             log_days.is_none().then_some(WRONG),
         ];
-        let refused = Some(Refused::Retention(&fields, problems));
-        return draw(&app, &visit, &member, refused).await;
+        let news = Some(News::Retention(&fields, problems));
+        return draw(&app, &visit, &member, news).await;
     };
     let settings = KeepingSettings {
         event_days,
@@ -403,8 +489,8 @@ pub async fn protect_disk(
                 "Enter a number of GiB of at least 0.001, such as 5, or nothing for no cap.",
             ),
         ];
-        let refused = Some(Refused::Disk(&fields, problems));
-        return draw(&app, &visit, &member, refused).await;
+        let news = Some(News::Disk(&fields, problems));
+        return draw(&app, &visit, &member, news).await;
     };
     let settings = KeepingSettings {
         free_space_floor,
@@ -425,8 +511,8 @@ pub async fn set_smtp(
     let by = &member.user.email;
     let changed = app.mailer.change(by, &typed, &app.channels).await;
     if let Err(ChangeError::Wrong(problems)) = changed {
-        let refused = Some(Refused::Smtp(&typed, problems));
-        return draw(&app, &visit, &member, refused).await;
+        let news = Some(News::Smtp(&typed, problems));
+        return draw(&app, &visit, &member, news).await;
     }
     after_change(&app, changed)
 }
@@ -435,6 +521,31 @@ pub async fn set_smtp(
 pub async fn turn_off_email(State(app): State<App>, member: Member) -> Result<Response, Failure> {
     let by = &member.user.email;
     after_change(&app, app.mailer.turn_off(by, &app.channels).await)
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033). The email goes to the address of whoever is signed in, and
+/// nothing in the request can say another. The answer is the page with what became of it, at the latest after the time
+/// that an email may take.
+pub async fn test_email(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+) -> Result<Response, Failure> {
+    let warder = app.links.with_origin(&app.links.of_installation("/"));
+    let text = format!(
+        "This is the test email that you asked for on the Settings page of Warder at {warder}\n\n\
+        Warder can send email.\n"
+    );
+    let email = mailer::Email {
+        to: member.user.email.clone(),
+        subject: "Test email from Warder".to_owned(),
+        text,
+    };
+    match app.mailer.send_test(&email).await {
+        Some(tested) => draw(&app, &visit, &member, Some(News::Tested(tested))).await,
+        // The page says that email is off.
+        None => Ok(redirect(&app.links.of_installation(PAGE))),
+    }
 }
 
 fn after_change(app: &App, changed: Result<(), ChangeError>) -> Result<Response, Failure> {

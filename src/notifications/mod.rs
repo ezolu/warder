@@ -221,19 +221,19 @@ impl Outcome {
             } => {
                 return format!(
                     "The mail server refused {} with the code {code}.",
-                    what_of(step)
+                    step.asked()
                 );
             }
             Self::MailRefused { step, code: None } => {
                 return format!(
                     "The mail server offers nothing that Warder can use for {}.",
-                    what_of(step)
+                    step.asked()
                 );
             }
             Self::MailFailed { step } => {
                 return format!(
                     "The mail server gave no answer that Warder could read, at {}.",
-                    what_of(step)
+                    step.asked()
                 );
             }
             Self::Mailed => "The mail server took it.",
@@ -270,18 +270,6 @@ impl Outcome {
             },
         };
         text.to_owned()
-    }
-}
-
-/// What a mail server was asked at `step`, as in "refused {}".
-fn what_of(step: Step) -> &'static str {
-    match step {
-        Step::Connection => "the connection",
-        Step::Encryption => "to encrypt the connection",
-        Step::SignIn => "the sign-in",
-        Step::Sender => "the sender",
-        Step::Recipient => "the recipient",
-        Step::Message => "the email",
     }
 }
 
