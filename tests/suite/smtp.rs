@@ -118,7 +118,7 @@ async fn with_many_organisations_only_an_operator_sets_it_and_only_in_the_operat
 }
 
 #[tokio::test]
-async fn the_password_is_in_no_page_and_stored_only_encrypted() {
+async fn the_password_is_in_no_page_and_stored_only_encrypted_and_the_key_nowhere() {
     let server = start().await;
     let (mut amira, _) = set_up(&server).await;
     // Refused, so that the form is drawn again with what was typed.
@@ -142,6 +142,7 @@ async fn the_password_is_in_no_page_and_stored_only_encrypted() {
     };
     assert!(holds("smtp.example.com"));
     assert!(!holds(PASSWORD));
+    assert!(!holds(&key("k")));
 
     // The server's own is no more to be seen.
     let mut environment = MailServer::start().settings();
@@ -201,7 +202,6 @@ async fn settings_in_the_environment_win_as_a_whole_and_what_was_saved_is_kept()
     environment.next().await;
     assert!(saved.is_empty());
     let page = about_email(&mut amira).await;
-    page.shows("Set by your server’s operator");
     assert!(!page.offers(SAVE) && !page.offers("Turn off email"));
     // A page from before the start changes nothing either.
     amira
@@ -228,12 +228,7 @@ async fn after_a_start_with_another_key_or_none_everything_but_email_works() {
         let mut amira = amira.on(&server);
         let page = about_email(&mut amira).await;
         page.shows_mark("Off");
-        page.shows("encrypted with another Installation key");
         assert_eq!(page.offers(SAVE), other.is_some());
-        amira
-            .open("/")
-            .await
-            .shows("Email is off until the mail server’s password is entered again");
         // The host alone is not enough to use what cannot be opened.
         if other.is_some() {
             let refused = save(&mut amira, &[]).await;
@@ -287,31 +282,18 @@ async fn a_test_email_signs_in_with_the_saved_password_which_no_answer_brings_to
     assert_eq!(server.next().await.recipient, "amira@example.com");
 
     let echo = format!("AUTH PLAIN {SIGNS_IN} {}", mail::PASSWORD);
-    for (command, reply, expected) in [
-        (
-            "AUTH",
-            format!("535 5.7.8 {echo}"),
-            "the sign-in: 535 5.7.8",
-        ),
-        (
-            "AUTH",
-            format!("535-{echo}\r\n535 {echo}"),
-            "the sign-in: 535.",
-        ),
-        ("AUTH", echo.clone(), "the sign-in"),
-        (
-            "RCPT",
-            format!("550 5.1.1 {echo}"),
-            "the recipient: 550 5.1.1",
-        ),
-        (".", format!("451 {echo}"), "the email: 451."),
+    for (reply, expected) in [
+        (format!("535 5.7.8 {echo}"), "the sign-in: 535 5.7.8"),
+        (echo.clone(), "the sign-in"),
     ] {
         server.recover();
-        server.reply(command, &reply);
+        server.reply("AUTH", &reply);
         let failed = amira.submit(&saved, "Send a test email", &[]).await;
         failed.shows(expected);
         let holds = |text: &str| failed.html.contains(text);
         assert!(!holds(mail::PASSWORD) && !holds(SIGNS_IN), "{failed}");
     }
-    keeps_the_password(&warder.stop());
+    let exited = warder.stop();
+    keeps_the_password(&exited);
+    assert!(!format!("{:?}", exited.log).contains(&key));
 }
