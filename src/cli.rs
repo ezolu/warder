@@ -27,7 +27,8 @@ use crate::{
 
 /// These are never arguments, because others on the server can see those, and some are secrets.
 const ENVIRONMENT_SETTINGS: &str = "\
-Settings for email, only from the environment. Without them, Warder sends none:
+Settings for email, only from the environment. Without any of them, an Operator can set the mail
+server in Settings, and if one is set here, all are taken from here:
   SMTP_ADDRESS         The mail server's host, such as smtp.example.com
   SMTP_PORT            Its port [default: 587]
   SMTP_SECURITY        starttls, tls, or none for a mail server nearby without encryption
@@ -38,7 +39,12 @@ Settings for email, only from the environment. Without them, Warder sends none:
 
 The code that first-run setup asks for, also only from the environment:
   SETUP_CODE           At least 16 letters and digits [default: one made up at each start,
-                       which `warder setup-code` shows]";
+                       which `warder setup-code` shows]
+
+The Installation key, also only from the environment. It encrypts the secrets that are entered on
+Warder's pages, and all else works without it:
+  SECRET_KEY_BASE      At least 32 characters, which stay the same. Keep them apart from the
+                       backups";
 
 /// Where plain HTTP requests are taken if nothing else is set.
 const PLAIN: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 3000);
@@ -280,9 +286,10 @@ fn config(arguments: &Arguments, data_dir: &Path, extension: &Arc<dyn Extension>
         listen,
         tls,
         base_url: arguments.base_url.clone(),
-        // Only the server sends email and is set up, and reads the settings for both.
+        // Only the server sends email, is set up and encrypts, and reads the settings for these.
         smtp: None,
         setup_code: None,
+        installation_key: None,
         outbound: Outbound {
             hosts: arguments.channel_hosts.clone(),
             only_listed: arguments.only_channel_hosts,
@@ -342,8 +349,11 @@ async fn serve(config: impl Fn() -> Config, take_over: bool) -> Result<(), Failu
         let setting = |name: &str| Some(env::var_os(name)?.to_string_lossy().into_owned());
         let mut config = config();
         config.smtp = Smtp::from_settings(setting)?;
-        let code = setting("SETUP_CODE").filter(|code| !code.is_empty());
-        config.setup_code = code.map(|code| code.parse()).transpose()?;
+        let secret = |name| setting(name).filter(|value| !value.is_empty());
+        let code = secret("SETUP_CODE").map(|code| code.parse());
+        config.setup_code = code.transpose()?;
+        let key = secret("SECRET_KEY_BASE").map(|key| key.parse());
+        config.installation_key = key.transpose()?;
         Ok(config)
     };
     with_environment()?;

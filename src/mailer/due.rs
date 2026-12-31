@@ -7,7 +7,7 @@
 //!
 //! They have their turn only when none of the core's own waits, one at a time, so that however many there are, they
 //! hold up a password reset or an Invitation by one email at most. One that the mail server refuses for good is dropped
-//! at once. While the server runs without a mail server, those it kept wait, and go out once one is set again.
+//! at once. While email is off, those that were kept wait, and go out once there is a mail server again.
 
 use std::{sync::Arc, time::Duration};
 
@@ -138,8 +138,13 @@ impl Lane {
         }
     }
 
-    /// Has `due`, which the mail server did not take, wait for its next try, or drops it after [`MOST_FAILURES`].
-    pub(super) async fn failed(&mut self, due: &Due) {
+    /// Has `due`, which the mail server did not take, wait for its next try, or drops it after [`MOST_FAILURES`]. It does
+    /// not wait if that mail server is no longer the one there is once this is stored, as `is_current` says.
+    pub(super) async fn failed(
+        &mut self,
+        due: &Due,
+        is_current: impl FnOnce() -> bool + Send + 'static,
+    ) {
         let failures = due.failures + 1;
         if failures >= MOST_FAILURES {
             tracing::error!(
@@ -154,6 +159,9 @@ impl Lane {
         let not_before = self.clock.now() + wait.min(LONGEST_WAIT);
         let id = due.id;
         let wait = move |transaction: &Transaction<'_>| {
+            if !is_current() {
+                return Ok(());
+            }
             let sql = "UPDATE emails_due SET failures = ?2, not_before = ?3 WHERE id = ?1";
             transaction.execute(sql, (id, failures, not_before.as_millisecond()))?;
             Ok::<_, Error>(())
@@ -163,6 +171,13 @@ impl Lane {
             tracing::error!(%error, "an email that was not sent could not wait for its next try");
         }
     }
+}
+
+/// Lets every email that waits for its next try go at once, as if none had been tried.
+pub(super) fn try_again(main: &Transaction<'_>, now: Timestamp) -> rusqlite::Result<()> {
+    let sql =
+        "UPDATE emails_due SET failures = 0, not_before = min(not_before, ?1) WHERE failures > 0";
+    main.execute(sql, [now.as_millisecond()]).map(drop)
 }
 
 /// Deletes the emails with the ids `ids`.

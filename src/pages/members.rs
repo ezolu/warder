@@ -22,6 +22,7 @@ use super::{
     organisation::{Tab, Tabs},
     projects::{InvitationId, MemberId},
     redirect,
+    settings::to_turn_on_email,
     visit::Visit,
     wait_to_see,
 };
@@ -72,6 +73,8 @@ struct Members<'a> {
     tabs: Tabs<'a>,
     members: Vec<Member>,
     by_email: bool,
+    /// For an Operator, where to turn email on.
+    to_turn_on_email: Option<Link>,
     /// For those who may invite.
     inviting: Option<Inviting<'a>>,
     /// The address that was just invited, and the link to pass on.
@@ -477,9 +480,9 @@ impl From<InviteError> for Failure {
 }
 
 fn way(app: &App) -> Way {
-    match app.mailer {
-        Some(_) => Way::ByEmail,
-        None => Way::ByHand,
+    match app.mailer.is_on() {
+        true => Way::ByEmail,
+        false => Way::ByHand,
     }
 }
 
@@ -491,7 +494,9 @@ async fn deliver(
     invited: Invited,
 ) -> Result<Response, Failure> {
     let link = app.links.with_origin(&app.links.join(&invited.token));
-    let Some(mailer) = &app.mailer else {
+    // An Operator may have turned email on or off since the Invitation was made.
+    let is_to_be_sent = invited.being_sent.is_some();
+    let Some(mailer) = app.mailer.on().filter(|_| is_to_be_sent) else {
         let news = News::NewLink(&invited.email, &link);
         return draw(app, visit, member, news).await;
     };
@@ -599,7 +604,8 @@ async fn draw(
             open: Some(Tab::Members),
         },
         members: app.people.members(&member.organisation).await?,
-        by_email: app.mailer.is_some(),
+        by_email: app.mailer.is_on(),
+        to_turn_on_email: to_turn_on_email(app, visit, member),
         inviting,
         new_link,
         just_sent,

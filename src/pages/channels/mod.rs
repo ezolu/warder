@@ -29,8 +29,8 @@ use crate::{
     links::Link,
     mailer::Of,
     notifications::{
-        AlertRule, BotToken, Channel, ChatId, ChatKind, Connect, HeldBack, Kind, Recipient,
-        Reconnect, TestState, To,
+        AlertRule, BotToken, Channel, ChatId, ChatKind, Connect, HeldBack, Kind, Outcome,
+        Recipient, Reconnect, TestState, To,
         email::{EmailSettings, LONGEST_SMTP},
         recipients::{
             Choosing, MOST_REQUESTS, NextRequest, Refused as NotAdmitted, Request, Unconfirmed,
@@ -628,7 +628,7 @@ async fn draw(
         channels,
         rules: app.channels.rules(project).await?,
         members: app.people.members(&member.organisation).await?,
-        can_email: app.mailer.is_some(),
+        can_email: app.mailer.is_on(),
         muted_since: app.channels.muted_since(),
         new_rule,
         news,
@@ -653,7 +653,7 @@ pub async fn add(
     let kind = typed.kind().ok_or(Failure::NotFound)?;
     let (channels, project) = (&app.channels, &open.project);
     if kind == Kind::Email {
-        let (problems, recipient_problem) = match typed.read_email(app.mailer.is_some()) {
+        let (problems, recipient_problem) = match typed.read_email(app.mailer.is_on()) {
             Ok(read) => {
                 let choosing = choosing(&app, &member, read.smtp.is_none()).await;
                 let adding = channels.add_email(&member, project, read, choosing);
@@ -856,7 +856,7 @@ async fn choosing(app: &App, member: &Member, through_installation: bool) -> Cho
     Choosing {
         by: member.user.email.clone(),
         limits,
-        can_email: app.mailer.is_some(),
+        can_email: app.mailer.is_on(),
     }
 }
 
@@ -872,7 +872,7 @@ fn saved(
     let Some(request) = asked else {
         return back(app, member, open, query);
     };
-    if let Some(mailer) = &app.mailer {
+    if let Some(mailer) = app.mailer.on() {
         let email = request.email(&app.links);
         let of = Of::Organisation(member.organisation.id);
         mailer.send(of, async { Some(email) });

@@ -243,6 +243,25 @@ impl LinuxServer {
         pid.trim().to_owned()
     }
 
+    /// Leaves the settings without an Installation key, as releases wrote them before there was one, and as an Operator
+    /// may have changed them: with rights of their own and no end to the last line. Returns the file.
+    pub fn without_key(&self) -> String {
+        self.must(
+            "cd /etc/warder && grep -v SECRET_KEY_BASE warder.env > kept \
+            && printf '# SECRET_KEY_BASE=none' >> kept \
+            && mv kept warder.env && chown root:ops warder.env && chmod 640 warder.env \
+            && systemctl restart warder.service && cat warder.env",
+        )
+    }
+
+    /// The Installation key that the running service has, or nothing.
+    pub fn key(&self) -> String {
+        let pid = self.main_pid();
+        let of_service = format!("tr '\\0' '\\n' < /proc/{pid}/environ");
+        let key = self.must(&format!("{of_service} | sed -n 's/^SECRET_KEY_BASE=//p'"));
+        key.trim().to_owned()
+    }
+
     /// Everything that the service logged.
     pub fn log(&self) -> String {
         self.root("journalctl --no-pager --output cat --unit warder.service")

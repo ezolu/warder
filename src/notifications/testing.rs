@@ -192,6 +192,7 @@ impl Channels {
             }
         };
         let now = self.clock.now();
+        let through = pausing::ThroughInstallation::begin(&self.mailer, &connection.destination());
         let attempt = connection.send(self, notification, now).await;
         let outcome = attempt.outcome;
         tracing::info!(channel, ?outcome, "tested a Channel");
@@ -199,7 +200,8 @@ impl Channels {
         let settle = move |transaction: &Transaction<'_>| {
             // Not if the Channel connects to something else by now.
             let sql = "UPDATE channels SET test_outcome = ?3 WHERE id = ?1 AND test_id = ?2";
-            if transaction.execute(sql, (channel, id, to_json(&outcome)))? == 1 {
+            let is_outdated = !outcome.is_delivered() && through.is_some_and(|it| it.is_outdated());
+            if transaction.execute(sql, (channel, id, to_json(&outcome)))? == 1 && !is_outdated {
                 pausing::settle(transaction, channel, attempt, true, now)?;
             }
             Ok::<_, storage::Error>(())

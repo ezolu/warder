@@ -1,6 +1,8 @@
 //! The settings of the Organisation, which its Owners change, and those of the installation, which its Operators change
 //! (ADR 0018). Each sees only theirs.
 
+use std::sync::Arc;
+
 use askama::Template;
 use axum::{
     Form,
@@ -23,6 +25,9 @@ use super::{
 use crate::{
     keeping::Settings as KeepingSettings,
     links::Link,
+    mailer::{
+        self, ChangeError, NotSent, Problems, Security, Server, Settings as Smtp, Step, Typed,
+    },
     people::{Member, Role},
 };
 
@@ -40,6 +45,16 @@ pub const RETENTION: &str = "/organisation/retention";
 
 /// Where the Operator sets the limits that protect the disk.
 pub const DISK: &str = "/organisation/disk";
+
+/// Where the Operator sets the mail server, and where they turn email off.
+pub const SMTP: &str = "/organisation/smtp";
+pub const SMTP_OFF: &str = "/organisation/smtp/off";
+
+/// Where an Operator has a test email sent to themselves.
+pub const SMTP_TEST: &str = "/organisation/smtp/test";
+
+/// The part about email on the page, with the form for the mail server.
+const EMAIL: &str = "/organisation/settings#email";
 
 const GIB: f64 = (1u64 << 30) as f64;
 
@@ -70,10 +85,150 @@ pub struct DiskFields {
     log_disk_cap: String,
 }
 
-/// What was typed into a form of the Operator and not saved, with what is wrong with each field.
-enum Refused<'a> {
+/// What the page shows once an Operator sent one of its forms.
+enum News<'a> {
+    /// What was typed into one and not saved, with what is wrong with each field.
     Retention(&'a RetentionFields, [Option<&'static str>; 2]),
     Disk(&'a DiskFields, [Option<&'static str>; 2]),
+    Smtp(&'a Typed, Problems),
+    /// What became of a test email.
+    Tested(Result<(), NotSent>),
+}
+
+/// The mail server, for an Operator (ADR 0033).
+struct Email<'a> {
+    settings: Arc<Smtp>,
+    is_on: bool,
+    /// The form, unless there is no Installation key to encrypt a password with, or the environment sets it all.
+    form: Option<SmtpForm<'a>>,
+}
+
+struct SmtpForm<'a> {
+    server: [Field<'a>; 2],
+    /// Its security is a choice, so it is no [`Field`].
+    security: Security,
+    security_problem: Option<&'static str>,
+    rest: [Field<'a>; 3],
+}
+
+/// What the template uses.
+impl Email<'_> {
+    /// The mail server that the environment sets.
+    fn fixed(&self) -> Option<&Server> {
+        match &*self.settings {
+            Smtp::Environment(server) => Some(server),
+            _ => None,
+        }
+    }
+
+    /// Whether there is something in Settings to delete.
+    fn is_saved(&self) -> bool {
+        matches!(&*self.settings, Smtp::Saved { .. })
+    }
+}
+
+/// Where `member` turns email on, if they are an Operator, for a page that says that it is off (ADR 0033).
+pub fn to_turn_on_email(app: &App, visit: &Visit, member: &Member) -> Option<Link> {
+    let is_operator = visit.is_operator || app.people.is_operator(member);
+    is_operator.then(|| visit.links.of_installation(EMAIL))
+}
+
+/// At which step a test email failed, with the codes of the mail server's answer. Never anything else of it, as it can
+/// repeat the password (ADR 0033).
+fn why_not_sent(why: &NotSent) -> String {
+    match why {
+        NotSent::TimeIsUp(Step::Connection) => {
+            "The connection to the mail server took longer than 10 seconds.".to_owned()
+        }
+        NotSent::TimeIsUp(step) => {
+            let named = step.named();
+            format!("The mail server took longer than 10 seconds, at {named}.")
+        }
+        NotSent::Failed(failure) => failure.explained(),
+    }
+}
+
+/// What to look at once a test email failed.
+fn what_to_check(why: &NotSent) -> &'static str {
+    let (NotSent::TimeIsUp(step) | NotSent::Failed(mailer::Failure { step, .. })) = why;
+    match step {
+        Step::Connection => {
+            "Check the host, the port and the security, and that this server may connect to it."
+        }
+        Step::Encryption => {
+            "Check the security, and that the mail server’s certificate is valid for the host."
+        }
+        Step::SignIn => "Check the user name and the password.",
+        Step::Sender => "Check the sender, and that the mail server lets Warder send from it.",
+        Step::Recipient => "Check that the mail server may send to your address.",
+        Step::Message => "The mail server’s own log may say why.",
+    }
+}
+
+/// What people call `security`.
+fn security_name(security: &Security) -> &'static str {
+    match security {
+        Security::StartTls => "STARTTLS",
+        Security::Tls => "TLS",
+        Security::None => "None",
+    }
+}
+
+/// The mail server that is set in Settings now, as it would be typed into the form, without its password.
+fn as_typed(settings: &Smtp) -> Typed {
+    match settings {
+        Smtp::Saved { server, .. } => Typed {
+            host: server.host.clone(),
+            port: server.port.to_string(),
+            security: server.security.name().to_owned(),
+            username: server.username.clone().unwrap_or_default(),
+            password: String::new(),
+            from: server.from.to_string(),
+        },
+        Smtp::Off | Smtp::Environment(_) => Typed {
+            port: "587".to_owned(),
+            ..Typed::default()
+        },
+    }
+}
+
+/// The form with what `shown` has, but never its password.
+fn smtp_form<'a>(shown: &'a Typed, problems: Problems, has_password: bool) -> SmtpForm<'a> {
+    let password_help = match has_password {
+        true => "The saved one is kept if this is left empty. It is not shown again.",
+        false => "It is stored encrypted, and not shown again.",
+    };
+    let [host, port, username, password, from] = focus_on_problem([
+        Field::new("Host", "host", "text", "off")
+            .value(&shown.host)
+            .help("Such as smtp.example.com. One on your own network works too.")
+            .problem(problems.host),
+        Field::new("Port", "port", "text", "off")
+            .value(&shown.port)
+            .number()
+            .help("Mostly 587 with STARTTLS, and 465 with TLS.")
+            .problem(problems.port),
+        Field::new("User name", "username", "text", "off")
+            .value(&shown.username)
+            .optional("None")
+            .help("If the mail server asks for one.")
+            .problem(problems.username),
+        // Not "off", or a browser may fill in the Operator's own for Warder.
+        Field::new("Password", "password", "password", "new-password")
+            .optional("")
+            .help(password_help)
+            .problem(problems.password),
+        Field::new("Sender", "from", "text", "off")
+            .value(&shown.from)
+            .help("The address that email comes from, such as warder@example.com.")
+            .problem(problems.from),
+    ]);
+    SmtpForm {
+        server: [host, port],
+        security: Security::from_name(&shown.security).unwrap_or(Security::StartTls),
+        security_problem: problems.security,
+        rest: [username, password, from],
+    }
 }
 
 #[derive(Template)]
@@ -91,6 +246,13 @@ struct Settings<'a> {
     muted_since: Option<jiff::Timestamp>,
     /// For an Operator, the fields of the Retention periods and of the limits that protect the disk.
     keeping: Option<([Field<'a>; 2], [Field<'a>; 2])>,
+    /// For an Operator.
+    email: Option<Email<'a>>,
+    is_email_on: bool,
+    /// For an Operator, where to turn email on.
+    to_turn_on_email: Option<Link>,
+    /// What became of the test email that was just sent.
+    tested: Option<Result<(), NotSent>>,
 }
 
 /// What the template uses.
@@ -132,7 +294,7 @@ async fn draw(
     app: &App,
     visit: &Visit,
     member: &Member,
-    refused: Option<Refused<'_>>,
+    news: Option<News<'_>>,
 ) -> Result<Response, Failure> {
     let kept = app.keeping.settings();
     let shown = [
@@ -141,18 +303,24 @@ async fn draw(
         in_gib(kept.free_space_floor),
         kept.log_disk_cap.map(in_gib).unwrap_or_default(),
     ];
-    let (retention, retention_problems) = match &refused {
-        Some(Refused::Retention(typed, problems)) => {
+    let (retention, retention_problems) = match &news {
+        Some(News::Retention(typed, problems)) => {
             ([&typed.event_days[..], &typed.log_days[..]], *problems)
         }
         _ => ([&shown[0][..], &shown[1][..]], [None; 2]),
     };
-    let (disk, disk_problems) = match &refused {
-        Some(Refused::Disk(typed, problems)) => (
+    let (disk, disk_problems) = match &news {
+        Some(News::Disk(typed, problems)) => (
             [&typed.free_space_floor[..], &typed.log_disk_cap[..]],
             *problems,
         ),
         _ => ([&shown[2][..], &shown[3][..]], [None; 2]),
+    };
+    let (smtp, is_email_on) = (app.mailer.settings(), app.mailer.is_on());
+    let kept_smtp = as_typed(&smtp);
+    let (shown_smtp, smtp_problems) = match &news {
+        Some(News::Smtp(typed, problems)) => (*typed, *problems),
+        _ => (&kept_smtp, Problems::default()),
     };
     // Where there are many Organisations, the Owners' part is in each, and the Operator's in the Operator area.
     let is_operator = visit.area != Area::Organisation && app.people.is_operator(member);
@@ -183,6 +351,15 @@ async fn draw(
         ]);
         (retention, disk)
     });
+    let email = is_operator.then(|| {
+        let is_open = app.mailer.has_key() && !matches!(*smtp, Smtp::Environment(_));
+        let has_password = is_email_on && !kept_smtp.username.is_empty();
+        Email {
+            form: is_open.then(|| smtp_form(shown_smtp, smtp_problems, has_password)),
+            is_on: is_email_on,
+            settings: smtp.clone(),
+        }
+    });
     let middle = Settings {
         visit,
         member,
@@ -200,12 +377,19 @@ async fn draw(
         },
         muted_since: app.channels.muted_since(),
         keeping,
+        email,
+        is_email_on,
+        to_turn_on_email: to_turn_on_email(app, visit, member),
+        tested: match &news {
+            Some(News::Tested(tested)) => Some(*tested),
+            _ => None,
+        },
     };
     let section = Some(Section::Organisation);
     let page = frames::signed_in(visit, member, section, "Settings", &middle)?;
-    Ok(match refused {
+    Ok(match news {
+        None | Some(News::Tested(_)) => page,
         Some(_) => (StatusCode::UNPROCESSABLE_ENTITY, page).into_response(),
-        None => page,
     })
 }
 
@@ -245,8 +429,8 @@ pub async fn keep(
             event_days.is_none().then_some(WRONG),
             log_days.is_none().then_some(WRONG),
         ];
-        let refused = Some(Refused::Retention(&fields, problems));
-        return draw(&app, &visit, &member, refused).await;
+        let news = Some(News::Retention(&fields, problems));
+        return draw(&app, &visit, &member, news).await;
     };
     let settings = KeepingSettings {
         event_days,
@@ -278,8 +462,8 @@ pub async fn protect_disk(
                 "Enter a number of GiB of at least 0.001, such as 5, or nothing for no cap.",
             ),
         ];
-        let refused = Some(Refused::Disk(&fields, problems));
-        return draw(&app, &visit, &member, refused).await;
+        let news = Some(News::Disk(&fields, problems));
+        return draw(&app, &visit, &member, news).await;
     };
     let settings = KeepingSettings {
         free_space_floor,
@@ -288,6 +472,63 @@ pub async fn protect_disk(
     };
     app.keeping.change(settings).await?;
     Ok(redirect(&app.links.of_installation(PAGE)))
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033).
+pub async fn set_smtp(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    Form(typed): Form<Typed>,
+) -> Result<Response, Failure> {
+    let by = &member.user.email;
+    let changed = app.mailer.change(by, &typed, &app.channels).await;
+    if let Err(ChangeError::Wrong(problems)) = changed {
+        let news = Some(News::Smtp(&typed, problems));
+        return draw(&app, &visit, &member, news).await;
+    }
+    after_change(&app, changed)
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033).
+pub async fn turn_off_email(State(app): State<App>, member: Member) -> Result<Response, Failure> {
+    let by = &member.user.email;
+    after_change(&app, app.mailer.turn_off(by, &app.channels).await)
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033). The email goes to the address of whoever is signed in, and
+/// nothing in the request can say another. The answer is the page with what became of it, at the latest after the time
+/// that an email may take.
+pub async fn test_email(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+) -> Result<Response, Failure> {
+    let warder = app.links.with_origin(&app.links.of_installation("/"));
+    let text = format!(
+        "This is the test email that you asked for on the Settings page of Warder at {warder}\n\n\
+        Warder can send email.\n"
+    );
+    let email = mailer::Email {
+        to: member.user.email.clone(),
+        subject: "Test email from Warder".to_owned(),
+        text,
+    };
+    match app.mailer.send_test(&email).await {
+        Some(tested) => draw(&app, &visit, &member, Some(News::Tested(tested))).await,
+        // The page says that email is off.
+        None => Ok(redirect(&app.links.of_installation(PAGE))),
+    }
+}
+
+fn after_change(app: &App, changed: Result<(), ChangeError>) -> Result<Response, Failure> {
+    match changed {
+        Err(ChangeError::Storage(error)) => Err(error.into()),
+        // If it cannot be changed here, the page says why.
+        Ok(()) | Err(ChangeError::Closed | ChangeError::Wrong(_)) => {
+            Ok(redirect(&app.links.of_installation(PAGE)))
+        }
+    }
 }
 
 /// The lowest free-space floor, and the lowest Log disk cap, in GiB.

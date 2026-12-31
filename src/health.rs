@@ -17,6 +17,7 @@ use crate::{
     backups::{self, Backups},
     keeping::{Keeping, Reached},
     losses::{Loss, Losses, Reason},
+    mailer::{Mailer, Trouble},
     notifications::{Channels, ServerHeldBack},
     storage::{self, Storage},
 };
@@ -48,6 +49,7 @@ pub struct Health {
     keeping: Keeping,
     losses: Losses,
     channels: Channels,
+    mailer: Mailer,
     backups: Backups,
     taken: Taken,
 }
@@ -152,6 +154,9 @@ pub struct Report {
     pub memory: Option<u64>,
     pub muted_since: Option<Timestamp>,
     pub notifications: ServerHeldBack,
+    pub is_email_on: bool,
+    /// Why email is off although a mail server is set in Settings, if it is.
+    pub email_off: Option<Trouble>,
     pub backups: backups::Report,
     /// What of it needs attention, the most urgent first.
     pub attention: Vec<Attention>,
@@ -167,6 +172,8 @@ pub enum Attention {
     SetAside,
     DamagedBacklog,
     BackupFailed,
+    /// A mail server is set in Settings, but its settings cannot be used, so email is off.
+    EmailOff,
     MailServer,
     Provider,
     Muted,
@@ -183,6 +190,7 @@ impl Attention {
             Self::SetAside => "Data was set aside.",
             Self::DamagedBacklog => "The Backlog was damaged.",
             Self::BackupFailed => "The last backup failed.",
+            Self::EmailOff => "Email is off, as the mail server in Settings cannot be used.",
             Self::MailServer => "The mail server fails.",
             Self::Provider => "A provider limits this server.",
             Self::Muted => "All Notifications are muted.",
@@ -201,6 +209,8 @@ struct Signs<'a> {
     notifications: &'a ServerHeldBack,
     muted_since: Option<Timestamp>,
     backup_failed: bool,
+    is_email_on: bool,
+    email_off: Option<Trouble>,
 }
 
 impl Signs<'_> {
@@ -215,7 +225,12 @@ impl Signs<'_> {
             (self.has_set_aside, Attention::SetAside),
             (self.damaged_backlog, Attention::DamagedBacklog),
             (self.backup_failed, Attention::BackupFailed),
-            (notifications.mail_server.is_some(), Attention::MailServer),
+            (self.email_off.is_some(), Attention::EmailOff),
+            // While email is off, what waits for it waits for no server that fails.
+            (
+                notifications.mail_server.is_some() && self.is_email_on,
+                Attention::MailServer,
+            ),
             (!notifications.providers.is_empty(), Attention::Provider),
             (self.muted_since.is_some(), Attention::Muted),
         ]
@@ -231,7 +246,7 @@ impl Health {
         clock: Clock,
         keeping: Keeping,
         losses: Losses,
-        channels: Channels,
+        (channels, mailer): (Channels, Mailer),
         backups: Backups,
         taken: Taken,
     ) -> Self {
@@ -241,6 +256,7 @@ impl Health {
             keeping,
             losses,
             channels,
+            mailer,
             backups,
             taken,
         }
@@ -298,6 +314,8 @@ impl Health {
             set_aside,
             names,
             notifications,
+            is_email_on: self.mailer.is_on(),
+            email_off: self.mailer.settings().trouble(),
             backups: self.backups.report(),
             attention: Vec::new(),
         };
@@ -313,6 +331,8 @@ impl Health {
             notifications: &report.notifications,
             muted_since: report.muted_since,
             backup_failed: report.backups.status.failed.is_some(),
+            is_email_on: report.is_email_on,
+            email_off: report.email_off,
         };
         report.attention = signs.attention(now);
         Ok(report)
@@ -350,6 +370,8 @@ impl Health {
             notifications: &notifications,
             muted_since: self.channels.muted_since(),
             backup_failed: self.backups.report().status.failed.is_some(),
+            is_email_on: self.mailer.is_on(),
+            email_off: self.mailer.settings().trouble(),
         };
         Ok(signs.attention(self.clock.now()))
     }

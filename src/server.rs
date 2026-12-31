@@ -24,7 +24,7 @@ use tokio::{
 };
 
 use crate::{
-    BaseUrl, Clock,
+    BaseUrl, Clock, InstallationKey,
     backups::{self, Backups, Daily},
     client::{self, Proxies, TrustedProxies},
     commands::{self, Socket},
@@ -37,7 +37,7 @@ use crate::{
     links::Links,
     logs::{Live, Logs},
     losses::{Losses, Saving},
-    mailer::{InvalidSmtp, Mailer, Sending, Smtp},
+    mailer::{Configured, InvalidSmtp, Mailer, Sending, Smtp},
     notifications::{Channels, Notifying},
     outbound::Outbound,
     pages::{self, App},
@@ -64,11 +64,13 @@ pub struct Config {
     pub tls: Option<Tls>,
     /// The address people open Warder at. If there is none, it is the one Warder listens on.
     pub base_url: Option<BaseUrl>,
-    /// The mail server to send email through. Without one, Warder sends none.
+    /// The mail server to send email through, whatever an Operator set in Settings. Without one, it is theirs, if any.
     pub smtp: Option<Smtp>,
     /// The code that first-run setup asks for. Without one, the server makes one up at each start, which
     /// `warder setup-code` shows (ADR 0032).
     pub setup_code: Option<SetupCode>,
+    /// What encrypts the secrets that an Operator enters on the pages. Without one, Warder does all but that (ADR 0034).
+    pub installation_key: Option<InstallationKey>,
     /// Where Channels may lead.
     pub outbound: Outbound,
     /// The proxies in front whose `X-Forwarded-For` names the client, where requests are plain HTTP.
@@ -139,7 +141,7 @@ pub struct Server {
     purging: Purging,
     expiring: Expiring,
     saving_losses: Saving,
-    sending: Option<Sending>,
+    sending: Sending,
     channels: Channels,
     notifying: Notifying,
     backups: Backups,
@@ -256,15 +258,16 @@ impl Server {
             },
         );
         let closed = projects.closed_organisations().clone();
-        let (mailer, sending) = match config.smtp {
-            Some(smtp) => {
-                let (clock, storage) = (clock.clone(), storage.clone());
-                let started = Mailer::start(smtp, links.base(), (clock, storage), closed.clone());
-                let started = started.await?;
-                (Some(started.0), Some(started.1))
-            }
-            None => (None, None),
-        };
+        let (mailer, sending) = Mailer::start(
+            Configured {
+                fixed: config.smtp,
+                key: config.installation_key,
+            },
+            links.base(),
+            (clock.clone(), storage.clone()),
+            closed,
+        )
+        .await?;
         let saving_losses = Saving::start(losses.clone());
         let live = Live::new(organisations.sharing());
         let issues = Issues::new(storage.clone(), clock.clone());
@@ -297,7 +300,7 @@ impl Server {
             clock.clone(),
             keeping.clone(),
             losses.clone(),
-            channels.clone(),
+            (channels.clone(), mailer.clone()),
             backups.clone(),
             taken,
         );
@@ -465,9 +468,7 @@ impl Server {
                 self.jobs.finish()
             );
             // Last, because a request can still have asked for an email.
-            if let Some(sending) = &mut self.sending {
-                sending.finish().await;
-            }
+            self.sending.finish().await;
         };
         tokio::select! {
             () = finish => {}
@@ -479,9 +480,7 @@ impl Server {
                 }
                 self.commands.abort();
                 self.jobs.abort();
-                if let Some(sending) = &self.sending {
-                    sending.abort();
-                }
+                self.sending.abort();
             }
         }
         self.channels.stop();

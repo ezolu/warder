@@ -715,8 +715,8 @@ pub async fn delete(
     let (mailer, links) = (app.mailer.clone(), app.links.clone());
     let organisation = member.organisation.clone();
     let tell = move |deletion: &Deletion| {
-        if let Some(mailer) = mailer {
-            tell_owners(&mailer, &links, &organisation, deletion);
+        if let Some(mailer) = mailer.on() {
+            tell_owners(mailer, &links, &organisation, deletion);
         }
     };
     let services = (&app.cron_monitors, &app.channels);
@@ -925,7 +925,7 @@ async fn draw_settings(
         delete_fields: delete,
         is_deleting,
         purged_at: app.clock.now() + PENDING_FOR,
-        can_email: app.mailer.is_some(),
+        can_email: app.mailer.is_on(),
         dsn: dsn.as_deref(),
         snippets: dsn.as_deref().map(snippets::all).unwrap_or_default(),
         keys,

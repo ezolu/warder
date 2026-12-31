@@ -5,7 +5,8 @@
 #   curl -fsSL https://github.com/ezolu/warder/releases/latest/download/install.sh | BASE_URL=https://errors.example.com sh
 #
 # The first time, it takes Warder's settings from the environment, such as BASE_URL above, and writes them to
-# /etc/warder/warder.env, where they stay. It also takes these:
+# /etc/warder/warder.env, where they stay. If the service has no Installation key, SECRET_KEY_BASE, it adds one there,
+# also later and in an update, and never replaces one. It also takes these:
 #   WARDER_VERSION   The release to install, such as v1.2.0 [default: latest]
 #   WARDER_RELEASES  Where the releases are, in GitHub's layout: an https or a file address. Updates look there too
 #                    [default: https://github.com/ezolu/warder/releases]
@@ -26,7 +27,7 @@ set -eu
 # Every setting that `warder --help` lists, but the data directory, which is the service's.
 SETTINGS="LISTEN_ADDR TRUSTED_PROXIES BASE_URL TLS_LISTEN_ADDR REDIRECT_LISTEN_ADDR ACME_DIRECTORY CHANNEL_HOSTS ONLY_CHANNEL_HOSTS
 DAILY_BACKUPS BACKUP_SPEED SMTP_ADDRESS SMTP_PORT SMTP_SECURITY SMTP_USERNAME SMTP_PASSWORD MAILER_FROM_ADDRESS
-SETUP_CODE"
+SETUP_CODE SECRET_KEY_BASE"
 
 LIB=/usr/local/lib/warder
 COMMAND=/usr/local/bin/warder
@@ -243,6 +244,14 @@ else
     fail "WARDER_VERSION is latest or a version such as v1.2.0"
 fi
 case "$watch" in '' | *[!0-9]*) fail "WARDER_WATCH is a number of seconds" ;; esac
+# Warder would not start with a key that it refuses, so nothing is changed then.
+if [ -n "${SECRET_KEY_BASE:-}" ]; then
+    case "$SECRET_KEY_BASE" in *'
+'*) fail "SECRET_KEY_BASE has more than one line" ;; esac
+    if [ "$(printf '%s' "$SECRET_KEY_BASE" | LC_ALL=C tr -cd '!-~' | wc -c)" -lt 32 ]; then
+        fail "SECRET_KEY_BASE needs at least 32 letters, digits or signs, so that nobody can guess it"
+    fi
+fi
 # An update hands the files that it checked to the installer of the new release.
 if [ -n "${WARDER_FILES:-}" ]; then from=file://$WARDER_FILES; fi
 
@@ -357,7 +366,14 @@ if [ "$mode" = update ]; then
     exit 0
 fi
 
-# Settings are taken only the first time, and never changed afterwards: they are the Operator's.
+# Prints the setting $1 with the value $2 as the service reads it: in double quotes, in which systemd reads these four
+# escaped.
+setting() {
+    printf '%s="%s"\n' "$1" "$(printf '%s' "$2" | sed 's/[\\"$`]/\\&/g')"
+}
+
+# Settings are taken only the first time, and never changed afterwards: they are the Operator's. Only the Installation key
+# is also added later, below, if there is none.
 first=no given=no value=
 if ! as_root test -e "$SETTINGS_FILE"; then
     first=yes
@@ -368,17 +384,16 @@ if ! as_root test -e "$SETTINGS_FILE"; then
         echo "#   sudo systemctl restart warder"
         for name in $SETTINGS; do
             eval "given=\${$name+yes} value=\${$name-}"
-            [ "$given" = yes ] || continue
+            if [ "$given" != yes ] || [ "$name" = SECRET_KEY_BASE ]; then continue; fi
             case "$value" in *'
 '*) fail "$name has more than one line" ;; esac
-            # In double quotes, which systemd reads with these four escaped.
-            printf '%s="%s"\n' "$name" "$(printf '%s' "$value" | sed 's/[\\"$`]/\\&/g')"
+            setting "$name" "$value"
         done
     } >"$work/warder.env"
 else
     for name in $SETTINGS; do
         eval "given=\${$name+yes}"
-        if [ "$given" = yes ]; then
+        if [ "$given" = yes ] && [ "$name" != SECRET_KEY_BASE ]; then
             say "kept the settings in $SETTINGS_FILE, so $name and the others given are not used: change them there"
             break
         fi
@@ -520,6 +535,81 @@ put() {
     as_root mv -f "$to.new" "$to"
 }
 
+# Whether the settings that it reads, one on a line as NAME=value, have an Installation key. As systemd has it, the last
+# one counts, and an empty one is none.
+has_key() {
+    awk '/^[ \t]*SECRET_KEY_BASE[ \t]*=/ { value = $0; sub(/^[^=]*=/, "", value); gsub(/[ \t"\047]/, "", value); key = value }
+        END { exit key == "" }'
+}
+
+# Whether the service has an Installation key already, wherever the Operator set it: in one of the files that it reads,
+# in a drop-in, or in what systemd or a program before Warder gives it.
+key_is_set() {
+    as_root cat "$SETTINGS_FILE" | has_key && return 0
+    # A drop-in that was written and not loaded yet counts too.
+    as_root systemctl daemon-reload
+    as_root systemctl show --property EnvironmentFiles --value warder.service |
+        sed 's/ (ignore_errors=[a-z]*)$//' | while IFS= read -r files; do
+        # Each may be a pattern, which root expands, and may lack the end of its last line.
+        # shellcheck disable=SC2016
+        as_root sh -c 'IFS=; for file in $1; do cat "$file"; echo; done' sh "$files" </dev/null 2>/dev/null
+    done | has_key && return 0
+    # As systemctl shows it: NAME=value, with quotes around it if it has spaces.
+    as_root systemctl show --property Environment --value warder.service |
+        grep -Eq "(^|[ \"'])SECRET_KEY_BASE=[\"']?[^ \"']" && return 0
+    as_root systemctl show-environment | has_key && return 0
+    pid=$(as_root systemctl show --property MainPID --value warder.service)
+    [ "${pid:-0}" != 0 ] && as_root cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | has_key
+}
+
+# Whether the settings that it reads end inside quotes that nothing closes. systemd takes those up to the end of the file,
+# so whatever is added there would become part of the last value.
+ends_in_quotes() {
+    LC_ALL=C awk '
+        BEGIN { at = "start" }
+        {
+            line = $0 "\n"
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (escaped) escaped = 0
+                else if (c == "\\" && (at == "value" || at == "text" || at == "\"")) {
+                    escaped = 1
+                    if (at == "value") at = "text"
+                }
+                else if (at == "\"" || at == "\047") { if (c == at) at = "value" }
+                else if (c == "\n") at = "start"
+                else if (at == "name") { if (c == "=") at = "value" }
+                else if (c ~ /[ \t\r]/) continue
+                else if (at == "start") at = c ~ /[#;]/ ? "comment" : "name"
+                else if (at == "value") at = c == "\"" || c == "\047" ? c : "text"
+            }
+        }
+        END { exit at != "\"" && at != "\047" }'
+}
+
+# Adds the Installation key that was given, or a new one, to the end of the settings, and changes nothing else of them:
+# not their owner nor who may read them, nor a link to them. There is no moment in which they are half written.
+add_key() {
+    key=${SECRET_KEY_BASE:-}
+    if [ -z "$key" ]; then
+        key=$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')
+        [ "${#key}" -eq 64 ] || return 1
+    fi
+    file=$(as_root readlink -f "$SETTINGS_FILE") || return 1
+    # The key is only ever in a pipe, as others on the server can see arguments. The empty line ends a last line that has
+    # no end.
+    if as_root cp -a "$file" "$file.new" &&
+        {
+            printf '\n\n%s\n' "# The Installation key, which encrypts secrets that are entered on Warder's pages. Keep a copy, apart from the backups."
+            setting SECRET_KEY_BASE "$key"
+        } | as_root tee -a "$file.new" >/dev/null &&
+        as_root sync && as_root mv -f "$file.new" "$file" && as_root sync; then
+        return 0
+    fi
+    as_root rm -f "$file.new" || true
+    return 1
+}
+
 restart=no reload=no timer_is_new=no
 put "$work/users" "$USERS" 644 || true
 as_root systemd-sysusers "$USERS"
@@ -539,6 +629,19 @@ if put "$work/update-unit" "$UPDATE_UNIT" 644; then reload=yes; fi
 if put "$work/timer" "$TIMER" 644; then reload=yes; fi
 if put "$work/recovery-unit" "$RECOVERY_UNIT" 644; then reload=yes; fi
 if [ "$reload" = yes ]; then as_root systemctl daemon-reload; fi
+if key_is_set; then
+    if [ -n "${SECRET_KEY_BASE:-}" ]; then
+        say "kept the Installation key that the service has, so the SECRET_KEY_BASE given is not used"
+    fi
+elif as_root cat "$SETTINGS_FILE" | ends_in_quotes; then
+    say "added no Installation key to $SETTINGS_FILE, as its last value has a quote that is never closed. Close it, and run the installer again or wait for the next update"
+elif add_key; then
+    restart=yes
+    say "added an Installation key, SECRET_KEY_BASE, to $SETTINGS_FILE. Keep a copy of it, apart from the backups"
+else
+    # Warder does all but keep secrets without one, so this fails no update.
+    say "could not add an Installation key to $SETTINGS_FILE. Set SECRET_KEY_BASE there yourself"
+fi
 as_root systemctl enable --quiet warder.service
 if [ "$timer_is_new" = yes ]; then as_root systemctl enable --now --quiet warder-update.timer; fi
 if [ "$restart" = no ] && as_root systemctl is-active --quiet warder.service; then

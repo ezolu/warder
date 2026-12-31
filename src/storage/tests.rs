@@ -643,6 +643,8 @@ const OF_THE_INSTALLATION: &[&str] = &[
     "password_links",
     "recovery_codes",
     "sessions",
+    // The mail server that an Operator set.
+    "smtp",
     "two_factor",
     "users",
 ];

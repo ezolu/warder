@@ -92,6 +92,22 @@ async fn a_setup_code_that_could_be_guessed_is_refused() {
 }
 
 #[tokio::test]
+async fn an_installation_key_that_is_too_short_is_refused_without_repeating_it() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let short = "k".repeat(31);
+    let refused = WARDER.start_refused(data_dir.path(), &[("SECRET_KEY_BASE", &short)]);
+    assert_eq!(refused.status.code(), Some(1));
+    let error = refused.log.last().unwrap()["fields"]["error"].as_str();
+    assert!(error.unwrap().contains("SECRET_KEY_BASE"), "{error:?}");
+    for line in refused.log {
+        assert!(!line.to_string().contains(&short), "{line}");
+    }
+
+    // An empty one is none, without which it starts.
+    WARDER.start_with(data_dir.path(), &[("SECRET_KEY_BASE", "")]);
+}
+
+#[tokio::test]
 async fn the_server_starts_again_on_the_same_directory_and_migrates_it_once() {
     let data_dir = tempfile::tempdir().unwrap();
 

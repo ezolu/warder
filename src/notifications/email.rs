@@ -32,7 +32,7 @@ use super::{
     to_json,
 };
 use crate::{
-    mailer::{self, Email, Failure, Step},
+    mailer::{self, Email, Failure, Reached, Step},
     outbound::{Connected, Problem, TIME_TO_SEND},
     people::{Member, Organisation, hex, normal_email},
     projects::Project,
@@ -184,11 +184,8 @@ impl Mail {
         let clock = &channels.clock;
         let sending = async {
             match &self.smtp {
-                None => match &channels.mailer {
-                    Some(mailer) => mailer
-                        .send_notification(&email, now)
-                        .await
-                        .map_or_else(failed, |()| Outcome::Mailed),
+                None => match channels.mailer.send_notification(&email, now).await {
+                    Some(sent) => sent.map_or_else(failed, |()| Outcome::Mailed),
                     None => Outcome::NoMailServer,
                 },
                 Some(smtp) => smtp.send(channels, &email, now).await,
@@ -231,7 +228,9 @@ impl OwnSmtp {
             Ok(message) => message,
             Err(_) => return failed(Failure::unusable(Step::Recipient)),
         };
-        if let Err(failure) = mailer::hand_over(&mut connection, &message).await {
+        if let Err(failure) =
+            mailer::hand_over(&mut connection, &message, &Reached::default()).await
+        {
             return failed(failure);
         }
         // Only to be polite; the time limit covers it.
@@ -258,6 +257,7 @@ fn failed(failure: Failure) -> Outcome {
         step,
         code,
         refused,
+        ..
     } = failure;
     match refused {
         true => Outcome::MailRefused { step, code },

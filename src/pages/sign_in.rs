@@ -180,7 +180,7 @@ async fn draw(app: &App, visit: &Visit, typed: &Fields, why: Why) -> Result<Resp
         after_reset: why == Why::PasswordReset,
         after_leaving: why == Why::Left,
         is_again: why == Why::Again,
-        can_reset: app.mailer.is_some(),
+        can_reset: app.mailer.is_on(),
         fields: of_sign_in([
             Field::new("Email", "email", "email", "username").value(&typed.email),
             Field::new("Password", "password", "password", "current-password").problem(problem),

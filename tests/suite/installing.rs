@@ -244,6 +244,62 @@ fn one_command_installs_a_locked_down_service_that_serves_tls_and_running_it_aga
 
 #[test]
 #[ignore = "needs Docker"]
+fn the_installer_makes_an_installation_key_only_where_the_operator_has_set_none() {
+    let server = LinuxServer::start();
+    server.install_with_tls();
+    let made = server.key();
+    assert!(made.len() >= 32, "{made}");
+
+    // One that a drop-in sets, in either way, and that the service has not read yet.
+    let before = server.without_key();
+    let theirs = "o".repeat(40);
+    server.must("mkdir -p /etc/systemd/system/warder.service.d");
+    for drop_in in [
+        format!("Environment=SECRET_KEY_BASE={theirs}"),
+        "EnvironmentFile=/etc/warder-key".to_owned(),
+    ] {
+        server.must(&format!(
+            "printf 'SECRET_KEY_BASE={theirs}' > /etc/warder-key; \
+            printf '[Service]\\n%s\\n' \"{drop_in}\" > /etc/systemd/system/warder.service.d/key.conf"
+        ));
+        let again = server.install("");
+        assert!(again.succeeded, "{}", again.stderr);
+        assert_eq!(server.must("cat /etc/warder/warder.env"), before);
+        server.must("systemctl daemon-reload && systemctl restart warder.service");
+        assert_eq!(server.key(), theirs);
+        server.must(
+            "rm /etc/systemd/system/warder.service.d/key.conf /etc/warder-key \
+            && systemctl daemon-reload && systemctl reset-failed warder.service \
+            && systemctl restart warder.service",
+        );
+        assert_eq!(server.key(), "");
+    }
+
+    // systemd takes a quote that is never closed up to the end of the file, so a key there would change that value.
+    server
+        .must("cd /etc/warder && cp -a warder.env kept && printf '\\nTHEIRS=\"open' >> warder.env");
+    let open = server.must("cat /etc/warder/warder.env");
+    let left = server.install("");
+    assert!(left.succeeded, "{}", left.stderr);
+    assert_eq!(server.must("cat /etc/warder/warder.env"), open);
+    assert!(left.stdout.contains("a quote that is never closed"));
+    server.must("cd /etc/warder && mv kept warder.env");
+
+    // Without any, it takes the one given, unless Warder would refuse that.
+    let refused = server.install("SECRET_KEY_BASE=short");
+    assert!(!refused.succeeded);
+    assert_eq!(server.must("cat /etc/warder/warder.env"), before);
+    let given = "g".repeat(32) + "$1";
+    let taken = server.install(&format!("SECRET_KEY_BASE='{given}'"));
+    assert!(taken.succeeded, "{}", taken.stderr);
+    assert_eq!(server.key(), given);
+    let kept = server.install(&format!("SECRET_KEY_BASE={theirs}"));
+    assert!(kept.succeeded, "{}", kept.stderr);
+    assert_eq!(server.key(), given);
+}
+
+#[test]
+#[ignore = "needs Docker"]
 fn a_release_is_installed_only_if_it_has_its_checksum_and_then_replaces_the_one_that_runs() {
     let server = LinuxServer::start();
     server.install_with_tls();

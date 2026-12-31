@@ -169,6 +169,7 @@ impl Channels {
         if self.muted_since().is_some() {
             return Ok(());
         }
+        let through = pausing::ThroughInstallation::begin(&self.mailer, &connection.destination());
         let attempt = connection.send(self, &message, self.clock.now()).await;
         let (id, outcome) = (&message.id, attempt.outcome);
         tracing::info!(
@@ -183,6 +184,9 @@ impl Channels {
             if attempt.outcome.is_delivered() {
                 let sql = "DELETE FROM notifications WHERE id = ?1";
                 transaction.execute(sql, [notification])?;
+            } else if through.is_some_and(|it| it.is_outdated()) {
+                // It is sent again at once, through the mail server there is now.
+                return Ok(None);
             }
             Ok::<_, storage::Error>(pausing::settle(transaction, channel, attempt, false, now)?)
         };
@@ -196,7 +200,9 @@ impl Channels {
 
     /// Emails the Owners and Admins that a Channel stopped, if there is a mail server.
     fn tell(&self, stopped: &Stopped) {
-        let Some(mailer) = &self.mailer else { return };
+        let Some(mailer) = self.mailer.on() else {
+            return;
+        };
         let of = Of::Organisation(stopped.organisation_id());
         for email in stopped.emails(&self.links) {
             mailer.send(of, async { Some(email) });
@@ -492,6 +498,11 @@ impl Notifying {
     /// would have been then.
     pub async fn start(channels: Channels) -> Result<Self, storage::Error> {
         channels.load_mute().await?;
+        if channels.mailer.is_on() {
+            let found =
+                |main: &Transaction<'_>| Ok::<_, storage::Error>(pausing::mail_server_found(main)?);
+            channels.storage.write(found).await?;
+        }
         while channels.gather().await? {}
         let (stop, stopping) = oneshot::channel();
         let task = tokio::spawn(run(channels, stopping));

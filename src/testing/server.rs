@@ -34,6 +34,7 @@ pub struct TestServer {
     tls: Option<Tls>,
     outbound: Outbound,
     daily_backups: bool,
+    installation_key: Option<String>,
     extension: Arc<dyn Extension>,
 }
 
@@ -59,6 +60,18 @@ impl TestServer {
     /// The same, for people who open it at `base_url`, through a proxy that the test stands for.
     pub async fn start_at(base_url: &'static str) -> Self {
         Self::start_new(Some(base_url), Vec::new()).await
+    }
+
+    /// The same, built on the core with `extension`, and with the Installation key `key`.
+    pub async fn start_with_key(key: &str, extension: Arc<dyn Extension>) -> Self {
+        let clock = ManualClock::new("2030-01-01T00:00:00Z".parse().unwrap());
+        let data_dir = tempfile::tempdir().unwrap();
+        let host = Host {
+            installation_key: Some(key.to_owned()),
+            extension,
+            ..Host::plain()
+        };
+        Self::start_on(data_dir, clock, None, Vec::new(), None, nowhere(), host).await
     }
 
     /// The same, on `data_dir`, which may hold what another left.
@@ -291,6 +304,7 @@ impl TestServer {
         let Host {
             disk,
             daily_backups,
+            installation_key,
             extension,
         } = host;
         let setting = |name: &str| {
@@ -304,6 +318,7 @@ impl TestServer {
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
             setup_code: Some(SETUP_CODE.parse().unwrap()),
+            installation_key: installation_key.as_ref().map(|key| key.parse().unwrap()),
             outbound: outbound.clone(),
             // Tests stand for clients behind a proxy on this computer by what they send in `X-Forwarded-For`.
             trusted_proxies: TrustedProxies::loopback(),
@@ -331,6 +346,7 @@ impl TestServer {
             tls,
             outbound,
             daily_backups,
+            installation_key,
             extension,
         })
     }
@@ -420,6 +436,7 @@ impl TestServer {
             tls: self.tls,
             outbound: self.outbound,
             daily_backups: self.daily_backups,
+            installation_key: self.installation_key,
             extension: self.extension,
         }
     }
@@ -453,6 +470,7 @@ pub struct Stopped {
     tls: Option<Tls>,
     outbound: Outbound,
     daily_backups: bool,
+    installation_key: Option<String>,
     extension: Arc<dyn Extension>,
 }
 
@@ -478,12 +496,27 @@ impl Stopped {
         Self { outbound, ..self }
     }
 
+    /// The Installation key in its environment from the next start on.
+    pub fn with_key(self, key: Option<&str>) -> Self {
+        let installation_key = key.map(ToOwned::to_owned);
+        Self {
+            installation_key,
+            ..self
+        }
+    }
+
+    /// The settings for email in its environment from the next start on, by their names there.
+    pub fn with_smtp(self, smtp: Vec<(&'static str, String)>) -> Self {
+        Self { smtp, ..self }
+    }
+
     /// Starts a server again on the same data directory and clock, built on the core with `extension`, and returns why it
     /// does not start.
     pub async fn refused_with(self, extension: Arc<dyn Extension>) -> StartError {
         let host = Host {
             disk: self.disk,
             daily_backups: self.daily_backups,
+            installation_key: self.installation_key,
             extension,
         };
         let (base_url, smtp, tls, outbound) = (self.base_url, self.smtp, self.tls, self.outbound);
@@ -514,6 +547,7 @@ impl Stopped {
         let host = Host {
             disk,
             daily_backups: self.daily_backups,
+            installation_key: self.installation_key,
             extension: self.extension,
         };
         TestServer::start_on(data_dir, clock, base_url, smtp, tls, self.outbound, host).await
@@ -524,6 +558,7 @@ impl Stopped {
 struct Host {
     disk: Arc<TestDisk>,
     daily_backups: bool,
+    installation_key: Option<String>,
     extension: Arc<dyn Extension>,
 }
 
@@ -532,6 +567,7 @@ impl Host {
         Self {
             disk: TestDisk::plenty(),
             daily_backups: false,
+            installation_key: None,
             extension: Arc::new(NoExtension),
         }
     }

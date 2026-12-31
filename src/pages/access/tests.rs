@@ -19,6 +19,7 @@ use crate::{
     links::{BaseUrl, Links},
     logs::{Live, Logs},
     losses::Losses,
+    mailer::{Configured, Mailer},
     notifications::Channels,
     outbound::Outbound,
     pages::{App, visit::Visit},
@@ -152,12 +153,20 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let base: BaseUrl = "http://example.com".parse().unwrap();
     let links = Links::new(base, false);
     let outbound = Outbound::default();
+    let closed = projects.closed_organisations().clone();
+    let on = (clock.clone(), storage.clone());
+    let no_mail_server = Configured {
+        fixed: None,
+        key: None,
+    };
+    let mailer = Mailer::start(no_mail_server, links.base(), on, closed);
+    let (mailer, _sending) = mailer.await.unwrap();
     let channels = Channels::new(
         storage.clone(),
         clock.clone(),
         links.clone(),
         outbound,
-        None,
+        mailer.clone(),
         crate::room::Sharing::Projects,
     );
     let taken = Taken::default();
@@ -166,12 +175,12 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
         clock.clone(),
         keeping.clone(),
         losses.clone(),
-        channels.clone(),
+        (channels.clone(), mailer.clone()),
         backups,
         taken.clone(),
     );
     let server = serve(App {
-        mailer: None,
+        mailer,
         added: Arc::new(crate::pages::Added::none()),
         clock: clock.clone(),
         links,

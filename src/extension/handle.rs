@@ -47,8 +47,7 @@ struct Inner {
     cron_monitors: CronMonitors,
     keeping: Keeping,
     links: Links,
-    /// `None` without a mail server.
-    mailer: Option<Mailer>,
+    mailer: Mailer,
     rules: Rules,
     extension: Arc<dyn Extension>,
     /// Each job's, by its name.
@@ -61,7 +60,7 @@ impl Core {
         clock: Clock,
         people: People,
         (projects, cron_monitors, keeping): (Projects, CronMonitors, Keeping),
-        (channels, links, mailer): (Channels, Links, Option<Mailer>),
+        (channels, links, mailer): (Channels, Links, Mailer),
         extension: Arc<dyn Extension>,
         jobs: &[Arc<dyn super::Job>],
     ) -> Self {
@@ -210,8 +209,8 @@ impl Core {
         if after.people_changed.get() {
             self.0.people.may_have_changed();
         }
-        if let Some(mailer) = self.0.mailer.as_ref().filter(|_| after.emailed.get()) {
-            mailer.kept();
+        if after.emailed.get() {
+            self.0.mailer.kept();
         }
         for organisation in after.limits_changed.borrow().iter() {
             self.0.keeping.limits_changed(*organisation);
@@ -236,9 +235,10 @@ impl Core {
         self.0.storage.read(in_transaction).await
     }
 
-    /// Whether the installation has a mail server, through which [`Core::send_email`] sends.
+    /// Whether email is on: whether the installation has a mail server, through which [`Core::send_email`] sends. An
+    /// Operator can set one or turn email off while the server runs, so ask each time, and never keep the answer.
     pub fn can_email(&self) -> bool {
-        self.0.mailer.is_some()
+        self.0.mailer.is_on()
     }
 
     /// Sends the email that `writing` returns, if it returns one, through the installation's mail server, as the core
@@ -249,13 +249,14 @@ impl Core {
     ///
     /// Say whom it is about with `of`: one of an Organisation is not sent if that is closed when it is its turn, and
     /// `writing` does not run then. Build its links with [`Core::email_link_in`] and [`Core::email_link_of_installation`],
-    /// each on a line of its own, in plain text. Returns `false`, and sends nothing, without a mail server.
+    /// each on a line of its own, in plain text. Returns `false`, and sends nothing, while email is off. If an Operator
+    /// turns it off before the email's turn, the email is dropped, and `writing` does not run.
     pub fn send_email(
         &self,
         of: Of,
         writing: impl Future<Output = Option<Email>> + Send + 'static,
     ) -> bool {
-        match &self.0.mailer {
+        match self.0.mailer.on() {
             Some(mailer) => {
                 mailer.send(of, writing);
                 true
@@ -355,7 +356,7 @@ pub struct Change<'a> {
     projects: &'a Projects,
     cron_monitors: &'a CronMonitors,
     holds_many: bool,
-    /// Whether the installation has a mail server.
+    /// Whether email is on.
     can_email: bool,
     after: AfterCommit,
 }
@@ -413,8 +414,9 @@ impl Change<'_> {
     /// an Organisation that is closed when it is its turn is dropped unsent, and so is one whose recipient, or the email
     /// itself, the mail server refuses for good, without holding up the next.
     ///
-    /// Returns `false`, and keeps nothing, without a mail server. Those kept before the server last started without one,
-    /// such as when the Operator removed its settings, wait on disk, and go out once one is set again, however old.
+    /// Returns `false`, and keeps nothing, while email is off. Those kept before it was turned off wait on disk, and go
+    /// out once there is a mail server again, however old. Once an Operator changes the mail server, those that wait for
+    /// their next try go at once.
     pub fn send_email(&self, of: Of, email: Email) -> Result<bool, Error> {
         if !self.can_email {
             return Ok(false);

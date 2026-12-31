@@ -47,7 +47,7 @@ pub async fn ask(
     user: User,
     Form(typed): Form<Fields>,
 ) -> Result<Response, Failure> {
-    let Some(mailer) = &app.mailer else {
+    let Some(mailer) = app.mailer.on() else {
         // The page says why.
         return Ok(redirect(&app.links.of_installation(ACCOUNT)));
     };
@@ -125,7 +125,7 @@ pub async fn page(
     let link = Token::parse(&link).ok_or(Failure::AddressLinkEnded)?;
     let change = app.people.address_change(&link, Some(&user)).await?;
     let change = change.ok_or(Failure::AddressLinkEnded)?;
-    if app.mailer.is_none() {
+    if !app.mailer.is_on() {
         return Err(Failure::AddressLinkEnded);
     }
     if change.is_taken {
@@ -146,7 +146,7 @@ pub async fn submit(
 ) -> Result<Response, Failure> {
     let link = Token::parse(&link).ok_or(Failure::AddressLinkEnded)?;
     // Without one, the old address could not be told.
-    let mailer = app.mailer.clone().ok_or(Failure::AddressLinkEnded)?;
+    let mailer = app.mailer.on().cloned().ok_or(Failure::AddressLinkEnded)?;
     let links = app.links.clone();
     let tell = move |change: &AddressChange| {
         let notice = write_notice(&links, change);

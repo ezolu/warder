@@ -22,6 +22,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
 
+pub(crate) use self::pausing::mail_server_changed;
 pub use self::{
     chat::{BotToken, ChatId},
     pausing::Stop,
@@ -38,7 +39,7 @@ use self::{
 use crate::{
     Clock,
     links::Links,
-    mailer::{Mailer, Step},
+    mailer::{Failure, Mailer, Step},
     outbound::{Connector, Outbound, Problem},
     people::{Member, hex},
     projects::Project,
@@ -214,27 +215,11 @@ impl Outcome {
             Self::Answered(status) => {
                 return format!("The receiver refused it with the status {status}.");
             }
-            Self::MailRefused {
-                step,
-                code: Some(code),
-            } => {
-                return format!(
-                    "The mail server refused {} with the code {code}.",
-                    what_of(step)
-                );
+            Self::MailRefused { step, code } => {
+                let refused = Failure::unusable(step);
+                return Failure { code, ..refused }.explained();
             }
-            Self::MailRefused { step, code: None } => {
-                return format!(
-                    "The mail server offers nothing that Warder can use for {}.",
-                    what_of(step)
-                );
-            }
-            Self::MailFailed { step } => {
-                return format!(
-                    "The mail server gave no answer that Warder could read, at {}.",
-                    what_of(step)
-                );
-            }
+            Self::MailFailed { step } => return Failure::unanswered(step).explained(),
             Self::Mailed => "The mail server took it.",
             Self::NoMailServer => {
                 "This server has no mail server to send email through. The Operator can set one, or the Channel can \
@@ -269,18 +254,6 @@ impl Outcome {
             },
         };
         text.to_owned()
-    }
-}
-
-/// What a mail server was asked at `step`, as in "refused {}".
-fn what_of(step: Step) -> &'static str {
-    match step {
-        Step::Connection => "the connection",
-        Step::Encryption => "to encrypt the connection",
-        Step::SignIn => "the sign-in",
-        Step::Sender => "the sender",
-        Step::Recipient => "the recipient",
-        Step::Message => "the email",
     }
 }
 
@@ -536,8 +509,8 @@ pub struct Channels {
     connector: Connector,
     tests: Tests,
     places: Places,
-    /// For the Owners and Admins, when a Channel stops.
-    mailer: Option<Mailer>,
+    /// For email Channels, and for the Owners and Admins when a Channel stops.
+    mailer: Mailer,
     /// Since when the Operator has muted all Notifications, if they have. It follows the database.
     muted: Arc<watch::Sender<Option<Timestamp>>>,
 }
@@ -548,7 +521,7 @@ impl Channels {
         clock: Clock,
         links: Links,
         outbound: Outbound,
-        mailer: Option<Mailer>,
+        mailer: Mailer,
         sharing: Sharing,
     ) -> Self {
         Self {

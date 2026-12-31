@@ -54,7 +54,7 @@
 <div class="settings">
 {%- if let Some(inviting) = inviting %}
 <section aria-labelledby="invite">
-{% call settings::about("invite", "Invite a Member") %}{% if by_email %}Warder emails them a link.{% else %}This server cannot send email, so you get a link to pass on.{% endif %} It works once, for 7 days.{% endcall %}
+{% call settings::about("invite", "Invite a Member") %}{% if by_email %}Warder emails them a link.{% else %}Email is off, so you get a link to pass on.{% endif %} It works once, for 7 days.{% if !by_email %} {% call settings::turn_on_email(to_turn_on_email) %}{% endcall %}{% endif %}{% endcall %}
 <div class="invite">
 <form class="form-row" method="post" action="{{ self.to("/members/invitations") }}">
 {{ visit.form_token() }}

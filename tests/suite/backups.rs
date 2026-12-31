@@ -24,7 +24,7 @@ use crate::support::{
 };
 
 /// Takes a backup through `warder backup`, with `arguments` after it, and returns where it is.
-async fn back_up(data_dir: &Path, arguments: &[&str]) -> PathBuf {
+pub async fn back_up(data_dir: &Path, arguments: &[&str]) -> PathBuf {
     let output = command(data_dir, &[&["backup"], arguments].concat(), &[]).await;
     let printed = printed(&output);
     let (_, path) = printed.split_once(" to ").expect(printed);
@@ -204,7 +204,7 @@ fn copy_tree(from: &Path, to: &Path) {
 }
 
 /// Every file below `directory`.
-fn files_in(directory: &Path) -> Vec<PathBuf> {
+pub fn files_in(directory: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for entry in fs::read_dir(directory).unwrap() {
         let path = entry.unwrap().path();

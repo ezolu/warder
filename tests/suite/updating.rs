@@ -304,6 +304,37 @@ fn a_new_release_is_installed_every_day_or_by_a_command_after_a_backup_unless_th
 
 #[test]
 #[ignore = "needs Docker"]
+fn an_update_gives_a_server_without_an_installation_key_one_and_keeps_all_else_that_was_set() {
+    let server = installed_server(1);
+    let before = server.without_key();
+    assert_eq!(server.key(), "");
+    put_latest(&server, &good_release());
+    let daily = update_daily(&server);
+    assert!(daily.succeeded, "{}", update_log(&server));
+
+    let key = server.key();
+    assert!(key.len() >= 32, "{key}");
+    let after = server.must("cat /etc/warder/warder.env");
+    let added = after.strip_prefix(&before).unwrap();
+    assert!(added.contains(&format!("\nSECRET_KEY_BASE=\"{key}\"\n")));
+    let settings = |text: &str| text.lines().filter(|it| it.contains('=')).count();
+    assert_eq!(settings(added), 1, "{added}");
+    let rights = server.must("stat --format '%U %G %a' /etc/warder/warder.env");
+    assert_eq!(rights.trim(), "root ops 640");
+    assert_eq!(server.must("ls /etc/warder").trim(), "warder.env");
+    assert!(!update_log(&server).contains(&key));
+
+    // The next one leaves it.
+    let mut next = good_release();
+    next.push(0);
+    put_latest(&server, &next);
+    let daily = update_daily(&server);
+    assert!(daily.succeeded, "{}", update_log(&server));
+    assert_eq!(server.must("cat /etc/warder/warder.env"), after);
+}
+
+#[test]
+#[ignore = "needs Docker"]
 fn a_release_that_does_not_start_or_is_not_well_is_undone_and_not_tried_again_every_day() {
     let server = installed_server(1);
     let (pid, certificate, old) = (server.main_pid(), server.certificate(), installed(&server));

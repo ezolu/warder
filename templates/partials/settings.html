@@ -6,3 +6,8 @@
 <div class="ink-stack" data-gap="1"><h2 class="ink-heading" data-size="part" id="{{ id }}">{{ title }}</h2>
 <p class="ink-text" data-tone="muted">{{ caller() }}</p></div>
 {%- endmacro -%}
+
+{#- What to do while email is off. `link` leads an Operator to the form for the mail server, and is None for anyone else. -#}
+{%- macro turn_on_email(link) -%}
+{%- if let Some(link) = link %}<a class="ink-link" href="{{ link }}">Set a mail server</a> to turn it on.{% else %}The Operator, who runs the server, can turn it on.{% endif -%}
+{%- endmacro -%}

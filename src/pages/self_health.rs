@@ -152,16 +152,26 @@ impl SelfHealth<'_> {
                 date(&since)
             ));
         }
-        if let Some(fails) = &report.notifications.mail_server {
-            let until = fails
-                .until
-                .map_or(String::new(), |until| format!(" until {}", date(&until)));
-            let times = amount(fails.failures, ("time", "times"));
-            held.push(format!(
-                "The mail server failed {times} in a row, so every Notification email waits{until}. The last \
-                time: {}",
-                fails.after.explained()
-            ));
+        if let Some(trouble) = report.email_off {
+            held.push(trouble.explained().to_owned());
+        } else if let Some(fails) = &report.notifications.mail_server {
+            if report.is_email_on {
+                let until = fails
+                    .until
+                    .map_or(String::new(), |until| format!(" until {}", date(&until)));
+                let times = amount(fails.failures, ("time", "times"));
+                held.push(format!(
+                    "The mail server failed {times} in a row, so every Notification email waits{until}. The last \
+                    time: {}",
+                    fails.after.explained()
+                ));
+            } else {
+                held.push(
+                    "Email is off, so Notification emails wait, for a day at most. They go out once a mail \
+                    server is set."
+                        .to_owned(),
+                );
+            }
         }
         for (kind, until) in &report.notifications.providers {
             let until = match until {
