@@ -27,6 +27,7 @@ use tokio::{
 };
 
 use jiff::Timestamp;
+use lettre::transport::smtp::client::AsyncSmtpConnection;
 
 pub(crate) use self::due::keep;
 use self::{due::Due, settings::Current, smtp::Sender};
@@ -97,12 +98,19 @@ pub struct Sending {
     task: JoinHandle<()>,
 }
 
+/// Which mail server email goes through from the start.
+pub struct Configured {
+    /// The one in the environment.
+    pub fixed: Option<Smtp>,
+    /// What opens the password of the one that an Operator set in Settings, which is used without `fixed`.
+    pub key: Option<InstallationKey>,
+}
+
 impl Mailer {
-    /// Starts to send, as the server that people open at `base_url`, also the emails that wait in `storage`: through
-    /// `fixed`, the mail server in the environment, or else through the one that an Operator set in Settings, whose
-    /// password `key` opens. `closed` says which Organisations are closed.
+    /// Starts to send, as the server that people open at `base_url`, also the emails that wait in `storage`.
+    /// `closed` says which Organisations are closed.
     pub async fn start(
-        (fixed, key): (Option<Smtp>, Option<InstallationKey>),
+        Configured { fixed, key }: Configured,
         base_url: &BaseUrl,
         (clock, storage): (Clock, Storage),
         closed: ClosedOrganisations,
@@ -192,10 +200,7 @@ impl Mailer {
         now: Timestamp,
     ) -> Option<Result<(), Failure>> {
         let sender = self.current.borrow().sender.clone()?;
-        let mut connection = match sender
-            .send_notification(email, now, &Reached::default())
-            .await
-        {
+        let mut connection = match sender.send_in_steps(email, now, &Reached::default()).await {
             Ok(connection) => connection,
             Err(failure) => return Some(Err(failure)),
         };
@@ -205,12 +210,22 @@ impl Mailer {
     }
 }
 
-/// Why a test email was not sent.
+/// Why an email was not sent in the time that it has.
 #[derive(Clone, Copy, Debug)]
 pub enum NotSent {
     Failed(Failure),
     /// The mail server took longer than 10 seconds, and was at this step then.
     TimeIsUp(Step),
+}
+
+impl NotSent {
+    /// At which step, and with which code if the mail server gave one.
+    fn at(self) -> (Step, Option<u16>) {
+        match self {
+            Self::Failed(failure) => (failure.step, failure.code),
+            Self::TimeIsUp(step) => (step, None),
+        }
+    }
 }
 
 impl Mailer {
@@ -220,32 +235,13 @@ impl Mailer {
     pub async fn send_test(&self, email: &Email) -> Option<Result<(), NotSent>> {
         let sender = self.current.borrow().sender.clone()?;
         let to = &email.to;
-        let (now, reached) = (self.clock.now(), Reached::default());
-        let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
-        tokio::pin!(time_is_up);
-        let sent = tokio::select! {
-            sent = sender.send_notification(email, now, &reached) => sent.map_err(NotSent::Failed),
-            () = &mut time_is_up => Err(NotSent::TimeIsUp(reached.step())),
-        };
-        Some(match sent {
-            Ok(mut connection) => {
-                tracing::info!(to, "sent a test email");
-                // Only to be polite, so it does not matter whether the server answers.
-                tokio::select! {
-                    _ = connection.quit() => {}
-                    () = time_is_up => {}
-                }
-                Ok(())
-            }
-            Err(why) => {
-                let (step, code) = match why {
-                    NotSent::Failed(failure) => (failure.step, failure.code),
-                    NotSent::TimeIsUp(step) => (step, None),
-                };
-                tracing::error!(to, ?step, code, "a test email was not sent");
-                Err(why)
-            }
-        })
+        let taken = async { tracing::info!(to, "sent a test email") };
+        let sent = send_in_steps(&sender, &self.clock, email, taken).await;
+        if let Err(why) = sent {
+            let (step, code) = why.at();
+            tracing::error!(to, ?step, code, "a test email was not sent");
+        }
+        Some(sent)
     }
 }
 
@@ -355,6 +351,14 @@ impl Sending {
     }
 }
 
+/// How long the emails that are due wait, once the mail server did not take one.
+#[derive(Clone, Copy)]
+struct Pause {
+    until: Timestamp,
+    /// The [`Current::changes`] of the mail server that did not. They wait for no other.
+    changes: u64,
+}
+
 /// What sends the emails that wait, each in its turn.
 struct Turns {
     current: watch::Receiver<Current>,
@@ -369,25 +373,25 @@ impl Turns {
         mut waiting: mpsc::Receiver<Waiting>,
         mut stopping: oneshot::Receiver<()>,
     ) {
-        // Once an email that was due was not taken, those that are due wait until then.
-        let mut paused_until = None;
+        let mut pause: Option<Pause> = None;
         loop {
-            let is_on = self.current.borrow_and_update().sender.is_some();
+            let (is_on, changes) = {
+                let current = self.current.borrow_and_update();
+                (current.sender.is_some(), current.changes)
+            };
+            // Another mail server may take what the last did not. It may have been set while the email was tried.
+            let paused_until = pause.filter(|it| it.changes == changes).map(|it| it.until);
             let next = tokio::select! {
                 biased;
                 _ = &mut stopping, if !waiting.is_closed() => {
                     waiting.close();
                     continue;
                 }
-                // Another mail server may take what the last did not.
-                Ok(()) = self.current.changed() => {
-                    paused_until = None;
-                    continue;
-                }
+                Ok(()) = self.current.changed() => continue,
                 next = waiting.recv() => next,
                 // Only when none of the others waits, and never once it stops: they wait on disk until the next start.
                 due = self.due.next(paused_until), if is_on && !waiting.is_closed() => {
-                    paused_until = self.send_due(due).await;
+                    pause = self.send_due(due).await;
                     continue;
                 }
             };
@@ -402,7 +406,7 @@ impl Turns {
                 continue;
             };
             if let Some(email) = writing.await {
-                let _ = send(&sender, &self.clock, &email, then).await;
+                send(&sender, &self.clock, &email, then).await;
             }
         }
     }
@@ -428,9 +432,9 @@ impl Turns {
     }
 
     /// Sends `due`, and deletes it once the mail server has taken it, before anything else. One that the mail server
-    /// refuses for good, or that cannot be written, is dropped at once. Returns until when the next that is due waits,
-    /// if it does: only after a failure that may be the mail server's.
-    async fn send_due(&mut self, due: Due) -> Option<Timestamp> {
+    /// refuses for good, or that cannot be written, is dropped at once. Returns how long the next that is due waits, if
+    /// it does: only after a failure that may be the mail server's.
+    async fn send_due(&mut self, due: Due) -> Option<Pause> {
         let Current {
             sender, changes, ..
         } = self.current.borrow().clone();
@@ -441,28 +445,16 @@ impl Turns {
             return None;
         }
         let (to, subject) = (&due.email.to, &due.email.subject);
-        let now = self.clock.now();
-        let reached = Reached::default();
-        let time_is_up = self.clock.sleep_until(now + TIME_TO_SEND);
-        tokio::pin!(time_is_up);
-        let sent = tokio::select! {
-            sent = sender.send_notification(&due.email, now, &reached) => sent.map_err(Some),
-            () = &mut time_is_up => Err(None),
+        let (lane, id) = (&mut self.due, due.id);
+        let taken = async {
+            tracing::info!(to, subject, "sent an email");
+            lane.settle(id).await;
         };
-        match sent {
-            Ok(mut connection) => {
-                tracing::info!(to, subject, "sent an email");
-                self.due.settle(due.id).await;
-                // Only to be polite, so it does not matter whether the server answers.
-                tokio::select! {
-                    _ = connection.quit() => {}
-                    () = time_is_up => {}
-                }
-                None
-            }
+        match send_in_steps(&sender, &self.clock, &due.email, taken).await {
+            Ok(()) => None,
             // The mail server there is now has not been asked yet.
             Err(_) if self.current.borrow().changes != changes => None,
-            Err(Some(failure)) if is_refused_for_good(failure) => {
+            Err(NotSent::Failed(failure)) if is_refused_for_good(failure) => {
                 tracing::error!(
                     to,
                     subject,
@@ -473,13 +465,14 @@ impl Turns {
                 self.due.settle(due.id).await;
                 None
             }
-            Err(failure) => {
-                let (step, code) = (failure.map(|it| it.step), failure.and_then(|it| it.code));
+            Err(why) => {
+                let (step, code) = why.at();
                 tracing::error!(to, subject, ?step, code, "an email was not sent");
                 let current = self.current.clone();
                 let is_current = move || current.borrow().changes == changes;
                 self.due.failed(&due, is_current).await;
-                Some(self.clock.now() + due::PAUSE)
+                let until = self.clock.now() + due::PAUSE;
+                Some(Pause { until, changes })
             }
         }
     }
@@ -494,36 +487,61 @@ fn is_refused_for_good(failure: Failure) -> bool {
         && !matches!(failure.code, Some(400..=499))
 }
 
-async fn send(
+/// Sends `email` in its turn, and runs `then` once the mail server has taken it. What came of it is only logged.
+async fn send(sender: &Sender, clock: &Clock, email: &Email, then: Option<Then>) {
+    let (to, subject) = (&email.to, &email.subject);
+    let taken = async {
+        tracing::info!(to, subject, "sent an email");
+        if let Some(then) = then {
+            then.await;
+        }
+    };
+    let now = clock.now();
+    let sent = in_time(clock, now, sender.send(email, now), taken).await;
+    if let Err(error) = sent.unwrap_or(Err(smtp::Error::TimeIsUp)) {
+        tracing::error!(to, subject, %error, "an email was not sent");
+    }
+}
+
+/// Hands `email` over step by step, and runs `taken` once the mail server has taken it.
+async fn send_in_steps(
     sender: &Sender,
     clock: &Clock,
     email: &Email,
-    then: Option<Then>,
-) -> Result<(), smtp::Error> {
-    let now = clock.now();
+    taken: impl Future<Output = ()>,
+) -> Result<(), NotSent> {
+    let (now, reached) = (clock.now(), Reached::default());
+    let sending = sender.send_in_steps(email, now, &reached);
+    let sent = in_time(clock, now, sending, taken).await;
+    match sent {
+        Some(sent) => sent.map_err(NotSent::Failed),
+        None => Err(NotSent::TimeIsUp(reached.step())),
+    }
+}
+
+/// Runs `sending`, which hands an email over and returns the connection, and then `taken` before anything else. Returns
+/// `None` if [`TIME_TO_SEND`] from `now` on is up first.
+async fn in_time<E>(
+    clock: &Clock,
+    now: Timestamp,
+    sending: impl Future<Output = Result<AsyncSmtpConnection, E>>,
+    taken: impl Future<Output = ()>,
+) -> Option<Result<(), E>> {
     let time_is_up = clock.sleep_until(now + TIME_TO_SEND);
     tokio::pin!(time_is_up);
     let sent = tokio::select! {
-        sent = sender.send(email, now) => sent,
-        () = &mut time_is_up => Err(smtp::Error::TimeIsUp),
+        sent = sending => sent,
+        () = &mut time_is_up => return None,
     };
-    let (to, subject) = (&email.to, &email.subject);
-    match sent {
-        Ok(mut connection) => {
-            tracing::info!(to, subject, "sent an email");
-            if let Some(then) = then {
-                then.await;
-            }
-            // Only to be polite, so it does not matter whether the server answers.
-            tokio::select! {
-                _ = connection.quit() => {}
-                () = time_is_up => {}
-            }
-            Ok(())
-        }
-        Err(error) => {
-            tracing::error!(to, subject, %error, "an email was not sent");
-            Err(error)
-        }
+    let mut connection = match sent {
+        Ok(connection) => connection,
+        Err(error) => return Some(Err(error)),
+    };
+    taken.await;
+    // Only to be polite, so it does not matter whether the server answers.
+    tokio::select! {
+        _ = connection.quit() => {}
+        () = time_is_up => {}
     }
+    Some(Ok(()))
 }

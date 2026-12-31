@@ -80,7 +80,7 @@ pub struct App {
     pub ingest: Ingest,
     pub keeping: Keeping,
     pub health: Health,
-    /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
+    /// Email can be off, also from one request to the next. Then nothing that needs it is offered.
     pub mailer: Mailer,
     /// What the Extension adds of pages, and its files.
     pub added: std::sync::Arc<Added>,

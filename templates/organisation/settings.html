@@ -90,13 +90,9 @@
 {% call settings::about("email", "Email") %}The mail server through which this server sends Invitations, password resets and Notifications. Only the Operator, who runs the server, sees and changes it.{% endcall %}
 <div class="ink-stack">
 <p class="ink-text">{% if email.is_on %}<span class="ink-badge" data-status="success">On</span>{% else %}<span class="ink-badge">Off</span>{% endif %}{% if email.fixed().is_some() %} Set by your server’s operator, in its environment.{% endif %}</p>
-{%- match email.settings.trouble() %}
-{%- when Some(Trouble::Password) %}
-{% call parts::note("warning") %}The saved password was encrypted with another Installation key. {% if email.form.is_some() %}Enter it again, or put the right key back{% else %}Put the right key back{% endif %} and restart Warder.{% endcall %}
-{%- when Some(Trouble::Encryption) %}
-{% call parts::note("warning") %}Encrypted connections to the mail server cannot be prepared. The server’s log may say why.{% endcall %}
-{%- when None %}
-{%- endmatch %}
+{%- if let Some(trouble) = email.settings.trouble() %}
+{% call parts::note("warning") %}{{ trouble.explained() }}{% endcall %}
+{%- endif %}
 {%- if let Some(server) = email.fixed() %}
 <dl class="facts">
 <dt>Host</dt>

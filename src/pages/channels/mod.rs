@@ -29,8 +29,8 @@ use crate::{
     links::Link,
     mailer::Of,
     notifications::{
-        AlertRule, BotToken, Channel, ChatId, ChatKind, Connect, HeldBack, Kind, Recipient,
-        Reconnect, TestState, To,
+        AlertRule, BotToken, Channel, ChatId, ChatKind, Connect, HeldBack, Kind, Outcome,
+        Recipient, Reconnect, TestState, To,
         email::{EmailSettings, LONGEST_SMTP},
         recipients::{
             Choosing, MOST_REQUESTS, NextRequest, Refused as NotAdmitted, Request, Unconfirmed,

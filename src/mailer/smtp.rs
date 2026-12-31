@@ -251,9 +251,9 @@ impl Sender {
         Ok(connection)
     }
 
-    /// Hands `email`, a Notification, to the server through a connection of its own, and says at which step that
-    /// failed if it did. Returns the connection that is still open. `reached` follows it.
-    pub async fn send_notification(
+    /// Hands `email` to the server through a connection of its own, and says at which step that failed if it did. Returns
+    /// the connection that is still open. `reached` follows it.
+    pub async fn send_in_steps(
         &self,
         email: &Email,
         now: Timestamp,
@@ -287,9 +287,13 @@ impl Sender {
         // No time limit of its own: whoever calls this has one.
         let connecting =
             AsyncSmtpConnection::connect_tokio1(server, None, &self.name, at_start, None);
-        let mut connection = connecting
-            .await
-            .map_err(|error| (Step::Connection, error))?;
+        let mut connection =
+            connecting
+                .await
+                .map_err(|error| match is_about_encryption(&error) {
+                    true => (Step::Encryption, error),
+                    false => (Step::Connection, error),
+                })?;
         if let Some(tls) = later {
             reached.set(Step::Encryption);
             let encrypted = connection.starttls(tls, &self.name).await;
@@ -307,6 +311,12 @@ impl Sender {
     fn write(&self, email: &Email, now: Timestamp) -> Result<Message, Error> {
         message(&self.smtp.server.from, email, now).map_err(Error::Unwritable)
     }
+}
+
+/// Whether `error`, of a connection that is encrypted from the start, came once the server was reached, as of a
+/// certificate that is not trusted. lettre says only by this which of the two failed: it wraps its own error once more.
+fn is_about_encryption(error: &smtp::Error) -> bool {
+    error.source().is_some_and(|it| it.is::<smtp::Error>())
 }
 
 /// `email`, from `from`, as it is sent. Why it cannot be written, if it cannot.
@@ -368,6 +378,14 @@ impl Step {
             Self::Sender => "the sender",
             Self::Recipient => "the recipient",
             Self::Message => "the email",
+        }
+    }
+
+    /// The step itself, as in "at {}".
+    pub fn named(self) -> &'static str {
+        match self {
+            Self::Encryption => "the encryption of the connection",
+            step => step.asked(),
         }
     }
 }
@@ -453,6 +471,48 @@ impl Failure {
             refused: true,
         }
     }
+
+    /// The server's answer at `step` was missing, or could not be read.
+    pub fn unanswered(step: Step) -> Self {
+        Self {
+            refused: false,
+            ..Self::unusable(step)
+        }
+    }
+
+    /// What happened, for a page or an email.
+    pub fn explained(self) -> String {
+        let Self {
+            step,
+            code,
+            enhanced,
+            refused,
+        } = self;
+        match (code, enhanced) {
+            (Some(code), Some(more)) => {
+                let asked = step.asked();
+                format!("The mail server refused {asked} with the code {code} {more}.")
+            }
+            (Some(code), None) => {
+                let asked = step.asked();
+                format!("The mail server refused {asked} with the code {code}.")
+            }
+            (None, _) if refused => {
+                let named = step.named();
+                format!("The mail server offers nothing that Warder can use for {named}.")
+            }
+            (None, _) => match step {
+                Step::Connection => "Warder could not connect to the mail server.".to_owned(),
+                Step::Encryption => {
+                    "The connection to the mail server could not be encrypted.".to_owned()
+                }
+                step => {
+                    let named = step.named();
+                    format!("The mail server gave no answer that Warder could read, at {named}.")
+                }
+            },
+        }
+    }
 }
 
 /// Hands `message` over through `connection`, step by step, so that a refusal of its recipient can be told apart from
@@ -494,12 +554,7 @@ pub async fn hand_over(
     reached.set(Step::Message);
     let said = connection.command(Data).await;
     let said = said.map_err(|error| Failure::new(Step::Message, &error))?;
-    let unexpected = Failure {
-        step: Step::Message,
-        code: None,
-        enhanced: None,
-        refused: false,
-    };
+    let unexpected = Failure::unanswered(Step::Message);
     if said.code().severity != Severity::PositiveIntermediate {
         return Err(unexpected);
     }

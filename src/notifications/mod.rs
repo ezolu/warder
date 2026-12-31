@@ -39,7 +39,7 @@ use self::{
 use crate::{
     Clock,
     links::Links,
-    mailer::{Mailer, Step},
+    mailer::{Failure, Mailer, Step},
     outbound::{Connector, Outbound, Problem},
     people::{Member, hex},
     projects::Project,
@@ -215,27 +215,11 @@ impl Outcome {
             Self::Answered(status) => {
                 return format!("The receiver refused it with the status {status}.");
             }
-            Self::MailRefused {
-                step,
-                code: Some(code),
-            } => {
-                return format!(
-                    "The mail server refused {} with the code {code}.",
-                    step.asked()
-                );
+            Self::MailRefused { step, code } => {
+                let refused = Failure::unusable(step);
+                return Failure { code, ..refused }.explained();
             }
-            Self::MailRefused { step, code: None } => {
-                return format!(
-                    "The mail server offers nothing that Warder can use for {}.",
-                    step.asked()
-                );
-            }
-            Self::MailFailed { step } => {
-                return format!(
-                    "The mail server gave no answer that Warder could read, at {}.",
-                    step.asked()
-                );
-            }
+            Self::MailFailed { step } => return Failure::unanswered(step).explained(),
             Self::Mailed => "The mail server took it.",
             Self::NoMailServer => {
                 "This server has no mail server to send email through. The Operator can set one, or the Channel can \

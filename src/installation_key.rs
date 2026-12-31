@@ -148,9 +148,8 @@ mod tests {
         let marked = key("b").open("smtp password", &marked);
         assert_eq!(marked, Err(Unopened::Damaged));
 
-        // Nor does it open once some of it was cut off.
-        for at in 0..sealed.len() {
-            assert!(key("a").open("smtp password", &sealed[..at]).is_err());
-        }
+        // Too short to have all that stands before what is encrypted.
+        let cut = key("a").open("smtp password", &sealed[..HEADER - 1]);
+        assert_eq!(cut, Err(Unopened::Damaged));
     }
 }

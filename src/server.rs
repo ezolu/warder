@@ -37,7 +37,7 @@ use crate::{
     links::Links,
     logs::{Live, Logs},
     losses::{Losses, Saving},
-    mailer::{InvalidSmtp, Mailer, Sending, Smtp},
+    mailer::{Configured, InvalidSmtp, Mailer, Sending, Smtp},
     notifications::{Channels, Notifying},
     outbound::Outbound,
     pages::{self, App},
@@ -259,7 +259,10 @@ impl Server {
         );
         let closed = projects.closed_organisations().clone();
         let (mailer, sending) = Mailer::start(
-            (config.smtp, config.installation_key),
+            Configured {
+                fixed: config.smtp,
+                key: config.installation_key,
+            },
             links.base(),
             (clock.clone(), storage.clone()),
             closed,

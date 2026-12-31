@@ -54,7 +54,7 @@
 {%- when Some(HeldBack::Asked { until }) %}
 {% call parts::note("warning") %}<b>Waits until {{ self::date(until) }}</b>, as the receiver asked.{% endcall %}
 {%- when Some(HeldBack::MailServer { until, after }) %}
-{% call parts::alert("warning", format!("Waits until {}, as every email through this server’s mail server does.", self::date(until))) %}The mail server failed: {{ after.explained() }} Then one email tests it. Nothing is wrong with this Channel, and this does not count as a failure.{% endcall %}
+{% call parts::alert("warning", format!("Waits until {}, as every email through this server’s mail server does.", self::date(until))) %}{% if *after != Outcome::NoMailServer %}The mail server failed: {% endif %}{{ after.explained() }} Then one email tests it. Nothing is wrong with this Channel, and this does not count as a failure.{% endcall %}
 {%- when Some(HeldBack::NeedsRecipient) %}
 {% call parts::alert("error", "Needs a new recipient.") %}{{ Self::member_of(channel) }} is no longer a Member of {{ member.organisation.name }}, so this Channel sends nothing. Choose who gets its emails instead.{% endcall %}
 {%- when Some(HeldBack::TurnedOff) %}

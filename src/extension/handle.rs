@@ -249,8 +249,8 @@ impl Core {
     ///
     /// Say whom it is about with `of`: one of an Organisation is not sent if that is closed when it is its turn, and
     /// `writing` does not run then. Build its links with [`Core::email_link_in`] and [`Core::email_link_of_installation`],
-    /// each on a line of its own, in plain text. Returns `false`, and sends nothing, while email is off. If an Operator turns it off before the
-    /// email's turn, the email is dropped, and `writing` does not run.
+    /// each on a line of its own, in plain text. Returns `false`, and sends nothing, while email is off. If an Operator
+    /// turns it off before the email's turn, the email is dropped, and `writing` does not run.
     pub fn send_email(
         &self,
         of: Of,

@@ -17,7 +17,6 @@ use super::{
 use crate::{
     health::{Attention, Report, State as Processing},
     links::Link,
-    mailer::Trouble,
     people::Member,
 };
 
@@ -154,24 +153,25 @@ impl SelfHealth<'_> {
             ));
         }
         if let Some(trouble) = report.email_off {
-            held.push(match trouble {
-                Trouble::Password => "Email is off: the mail server’s password was encrypted with another \
-                    Installation key. Enter it again in Settings, or put the right key back and restart Warder."
-                    .to_owned(),
-                Trouble::Encryption => "Email is off: encrypted connections to the mail server cannot be \
-                    prepared. The server’s log may say why."
-                    .to_owned(),
-            });
+            held.push(trouble.explained().to_owned());
         } else if let Some(fails) = &report.notifications.mail_server {
-            let until = fails
-                .until
-                .map_or(String::new(), |until| format!(" until {}", date(&until)));
-            let times = amount(fails.failures, ("time", "times"));
-            held.push(format!(
-                "The mail server failed {times} in a row, so every Notification email waits{until}. The last \
-                time: {}",
-                fails.after.explained()
-            ));
+            if report.is_email_on {
+                let until = fails
+                    .until
+                    .map_or(String::new(), |until| format!(" until {}", date(&until)));
+                let times = amount(fails.failures, ("time", "times"));
+                held.push(format!(
+                    "The mail server failed {times} in a row, so every Notification email waits{until}. The last \
+                    time: {}",
+                    fails.after.explained()
+                ));
+            } else {
+                held.push(
+                    "Email is off, so Notification emails wait, for a day at most. They go out once a mail \
+                    server is set."
+                        .to_owned(),
+                );
+            }
         }
         for (kind, until) in &report.notifications.providers {
             let until = match until {

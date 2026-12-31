@@ -283,7 +283,10 @@ async fn a_test_email_signs_in_with_the_saved_password_which_no_answer_brings_to
 
     let echo = format!("AUTH PLAIN {SIGNS_IN} {}", mail::PASSWORD);
     for (reply, expected) in [
-        (format!("535 5.7.8 {echo}"), "the sign-in: 535 5.7.8"),
+        (
+            format!("535 5.7.8 {echo}"),
+            "the sign-in with the code 535 5.7.8.",
+        ),
         (echo.clone(), "the sign-in"),
     ] {
         server.recover();

@@ -12,6 +12,7 @@ use serde::Deserialize;
 use super::smtp::{InvalidSmtp, Security, Sender, Server, Smtp, is_host, read_port};
 use crate::{
     BaseUrl, InstallationKey,
+    installation_key::Unopened,
     storage::{self, Storage},
 };
 
@@ -45,10 +46,38 @@ impl Settings {
 /// Why email is off although a mail server is set in Settings.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Trouble {
-    /// The password cannot be opened with the Installation key, or there is no key.
-    Password,
+    /// There is no Installation key to open the password with.
+    NoKey,
+    /// The password was encrypted with another Installation key.
+    AnotherKey,
+    /// What is stored of the password cannot be opened with any key.
+    Damaged,
     /// Encrypted connections cannot be prepared, such as without the system's certificates.
     Encryption,
+}
+
+impl Trouble {
+    /// What is wrong, and what to do, for a page.
+    pub fn explained(self) -> &'static str {
+        match self {
+            Self::NoKey => {
+                "Email is off: the saved password of the mail server is encrypted, and this server has no \
+                Installation key to open it with. Set SECRET_KEY_BASE in its environment to the key that it had, or \
+                to a new one, and restart Warder. With a new one, enter the password again in Settings then."
+            }
+            Self::AnotherKey => {
+                "Email is off: the saved password of the mail server was encrypted with another Installation key. \
+                Put the right key back and restart Warder, or enter the password again in Settings."
+            }
+            Self::Damaged => {
+                "Email is off: the saved password of the mail server is damaged. Enter it again in Settings."
+            }
+            Self::Encryption => {
+                "Email is off: encrypted connections to the mail server cannot be prepared. The server’s log may \
+                say why."
+            }
+        }
+    }
 }
 
 /// What email goes through now. Cloning it is cheap.
@@ -119,13 +148,16 @@ async fn open(
             tracing::error!(
                 "email is off: there is no Installation key to open the mail server's password with"
             );
-            return Err(Trouble::Password);
+            return Err(Trouble::NoKey);
         }
         (Some(sealed), Some(key)) => match key.open(SETTING, &sealed) {
             Ok(password) => Some(password),
             Err(error) => {
                 tracing::error!(%error, "email is off: the mail server's password cannot be opened");
-                return Err(Trouble::Password);
+                return Err(match error {
+                    Unopened::AnotherKey => Trouble::AnotherKey,
+                    Unopened::Damaged => Trouble::Damaged,
+                });
             }
         },
     };

@@ -26,8 +26,7 @@ use crate::{
     keeping::Settings as KeepingSettings,
     links::Link,
     mailer::{
-        self, ChangeError, NotSent, Problems, Security, Server, Settings as Smtp, Step, Trouble,
-        Typed,
+        self, ChangeError, NotSent, Problems, Security, Server, Settings as Smtp, Step, Typed,
     },
     people::{Member, Role},
 };
@@ -137,40 +136,15 @@ pub fn to_turn_on_email(app: &App, visit: &Visit, member: &Member) -> Option<Lin
 /// At which step a test email failed, with the codes of the mail server's answer. Never anything else of it, as it can
 /// repeat the password (ADR 0033).
 fn why_not_sent(why: &NotSent) -> String {
-    let failure = match why {
+    match why {
         NotSent::TimeIsUp(Step::Connection) => {
-            return "The connection to the mail server took longer than 10 seconds.".to_owned();
+            "The connection to the mail server took longer than 10 seconds.".to_owned()
         }
         NotSent::TimeIsUp(step) => {
-            return format!(
-                "The mail server took longer than 10 seconds, at {}.",
-                at(*step)
-            );
+            let named = step.named();
+            format!("The mail server took longer than 10 seconds, at {named}.")
         }
-        NotSent::Failed(failure) => failure,
-    };
-    let asked = failure.step.asked();
-    match (failure.code, failure.enhanced) {
-        (Some(code), Some(more)) => format!("The mail server refused {asked}: {code} {more}."),
-        (Some(code), None) => format!("The mail server refused {asked}: {code}."),
-        (None, _) if failure.refused => {
-            format!("The mail server offers nothing that Warder can use for {asked}.")
-        }
-        (None, _) if failure.step == Step::Connection => {
-            "Warder could not connect to the mail server.".to_owned()
-        }
-        (None, _) => format!(
-            "The mail server gave no answer that Warder could read, at {}.",
-            at(failure.step)
-        ),
-    }
-}
-
-/// `step`, as in "at {}".
-fn at(step: Step) -> &'static str {
-    match step {
-        Step::Encryption => "the encryption of the connection",
-        step => step.asked(),
+        NotSent::Failed(failure) => failure.explained(),
     }
 }
 
@@ -200,8 +174,8 @@ fn security_name(security: &Security) -> &'static str {
     }
 }
 
-/// What the form for the mail server shows: what was `typed` if it was refused, or else what is set now.
-fn shown_smtp(settings: &Smtp) -> Typed {
+/// The mail server that is set in Settings now, as it would be typed into the form, without its password.
+fn as_typed(settings: &Smtp) -> Typed {
     match settings {
         Smtp::Saved { server, .. } => Typed {
             host: server.host.clone(),
@@ -342,8 +316,8 @@ async fn draw(
         ),
         _ => ([&shown[2][..], &shown[3][..]], [None; 2]),
     };
-    let smtp = app.mailer.settings();
-    let kept_smtp = shown_smtp(&smtp);
+    let (smtp, is_email_on) = (app.mailer.settings(), app.mailer.is_on());
+    let kept_smtp = as_typed(&smtp);
     let (shown_smtp, smtp_problems) = match &news {
         Some(News::Smtp(typed, problems)) => (*typed, *problems),
         _ => (&kept_smtp, Problems::default()),
@@ -379,11 +353,10 @@ async fn draw(
     });
     let email = is_operator.then(|| {
         let is_open = app.mailer.has_key() && !matches!(*smtp, Smtp::Environment(_));
-        let is_on = app.mailer.is_on();
-        let has_password = is_on && !kept_smtp.username.is_empty();
+        let has_password = is_email_on && !kept_smtp.username.is_empty();
         Email {
             form: is_open.then(|| smtp_form(shown_smtp, smtp_problems, has_password)),
-            is_on,
+            is_on: is_email_on,
             settings: smtp.clone(),
         }
     });
@@ -405,7 +378,7 @@ async fn draw(
         muted_since: app.channels.muted_since(),
         keeping,
         email,
-        is_email_on: app.mailer.is_on(),
+        is_email_on,
         to_turn_on_email: to_turn_on_email(app, visit, member),
         tested: match &news {
             Some(News::Tested(tested)) => Some(*tested),

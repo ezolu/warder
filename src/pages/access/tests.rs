@@ -19,7 +19,7 @@ use crate::{
     links::{BaseUrl, Links},
     logs::{Live, Logs},
     losses::Losses,
-    mailer::Mailer,
+    mailer::{Configured, Mailer},
     notifications::Channels,
     outbound::Outbound,
     pages::{App, visit::Visit},
@@ -155,7 +155,11 @@ async fn each_request_is_checked_against_the_role_the_member_has_then() {
     let outbound = Outbound::default();
     let closed = projects.closed_organisations().clone();
     let on = (clock.clone(), storage.clone());
-    let mailer = Mailer::start((None, None), links.base(), on, closed);
+    let no_mail_server = Configured {
+        fixed: None,
+        key: None,
+    };
+    let mailer = Mailer::start(no_mail_server, links.base(), on, closed);
     let (mailer, _sending) = mailer.await.unwrap();
     let channels = Channels::new(
         storage.clone(),

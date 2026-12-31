@@ -154,6 +154,7 @@ pub struct Report {
     pub memory: Option<u64>,
     pub muted_since: Option<Timestamp>,
     pub notifications: ServerHeldBack,
+    pub is_email_on: bool,
     /// Why email is off although a mail server is set in Settings, if it is.
     pub email_off: Option<Trouble>,
     pub backups: backups::Report,
@@ -172,7 +173,7 @@ pub enum Attention {
     DamagedBacklog,
     BackupFailed,
     /// A mail server is set in Settings, but its settings cannot be used, so email is off.
-    EmailOff(Trouble),
+    EmailOff,
     MailServer,
     Provider,
     Muted,
@@ -189,12 +190,7 @@ impl Attention {
             Self::SetAside => "Data was set aside.",
             Self::DamagedBacklog => "The Backlog was damaged.",
             Self::BackupFailed => "The last backup failed.",
-            Self::EmailOff(Trouble::Password) => {
-                "Email is off until the mail server’s password is entered again in Settings."
-            }
-            Self::EmailOff(Trouble::Encryption) => {
-                "Email is off, as encrypted connections cannot be prepared."
-            }
+            Self::EmailOff => "Email is off, as the mail server in Settings cannot be used.",
             Self::MailServer => "The mail server fails.",
             Self::Provider => "A provider limits this server.",
             Self::Muted => "All Notifications are muted.",
@@ -213,6 +209,7 @@ struct Signs<'a> {
     notifications: &'a ServerHeldBack,
     muted_since: Option<Timestamp>,
     backup_failed: bool,
+    is_email_on: bool,
     email_off: Option<Trouble>,
 }
 
@@ -220,7 +217,6 @@ impl Signs<'_> {
     fn attention(&self, now: Timestamp) -> Vec<Attention> {
         let cap_lately = (self.cap_reached_at).is_some_and(|at| now < at + CAP_NEEDS_ATTENTION);
         let notifications = self.notifications;
-        let email_is_off = |why| (self.email_off == Some(why), Attention::EmailOff(why));
         [
             (self.state.is_stuck(), Attention::Stuck),
             (self.floor.since.is_some(), Attention::DiskLow),
@@ -229,11 +225,10 @@ impl Signs<'_> {
             (self.has_set_aside, Attention::SetAside),
             (self.damaged_backlog, Attention::DamagedBacklog),
             (self.backup_failed, Attention::BackupFailed),
-            email_is_off(Trouble::Password),
-            email_is_off(Trouble::Encryption),
-            // Without a mail server, none fails.
+            (self.email_off.is_some(), Attention::EmailOff),
+            // While email is off, what waits for it waits for no server that fails.
             (
-                notifications.mail_server.is_some() && self.email_off.is_none(),
+                notifications.mail_server.is_some() && self.is_email_on,
                 Attention::MailServer,
             ),
             (!notifications.providers.is_empty(), Attention::Provider),
@@ -319,6 +314,7 @@ impl Health {
             set_aside,
             names,
             notifications,
+            is_email_on: self.mailer.is_on(),
             email_off: self.mailer.settings().trouble(),
             backups: self.backups.report(),
             attention: Vec::new(),
@@ -335,6 +331,7 @@ impl Health {
             notifications: &report.notifications,
             muted_since: report.muted_since,
             backup_failed: report.backups.status.failed.is_some(),
+            is_email_on: report.is_email_on,
             email_off: report.email_off,
         };
         report.attention = signs.attention(now);
@@ -373,6 +370,7 @@ impl Health {
             notifications: &notifications,
             muted_since: self.channels.muted_since(),
             backup_failed: self.backups.report().status.failed.is_some(),
+            is_email_on: self.mailer.is_on(),
             email_off: self.mailer.settings().trouble(),
         };
         Ok(signs.attention(self.clock.now()))
