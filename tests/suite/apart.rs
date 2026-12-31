@@ -961,13 +961,15 @@ async fn a_member_of_another_organisation_opens_and_changes_nothing_of_one() {
 
 /// The routes outside any Organisation, which have no `/o/<id>` in front: the User's own, those for anyone, the Operator
 /// area, and outside calls.
-pub(crate) const OUTSIDE: [&str; 51] = [
+pub(crate) const OUTSIDE: [&str; 53] = [
     "GET /up",
     "GET /assets/{name}",
     "GET /assets/{folder}/{*within}",
     "POST /organisation/notifications",
     "POST /organisation/retention",
     "POST /organisation/disk",
+    "POST /organisation/smtp",
+    "POST /organisation/smtp/off",
     "GET /organisation/self-health",
     "GET /account",
     "POST /account/name",

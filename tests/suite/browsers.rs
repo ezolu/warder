@@ -243,7 +243,8 @@ async fn every_page_works_on_a_phone_by_keyboard_light_and_dark_and_without_java
     add(&one, all_pages(&one, Some(&mut mail)).await);
     let filled = TestExtension::new();
     filled.fill(PlacesRule::AreNow(every_place()));
-    let filled = TestServer::start_with_extension(filled).await;
+    // With an Installation key, so that Settings has the form for a mail server.
+    let filled = TestServer::start_with_key(&"k".repeat(64), filled).await;
     add(&filled, all_pages(&filled, None).await);
     let many = TestExtension::of_many();
     many.fill(PlacesRule::AreNow(every_place()));

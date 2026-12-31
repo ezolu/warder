@@ -486,7 +486,7 @@ pub async fn refuse(
 }
 
 async fn draw(app: &App, visit: &Visit, user: &User, news: News<'_>) -> Result<Response, Failure> {
-    let can_email = app.mailer.is_some();
+    let can_email = app.mailer.is_on();
     let awaited = if can_email {
         app.people.awaited_address_change(user).await?
     } else {

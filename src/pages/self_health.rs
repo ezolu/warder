@@ -17,6 +17,7 @@ use super::{
 use crate::{
     health::{Attention, Report, State as Processing},
     links::Link,
+    mailer::Trouble,
     people::Member,
 };
 
@@ -152,7 +153,16 @@ impl SelfHealth<'_> {
                 date(&since)
             ));
         }
-        if let Some(fails) = &report.notifications.mail_server {
+        if let Some(trouble) = report.email_off {
+            held.push(match trouble {
+                Trouble::Password => "Email is off: the mail server’s password was encrypted with another \
+                    Installation key. Enter it again in Settings, or put the right key back and restart Warder."
+                    .to_owned(),
+                Trouble::Encryption => "Email is off: encrypted connections to the mail server cannot be \
+                    prepared. The server’s log may say why."
+                    .to_owned(),
+            });
+        } else if let Some(fails) = &report.notifications.mail_server {
             let until = fails
                 .until
                 .map_or(String::new(), |until| format!(" until {}", date(&until)));

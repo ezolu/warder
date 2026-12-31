@@ -57,7 +57,7 @@ pub async fn send_link(
     visit: Visit,
     Form(asked): Form<Asked>,
 ) -> Result<Response, Failure> {
-    let Some(mailer) = &app.mailer else {
+    let Some(mailer) = app.mailer.on() else {
         return draw_forgot(&app, &visit, "", None);
     };
     let email = normal_email(&asked.email);
@@ -107,7 +107,7 @@ fn draw_forgot(
     typed: &str,
     problem: Option<&'static str>,
 ) -> Result<Response, Failure> {
-    let can_send = app.mailer.is_some();
+    let can_send = app.mailer.is_on();
     let field = Field::new("Email", "email", "email", "username").value(typed);
     let fields = can_send.then(|| of_sign_in([field.problem(problem)]));
     let intro = if can_send {

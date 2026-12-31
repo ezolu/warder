@@ -9,7 +9,8 @@
 //!
 //! The installation's mail server is shared in the same way: through it, only a permanent refusal of the recipient is a
 //! Channel's failure (ADR 0023). Whatever else fails is the server's, so every email through it pauses, behind the row
-//! `limited:email`, from 2 seconds doubling up to an hour; then one email tests it.
+//! `limited:email`, from 2 seconds doubling up to an hour; then one email tests it. Once an Operator sets another mail
+//! server (ADR 0033), nothing waits because of the last.
 //!
 //! Everything here is stored, with the Channel or its destination, so a restart forgets no pause.
 
@@ -18,11 +19,13 @@ use rusqlite::{OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Attempt, HeldBack, Kind, LIMITED, Outcome, email::is_through_installation, from_json, to_json,
+    Attempt, HeldBack, Kind, LIMITED, Outcome,
+    email::{is_through_installation, through_installation},
+    from_json, to_json,
 };
 use crate::{
     links::Links,
-    mailer::{Email, Step},
+    mailer::{Email, Mailer, Step},
     outbound::Problem,
     people::Organisation,
     storage::timestamp,
@@ -159,6 +162,29 @@ impl Stopped {
             text: text.clone(),
         });
         emails.collect()
+    }
+}
+
+/// An attempt through the installation's mail server, which an Operator can change while it is under way.
+pub(super) struct ThroughInstallation {
+    mailer: Mailer,
+    /// The [`Mailer::changes`] as it began.
+    changes: u64,
+}
+
+impl ThroughInstallation {
+    /// `None` for an attempt to a `destination` that is reached in another way.
+    pub fn begin(mailer: &Mailer, destination: &str) -> Option<Self> {
+        is_through_installation(destination).then(|| Self {
+            mailer: mailer.clone(),
+            changes: mailer.changes(),
+        })
+    }
+
+    /// Whether the mail server was changed since, so that a failure says nothing of the one there is now. Ask on the
+    /// writer.
+    pub fn is_outdated(&self) -> bool {
+        self.mailer.changes() != self.changes
     }
 }
 
@@ -318,6 +344,25 @@ fn pause_mail_server(
         "the mail server failed, so every Notification email waits"
     );
     Ok(())
+}
+
+/// Forgets every pause that the installation's mail server caused, as there is another now. What waited goes out together.
+pub(crate) fn mail_server_changed(main: &Transaction<'_>) -> rusqlite::Result<()> {
+    main.execute("DELETE FROM destinations WHERE key = 'limited:email'", [])?;
+    main.execute(
+        "UPDATE channels SET digest_next = 1, failures = 0, failing_since = NULL, failed_with = NULL,
+            paused_until = NULL
+        WHERE destination = ?1 AND failures > 0 AND stopped_at IS NULL",
+        [through_installation()],
+    )?;
+    Ok(())
+}
+
+/// Forgets the pause that began because there was no mail server, once there is one after a start.
+pub(super) fn mail_server_found(main: &Transaction<'_>) -> rusqlite::Result<()> {
+    let sql = "DELETE FROM destinations WHERE key = 'limited:email' AND failed_with = ?1";
+    main.execute(sql, [to_json(&Outcome::NoMailServer)])
+        .map(drop)
 }
 
 /// Stops `channel`, unless it was already, and finds whom to tell.

@@ -27,7 +27,8 @@ use crate::{
 
 /// These are never arguments, because others on the server can see those, and some are secrets.
 const ENVIRONMENT_SETTINGS: &str = "\
-Settings for email, only from the environment. Without them, Warder sends none:
+Settings for email, only from the environment. Without any of them, an Operator can set the mail
+server in Settings, and if one is set here, all are taken from here:
   SMTP_ADDRESS         The mail server's host, such as smtp.example.com
   SMTP_PORT            Its port [default: 587]
   SMTP_SECURITY        starttls, tls, or none for a mail server nearby without encryption

@@ -184,11 +184,8 @@ impl Mail {
         let clock = &channels.clock;
         let sending = async {
             match &self.smtp {
-                None => match &channels.mailer {
-                    Some(mailer) => mailer
-                        .send_notification(&email, now)
-                        .await
-                        .map_or_else(failed, |()| Outcome::Mailed),
+                None => match channels.mailer.send_notification(&email, now).await {
+                    Some(sent) => sent.map_or_else(failed, |()| Outcome::Mailed),
                     None => Outcome::NoMailServer,
                 },
                 Some(smtp) => smtp.send(channels, &email, now).await,

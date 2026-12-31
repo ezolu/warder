@@ -167,7 +167,7 @@ pub struct Choosing {
     pub by: String,
     /// The Organisation's limits, asked before the write.
     pub limits: Result<Limits, Unreadable>,
-    /// Whether the installation has a mail server.
+    /// Whether email is on.
     pub can_email: bool,
 }
 
@@ -621,7 +621,7 @@ impl Channels {
         self.interrupt_tests(&stopped);
         if let Some(told) = told {
             tracing::info!(address = reader.address, "an address stopped Notifications");
-            if let Some(mailer) = &self.mailer {
+            if let Some(mailer) = self.mailer.on() {
                 let of = Of::Organisation(told.organisation.id);
                 for email in told.emails(&self.links) {
                     mailer.send(of, async { Some(email) });

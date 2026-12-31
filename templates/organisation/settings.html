@@ -1,3 +1,4 @@
+{%- import "partials/parts.html" as parts -%}
 {%- import "partials/settings.html" as settings -%}
 <header class="page-header">
 <div>
@@ -67,6 +68,69 @@
 <input type="hidden" name="muted" value="true">
 <p class="ink-text"><b>Nothing leaves this server until you resume them</b>, also after a restart. What happens meanwhile is not sent later.</p>
 <button class="ink-button" data-variant="destructive">Mute all Notifications</button>
+</form>
+</details>
+{%- endif %}
+</div>
+</section>
+{%- endif %}
+{%- if let Some(email) = email %}
+<section aria-labelledby="email">
+{% call settings::about("email", "Email") %}The mail server through which this server sends Invitations, password resets and Notifications. Only the Operator, who runs the server, sees and changes it.{% endcall %}
+<div class="ink-stack">
+<p class="ink-text">{% if email.is_on %}<span class="ink-badge" data-status="success">On</span>{% else %}<span class="ink-badge">Off</span>{% endif %}{% if email.fixed().is_some() %} Set by your server’s operator, in its environment.{% endif %}</p>
+{%- match email.settings.trouble() %}
+{%- when Some(Trouble::Password) %}
+{% call parts::note("warning") %}The saved password was encrypted with another Installation key. {% if email.form.is_some() %}Enter it again, or put the right key back{% else %}Put the right key back{% endif %} and restart Warder.{% endcall %}
+{%- when Some(Trouble::Encryption) %}
+{% call parts::note("warning") %}Encrypted connections to the mail server cannot be prepared. The server’s log may say why.{% endcall %}
+{%- when None %}
+{%- endmatch %}
+{%- if let Some(server) = email.fixed() %}
+<dl class="facts">
+<dt>Host</dt>
+<dd>{{ server.host }}</dd>
+<dt>Port</dt>
+<dd>{{ server.port }}</dd>
+<dt>Security</dt>
+<dd>{{ self::security_name(server.security) }}</dd>
+<dt>User name</dt>
+<dd>{% if let Some(name) = server.username %}{{ name }}{% else %}None{% endif %}</dd>
+<dt>Sender</dt>
+<dd>{{ server.from }}</dd>
+</dl>
+{%- else if let Some(form) = email.form %}
+<form class="fields ink-stack" data-align="start" method="post" action="{{ visit.links.of_installation(SMTP) }}">
+{{ visit.form_token() }}
+{%- for field in form.server %}
+{{ field }}
+{%- endfor %}
+<div class="ink-field">
+<label class="ink-field-label" for="security">Security</label>
+<select class="ink-select" id="security" name="security"{% if form.security_problem.is_some() %} aria-describedby="security-note" aria-invalid="true"{% endif %}>
+{%- for security in Security::ALL %}
+<option value="{{ security.name() }}"{% if security == form.security %} selected{% endif %}>{{ self::security_name(security) }}</option>
+{%- endfor %}
+</select>
+{%- if let Some(problem) = form.security_problem %}
+<p class="ink-field-error" id="security-note" role="alert">{{ problem }}</p>
+{%- endif %}
+</div>
+{%- for field in form.rest %}
+{{ field }}
+{%- endfor %}
+<button class="ink-button" data-variant="quiet">Save mail server</button>
+</form>
+{%- else %}
+{% call parts::note("information") %}To set a mail server here, this server needs an Installation key, which encrypts the password. Set <code class="ink-code">SECRET_KEY_BASE</code> in its environment to what <code class="ink-code">openssl rand -hex 32</code> prints, and restart Warder. Keep the key apart from the backups.{% endcall %}
+{%- endif %}
+{%- if email.is_saved() %}
+<details class="inline">
+<summary class="ink-button" data-variant="quiet">Turn off</summary>
+<form method="post" action="{{ visit.links.of_installation(SMTP_OFF) }}">
+{{ visit.form_token() }}
+<p class="ink-text"><b>This server then sends no email</b>, and forgets the mail server and its password.</p>
+<button class="ink-button" data-variant="destructive">Turn off email</button>
 </form>
 </details>
 {%- endif %}

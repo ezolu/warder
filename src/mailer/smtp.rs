@@ -39,21 +39,65 @@ const FROM: &str = "MAILER_FROM_ADDRESS";
 /// The mail server that Warder sends through, and the address it sends from.
 // It holds a password, so it cannot be printed.
 pub struct Smtp {
-    host: String,
-    port: u16,
-    security: Security,
-    credentials: Option<Credentials>,
-    from: Mailbox,
+    pub(super) server: Server,
+    /// It is there exactly if the server has a user name, and then connections are encrypted.
+    pub(super) password: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
-enum Security {
+/// All of an [`Smtp`] but its password, so that a page can show it.
+#[derive(Clone)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub security: Security,
+    /// Who to sign in as, if the server asks for it.
+    pub username: Option<String>,
+    pub from: Mailbox,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Security {
     /// Encrypted after the first commands, and never continued without.
     StartTls,
     /// Encrypted from the start.
     Tls,
     /// For a mail server on the same machine or network.
     None,
+}
+
+impl Security {
+    pub const ALL: [Self; 3] = [Self::StartTls, Self::Tls, Self::None];
+
+    /// As it is set in the environment, stored and sent by a form. Never rename one.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::StartTls => "starttls",
+            Self::Tls => "tls",
+            Self::None => "none",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.name() == name)
+    }
+}
+
+impl Server {
+    /// Whether a password for `other` may be sent to this one too: only if nothing changed that decides who gets it,
+    /// and as whom.
+    pub(super) fn takes_the_password_of(&self, other: &Self) -> bool {
+        let signs_in = |it: &Self| (it.host.clone(), it.port, it.security, it.username.clone());
+        signs_in(self) == signs_in(other)
+    }
+}
+
+/// Whether `host` can be that of a mail server: a name or an IP address, without a port.
+pub(super) fn is_host(host: &str) -> bool {
+    host.parse::<IpAddr>().is_ok() || Host::parse(host).is_ok()
+}
+
+pub(super) fn read_port(port: &str) -> Option<u16> {
+    port.parse().ok().filter(|port| *port > 0)
 }
 
 /// What is wrong with the settings. It never holds their values, as one is a password.
@@ -83,45 +127,42 @@ impl Smtp {
         let needed = |name| setting(name).ok_or(InvalidSmtp::Missing(name));
 
         let host = needed(ADDRESS)?;
-        if host.parse::<IpAddr>().is_err() && Host::parse(&host).is_err() {
+        if !is_host(&host) {
             let expected = "a host without a port, such as smtp.example.com";
             return Err(InvalidSmtp::Wrong(ADDRESS, expected));
         }
         let port = match setting(PORT) {
             None => 587,
-            Some(port) => match port.parse() {
-                Ok(port) if port > 0 => port,
-                _ => return Err(InvalidSmtp::Wrong(PORT, "a port, such as 587")),
-            },
+            Some(port) => {
+                read_port(&port).ok_or(InvalidSmtp::Wrong(PORT, "a port, such as 587"))?
+            }
         };
         let security = match setting(SECURITY).as_deref() {
             None if port == 465 => Security::Tls,
-            None | Some("starttls") => Security::StartTls,
-            Some("tls") => Security::Tls,
-            Some("none") => Security::None,
-            Some(_) => {
-                return Err(InvalidSmtp::Wrong(SECURITY, "starttls, tls or none"));
-            }
+            None => Security::StartTls,
+            Some(name) => Security::from_name(name)
+                .ok_or(InvalidSmtp::Wrong(SECURITY, "starttls, tls or none"))?,
         };
-        let credentials = if setting(USERNAME).is_some() || setting(PASSWORD).is_some() {
-            Some(Credentials::new(needed(USERNAME)?, needed(PASSWORD)?))
+        let (username, password) = if setting(USERNAME).is_some() || setting(PASSWORD).is_some() {
+            (Some(needed(USERNAME)?), Some(needed(PASSWORD)?))
         } else {
-            None
+            (None, None)
         };
-        if credentials.is_some() && security == Security::None {
+        if password.is_some() && security == Security::None {
             return Err(InvalidSmtp::UnencryptedPassword);
         }
         let from = needed(FROM)?.parse().map_err(|_| {
             let expected = "an email address, such as warder@example.com";
             InvalidSmtp::Wrong(FROM, expected)
         })?;
-        Ok(Some(Self {
+        let server = Server {
             host,
             port,
             security,
-            credentials,
+            username,
             from,
-        }))
+        };
+        Ok(Some(Self { server, password }))
     }
 }
 
@@ -188,16 +229,20 @@ impl Sender {
             Host::Ipv4(address) => ClientId::Ipv4(address),
             Host::Ipv6(address) => ClientId::Ipv6(address),
         };
-        let tls = if smtp.security == Security::None {
+        let tls = if smtp.server.security == Security::None {
             None
         } else {
-            let host = smtp.host.clone();
+            let host = smtp.server.host.clone();
             // Reads the certificates that the system trusts, or those in `SSL_CERT_FILE`.
             let preparing = spawn_blocking(|| TlsParameters::new(host));
             let tls = preparing.await.expect("preparing TLS does not panic");
             Some(tls.map_err(|_| InvalidSmtp::Tls)?)
         };
         Ok(Self { smtp, name, tls })
+    }
+
+    pub(super) fn smtp(&self) -> &Smtp {
+        &self.smtp
     }
 
     /// Returns once the server has accepted the email, with the connection that is still open.
@@ -221,7 +266,7 @@ impl Sender {
         email: &Email,
         now: Timestamp,
     ) -> Result<AsyncSmtpConnection, Failure> {
-        let message = message(&self.smtp.from, email, now);
+        let message = message(&self.smtp.server.from, email, now);
         let message = message.map_err(|_| Failure::unusable(Step::Recipient))?;
         let mut connection = self
             .connect()
@@ -233,13 +278,14 @@ impl Sender {
 
     /// Connects, encrypts and signs in.
     async fn connect(&self) -> Result<AsyncSmtpConnection, (Step, smtp::Error)> {
-        let Smtp {
+        let Smtp { server, password } = &self.smtp;
+        let Server {
             host,
             port,
             security,
-            credentials,
+            username,
             ..
-        } = &self.smtp;
+        } = server;
         let (at_start, later) = match security {
             Security::Tls => (self.tls.clone(), None),
             _ => (None, self.tls.clone()),
@@ -255,15 +301,16 @@ impl Sender {
             let encrypted = connection.starttls(tls, &self.name).await;
             encrypted.map_err(|error| (Step::Encryption, error))?;
         }
-        if let Some(credentials) = credentials {
-            let signed_in = connection.auth(DEFAULT_MECHANISMS, credentials).await;
+        if let (Some(username), Some(password)) = (username, password) {
+            let credentials = Credentials::new(username.clone(), password.clone());
+            let signed_in = connection.auth(DEFAULT_MECHANISMS, &credentials).await;
             signed_in.map_err(|error| (Step::SignIn, error))?;
         }
         Ok(connection)
     }
 
     fn write(&self, email: &Email, now: Timestamp) -> Result<Message, Error> {
-        message(&self.smtp.from, email, now).map_err(Error::Unwritable)
+        message(&self.smtp.server.from, email, now).map_err(Error::Unwritable)
     }
 }
 

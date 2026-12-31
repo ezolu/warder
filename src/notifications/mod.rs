@@ -22,6 +22,7 @@ use rusqlite::{OptionalExtension, Row, Transaction, types::Type};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::sync::watch;
 
+pub(crate) use self::pausing::mail_server_changed;
 pub use self::{
     chat::{BotToken, ChatId},
     pausing::Stop,
@@ -536,8 +537,8 @@ pub struct Channels {
     connector: Connector,
     tests: Tests,
     places: Places,
-    /// For the Owners and Admins, when a Channel stops.
-    mailer: Option<Mailer>,
+    /// For email Channels, and for the Owners and Admins when a Channel stops.
+    mailer: Mailer,
     /// Since when the Operator has muted all Notifications, if they have. It follows the database.
     muted: Arc<watch::Sender<Option<Timestamp>>>,
 }
@@ -548,7 +549,7 @@ impl Channels {
         clock: Clock,
         links: Links,
         outbound: Outbound,
-        mailer: Option<Mailer>,
+        mailer: Mailer,
         sharing: Sharing,
     ) -> Self {
         Self {

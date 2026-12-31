@@ -1,6 +1,8 @@
 //! The settings of the Organisation, which its Owners change, and those of the installation, which its Operators change
 //! (ADR 0018). Each sees only theirs.
 
+use std::sync::Arc;
+
 use askama::Template;
 use axum::{
     Form,
@@ -23,6 +25,7 @@ use super::{
 use crate::{
     keeping::Settings as KeepingSettings,
     links::Link,
+    mailer::{ChangeError, Problems, Security, Server, Settings as Smtp, Trouble, Typed},
     people::{Member, Role},
 };
 
@@ -40,6 +43,10 @@ pub const RETENTION: &str = "/organisation/retention";
 
 /// Where the Operator sets the limits that protect the disk.
 pub const DISK: &str = "/organisation/disk";
+
+/// Where the Operator sets the mail server, and where they turn email off.
+pub const SMTP: &str = "/organisation/smtp";
+pub const SMTP_OFF: &str = "/organisation/smtp/off";
 
 const GIB: f64 = (1u64 << 30) as f64;
 
@@ -74,6 +81,105 @@ pub struct DiskFields {
 enum Refused<'a> {
     Retention(&'a RetentionFields, [Option<&'static str>; 2]),
     Disk(&'a DiskFields, [Option<&'static str>; 2]),
+    Smtp(&'a Typed, Problems),
+}
+
+/// The mail server, for an Operator (ADR 0033).
+struct Email<'a> {
+    settings: Arc<Smtp>,
+    is_on: bool,
+    /// The form, unless there is no Installation key to encrypt a password with, or the environment sets it all.
+    form: Option<SmtpForm<'a>>,
+}
+
+struct SmtpForm<'a> {
+    server: [Field<'a>; 2],
+    /// Its security is a choice, so it is no [`Field`].
+    security: Security,
+    security_problem: Option<&'static str>,
+    rest: [Field<'a>; 3],
+}
+
+/// What the template uses.
+impl Email<'_> {
+    /// The mail server that the environment sets.
+    fn fixed(&self) -> Option<&Server> {
+        match &*self.settings {
+            Smtp::Environment(server) => Some(server),
+            _ => None,
+        }
+    }
+
+    /// Whether there is something in Settings to delete.
+    fn is_saved(&self) -> bool {
+        matches!(&*self.settings, Smtp::Saved { .. })
+    }
+}
+
+/// What people call `security`.
+fn security_name(security: &Security) -> &'static str {
+    match security {
+        Security::StartTls => "STARTTLS",
+        Security::Tls => "TLS",
+        Security::None => "None",
+    }
+}
+
+/// What the form for the mail server shows: what was `typed` if it was refused, or else what is set now.
+fn shown_smtp(settings: &Smtp) -> Typed {
+    match settings {
+        Smtp::Saved { server, .. } => Typed {
+            host: server.host.clone(),
+            port: server.port.to_string(),
+            security: server.security.name().to_owned(),
+            username: server.username.clone().unwrap_or_default(),
+            password: String::new(),
+            from: server.from.to_string(),
+        },
+        Smtp::Off | Smtp::Environment(_) => Typed {
+            port: "587".to_owned(),
+            ..Typed::default()
+        },
+    }
+}
+
+/// The form with what `shown` has, but never its password.
+fn smtp_form<'a>(shown: &'a Typed, problems: Problems, has_password: bool) -> SmtpForm<'a> {
+    let password_help = match has_password {
+        true => "The saved one is kept if this is left empty. It is not shown again.",
+        false => "It is stored encrypted, and not shown again.",
+    };
+    let [host, port, username, password, from] = focus_on_problem([
+        Field::new("Host", "host", "text", "off")
+            .value(&shown.host)
+            .help("Such as smtp.example.com. One on your own network works too.")
+            .problem(problems.host),
+        Field::new("Port", "port", "text", "off")
+            .value(&shown.port)
+            .number()
+            .help("Mostly 587 with STARTTLS, and 465 with TLS.")
+            .problem(problems.port),
+        Field::new("User name", "username", "text", "off")
+            .value(&shown.username)
+            .optional("None")
+            .help("If the mail server asks for one.")
+            .problem(problems.username),
+        // Not "off", or a browser may fill in the Operator's own for Warder.
+        Field::new("Password", "password", "password", "new-password")
+            .optional("")
+            .help(password_help)
+            .problem(problems.password),
+        Field::new("Sender", "from", "text", "off")
+            .value(&shown.from)
+            .help("The address that email comes from, such as warder@example.com.")
+            .problem(problems.from),
+    ]);
+    SmtpForm {
+        server: [host, port],
+        security: Security::from_name(&shown.security).unwrap_or(Security::StartTls),
+        security_problem: problems.security,
+        rest: [username, password, from],
+    }
 }
 
 #[derive(Template)]
@@ -91,6 +197,8 @@ struct Settings<'a> {
     muted_since: Option<jiff::Timestamp>,
     /// For an Operator, the fields of the Retention periods and of the limits that protect the disk.
     keeping: Option<([Field<'a>; 2], [Field<'a>; 2])>,
+    /// For an Operator.
+    email: Option<Email<'a>>,
 }
 
 /// What the template uses.
@@ -154,6 +262,12 @@ async fn draw(
         ),
         _ => ([&shown[2][..], &shown[3][..]], [None; 2]),
     };
+    let smtp = app.mailer.settings();
+    let kept_smtp = shown_smtp(&smtp);
+    let (shown_smtp, smtp_problems) = match &refused {
+        Some(Refused::Smtp(typed, problems)) => (*typed, *problems),
+        _ => (&kept_smtp, Problems::default()),
+    };
     // Where there are many Organisations, the Owners' part is in each, and the Operator's in the Operator area.
     let is_operator = visit.area != Area::Organisation && app.people.is_operator(member);
     let is_owner = visit.area != Area::Outside && member.role == Role::Owner;
@@ -183,6 +297,16 @@ async fn draw(
         ]);
         (retention, disk)
     });
+    let email = is_operator.then(|| {
+        let is_open = app.mailer.has_key() && !matches!(*smtp, Smtp::Environment(_));
+        let is_on = app.mailer.is_on();
+        let has_password = is_on && !kept_smtp.username.is_empty();
+        Email {
+            form: is_open.then(|| smtp_form(shown_smtp, smtp_problems, has_password)),
+            is_on,
+            settings: smtp.clone(),
+        }
+    });
     let middle = Settings {
         visit,
         member,
@@ -200,6 +324,7 @@ async fn draw(
         },
         muted_since: app.channels.muted_since(),
         keeping,
+        email,
     };
     let section = Some(Section::Organisation);
     let page = frames::signed_in(visit, member, section, "Settings", &middle)?;
@@ -288,6 +413,38 @@ pub async fn protect_disk(
     };
     app.keeping.change(settings).await?;
     Ok(redirect(&app.links.of_installation(PAGE)))
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033).
+pub async fn set_smtp(
+    State(app): State<App>,
+    visit: Visit,
+    member: Member,
+    Form(typed): Form<Typed>,
+) -> Result<Response, Failure> {
+    let by = &member.user.email;
+    let changed = app.mailer.change(by, &typed, &app.channels).await;
+    if let Err(ChangeError::Wrong(problems)) = changed {
+        let refused = Some(Refused::Smtp(&typed, problems));
+        return draw(&app, &visit, &member, refused).await;
+    }
+    after_change(&app, changed)
+}
+
+/// Only for an Operator, who runs the installation (ADR 0033).
+pub async fn turn_off_email(State(app): State<App>, member: Member) -> Result<Response, Failure> {
+    let by = &member.user.email;
+    after_change(&app, app.mailer.turn_off(by, &app.channels).await)
+}
+
+fn after_change(app: &App, changed: Result<(), ChangeError>) -> Result<Response, Failure> {
+    match changed {
+        Err(ChangeError::Storage(error)) => Err(error.into()),
+        // If it cannot be changed here, the page says why.
+        Ok(()) | Err(ChangeError::Closed | ChangeError::Wrong(_)) => {
+            Ok(redirect(&app.links.of_installation(PAGE)))
+        }
+    }
 }
 
 /// The lowest free-space floor, and the lowest Log disk cap, in GiB.

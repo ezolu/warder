@@ -11,10 +11,6 @@ mod events;
 pub mod extension;
 mod health;
 mod ingest;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no setting has a secret to encrypt yet")
-)]
 mod installation_key;
 mod keeping;
 mod links;

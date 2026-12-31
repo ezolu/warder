@@ -81,7 +81,7 @@ pub struct App {
     pub keeping: Keeping,
     pub health: Health,
     /// `None` if the Operator has not set a mail server. Then nothing that needs email is offered.
-    pub mailer: Option<Mailer>,
+    pub mailer: Mailer,
     /// What the Extension adds of pages, and its files.
     pub added: std::sync::Arc<Added>,
 }
@@ -402,6 +402,12 @@ fn core(routes: Routes) -> Routes {
         )
         .post(settings::RETENTION, runs_installation, settings::keep)
         .post(settings::DISK, runs_installation, settings::protect_disk)
+        .post(settings::SMTP, runs_installation, settings::set_smtp)
+        .post(
+            settings::SMTP_OFF,
+            runs_installation,
+            settings::turn_off_email,
+        )
         .get(self_health::PAGE, runs_installation, self_health::page)
         .get(account::PAGE, own, account::page)
         .post(account::NAME, own, account::rename)
