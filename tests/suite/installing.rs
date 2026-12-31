@@ -275,6 +275,16 @@ fn the_installer_makes_an_installation_key_only_where_the_operator_has_set_none(
         assert_eq!(server.key(), "");
     }
 
+    // systemd takes a quote that is never closed up to the end of the file, so a key there would change that value.
+    server
+        .must("cd /etc/warder && cp -a warder.env kept && printf '\\nTHEIRS=\"open' >> warder.env");
+    let open = server.must("cat /etc/warder/warder.env");
+    let left = server.install("");
+    assert!(left.succeeded, "{}", left.stderr);
+    assert_eq!(server.must("cat /etc/warder/warder.env"), open);
+    assert!(left.stdout.contains("a quote that is never closed"));
+    server.must("cd /etc/warder && mv kept warder.env");
+
     // Without any, it takes the one given, unless Warder would refuse that.
     let refused = server.install("SECRET_KEY_BASE=short");
     assert!(!refused.succeeded);

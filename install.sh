@@ -562,6 +562,31 @@ key_is_set() {
     [ "${pid:-0}" != 0 ] && as_root cat "/proc/$pid/environ" 2>/dev/null | tr '\0' '\n' | has_key
 }
 
+# Whether the settings that it reads end inside quotes that nothing closes. systemd takes those up to the end of the file,
+# so whatever is added there would become part of the last value.
+ends_in_quotes() {
+    LC_ALL=C awk '
+        BEGIN { at = "start" }
+        {
+            line = $0 "\n"
+            for (i = 1; i <= length(line); i++) {
+                c = substr(line, i, 1)
+                if (escaped) escaped = 0
+                else if (c == "\\" && (at == "value" || at == "text" || at == "\"")) {
+                    escaped = 1
+                    if (at == "value") at = "text"
+                }
+                else if (at == "\"" || at == "\047") { if (c == at) at = "value" }
+                else if (c == "\n") at = "start"
+                else if (at == "name") { if (c == "=") at = "value" }
+                else if (c ~ /[ \t\r]/) continue
+                else if (at == "start") at = c ~ /[#;]/ ? "comment" : "name"
+                else if (at == "value") at = c == "\"" || c == "\047" ? c : "text"
+            }
+        }
+        END { exit at != "\"" && at != "\047" }'
+}
+
 # Adds the Installation key that was given, or a new one, to the end of the settings, and changes nothing else of them:
 # not their owner nor who may read them, nor a link to them. There is no moment in which they are half written.
 add_key() {
@@ -608,6 +633,8 @@ if key_is_set; then
     if [ -n "${SECRET_KEY_BASE:-}" ]; then
         say "kept the Installation key that the service has, so the SECRET_KEY_BASE given is not used"
     fi
+elif as_root cat "$SETTINGS_FILE" | ends_in_quotes; then
+    say "added no Installation key to $SETTINGS_FILE, as its last value has a quote that is never closed. Close it, and run the installer again or wait for the next update"
 elif add_key; then
     restart=yes
     say "added an Installation key, SECRET_KEY_BASE, to $SETTINGS_FILE. Keep a copy of it, apart from the backups"

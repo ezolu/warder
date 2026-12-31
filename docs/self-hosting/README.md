@@ -81,7 +81,7 @@ Warder makes up a new code each time it starts, so after a restart the one that 
 
 The Installation key encrypts the secrets that you enter on Warder's pages, such as the password of your mail server, before they are stored. It is the setting `SECRET_KEY_BASE`, with at least 32 characters. Warder takes it only from the environment, and never writes it to its data directory or a backup, so that a stolen backup does not give those secrets away. Without a key Warder runs as well, and only what needs one is closed. With one that is too short it does not start.
 
-- **With the installer** there is nothing to do. It makes a key for a new server and adds it to `/etc/warder/warder.env`. A server that has none gets one at its next update, or when you run the installer again: your own, if you give the installer `SECRET_KEY_BASE`. It never replaces a key, also not one that you set in a drop-in of `warder.service`.
+- **With the installer** there is nothing to do. It makes a key for a new server and adds it to `/etc/warder/warder.env`. A server that has none gets one at its next update, or when you run the installer again: your own, if you give the installer `SECRET_KEY_BASE`. It never replaces a key, also not one that you set in a drop-in of `warder.service`. If a quote in `/etc/warder/warder.env` is never closed, it adds none and says so, as the key would become part of that value: close the quote first.
 - **With ONCE** there is nothing to do either: ONCE gives each application a key of its own.
 - **In any other container**, make one once, and give the container the same one each time it starts:
 
@@ -114,7 +114,7 @@ The mail server may be on your own network: it does not have to be listed as tho
 2. Restart Warder: `sudo systemctl restart warder`. Email is off from now on.
 3. Enter the same values in Settings, save, and send a test email.
 
-**If the Installation key is lost or changed,** such as on a new server after a restore, the saved password cannot be read. Warder runs, but email is off, and Settings and Self-health say so. Enter the password again, or put the right key back and restart Warder.
+**If the Installation key is lost or changed,** such as on a new server after a restore, the saved password cannot be read. Warder runs, but email is off, and Settings and Self-health say so and what to do. Put the right key back and restart Warder, or enter the password again. Without any key, set one first, as the form needs it.
 
 ## Updates
 
