@@ -62,7 +62,7 @@ once exec errors.example.com warder setup-code
 
 The image serves plain HTTP on port 80 behind ONCE's proxy, keeps all its data in ONCE's volume, which it sees as `/storage`, and runs as a user of its own, `10001`. ONCE sets `BASE_URL`, and the [Installation key](#the-installation-key), which it makes for each application and keeps. The image trusts no proxy, so behind ONCE's proxy every client looks like the proxy to an Extension's pages, unless `TRUSTED_PROXIES` names the Docker network that the proxy connects from, such as `--env TRUSTED_PROXIES=172.16.0.0/12`. So that ONCE does each only once, Warder serves no TLS there, takes no daily backups of its own, and does not update itself; this guide's sections about those are not for the image.
 
-- **Email.** ONCE's email settings are Warder's `SMTP_*` settings below. The mail server must take STARTTLS, or TLS on port 465. Add other settings with `--env`, such as `--env SMTP_SECURITY=tls`.
+- **Email.** ONCE's email settings are Warder's `SMTP_*` settings below, so what you enter there [wins over Warder's own page](#email). Leave them empty to set the mail server in Warder instead. The mail server must take STARTTLS, or TLS on port 465. Add other settings with `--env`, such as `--env SMTP_SECURITY=tls`.
 - **Updates.** ONCE updates the application every day, unless you turn that off, and when you change its settings. It starts the new version beside the old one, which then hands the data directory over to it: for about a second, until the new one answers `/up`, ONCE's proxy refuses requests. If the new version does not start, the old one takes the data directory back and goes on, and ONCE says that the update failed.
 - **Backups.** ONCE pauses Warder while it copies the volume, so a backup has the data as a crash at that moment would have left it, which Warder starts on as after a crash. Requests wait meanwhile. When `once restore` puts a backup back, Warder checks it before it starts, as it checks its own backups, and starts with all Notifications muted, so that a copy alerts nobody: resume them in the Organisation's Settings once it is the one in use.
 - **Commands** run in the container, such as `once exec errors.example.com warder recover owner@example.com`.
@@ -91,7 +91,26 @@ The Installation key encrypts the secrets that you enter on Warder's pages, such
 
   Keep what it prints where you keep the container's other secrets, and pass it as `SECRET_KEY_BASE`.
 
-**Keep a copy of the key, but not beside the backups:** whoever has both can read the secrets. On an installed server, `sudo grep SECRET_KEY_BASE /etc/warder/warder.env` shows it. If the key is lost or changed, Warder still starts, with all its data. Only the secrets that it encrypted cannot be read, until the right key is back or you enter them again.
+**Keep a copy of the key, but not beside the backups:** whoever has both can read the secrets. On an installed server, `sudo grep SECRET_KEY_BASE /etc/warder/warder.env` shows it. If the key is lost or changed, Warder still starts, with all its data. Only the secrets that it encrypted cannot be read, until the right key is back or you enter them again. For now that is the password of the mail server: [email](#email) is off until then.
+
+## Email
+
+Warder sends Invitations, password resets and Notifications through a mail server that you choose. Without one it sends no email, and an Invitation shows its link to pass on instead. There are two ways to set it, and one is enough:
+
+- **On Warder's pages:** open Settings in the Organisation's area as an Owner, enter the mail server under Email, and save. It applies at once, without a restart, and emails that wait go through it too. This needs an [Installation key](#the-installation-key), which encrypts the password before it is stored; the installer and ONCE give one. The password is never shown again, and is asked for again when the host, the port, the security or the user name changes. "Turn off email" deletes the mail server and its password, and drops the emails that wait in memory.
+- **In the server's environment,** with the `SMTP_*` settings and `MAILER_FROM_ADDRESS` [below](#settings), as for a server that a script sets up. A change needs a restart.
+
+**The environment wins, as a whole.** If any of those settings is there, all are taken from there, and Settings only shows them, without the password. What was saved on the page is kept but not used. Warder does not start while one that is needed is missing or wrong there, and says which. An empty one counts as not set.
+
+The mail server may be on your own network: it does not have to be listed as those of Channels are. Warder sends a password only over an encrypted connection, so a mail server without encryption has to take email without one.
+
+**To move from the environment to the page:**
+
+1. Remove all the `SMTP_*` settings and `MAILER_FROM_ADDRESS` from the environment. On an installed server they are in `/etc/warder/warder.env`.
+2. Restart Warder: `sudo systemctl restart warder`. Email is off from now on.
+3. Enter the same values in Settings, and save.
+
+**If the Installation key is lost or changed,** such as on a new server after a restore, the saved password cannot be read. Warder runs, but email is off, and Settings and Self-health say so. Enter the password again, or put the right key back and restart Warder.
 
 ## Updates
 
@@ -137,14 +156,14 @@ Each is an environment variable. On an installed server they are in `/etc/warder
 | `ONLY_CHANNEL_HOSTS` | `true` lets Channels reach nothing but `CHANNEL_HOSTS`. Default `false`. |
 | `DAILY_BACKUPS` | Whether to take a backup every day into `backups` in the data directory, and keep those of 30 days. Default `true`. |
 | `BACKUP_SPEED` | How many MB a second a backup may write at most, so that it leaves the disk to what SDKs send. `0` is no limit. Default `32`. |
-| `SMTP_ADDRESS` | The mail server for email: Invitations, password resets and Notifications. Without it, Warder sends no email, and an Invitation shows its link to pass on instead. |
+| `SMTP_ADDRESS` | The mail server for email: Invitations, password resets and Notifications. Without any of the settings for email here, an Operator can set it in Settings; see [Email](#email). |
 | `SMTP_PORT` | Its port. Default `587`. |
 | `SMTP_SECURITY` | `starttls`, `tls`, or `none` for a mail server nearby without encryption. Default `tls` on port 465, else `starttls`. |
 | `SMTP_USERNAME` | Who to sign in to the mail server as, if it asks. |
-| `SMTP_PASSWORD` | The password for that. Settings for email are only taken from the environment, never as flags, which others on the server could see. |
+| `SMTP_PASSWORD` | The password for that. These settings are only taken from the environment, never as flags, which others on the server could see. |
 | `MAILER_FROM_ADDRESS` | The address that email comes from, such as `warder@example.com`. |
 | `SETUP_CODE` | The [setup code](#the-setup-code), with at least 16 letters and digits. Without it, Warder makes one up at each start. Only taken from the environment, as those for email are. |
-| `SECRET_KEY_BASE` | The [Installation key](#the-installation-key), with at least 32 characters. The installer and ONCE set it. Without it, Warder keeps no secrets that are entered on its pages, and does all else. Only taken from the environment too. |
+| `SECRET_KEY_BASE` | The [Installation key](#the-installation-key), with at least 32 characters. The installer and ONCE set it. Without it, the mail server cannot be set in Settings, and all else works. Only taken from the environment too. |
 
 ## Behind a proxy
 
@@ -179,7 +198,7 @@ Warder takes a backup every day into `/var/lib/warder/backups` and keeps those o
 sudo warder backup
 ```
 
-The `warder` command reaches the running service through the socket in its data directory, and runs as the user `warder`. Copy backups to another server or disk: those on the server are lost with it. A backup holds secrets, such as sessions, DSNs and the private key of the certificate, so keep the copies as safe as the server. It does not hold the [Installation key](#the-installation-key): keep a copy of that elsewhere, and set the same one on a new server that you restore a backup on.
+The `warder` command reaches the running service through the socket in its data directory, and runs as the user `warder`. Copy backups to another server or disk: those on the server are lost with it. A backup holds secrets, such as sessions, DSNs and the private key of the certificate, so keep the copies as safe as the server. It does not hold the [Installation key](#the-installation-key): keep a copy of that elsewhere, and set the same one on a new server that you restore a backup on. With another, enter the password of the mail server again, as [Email](#email) says.
 
 To restore one, here or on a new server with Warder installed, put the backup where the user `warder` can read it, stop the service and restore it. Warder starts with all Notifications muted, so that a copy alerts nobody: resume them in the Organisation's Settings once it is the one in use.
 
