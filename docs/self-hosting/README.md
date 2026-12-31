@@ -7,7 +7,7 @@ There are two ways to run it:
 - [The installer](#installing) sets it up as a service on a Linux server with systemd, without Docker. Warder then serves TLS, updates itself and takes backups.
 - [The image for ONCE](#installing-with-once) is for a server that runs several applications in Docker, where ONCE does those three.
 
-Then: [the setup code](#the-setup-code), [updates](#updates), [settings](#settings), [running it behind a proxy](#behind-a-proxy), and [backups and recovery](#backups-and-recovery).
+Then: [the setup code](#the-setup-code), [the Installation key](#the-installation-key), [updates](#updates), [settings](#settings), [running it behind a proxy](#behind-a-proxy), and [backups and recovery](#backups-and-recovery).
 
 ## Installing
 
@@ -22,13 +22,13 @@ It asks for `sudo` if you are not root. There is no Docker. The installer:
 - downloads the binary for the server's processor from the latest release, and checks it against the release's `SHA256SUMS`: a binary that does not match changes nothing;
 - installs it as `/usr/local/lib/warder/warder`, with the command `warder` beside your other commands;
 - creates the user `warder`, and the service `warder.service`, which runs as that user in a sandbox: it may bind ports 80 and 443 and write its data directory, `/var/lib/warder`, and nothing else;
-- writes the settings that you gave it to `/etc/warder/warder.env`, starts the service and waits until it listens.
+- writes the settings that you gave it to `/etc/warder/warder.env`, with a new [Installation key](#the-installation-key), starts the service and waits until it listens.
 
 At the end it prints the address and a setup code. Open the address and enter the code there to create your Organisation and become its Owner. See [The setup code](#the-setup-code).
 
-The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0` (never a pre-release, such as `v1.2.0-rc.1`), and `WARDER_RELEASES`, another place with releases in GitHub's layout.
+The installer takes any setting below in the same way, such as `SMTP_ADDRESS`, but only the first time, except the Installation key. Later, change them in `/etc/warder/warder.env` and run `sudo systemctl restart warder`. It also takes `WARDER_VERSION`, to install a release other than the latest, such as `v1.2.0` (never a pre-release, such as `v1.2.0-rc.1`), and `WARDER_RELEASES`, another place with releases in GitHub's layout.
 
-**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, and if nothing changed, the service is not even restarted. Another release is installed as an update is, below: after a backup, and the version before comes back if the new one fails. It waits while an update is under way. Warder also updates itself, as below.
+**Running it again** installs the latest release, if it is another than the one that runs, and mends whatever else of the installation was changed. The settings and the data stay as they are, but for an [Installation key](#the-installation-key) if there is none, and if nothing changed, the service is not even restarted. Another release is installed as an update is, below: after a backup, and the version before comes back if the new one fails. It waits while an update is under way. Warder also updates itself, as below.
 
 **Checking a release by hand.** Each release has the binaries, `install.sh`, `SHA256SUMS` with the checksum of every other file, and `THIRD-PARTY-NOTICES.txt` with the licences of the code that the binaries hold. To check the installer before you run it:
 
@@ -60,7 +60,7 @@ Or choose to enter an image in `once`, and enter `ghcr.io/ezolu/warder:latest`. 
 once exec errors.example.com warder setup-code
 ```
 
-The image serves plain HTTP on port 80 behind ONCE's proxy, keeps all its data in ONCE's volume, which it sees as `/storage`, and runs as a user of its own, `10001`. ONCE sets `BASE_URL`. The image trusts no proxy, so behind ONCE's proxy every client looks like the proxy to an Extension's pages, unless `TRUSTED_PROXIES` names the Docker network that the proxy connects from, such as `--env TRUSTED_PROXIES=172.16.0.0/12`. So that ONCE does each only once, Warder serves no TLS there, takes no daily backups of its own, and does not update itself; this guide's sections about those are not for the image.
+The image serves plain HTTP on port 80 behind ONCE's proxy, keeps all its data in ONCE's volume, which it sees as `/storage`, and runs as a user of its own, `10001`. ONCE sets `BASE_URL`, and the [Installation key](#the-installation-key), which it makes for each application and keeps. The image trusts no proxy, so behind ONCE's proxy every client looks like the proxy to an Extension's pages, unless `TRUSTED_PROXIES` names the Docker network that the proxy connects from, such as `--env TRUSTED_PROXIES=172.16.0.0/12`. So that ONCE does each only once, Warder serves no TLS there, takes no daily backups of its own, and does not update itself; this guide's sections about those are not for the image.
 
 - **Email.** ONCE's email settings are Warder's `SMTP_*` settings below. The mail server must take STARTTLS, or TLS on port 465. Add other settings with `--env`, such as `--env SMTP_SECURITY=tls`.
 - **Updates.** ONCE updates the application every day, unless you turn that off, and when you change its settings. It starts the new version beside the old one, which then hands the data directory over to it: for about a second, until the new one answers `/up`, ONCE's proxy refuses requests. If the new version does not start, the old one takes the data directory back and goes on, and ONCE says that the update failed.
@@ -77,15 +77,31 @@ sudo warder setup-code
 
 Warder makes up a new code each time it starts, so after a restart the one that the installer printed is no longer right. It does so until the Organisation exists, and keeps the code out of its log. To choose the code yourself, as for a server that a script sets up, give the installer `SETUP_CODE`, with at least 16 letters and digits. Once the Organisation exists there is no code any more, and you can remove the setting.
 
+## The Installation key
+
+The Installation key encrypts the secrets that you enter on Warder's pages, such as the password of your mail server, before they are stored. It is the setting `SECRET_KEY_BASE`, with at least 32 characters. Warder takes it only from the environment, and never writes it to its data directory or a backup, so that a stolen backup does not give those secrets away. Without a key Warder runs as well, and only what needs one is closed.
+
+- **With the installer** there is nothing to do. It makes a key for a new server and adds it to `/etc/warder/warder.env`. A server that has none gets one at its next update, or when you run the installer again: your own, if you give the installer `SECRET_KEY_BASE`. It never replaces a key, also not one that you set in a drop-in of `warder.service`.
+- **With ONCE** there is nothing to do either: ONCE gives each application a key of its own.
+- **In any other container**, make one once, and give the container the same one each time it starts:
+
+  ```sh
+  openssl rand -hex 32
+  ```
+
+  Keep what it prints where you keep the container's other secrets, and pass it as `SECRET_KEY_BASE`.
+
+**Keep a copy of the key, but not beside the backups:** whoever has both can read the secrets. On an installed server, `sudo grep SECRET_KEY_BASE /etc/warder/warder.env` shows it. If the key is lost or changed, Warder still starts, with all its data. Only the secrets that it encrypted cannot be read, until the right key is back or you enter them again.
+
 ## Updates
 
 Every day, at a random time in the first hours after midnight, Warder looks for a new release in the same place as the installer did, and checks it against its `SHA256SUMS`. If there is one:
 
 1. it takes a backup into `/var/lib/warder/backups`, while the server goes on;
-2. it installs the release with its own installer, restarts the service and waits until it listens;
+2. it installs the release with its own installer, which adds an [Installation key](#the-installation-key) to the settings if there is none, restarts the service and waits until it listens;
 3. it watches the new version for two minutes: if it stops, or processing is stuck at the end, as `/up` and `sudo warder status` say, the update has failed.
 
-If the new version does not start or is not well, the version before comes back, with its data as in the backup and all that the server took after it: what SDKs sent and Warder answered is never lost, also what the new version took meanwhile. What people changed on the pages while it ran is not kept. Notifications are not muted then, as it is the same server, but a Notification sent while the new version ran may be sent again. A release that failed is not tried again by the daily update. If the update is cut off, as by a loss of power, it goes back in the same way before the service starts again.
+If the new version does not start or is not well, the version before comes back, with its data as in the backup and all that the server took after it: what SDKs sent and Warder answered is never lost, also what the new version took meanwhile. What people changed on the pages while it ran is not kept. An Installation key that the update added stays in the settings, where an older version ignores it. Notifications are not muted then, as it is the same server, but a Notification sent while the new version ran may be sent again. A release that failed is not tried again by the daily update. If the update is cut off, as by a loss of power, it goes back in the same way before the service starts again.
 
 The service is stopped only for its restart. `journalctl -u warder-update` shows what each update did, and `systemctl status warder-update` whether the last one failed.
 
@@ -106,7 +122,7 @@ Running the installer again leaves them as you set them.
 
 ## Settings
 
-Each is an environment variable. On an installed server they are in `/etc/warder/warder.env`. `warder --help` lists them too, as flags, except those for email and the setup code.
+Each is an environment variable. On an installed server they are in `/etc/warder/warder.env`. `warder --help` lists them too, as flags, except those for email, the setup code and the Installation key.
 
 | Setting | What it does |
 | --- | --- |
@@ -128,6 +144,7 @@ Each is an environment variable. On an installed server they are in `/etc/warder
 | `SMTP_PASSWORD` | The password for that. Settings for email are only taken from the environment, never as flags, which others on the server could see. |
 | `MAILER_FROM_ADDRESS` | The address that email comes from, such as `warder@example.com`. |
 | `SETUP_CODE` | The [setup code](#the-setup-code), with at least 16 letters and digits. Without it, Warder makes one up at each start. Only taken from the environment, as those for email are. |
+| `SECRET_KEY_BASE` | The [Installation key](#the-installation-key), with at least 32 characters. The installer and ONCE set it. Without it, Warder keeps no secrets that are entered on its pages, and does all else. Only taken from the environment too. |
 
 ## Behind a proxy
 
@@ -162,7 +179,7 @@ Warder takes a backup every day into `/var/lib/warder/backups` and keeps those o
 sudo warder backup
 ```
 
-The `warder` command reaches the running service through the socket in its data directory, and runs as the user `warder`. Copy backups to another server or disk: those on the server are lost with it. A backup holds secrets, such as sessions, DSNs and the private key of the certificate, so keep the copies as safe as the server.
+The `warder` command reaches the running service through the socket in its data directory, and runs as the user `warder`. Copy backups to another server or disk: those on the server are lost with it. A backup holds secrets, such as sessions, DSNs and the private key of the certificate, so keep the copies as safe as the server. It does not hold the [Installation key](#the-installation-key): keep a copy of that elsewhere, and set the same one on a new server that you restore a backup on.
 
 To restore one, here or on a new server with Warder installed, put the backup where the user `warder` can read it, stop the service and restore it. Warder starts with all Notifications muted, so that a copy alerts nobody: resume them in the Organisation's Settings once it is the one in use.
 

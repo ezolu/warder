@@ -104,6 +104,25 @@ async fn a_backup_of_the_running_server_restores_on_another_with_notifications_m
 }
 
 #[tokio::test]
+async fn neither_a_backup_nor_the_data_directory_holds_the_installation_key() {
+    let data_dir = tempfile::tempdir().unwrap();
+    let key = "k".repeat(64);
+    let warder = WARDER.start_with(data_dir.path(), &[("SECRET_KEY_BASE", &key)]);
+    let backup = back_up(data_dir.path(), &[]).await;
+    assert!(backup.starts_with(data_dir.path()));
+    for line in warder.stop().log {
+        assert!(!line.to_string().contains(&key), "{line}");
+    }
+    let files = files_in(data_dir.path());
+    assert!(files.iter().any(|file| file.starts_with(&backup)));
+    for file in files {
+        let bytes = fs::read(&file).unwrap();
+        let holds_key = bytes.windows(key.len()).any(|it| it == key.as_bytes());
+        assert!(!holds_key, "{}", file.display());
+    }
+}
+
+#[tokio::test]
 async fn a_damaged_or_incomplete_backup_is_refused_before_anything_changes() {
     let (server, mut browser, _) = filled().await;
     let elsewhere = tempfile::tempdir().unwrap();

@@ -24,7 +24,7 @@ use tokio::{
 };
 
 use crate::{
-    BaseUrl, Clock,
+    BaseUrl, Clock, InstallationKey,
     backups::{self, Backups, Daily},
     client::{self, Proxies, TrustedProxies},
     commands::{self, Socket},
@@ -69,6 +69,8 @@ pub struct Config {
     /// The code that first-run setup asks for. Without one, the server makes one up at each start, which
     /// `warder setup-code` shows (ADR 0032).
     pub setup_code: Option<SetupCode>,
+    /// What encrypts the secrets that an Operator enters on the pages. Without one, Warder does all but that (ADR 0034).
+    pub installation_key: Option<InstallationKey>,
     /// Where Channels may lead.
     pub outbound: Outbound,
     /// The proxies in front whose `X-Forwarded-For` names the client, where requests are plain HTTP.

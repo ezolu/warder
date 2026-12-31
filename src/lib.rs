@@ -11,6 +11,11 @@ mod events;
 pub mod extension;
 mod health;
 mod ingest;
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "no setting has a secret to encrypt yet")
+)]
+mod installation_key;
 mod keeping;
 mod links;
 mod listening;
@@ -34,6 +39,7 @@ mod usage;
 pub use backups::Settings as BackupSettings;
 pub use client::{InvalidTrustedProxies, TrustedProxies};
 pub use clock::{Clock, ManualClock};
+pub use installation_key::{InstallationKey, InvalidInstallationKey};
 pub use keeping::{Disk, SystemDisk};
 pub use links::{BaseUrl, InvalidBaseUrl};
 pub use mailer::{InvalidSmtp, Smtp};

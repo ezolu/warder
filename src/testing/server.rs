@@ -304,6 +304,7 @@ impl TestServer {
             base_url: base_url.map(|url| url.parse().unwrap()),
             smtp: Smtp::from_settings(setting).unwrap(),
             setup_code: Some(SETUP_CODE.parse().unwrap()),
+            installation_key: None,
             outbound: outbound.clone(),
             // Tests stand for clients behind a proxy on this computer by what they send in `X-Forwarded-For`.
             trusted_proxies: TrustedProxies::loopback(),
